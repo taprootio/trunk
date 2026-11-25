@@ -6,9 +6,19 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { DEFAULT_LIGHT_THEME, SEMANTIC_COLOR_NAMES } from "@taprootio/espalier/shared/theme";
+
 import { CLI_NAME, CLI_VERSION } from "../src/constants.js";
+import { loadThemeTraceCompiler } from "../src/theme-resolve.js";
+import { MONOREPO_ONLY, monorepoPath } from "./monorepo.js";
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_SITE_THEME = "test/fixtures/default-site-theme.json";
+
+test("the release inventory stages the heading spacing corpus for the Trunk test suite", { skip: MONOREPO_ONLY }, () => {
+  const release = JSON.parse(readFileSync(monorepoPath("release/trunk/site-authoring-release-manifest.json"), "utf8"));
+  assert.ok(release.packageFiles.includes("test/fixtures/heading-spacing-corpus.json"));
+});
 
 function packedFiles(output) {
   const packResult = JSON.parse(output);
@@ -36,11 +46,13 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   // examples/ ships because the README's credential-free first command points
   // at it: a global install with nothing pulled has no other fixture to
   // validate (TR00647).
-  assert.deepEqual(packageJson.files, ["bin/", "examples/", "src/", "LICENSE", "README.md"]);
+  assert.deepEqual(packageJson.files, [
+    "bin/", "examples/", "src/", "LICENSE", "README.md", DEFAULT_SITE_THEME,
+  ]);
   assert.deepEqual(packageJson.scripts, { test: "node --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
-  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.2.0", mediabunny: "1.61.1" });
+  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.5.0", mediabunny: "1.61.1" });
   assert.equal(packageJson.devDependencies, undefined);
   // The public release identity (TR00635). The Trunk stager refuses a package
   // without public access, provenance, and the public repository pointer, and
@@ -54,6 +66,16 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   // An owner authorizes the CLI directly since TR00634; the description must
   // not still describe it as a key-only tool.
   assert.doesNotMatch(packageJson.description, /key-authorized/u);
+});
+
+test("the installed Espalier compiler emits the pinned contrast trace", async () => {
+  const computeThemeProperties = await loadThemeTraceCompiler();
+  const trace = [];
+  computeThemeProperties(DEFAULT_LIGHT_THEME, "light", trace);
+  assert.deepEqual(trace.map(({ token }) => token).sort(), [...SEMANTIC_COLOR_NAMES].sort());
+  const link = trace.find(({ token }) => token === "link");
+  assert.ok(Number.isFinite(link.requested.l));
+  assert.equal(link.contrast.against, "background");
 });
 
 test("the packaged surface is exactly the reviewed runtime", (testContext) => {
@@ -102,11 +124,14 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // The one durable single-file write (TR00645), shared by the workspace and
     // the credential store so the fsync/rename discipline exists once.
     "src/atomic-file.js",
+    "src/authored-tag-names.js",
     "src/authors-contract.js",
     // The block spacing choices and flow stylesheet, generated from shared/ (TR01328).
     "src/block-flow.js",
     "src/bounded-file.js",
     "src/brand-color.js",
+    "src/breadcrumb-artwork.js",
+    "src/breadcrumb-separators.js",
     "src/capabilities.js",
     "src/changelog.js",
     "src/changelog.json",
@@ -127,6 +152,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/contact-url.js",
     // The content pipeline: the validation the server does not perform, the
     // Markdown converter, and the byte-parity copy of the canonical renderer.
+    "src/content-inset.js",
     "src/content/blockquote-metadata.js",
     "src/content/component-urls.js",
     "src/content/components.js",
@@ -158,6 +184,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/errors.js",
     "src/espalier-shared.js",
     "src/field-schema.json",
+    "src/field-suggestions.js",
     "src/field-validation.js",
     // The one home for the offline fixture contract: validate enforces it and
     // 'help fixture' states it from the same constants (TR00647).
@@ -169,6 +196,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/footer-branding.js",
     "src/footer-content.js",
     "src/footer-contract.js",
+    "src/footer-cta-styles.js",
     "src/footer-draft-hash.js",
     "src/footer-fit-widths.js",
     "src/footer-fit.js",
@@ -187,6 +215,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/index.js",
     "src/json-guard.js",
     "src/json-path-diff.js",
+    "src/latest-posts-tags.js",
     "src/logo-inputs.js",
     "src/logo-surface-checks.js",
     "src/marketing-api.js",
@@ -197,11 +226,17 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/output.js",
     "src/page-metadata.js",
     "src/page-structure-checks.js",
+    "src/page-tag-badge-modes.js",
+    "src/page-tag-writes.js",
+    "src/page-type-tags.js",
     // The images a page places, over the wire form, held to the API's extractor by a shared corpus (TR01364).
     "src/placed-image-ids.js",
     "src/presentation-reference.js",
     "src/problems.js",
     "src/progress.js",
+    "src/recipe-page-options.js",
+    "src/recipe-step-contract.js",
+    "src/recipe-step-contract.json",
     "src/redirects-contract.js",
     "src/redirects-workspace.js",
     "src/reference-help.js",
@@ -222,12 +257,16 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/social-platforms.json",
     "src/staging-check.js",
     "src/staging-served.js",
+    "src/styling-fixed-values.js",
     "src/surface.js",
+    "src/tag-destination-warnings.js",
+    "src/template-token-reach.json",
     "src/theme-contexts.js",
     "src/theme-projection.js",
     "src/theme-proposals.js",
     "src/theme-resolve.js",
     "src/theme-validation.js",
+    "src/token-reach.js",
     "src/transport.js",
     "src/typed-page-reference.js",
     "src/typed-pages.js",
@@ -281,6 +320,8 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/workspace-check.js",
     "src/workspace-ledger.js",
     "src/workspace.js",
+    // Settings and appearance help report the seeded default theme (TR01399).
+    DEFAULT_SITE_THEME,
   ]);
 });
 
@@ -301,7 +342,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
 function prunedInstall(testContext) {
   const root = mkdtempSync(path.join(PACKAGE_ROOT, ".pruned-install-"));
   testContext.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const entry of ["bin", "src", "package.json"]) {
+  for (const entry of ["bin", "src", "package.json", DEFAULT_SITE_THEME]) {
     cpSync(path.join(PACKAGE_ROOT, entry), path.join(root, entry), { recursive: true });
   }
   return root;
@@ -321,6 +362,7 @@ test("an installed copy pruned of examples/ still runs every verb and degrades o
   // with ERR_MODULE_NOT_FOUND before any verb can run, which is the failure
   // this case exists to catch; execFileSync throws on a non-zero exit.
   assert.equal(runPruned(root, ["--version"]).trim(), CLI_VERSION);
+  assert.match(runPruned(root, ["help", "settings"]), /default seeded light theme/u);
   // A second workflow topic, whose example is a literal in the source, renders
   // unchanged: the degradation is scoped to the shipped file.
   assert.ok(runPruned(root, ["help", "nav"]).includes("\n\nExample:\n"));

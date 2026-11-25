@@ -36,11 +36,13 @@ import { normalizeColumnsBody, validateColumnsBody } from "../content/free-form-
 import { autolinkWarnings } from "../content/link-warnings.js";
 import { placedFormKeys, readFormIndex, withFormIds } from "../form-references.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
+import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { ApiError } from "../transport.js";
 import { waitForProcessing } from "./media-upload.js";
 import { outcomeUnknown, SiteAuthoringError } from "../errors.js";
 import { DESCRIPTION_MAXIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, descriptionWarnings } from "../page-metadata.js";
 import { stableJson } from "../footer-draft-hash.js";
+import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
 import { CHECK_AREA, collectProblems, planStale, problemsOf, refuseProblems } from "../problems.js";
 import { RUNTIME_MIRROR_PATH_REASON, isRuntimeMirrorPath } from "../reserved-paths.js";
 import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
@@ -53,8 +55,10 @@ import {
   generatedMarkdownFault,
   legalMarkdownFault,
   legalIdentity,
+  supportsAuthoredTags,
   workspaceDocumentFromPage,
   TEMPLATE_LEGAL,
+  TEMPLATE_PLACE_REVIEW,
   generatedPageDescription,
   generatedPageTitle,
   placedVideoIds,
@@ -69,6 +73,8 @@ import {
   templateFrontMatterFault,
   typedDocumentFromJson,
   typedDocumentFromMarkdown,
+  requireRecipeStepDocuments,
+  TEMPLATE_RECIPE,
   unusedCoverImageId,
   unsupportedRestrictedNode,
   wirePageFields,
@@ -85,6 +91,7 @@ import {
   deleteWorkspaceFile,
   internalPageObservedRevisionFile,
   MEDIA_MANIFEST_FILE_NAME,
+  normalizeAuthoredTagBaseline,
   normalizePageBodyRevision,
   normalizePagePath,
   PAGE_SOURCE_EXTENSIONS,
@@ -108,6 +115,7 @@ import {
   canonicalDocumentHash,
   workspaceContentHash,
   workspaceFileExists,
+  workspacePageSourceBodyHash,
   writeManifest,
   writeWorkspaceJson,
 } from "../workspace.js";
@@ -215,7 +223,7 @@ function unquote(value) {
  * dropping an unrecognized key is how authored metadata disappears without a
  * trace, and the server would never notice.
  */
-function parseFrontMatter(source, file) {
+export function parseFrontMatter(source, file) {
   const lines = source.split(/\r?\n/u);
   if (lines[0]?.trim() !== FRONT_MATTER_FENCE) {
     throw documentError(
@@ -237,11 +245,12 @@ function parseFrontMatter(source, file) {
   // as though it were the only one. The caller raises the fault for any page
   // it actually intends to send.
   const values = new Map();
+  let tagsLine;
   let fault;
   const record = (candidate) => {
     fault ??= candidate;
   };
-  for (const line of lines.slice(1, closing)) {
+  for (const [index, line] of lines.slice(1, closing).entries()) {
     if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     const match = FRONT_MATTER_ENTRY.exec(line);
     if (!match) {
@@ -264,6 +273,7 @@ function parseFrontMatter(source, file) {
     }
     const seen = values.get(key);
     if (seen === undefined) {
+      if (key === "tags") tagsLine = index + 1;
       values.set(key, [unquote(rawValue)]);
       continue;
     }
@@ -306,6 +316,8 @@ function parseFrontMatter(source, file) {
     candidates,
     fault,
     template,
+    tagsLine,
+    markdownFirstLine: closing + 2,
     markdown: lines.slice(closing + 1).join("\n"),
   };
 }
@@ -431,8 +443,8 @@ function requireContentFunctions(content) {
   return content;
 }
 
-function assertValid(content, document_, file, { mayBeEmpty = false } = {}) {
-  const outcome = content.validateDocument(document_);
+function assertValid(content, document_, file, { mayBeEmpty = false, recipeStep = false } = {}) {
+  const outcome = content.validateDocument(document_, { checkLinkValues: !recipeStep });
   const reported = outcome === null || typeof outcome !== "object" ? undefined : outcome.errors;
   if (!Array.isArray(reported)) {
     throw new SiteAuthoringError(
@@ -517,6 +529,8 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
   const source = bytes.toString("utf8");
 
   let markdown;
+  let markdownFirstLine;
+  let markdownBodyHash;
   let fault;
   let pathCandidates = [];
   let title;
@@ -536,6 +550,12 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
     declaredAuthor = frontMatter.fields.get("author") || manifestEntry?.author;
     declaredPath = frontMatter.fields.has("path") ? frontMatter.fields.get("path") : manifestEntry?.path;
     markdown = frontMatter.markdown;
+    markdownFirstLine = frontMatter.markdownFirstLine;
+    if (frontMatter.tagsLine !== undefined) {
+      const lines = source.split(/(?<=\n)/u);
+      lines.splice(frontMatter.tagsLine, 1);
+      markdownBodyHash = workspaceContentHash(lines.join(""));
+    }
     fault = frontMatter.fault;
     pathCandidates = frontMatter.candidates.get("path") ?? [];
   } else {
@@ -608,7 +628,9 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
     fields,
     sourceFormat: isMarkdown ? PAGE_SOURCE_FORMAT_MARKDOWN : PAGE_SOURCE_FORMAT_PROSEMIRROR,
     sourceHash: workspaceContentHash(bytes),
+    markdownBodyHash,
     markdown,
+    markdownFirstLine,
     text: source,
   };
 }
@@ -749,7 +771,11 @@ export function requireCompletePageMetadata(source) {
  * wire carries — converting Markdown through the bounded subset and resolving
  * its media, or unwrapping an authored document.
  */
-export async function convertWorkspacePageSource({ source, mediaManifest, content: injectedContent }) {
+export async function convertWorkspacePageSource(options) {
+  return (await convertedWorkspacePageSource(options)).document;
+}
+
+async function convertedWorkspacePageSource({ source, mediaManifest, content: injectedContent }) {
   const content = requireContentFunctions(await loadContentModule(injectedContent));
   const { file } = source;
   if (source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
@@ -761,15 +787,19 @@ export async function convertWorkspacePageSource({ source, mediaManifest, conten
         file,
       );
     };
-    if (source.template === TEMPLATE_FREE_FORM) return await convert(source.markdown);
-    return await typedDocumentFromMarkdown({
-      template: source.template,
-      fields: source.fields,
-      markdown: source.markdown,
-      file,
-      convert,
-      resolveImage,
-    });
+    const document = source.template === TEMPLATE_FREE_FORM
+      ? await convert(source.markdown)
+      : await typedDocumentFromMarkdown({
+        template: source.template,
+        fields: source.fields,
+        markdown: source.markdown,
+        file,
+        convert,
+        convertStep: (markdown, firstLine) => content.markdownToProseMirror(markdown, { resolveImage, recipeStep: true, firstLine }),
+        firstLine: source.markdownFirstLine,
+        resolveImage,
+      });
+    return { document };
   }
   let parsed;
   try {
@@ -777,8 +807,15 @@ export async function convertWorkspacePageSource({ source, mediaManifest, conten
   } catch {
     throw documentError("pages.document_shape", `'${file}' is not valid JSON.`, file);
   }
-  if (source.template !== TEMPLATE_FREE_FORM) return typedDocumentFromJson(parsed, file);
-  return normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body;
+  if (source.template !== TEMPLATE_FREE_FORM) {
+    const document = typedDocumentFromJson(parsed, file);
+    const sourceBodyHash = supportsAuthoredTags(source.template) ? workspacePageSourceBodyHash(parsed) : undefined;
+    return { document, sourceBodyHash };
+  }
+  if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "tags")) {
+    throw documentError("pages.tags_unsupported", `'${file}' declares tags, which the free-form template does not accept.`, "tags");
+  }
+  return { document: normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body };
 }
 
 /**
@@ -820,19 +857,19 @@ export async function validateWorkspacePageDocument({
   getSharedThemeContexts,
 }) {
   const content = requireContentFunctions(await loadContentModule(injectedContent));
-  // A typed page carries several ProseMirror documents (an introduction, each
-  // recipe step); every one goes through the same vocabulary and context checks
-  // a free-form body does.
+  if (documentTemplate(document_) === TEMPLATE_RECIPE) {
+    requireRecipeStepDocuments(document_.data.instructionSections ?? [], file);
+  }
   const unusedCover = unusedCoverImageId(document_);
   if (unusedCover !== undefined) {
     throw documentError(
       "pages.cover_image_unused",
       `${COVER_IMAGE_UNUSED_MESSAGE} '${file}' selects cover image ${unusedCover}, but no image in the page's own `
-        + "content uses it: place that image in the body (or introduction, steps, or album images), or remove coverImage.",
+        + "content uses it: place that image in the body, introduction or album images, or remove coverImage.",
       `${file}:coverImageId`,
     );
   }
-  for (const { doc, path, mayBeEmpty, restricted } of contentDocuments(document_)) {
+  for (const { doc, path, mayBeEmpty, restricted, recipeStep } of contentDocuments(document_)) {
     const location = path === "" ? file : `${file}:${path}`;
     const columns = validateColumnsBody(doc, { allowColumns: documentTemplate(document_) === TEMPLATE_FREE_FORM });
     if (columns.errors.length > 0) {
@@ -840,12 +877,12 @@ export async function validateWorkspacePageDocument({
       throw documentError("pages.document_invalid", `'${location}' has an invalid columns layout. Columns are available only inside sections of a free-form page.`, `${location}:${first.path}`)
         .withProblems(columns.errors.map(error => ({ code: error.code, field: `${location}:${error.path}`, message: "Use a valid columns layout in a free-form section." })));
     }
-    assertValid(content, doc, location, { mayBeEmpty });
+    assertValid(content, doc, location, { mayBeEmpty, recipeStep });
     const unsupported = restricted ? unsupportedRestrictedNode(doc) : undefined;
     if (unsupported !== undefined) {
       throw documentError(
         "pages.node_unsupported_for_template",
-        `'${location}' uses the '${unsupported}' node, which a ${documentTemplate(document_)} introduction or step `
+        `'${location}' uses the '${unsupported}' node, which a ${documentTemplate(document_)} introduction `
           + "does not accept. Put that content in a free-form page or an article, or remove it.",
         location,
       );
@@ -1354,7 +1391,7 @@ export async function planPages({
         );
         return;
       }
-      const document_ = await convertWorkspacePageSource({ source, mediaManifest, content });
+      const { document: document_, sourceBodyHash } = await convertedWorkspacePageSource({ source, mediaManifest, content });
       if (documentTemplate(document_) === TEMPLATE_LEGAL && target === undefined && manifestEntry?.pageId !== undefined) {
         throw documentError("pages.legal_missing", `'${file}' tracks a legal page that the site no longer lists. Pull and reconcile it before creating another page.`, file);
       }
@@ -1364,6 +1401,9 @@ export async function planPages({
       // fields the workspace never restated; without it the whole-object
       // UpdatePage sends "" and false and silently clears both.
       const targetEntry = target === undefined ? undefined : manifestByPageId.get(target.pageId);
+      const baseline = targetEntry?.baseline;
+      const tagBaseline = normalizeAuthoredTagBaseline(baseline);
+      const tagIntent = outgoingTagIntent(document_.tags, tagBaseline?.authoredTagSlugs);
       const description = generated
         // The manifest's title and description are what the site reported; the owner's are in the document.
         ? generatedPageDescription(document_.data, declaredDescription ?? targetEntry?.description ?? "")
@@ -1374,29 +1414,45 @@ export async function planPages({
       // already covers; only a .pm.json page keeps one in the manifest, where
       // the key has to see it. Absent, the key is the one it always was.
       const markdownSource = source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN;
-      const contentKeyFor = (author) => pageContentKey(
-        source.sourceHash,
+      const markdownDocumentHash = !markdownSource
+        ? ""
+        : document_.tags === undefined
+        ? canonicalDocumentHash(document_)
+        : workspacePageSourceBodyHash(document_);
+      const contentKeyFor = (author, inputHash = source.markdownBodyHash ?? source.sourceHash) => pageContentKey(
+        inputHash,
         {
           title: sentTitle,
           path: pagePath,
           description: sentDescription,
           author: markdownSource ? "" : author,
         },
-        markdownSource ? canonicalDocumentHash(document_) : "",
+        markdownDocumentHash,
       );
       // A generated page has no author, so its key is final here. Every other
       // page's key waits for the author resolved below.
       let contentKey = contentKeyFor("");
+      const bodyMatches = (author) => {
+        if (baseline?.contentKey === contentKey) return true;
+        if (
+          sourceBodyHash === undefined || sourceBodyHash !== baseline?.sourceBodyHash
+          || (document_.tags === undefined && !Array.isArray(tagBaseline?.authoredTagSlugs))
+        ) return false;
+        // Tag-bearing JSON can keep its body and metadata through edits to the tag labels.
+        return baseline.contentKey === contentKeyFor(author, sourceBodyHash)
+          || (baseline.sourceHash !== undefined && baseline.contentKey === contentKeyFor(author, baseline.sourceHash));
+      };
       // The source and everything sent with it match what the site last agreed
       // to, so sending again would only turn an approved page back into a draft.
       // Not when the operator was shown a conflict for this page (the record
       // exists to let this push reassert the source), and not when the source
       // moved or changed format, which the send re-registers in the manifest.
-      const isUnchanged = (record) => target !== undefined
-        && targetEntry?.baseline?.contentKey === contentKey
+      const isUnchanged = (record, author = "") => target !== undefined
+        && tagIntent === undefined
         && record === undefined
-        && targetEntry.file === file
-        && targetEntry.sourceFormat === source.sourceFormat;
+        && targetEntry?.file === file
+        && targetEntry.sourceFormat === source.sourceFormat
+        && bodyMatches(author);
       // An untouched generated page is not this push's to judge. Taproot
       // moves its revision and its path on its own (a folder that
       // gained a post), and refusing the whole push for a page nothing here
@@ -1459,7 +1515,7 @@ export async function planPages({
           };
           if (sourceTemplate === TEMPLATE_LEGAL) legalRevisionGuard = guard;
           else {
-            requireReconciledRevision(guard);
+            if (tagIntent === undefined) requireReconciledRevision(guard);
             requireReconciledDisplayDate({ ...guard, document_, observed });
           }
         }
@@ -1516,7 +1572,8 @@ export async function planPages({
       contentKey = contentKeyFor(authorship.author);
       // An author the site no longer holds is a change to send, however the
       // source compares with the record.
-      const unchanged = isUnchanged(observedRecord) && !(online && target !== undefined && authorship.sendAuthor);
+      const unchanged = isUnchanged(observedRecord, authorship.author)
+        && !(online && target !== undefined && authorship.sendAuthor);
       if (documentTemplate(document_) === TEMPLATE_LEGAL && !unchanged && online) {
         if (legalRevisionGuard !== undefined) requireReconciledRevision(legalRevisionGuard);
         if (!legalDrafts) {
@@ -1547,6 +1604,11 @@ export async function planPages({
           file,
         );
       }
+      const reviewAuthorMissing = documentTemplate(document_) === TEMPLATE_PLACE_REVIEW
+        && authorship.author === ""
+        && (online && target !== undefined
+          ? target.reviewAuthorMissing === true
+          : targetEntry?.pageId === undefined || targetEntry.reviewAuthorMissing === true);
       planned.push({
         file,
         pagePath,
@@ -1559,10 +1621,16 @@ export async function planPages({
         description: sentDescription,
         author: authorship.author,
         sendAuthor: authorship.sendAuthor,
+        reviewAuthorMissing,
         ...(authorship.unverified === true ? { authorUnverified: true } : {}),
         document: document_,
         sourceFormat: source.sourceFormat,
         sourceHash: source.sourceHash,
+        sourceBodyHash,
+        tagIntent,
+        ...(tagIntent === undefined || target === undefined ? {} : {
+          tagUpdate: { target, tagBaseline, bodyRevision: baseline?.revision },
+        }),
         pageId: target?.pageId,
         // The live revision this page would be sent against; `plan` binds it
         // into its hash so a concurrent edit invalidates the plan.
@@ -1593,6 +1661,20 @@ export function staleGeneratedSourcesField(staleGenerated) {
   return staleGenerated.length === 0
     ? {}
     : { staleGeneratedSources: { total: staleGenerated.length, ...reportedList("items", staleGenerated, LIST_BYTES) } };
+}
+
+/** The live target and any tag write that apply must still find after earlier steps. */
+export function plannedPageWriteIdentity(page) {
+  return [
+    page.pageId ?? "",
+    page.revision ?? "",
+    page.action,
+    ...(page.tagIntent === undefined ? [] : [
+      page.tagIntent.names,
+      page.tagFields?.expectedAuthoredTagRevision ?? "",
+      page.tagFields?.expectedBodyRevision ?? "",
+    ]),
+  ];
 }
 
 /** What a dry run or a plan reports for one planned page. */
@@ -1734,6 +1816,8 @@ export async function pagesPush(invocation) {
       onProgress,
     });
     const { planned, targeted, unresolved, staleGenerated } = plan;
+    await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
+    plan.problems.push(...latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
     // A page that places a video names it by id, and only the library knows
     // whether that id is one of this site's videos. Asked once for the whole
     // push, before anything is written, so a page cannot be sent that
@@ -1753,8 +1837,8 @@ export async function pagesPush(invocation) {
       const byFile = new Map(planned.map((page) => [page.file, page]));
       for (const [file, expected] of invocation.plannedPages) {
         const page = byFile.get(file);
-        if (page === undefined || stableJson([page.pageId ?? "", page.revision ?? "", page.action]) !== expected) {
-          throw planStale(`'${file}'`, file);
+        if (page === undefined || stableJson(plannedPageWriteIdentity(page)) !== expected) {
+          throw planStale(`'${file}'`, file).withProblems(plan.problems);
         }
       }
       const unplanned = planned.find((page) => !page.unchanged && !invocation.plannedPages.has(page.file));
@@ -1821,6 +1905,7 @@ export async function pagesPush(invocation) {
           shortDescription: page.description,
           template: wireTemplate(withFormIds(page.document, placedForms.idByKey)),
           ...wirePageFields(page.document),
+          ...page.tagFields,
           // Only a name the site has not been told: repeating the author a page
           // already has would let a later change of that person's permissions
           // refuse a push that changes nothing about authorship.
@@ -1840,7 +1925,7 @@ export async function pagesPush(invocation) {
             ? await createPage(client, { siteId, ...fields })
             : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields });
         } catch (error) {
-          throw translateAuthorRefusal(error, page.file);
+          throw translateAuthorRefusal(translatePageTagRefusal(error, page), page.file);
         }
         attempting = undefined;
         manifestDirty = true;
@@ -1900,7 +1985,9 @@ export async function pagesPush(invocation) {
           // this workspace made itself.
           baseline: {
             sourceHash: page.sourceHash,
+            ...(page.sourceBodyHash === undefined ? {} : { sourceBodyHash: page.sourceBodyHash }),
             contentKey: page.contentKey,
+            ...tagBaselineAfterWrite(record.baseline, page, summary),
             ...(summary.bodyRevision === undefined ? {} : { revision: summary.bodyRevision }),
             // Recorded for the pages whose push sends a date, so the next push
             // can tell a date the site changed from one it already holds.
@@ -1912,6 +1999,8 @@ export async function pagesPush(invocation) {
         // What the source names, kept beside the site's own for a .pm.json
         // page, whose manifest entry is the only place it is written down.
         if (documentTemplate(page.document) === TEMPLATE_LEGAL) record.legal = legalIdentity(page.document.data);
+        if (summary.reviewAuthorMissing === undefined) delete record.reviewAuthorMissing;
+        else record.reviewAuthorMissing = summary.reviewAuthorMissing && page.author === "";
         if (page.author === "") delete record.author;
         else record.author = page.author;
         if (existing === undefined) manifest.pages.push(record);

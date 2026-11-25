@@ -1,13 +1,17 @@
+import { checkTagDestinationTargets } from "./appearance-contract.js";
 import { sharedThemeContextNames } from "./content/free-form-sections.js";
 import { readAppearanceWorkspaceContext, FOOTER_SETTINGS_FILE } from "./footer-workspace.js";
 import { placedFormKeys } from "./form-references.js";
+import { latestPostsTagProblems } from "./latest-posts-tags.js";
 import { FORMS_DIRECTORY } from "./forms-contract.js";
 import { readWorkspaceForms } from "./forms-workspace.js";
 import { describeSiteFinding } from "./site-check-findings.js";
 import { unknownFormKeyFindings } from "./site-checks.js";
 import { CHECK_AREA, collectProblems, problemsOf } from "./problems.js";
 import { normalizeRedirectPath, REDIRECTS_FILE_NAME, validateRedirectsDocument } from "./redirects-contract.js";
+import { boundedByBytes } from "./session.js";
 import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
+import { missingTagDestinations, reportTagDestinationWarnings } from "./tag-destination-warnings.js";
 import { validateFooterWorkspaceDocument } from "./verbs/footer-push.js";
 import { validateNavigationWorkspaceDocument } from "./verbs/nav-push.js";
 import { planPages } from "./verbs/pages-push.js";
@@ -71,8 +75,27 @@ export async function checkWorkspace({
   onProgress("Validating the complete light/dark theme, appearance, header, brand, and surface contexts.");
   const presentation = knownImageIds === undefined
     ? undefined
-    : await collectProblems(problems, { area: CHECK_AREA.presentation }, async () =>
-      await validateThemeWorkspace(workspaceDir, siteId, knownImageIds, binding.settingsEntityIds));
+    : await collectProblems(problems, { area: CHECK_AREA.presentation }, async () => {
+      const validated = await validateThemeWorkspace(workspaceDir, siteId, knownImageIds, binding.settingsEntityIds);
+      if (validated.publishing.tagDestinations !== undefined) {
+        // A fixture declares its own tag names and has no live tag catalog.
+        const fixtureTagSlugs = binding.fixture ? Object.keys(validated.publishing.tagDestinations) : undefined;
+        checkTagDestinationTargets(
+          validated.publishing.tagDestinations, manifest.presentation?.tagDestinations, manifest,
+          undefined, fixtureTagSlugs,
+        );
+      }
+      if (validated.publishing.recipeMetadataDestinations !== undefined) {
+        checkTagDestinationTargets(
+          validated.publishing.recipeMetadataDestinations, manifest.presentation?.recipeMetadataDestinations,
+          manifest, undefined, undefined, true,
+        );
+      }
+      return validated;
+    });
+  const tagDestinationWarnings = reportTagDestinationWarnings(
+    missingTagDestinations(presentation?.publishing, manifest), onProgress,
+  );
 
   onProgress("Validating the closed footer document and its page and image targets.");
   const footer = knownImageIds === undefined
@@ -124,6 +147,12 @@ export async function checkWorkspace({
       onProgress,
     }));
   if (pages !== undefined) problems.push(...pages.problems);
+  const listingTagProblems = pages === undefined ? [] : latestPostsTagProblems(pages.planned, manifest);
+  const latestPostsWarnings = { count: listingTagProblems.length, ...boundedByBytes(listingTagProblems, 8 * 1024) };
+  for (const { message } of latestPostsWarnings.items) onProgress("Warning: " + message);
+  if (latestPostsWarnings.truncated) {
+    onProgress("Additional Latest Posts tag warnings: " + (latestPostsWarnings.count - latestPostsWarnings.items.length) + ".");
+  }
 
   // `plan` leaves redirects and forms to their own pushes.
   if (areas.has(CHECK_AREA.redirects)) {
@@ -161,7 +190,10 @@ export async function checkWorkspace({
     }
   }
 
-  return { problems, settingsOnly, presentation, footer, navigation, pages, redirects, forms, formKeysChecked };
+  return {
+    problems, settingsOnly, presentation, footer, navigation, pages, redirects, forms, formKeysChecked,
+    tagDestinationWarnings, latestPostsWarnings,
+  };
 }
 
 /**

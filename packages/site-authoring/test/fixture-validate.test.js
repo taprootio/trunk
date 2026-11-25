@@ -19,6 +19,8 @@ import { MONOREPO_ONLY, monorepoPath } from "./monorepo.js";
 // source for every case below, so the whole family runs in the public Trunk
 // tree instead of skipping there.
 const SHIPPED_FIXTURE = shippedFixtureDirectory();
+// These legacy fixtures have no destination map and leave it outside the candidate.
+const FIXTURE_APPEARANCE_SETTINGS = APPEARANCE_SCALAR_FIELDS.filter(field => !field.onlyIfPresent).length;
 // The Taproot-www fixture is private, unapproved copy that does not ship with
 // the package (TR00635); the two cases that replay it are monorepo-only, and
 // they are additions to the shipped-fixture coverage rather than the only
@@ -42,7 +44,7 @@ const SHY_RESOURCE_ID = "00000000-0000-4000-8000-000000000792";
 const SHY_IMAGE_ID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
 // The image-row wordmark the composition fixture carries (TR01322).
 const SHY_WORDMARK_IMAGE_ID = "88888888-9999-4aaa-8bbb-cccccccccccc";
-const ROOT_CHROME_WARNING = /^chrome: theme\.contrast_text_below_aa; (?:lightTheme|darkTheme); ((?:light|dark) (?:header|footer) [a-z-]+\/[a-z-]+); \d+\.\d{2}:1 < \d+\.\d{2}:1\.$/u;
+const ROOT_CHROME_WARNING = /^chrome: theme\.contrast_text_below_aa; (?:lightTheme|darkTheme); ((?:light|dark) (?:header|footer) [a-z-]+\/[a-z-]+); \d+\.\d{2}:1 < \d+\.\d{2}:1\. .+ over .+\. See taproot-site theme resolve\.$/u;
 
 function chromeWarningStates(warnings) {
   return warnings.map((warning) => ROOT_CHROME_WARNING.exec(warning)?.[1]);
@@ -158,6 +160,24 @@ async function runValidation(fixture, { quiet = true, environment = {}, argument
   return { exitCode, stdout: stdout.read(), stderr: stderr.read(), requests };
 }
 
+test("validate warns when the enabled recipe tag icon disappears into its background", async (context) => {
+  const { fixture } = await copiedFixture(context);
+  const file = path.join(fixture, "settings", "site-publishing-preferences.json");
+  const document = JSON.parse(await readFile(file, "utf8"));
+  const samePaint = { recipeTagsBarBackground: "#2E2A24", recipeTagsBarColor: "#2E2A24" };
+  for (const icon of ["info", "none"]) {
+    Object.assign(document.settings, samePaint, { recipeTagsIcon: icon });
+    await writeFile(file, JSON.stringify(document));
+    const validation = await runValidation(fixture, { quiet: false });
+    assert.equal(validation.exitCode, 0, validation.stdout + validation.stderr);
+    const warnings = validation.stderr.split("\n").filter(line => line.includes("theme.recipe_tag_icon_contrast"));
+    assert.equal(warnings.some(line => line.includes("in context 'raised'")), icon !== "none");
+    for (const scheme of ["light", "dark"]) {
+      assert.equal(warnings.some(line => line.includes(scheme + " tag-badges recipe-tag-icon/rest; 1.00:1 < 3.00:1")), icon !== "none");
+    }
+  }
+});
+
 test("the shipped example fixture validates without credentials, network, or writes", async () => {
   const before = await treeDigest(SHIPPED_FIXTURE);
   const result = await runValidation(SHIPPED_FIXTURE, { quiet: false });
@@ -196,7 +216,7 @@ test("the shipped example fixture validates without credentials, network, or wri
       pages: 6,
       navigationItems: 3,
       themes: 2,
-      appearanceSettings: APPEARANCE_SCALAR_FIELDS.length,
+      appearanceSettings: FIXTURE_APPEARANCE_SETTINGS,
       footer: true,
     },
   );
@@ -208,15 +228,13 @@ test("the shipped example fixture validates without credentials, network, or wri
     { file: "pages/studio-tour.pm.json", path: "albums/studio-tour" },
     { file: "pages/visit.md", path: "visit" },
   ]);
-  assert.equal(json.warnings.count, 8);
+  assert.equal(json.warnings.count, 6);
   assert.deepEqual(chromeWarningStates(json.warnings.items), [
     "light header nav-item/hover-focus",
     "light header nav-button/focus",
     "light header nav-button/hover-focus",
     "light header nav-button/full-screen-focus",
     "light header nav-button/full-screen-hover-focus",
-    "light footer footer-link/rest",
-    "light footer footer-link/focus",
     "dark header nav-item/hover-focus",
   ]);
   assert.deepEqual(json.findings.items.map(({ rule, severity, detail }) => ({ rule, severity, detail })), [
@@ -380,7 +398,7 @@ test("the public CLI validates the complete TR00621 Taproot-www fixture without 
       forms: 1,
       navigationItems: 10,
       themes: 2,
-      appearanceSettings: APPEARANCE_SCALAR_FIELDS.length,
+      appearanceSettings: FIXTURE_APPEARANCE_SETTINGS,
       footer: true,
     },
   );
@@ -524,7 +542,7 @@ test(
     const json = JSON.parse(result.stdout);
     assert.deepEqual(json.hints, []);
     assert.doesNotMatch(result.stderr, /Hint:/u);
-    assert.equal(json.validated.appearanceSettings, APPEARANCE_SCALAR_FIELDS.length);
+    assert.equal(json.validated.appearanceSettings, FIXTURE_APPEARANCE_SETTINGS);
   },
 );
 

@@ -938,7 +938,19 @@ response. Context display names longer than 128 characters carry
 `contextTruncated` and `contextLength`. Context filtering uses the full name.
 The authoring result fits 64 KiB, preserves all selected chrome measurements
 and reserves at least 24 KiB for legacy surfaces. The indexed report is
-produced by the authoring CLI.
+produced by the authoring CLI. Retry an omitted named context with
+`--scheme` and `--context`. Retry a root with `--scheme`, which keeps named
+contexts and chrome for that scheme. The reason `surface_too_large` means
+the surface exceeds the output bound under those narrowest selectors.
+`omittedSurfaces.retryRootSchemes` lists roots that fit on retry even when
+the displayed omissions are truncated. Find the full context names under
+`lightTheme.contexts` and `darkTheme.contexts` in `settings/taproot-styles.json`.
+For `--site`, pull in a separate workspace for the same site to read its
+current names. With an account sign-in, run `taproot-site use <site>` from
+an empty directory outside the working copy, then run `taproot-site pull`.
+`surfaces[].footerLinkOnLayer2` identifies an adjusted semantic link whose
+exact surface also paints a resting footer link over layer2. The card's
+display name can be shorter than that surface's context name.
 
 When `GITHUB_OUTPUT` names the runner's existing output file, every
 operational verb appends the same JSON under `taproot_site_result` through a
@@ -946,6 +958,25 @@ random delimiter block, plus `taproot_site_verb` on success. Credentials,
 Authorization values, signed upload headers, preview handoffs outside the
 final result, and page bodies never appear in progress, diagnostics, JSON, or
 Actions output.
+
+### Indexed token paints
+
+`help tokens --json` lists every semantic token. `theme resolve --json` includes
+paint details for pinned or adjusted tokens as space permits. Both key
+`tokens` by semantic name and use zero-based indexes into the response's
+`paintCatalog`.
+
+- A component paint indexes `component`, `part`, `state`, `label` and `folder`,
+  in that order. An optional sixth index selects the `alias`.
+- A template paint starts with `-1`, then indexes `file`, `markup`, `part` and
+  `label`. Its remaining indexes select entries in `topics`.
+- A token's `paintNotes[].paintIndex` points to a row in that token's `paints`.
+
+`help page <type> --json` uses `page.tokenReach.dictionary` and
+`page.tokenReach.rows`. Each row indexes `token`, `file`, `markup`, `part`,
+`label` and `topics` in that order. The selected `topics` entry is the
+complete list of page types for the row. The rows include intent names such
+as `intent:info` alongside CSS token names.
 
 ### Every write answers `platform_paused`
 

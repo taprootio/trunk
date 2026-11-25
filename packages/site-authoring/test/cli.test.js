@@ -1,3 +1,4 @@
+import { FOOTER_DRAFT_VERSION } from "../src/footer-content.js";
 import { assertTimeCloseTo } from "../test-support/timing.js";
 import { CLI_VERSION, LIMITS, STAGING_REVIEW_SESSION_NOTE } from "../src/constants.js";
 import assert from "node:assert/strict";
@@ -689,7 +690,7 @@ test("serves page and component reference help without configuration, credential
         "tiles at its natural pixel size",
         "App controls stored inside the theme",
         "Menu font and Menu weight",
-        "default {\"enabled\":false}",
+        "default {\"enabled\":false,\"showBrand\":true,",
         "Features > Time zone",
       ],
     },
@@ -814,7 +815,7 @@ test("serves page and component reference help without configuration, credential
       contains: [
         "footer push",
         "unlisted fields rejected",
-        "footer-draft-v8",
+        FOOTER_DRAFT_VERSION,
         "no context, logoVariant, retired colors",
         "footer.concurrent_modification",
         "theme.unpushed_footer_content",
@@ -952,6 +953,31 @@ test("preview reference documents the homepage spelling in human and JSON forms"
   assert.ok(verbHelpOut.read().includes("The homepage is recorded with an empty path, so address it as '/'."));
 });
 
+test("recipe page help names both publishing settings and explains fragment limits", async () => {
+  const json = sink();
+  assert.equal(await runCli({ arguments_: ["help", "page", "recipe", "--json"], environment: {}, stdout: json, stderr: sink() }), 0);
+  const { page } = JSON.parse(json.read());
+  assert.deepEqual(page.fixedValues.find((entry) => entry.name === "recipe.anchor"), {
+    name: "recipe.anchor",
+    value: "#recipe",
+    where: "the recipe card on every recipe page that renders it",
+    source: "recipe card",
+  });
+  const note = page.document.note;
+  for (const phrase of [
+    "recipeJumpControl",
+    "recipeTagsIcon",
+    "A default-height sticky header can cover the top of the card",
+    "Member-only recipes have no jump control",
+    "before the card decrypts can leave the reader at the top",
+  ]) {
+    assert.ok(note.includes(phrase), phrase);
+  }
+  const human = sink();
+  assert.equal(await runCli({ arguments_: ["help", "page", "recipe"], environment: {}, stdout: human, stderr: sink() }), 0);
+  assert.ok(human.read().includes(note));
+});
+
 test("appearance reference requires scheme-specific header-logo contrast checks", async () => {
   const stdout = sink();
   assert.equal(
@@ -1010,6 +1036,7 @@ test("reference help reports stable usage errors with valid alternatives", async
         "delivery",
         "walkthrough",
         "theme",
+        "tokens",
         "appearance",
         "settings",
         "footer",

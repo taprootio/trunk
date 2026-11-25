@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { checkTagDestinationTargets, normalizeTagDestinations } from "../src/appearance-contract.js";
 import { projectSettingsGroup, SETTINGS_GROUPS } from "../src/settings-catalog.js";
 
 const publishingPreferences = SETTINGS_GROUPS.find((group) => group.file === "site-publishing-preferences.json");
@@ -22,4 +23,34 @@ test("explicit form appearance booleans survive a settings snapshot round trip",
   assert.equal(settings.formBoxBorder, true);
   assert.equal(settings.formBoxShadow, false);
   assert.deepEqual(project(JSON.parse(JSON.stringify(settings))), settings);
+});
+
+test("tag destinations use one case-insensitive identity and round-trip the pulled resource", () => {
+  const resourceId = "11111111-1111-4111-8111-111111111111";
+  const destinations = normalizeTagDestinations({ "Small Soups": resourceId });
+  assert.deepEqual(destinations, { "small-soups": resourceId });
+  assert.deepEqual(project({ tagDestinations: destinations }).tagDestinations, destinations);
+  assert.throws(() => normalizeTagDestinations({ Soups: resourceId, soups: resourceId }),
+    { code: "theme.tag_destinations_invalid" });
+  assert.throws(() => normalizeTagDestinations({ Soups: "/soups" }),
+    { code: "theme.tag_destination_page_invalid" });
+  assert.throws(() => checkTagDestinationTargets(destinations, {}, { pages: [] }),
+    { code: "theme.tag_destination_tag_unknown" });
+  assert.throws(() => checkTagDestinationTargets(destinations, {}, {
+    pages: [{ baseline: { authoredTagSlugs: ["small-soups"] } }],
+  }), { code: "theme.tag_destination_page_unknown" });
+  checkTagDestinationTargets(destinations, {}, {
+    pages: [{ resourceId, baseline: { authoredTagSlugs: ["small-soups"] } }],
+  });
+  const unassignedTag = {
+    presentation: { authoredTagSlugs: ["small-soups"] },
+    pages: [{ resourceId }],
+  };
+  checkTagDestinationTargets(destinations, {}, unassignedTag);
+  assert.throws(() => checkTagDestinationTargets(destinations, {}, unassignedTag, undefined, []),
+    { code: "theme.tag_destination_tag_unknown" });
+
+  const notices = [];
+  checkTagDestinationTargets(destinations, destinations, { pages: [] }, (notice) => notices.push(notice));
+  assert.match(notices[0], /small-soups.*stay plain/u);
 });

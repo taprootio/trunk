@@ -1,9 +1,26 @@
 // Generated from shared/footer-fit.ts by scripts/sync-field-validation.mjs. Do not edit.
+import { CONTENT_WELL_MAX_REM, contentInsetPixels } from "./content-inset.js";
 import { FOOTER_LOGO_BOX, resolveFooterLogoScale } from "./footer-branding.js";
+import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
 import { FOOTER_WIDTHS, MAX_FOOTER_FIT_FINDINGS } from "./footer-fit-widths.js";
 import { FOOTER_FONT_METRICS } from "./footer-font-metrics.js";
 export { footerBrandSizeStyles } from "./footer-branding.js";
 export { FOOTER_FIT_WIDTH_LABELS, FOOTER_WIDTHS, MAX_FOOTER_FIT_FINDINGS, } from "./footer-fit-widths.js";
+// The released button uses the default tiny-to-small spacing clamp and a
+// one-pixel field border. The compiled footer oracle checks all five widths.
+export const FOOTER_BUTTON_FIT = Object.freeze({
+    labelWeight: "700",
+    border: 1,
+    minimumPadding: 6,
+    maximumPadding: 12.944,
+    minimumViewport: 320,
+    maximumViewport: 1200,
+});
+export function buttonPaddingInline(viewportWidth) {
+    const { minimumPadding, maximumPadding, minimumViewport, maximumViewport } = FOOTER_BUTTON_FIT;
+    const ratio = (viewportWidth - minimumViewport) / (maximumViewport - minimumViewport);
+    return minimumPadding + Math.min(1, Math.max(0, ratio)) * (maximumPadding - minimumPadding);
+}
 const noto = (fontSize, bold = false) => ({
     fontSize,
     fontWeight: bold ? "700" : "400",
@@ -19,6 +36,7 @@ const inika = (fontSize) => ({
     boldMetricProfile: "inika700",
 });
 function assumption(width, viewportWidth, padding, brandGap, type) {
+    const boldLabel = noto(type.normal, true);
     return {
         width,
         viewportWidth,
@@ -27,14 +45,16 @@ function assumption(width, viewportWidth, padding, brandGap, type) {
         brandGap,
         type,
         roles: {
-            link: noto(type.normal, true),
+            link: boldLabel,
             groupHeading: inika(type.normal),
             brand: inika(type.medium),
             brandLarge: inika(type.big),
             brandLargeCompact: inika(type.large),
-            asideHeading: inika(type.large),
+            asideHeading: inika(type.normal),
             asideBody: noto(type.normal),
             asideCta: noto(type.normal),
+            asideCtaBoldLink: boldLabel,
+            asideCtaButton: { ...boldLabel, fontWeight: FOOTER_BUTTON_FIT.labelWeight },
         },
     };
 }
@@ -113,7 +133,7 @@ export function footerAsideRenders(heading, body, ctaResolves) {
     return text(heading?.paragraphs?.[0]) || (body?.paragraphs?.some(text) ?? false) || ctaResolves;
 }
 /** Offline callers treat set targets as present; the deploy supplies its real resolver. */
-export function buildFooterFitInput(settings, brand = {}, resolves = footerTargetIsSet) {
+export function buildFooterFitInput(settings, brand = {}, resolves = footerTargetIsSet, inset) {
     const value = settings ?? {};
     const brandText = value.showBrandText === false ? "" : brand.brandText ?? "";
     const hasLogo = brand.hasLogo === true;
@@ -127,6 +147,7 @@ export function buildFooterFitInput(settings, brand = {}, resolves = footerTarge
     const ctaResolves = Boolean(value.asideCta && resolves(value.asideCta));
     return {
         enabled: value.enabled === true,
+        ...(inset ? { inset } : {}),
         brand: value.showBrand !== false && (hasLogo || brandText)
             ? {
                 text: brandText,
@@ -150,6 +171,7 @@ export function buildFooterFitInput(settings, brand = {}, resolves = footerTarge
                 heading: paragraph(value.asideHeadingContent?.paragraphs?.[0]),
                 body: (value.asideBodyContent?.paragraphs ?? []).map(paragraph),
                 ctaLabel: ctaResolves ? value.asideCta?.label : undefined,
+                ctaStyle: resolveFooterCtaStyle(value.asideCtaStyle),
             }
             : undefined,
     };
@@ -271,7 +293,14 @@ export function footerFitFindings(input, assumptions = DEFAULT_FIT_ASSUMPTIONS) 
     const columns = input.columns.filter(column => column.groups.some(group => group.labels.length));
     const brand = input.brand && (input.brand.hasLogo || input.brand.text) ? input.brand : undefined;
     for (const name of FOOTER_WIDTHS) {
-        const a = assumptions[name];
+        const original = assumptions[name];
+        const a = input.inset && assumptions === DEFAULT_FIT_ASSUMPTIONS
+            ? {
+                ...original,
+                width: Math.min(original.viewportWidth, CONTENT_WELL_MAX_REM * 16)
+                    - 2 * contentInsetPixels(input.inset.lightTheme ?? "", input.inset.contentInset, original.viewportWidth),
+            }
+            : original;
         const stacked = a.width <= 768;
         const middle = !stacked && a.width <= 1024;
         const brandSpan = brand?.span ?? 1;
@@ -281,18 +310,22 @@ export function footerFitFindings(input, assumptions = DEFAULT_FIT_ASSUMPTIONS) 
         const regionWidth = (span) => stacked || (middle && totalSpan === 0)
             ? a.width
             : span * (a.width - (totalSpan - 1) * a.columnGap) / totalSpan + (span - 1) * a.columnGap;
+        const record = (text, region) => {
+            const key = `${region}\0${text}`;
+            if (seen.has(key))
+                return;
+            seen.add(key);
+            found.push({
+                ruleId: "footer.word_breaks",
+                severity: "warning",
+                subject: text,
+                detail: `${name}:${region}`,
+            });
+        };
         const check = (paragraph, font, width, region) => {
             for (const word of footerFitSegments(paragraph, font, Math.max(0, width))) {
-                const key = `${region}\0${word.text}`;
-                if (unsupportedBreakingScript.test(word.text) || word.width <= Math.max(0, width) || seen.has(key))
-                    continue;
-                seen.add(key);
-                found.push({
-                    ruleId: "footer.word_breaks",
-                    severity: "warning",
-                    subject: word.text,
-                    detail: `${name}:${region}`,
-                });
+                if (!unsupportedBreakingScript.test(word.text) && word.width > Math.max(0, width))
+                    record(word.text, region);
             }
         };
         if (brand) {
@@ -321,7 +354,21 @@ export function footerFitFindings(input, assumptions = DEFAULT_FIT_ASSUMPTIONS) 
             check(input.aside.heading ?? {}, a.roles.asideHeading, width, "aside");
             for (const p of input.aside.body ?? [])
                 check(p, a.roles.asideBody, width, "aside");
-            check(plain(input.aside.ctaLabel), a.roles.asideCta, width, "aside");
+            const { ctaLabel, ctaStyle } = input.aside;
+            if (ctaStyle === "button") {
+                const label = (ctaLabel ?? "").replace(/[\t\n\f\r ]+/gu, " ").replace(/^ | $/gu, "");
+                if (!label || unsupportedBreakingScript.test(label))
+                    continue;
+                const font = a.roles.asideCtaButton;
+                const measured = measuredCharacters([...label].map(text => ({ text, profile: font.metricProfile })), font.fontSize);
+                const chrome = 2 * (buttonPaddingInline(a.viewportWidth) + FOOTER_BUTTON_FIT.border);
+                if (measured.width + chrome > Math.max(0, width))
+                    record(measured.text, "aside-button");
+            }
+            else {
+                const font = ctaStyle === "bold-link" ? a.roles.asideCtaBoldLink : a.roles.asideCta;
+                check(plain(ctaLabel), font, width, "aside");
+            }
         }
     }
     return { findings: found.slice(0, MAX_FOOTER_FIT_FINDINGS), total: found.length };

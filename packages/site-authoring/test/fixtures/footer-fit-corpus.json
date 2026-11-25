@@ -1,6 +1,13 @@
 {
   "cases": [
     {
+      "name": "Japanese fallback button labels are outside the default font model",
+      "input": { "enabled": true, "columns": [], "aside": {
+        "ctaStyle": "button", "ctaLabel": "詳しくはこちら"
+      } },
+      "expected": { "findings": [], "total": 0 }
+    },
+    {
       "name": "unsupported glyphs use the maximum supported advance and punctuation stays measurable",
       "input": { "enabled": true, "columns": [{ "groups": [{ "labels": [
         "WWWWWWWWWWWWWWWWWW\udbff\udfff",
@@ -671,7 +678,7 @@
       }
     },
     {
-      "name": "aside heading uses large type",
+      "name": "aside heading fits at the normal text size",
       "input": {
         "enabled": true,
         "brand": {
@@ -708,15 +715,8 @@
         }
       },
       "expected": {
-        "findings": [
-          {
-            "ruleId": "footer.word_breaks",
-            "severity": "warning",
-            "subject": "Documentation",
-            "detail": "desktop:aside"
-          }
-        ],
-        "total": 1
+        "findings": [],
+        "total": 0
       }
     },
     {
@@ -750,7 +750,7 @@
           "heading": {
             "runs": [
               {
-                "text": "yyyyyyyyyy",
+                "text": "yyyyyyyyyyyyyyyyyyyy",
                 "bold": true
               }
             ]
@@ -762,7 +762,7 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "yyyyyyyyyy",
+            "subject": "yyyyyyyyyyyyyyyyyyyy",
             "detail": "desktop:aside"
           }
         ],
@@ -800,7 +800,7 @@
           "heading": {
             "runs": [
               {
-                "text": "yyyyyyyyyy"
+                "text": "yyyyyyyyyyyyyyyyyyyy"
               }
             ]
           }
@@ -811,7 +811,7 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "yyyyyyyyyy",
+            "subject": "yyyyyyyyyyyyyyyyyyyy",
             "detail": "small_desktop:aside"
           }
         ],
@@ -849,7 +849,7 @@
           "heading": {
             "runs": [
               {
-                "text": "yyyyyyyyyy",
+                "text": "yyyyyyyyyyyyyyyyyyyy",
                 "link": true
               }
             ]
@@ -861,7 +861,7 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "yyyyyyyyyy",
+            "subject": "yyyyyyyyyyyyyyyyyyyy",
             "detail": "desktop:aside"
           }
         ],
@@ -899,10 +899,10 @@
           "heading": {
             "runs": [
               {
-                "text": "Mon"
+                "text": "Monday"
               },
               {
-                "text": " Morning",
+                "text": " Morning Meeting",
                 "bold": true
               }
             ]
@@ -914,7 +914,7 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "Mon Morning",
+            "subject": "Monday Morning Meeting",
             "detail": "desktop:aside"
           }
         ],
@@ -952,7 +952,7 @@
           "heading": {
             "runs": [
               {
-                "text": "Week Morning Evening"
+                "text": "Week Morning Evenings"
               }
             ]
           }
@@ -963,7 +963,7 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "Week Morning Evening",
+            "subject": "Week Morning Evenings",
             "detail": "desktop:aside"
           }
         ],
@@ -1004,7 +1004,7 @@
                 "text": "Docu"
               },
               {
-                "text": "mentation",
+                "text": "mentationResources",
                 "bold": true
               }
             ]
@@ -1016,7 +1016,7 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "Documentation",
+            "subject": "DocumentationResources",
             "detail": "desktop:aside"
           }
         ],

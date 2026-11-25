@@ -1,6 +1,149 @@
 {
   "entries": [
     {
+      "version": "0.55.0",
+      "note": "Style linked tag badges by state and choose what the recipe card tag bar displays.",
+      "behavior": [
+        "The recipe bar defaults to authored badges. Help appearance documents recipeTagsContent, recipeMetadataDestinations, and the bar colors.",
+        "Validation and theme dry runs refuse unknown style and publishing settings. Breadcrumb refusals name the invalid SVG feature.",
+        "Listing tags are checked before push when pull has the site catalog. Destination warnings appear in delete and theme dry runs and deploy.",
+        "Linked badges have a separate focus ring color. Theme resolve and validate check ring contrast and warn about low-contrast recipe tag icons.",
+        "Public recipes publish recipe markup without an author. Validate and staging deploy advise when a public place review has no credited reviewer.",
+        "The published title and its metadata use the site's spacing scale. headingH1SpaceAfter can set the gap from a title to its byline or tags.",
+        "Theme push --dry-run checks the proposed recipe tag bar icon and badge focus ring contrast.",
+        "Recipe jump and place review Save buttons use compact byline sizing with a larger touch target.",
+        "Validate, health and staging deploy print publishing warnings ahead of title and description advice.",
+        "The help reference version is 79."
+      ],
+      "help": ["appearance", "theme", "settings", "page", "component"]
+    },
+    {
+      "version": "0.54.0",
+      "note": "Author breadcrumb artwork and tag landing pages, and preview footer edits before saving.",
+      "behavior": [
+        "Help appearance describes breadcrumb SVG files, tag destinations and the combined footer and theme preview.",
+        "Help component latest-posts supports tag matching and an all-results count. Help appearance walks through a tag landing page.",
+        "Staging review requires an acknowledged staging release. Status shows staging host setup separately from candidate readiness.",
+        "The help reference version is 75."
+      ],
+      "help": ["appearance", "footer", "preview", "page", "component"]
+    },
+    {
+      "version": "0.53.0",
+      "note": "Choose one content inset for the published page and its chrome.",
+      "behavior": [
+        "Run taproot-site pull before theme push to add contentInset to settings/taproot-styles.json. Small to normal is the default.",
+        "Help appearance lists the five choices and their sizes. Both color schemes use the light theme's spacing scale.",
+        "The help reference version is 74."
+      ],
+      "help": ["appearance", "page", "settings"]
+    },
+    {
+      "version": "0.52.0",
+      "note": "Set exact gaps above and below individual heading levels.",
+      "behavior": [
+        "Run taproot-site pull before theme push to add the eight heading spacing fields.",
+        "Use canonical strings from 0 to 6 rem in quarter-rem steps. Empty follows Block spacing. The string \"0\" sets an exact zero gap.",
+        "Help appearance describes when custom gaps apply and which gaps keep the preset. The help reference version is 73."
+      ],
+      "help": ["appearance", "settings"]
+    },
+    {
+      "version": "0.51.0",
+      "note": "Publish explicitly authored page tags as neutral badges.",
+      "behavior": [
+        "Run taproot-site pull before theme push to add pageTagBadges. Off is the default. Enable it for typed page headers or for those headers plus folder and Latest Posts cards.",
+        "Set the neutral badge background, text and border in theme component properties. Recipe category, cuisine and method use the same badges.",
+        "The help reference version is 72."
+      ],
+      "help": ["appearance", "page", "theme"]
+    },
+    {
+      "version": "0.50.0",
+      "note": "Style footer links, headings and the aside call to action.",
+      "behavior": [
+        "Set asideCtaStyle to link, bold-link or button. Footer validation calls out button label overflow at narrow widths.",
+        "The footer draft hash is now footer-draft-v9. Run taproot-site pull before saving a footer from an existing workspace.",
+        "Help footer lists the new link and heading properties. The help reference version is 71."
+      ],
+      "help": ["footer", "theme"]
+    },
+    {
+      "version": "0.49.0",
+      "note": "Choose which marks appear between published breadcrumb links and after the last crumb.",
+      "behavior": [
+        "Run taproot-site pull before theme push to add breadcrumbSeparator and breadcrumbTrailEnd to settings/taproot-styles.json.",
+        "Choose the separator color and size in each theme scheme. Published trails show folder ancestors and use the same marks in both schemes.",
+        "The help reference version is 70."
+      ],
+      "help": ["appearance", "theme"]
+    },
+    {
+      "version": "0.48.0",
+      "note": "Choose separate colors for quote marks and each of the first four heading levels.",
+      "behavior": [
+        "The published page title and recipe card title follow the per-level theme colors. Body headings use the normalized heading level on published pages.",
+        "Help theme explains the quote fill and recipe card contrast surface. Help tokens names the local overrides beside their semantic fallback paints.",
+        "The help reference version is 69."
+      ],
+      "help": ["theme", "tokens"]
+    },
+    {
+      "version": "0.47.0",
+      "note": "Find what each theme token paints and how contrast changes its color.",
+      "behavior": [
+        "Help tokens lists each token's role and paints. Help page adds the theme colors and intents used by each page type.",
+        "Theme resolve shows selected paints, explains contrast adjustments, and suggests the nearest named lightness stop that reaches the target when one exists.",
+        "Validate and theme push name the published header and footer paints behind their contrast warnings.",
+        "The help reference version is 68."
+      ],
+      "help": ["page", "theme", "tokens"]
+    },
+    {
+      "version": "0.46.0",
+      "note": "Set supported component properties in a theme or named context with Espalier 7.3.0.",
+      "behavior": [
+        "Footer link-group and aside headings share the normal size. Unclassed footer links keep their underline on hover.",
+        "The default breadcrumb separator uses a 70% mix of the crumb color with transparency.",
+        "Theme push warns when a length or keyword property resolves to different values in light and dark.",
+        "Help theme lists settable properties. Theme resolve reports authored values, context overrides and paired contrast.",
+        "Theme push accepts supported component properties per scheme and context. Invalid component properties and unknown theme fields are refused at their field paths, with a suggested name when available.",
+        "The help reference version is 67."
+      ],
+      "help": ["appearance", "footer", "theme"]
+    },
+    {
+      "version": "0.45.0",
+      "note": "Set and round-trip topic tags on typed pages from the CLI.",
+      "behavior": [
+        "Article, recipe, album and place review accept a tags array in typed JSON or a one-line JSON array in Markdown front matter.",
+        "Pull establishes the tag revision. Omit tags or leave a pulled list unchanged to preserve the site's assignment. Use [] to clear topic tags while keeping the page's system type.",
+        "Tagged writes require site.tags.manage and an enabled rollout. Replacements also check the page body and tag revisions before saving.",
+        "The help reference version is 66."
+      ],
+      "help": ["page"]
+    },
+    {
+      "version": "0.44.0",
+      "note": "Link directly to a recipe card and set the jump control and tag icon for your site.",
+      "behavior": [
+        "Run taproot-site pull before your next theme push to get the new recipeJumpControl and recipeTagsIcon settings.",
+        "Recipe cards have a #recipe anchor. A public recipe can show a link or button below its byline, and the recipe card can show an info, tags or category icon beside its tags or display the tags on their own.",
+        "The help reference version is 65."
+      ],
+      "help": ["settings", "appearance", "page"]
+    },
+    {
+      "version": "0.43.0",
+      "note": "Find styling defaults, render locations, and fixed values in CLI help.",
+      "behavior": [
+        "Settings, appearance, and footer help state the defaults for a new Standard site and where fields render. Read-only projections carry an explicit no-default marker.",
+        "Appearance, footer, page, and font help report fixed styling facts in text and JSON. Theme help identifies the token that paints header and footer hairlines.",
+        "The help reference version is 64."
+      ],
+      "help": ["settings", "appearance", "footer", "fonts", "page", "theme"]
+    },
+    {
       "version": "0.42.0",
       "note": "Check published header and footer contrast while authoring a theme.",
       "behavior": [

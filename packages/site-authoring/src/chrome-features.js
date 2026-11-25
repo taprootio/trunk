@@ -1,6 +1,7 @@
 // Generated from shared/chrome-features.ts by scripts/sync-field-validation.mjs. Do not edit.
 import { isTallHeaderPaint } from "@taprootio/espalier/shared/theme";
 import { resolveFooterTarget } from "./footer-content.js";
+import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
 import { resolveHeaderChromePresentation } from "./header-presentation.js";
 import { describeHeaderNavigationItem, MAX_NAVIGATION_DEPTH, prepareHeaderNavigation, SITE_NAVIGATION_KINDS, } from "./site-navigation-groups.js";
 import { isRenderableSocialLink } from "./social-link-url.js";
@@ -39,7 +40,7 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
         const flags = footerContentFlags(footerSettings, footerPagePaths);
         if (hasIconSprite && footerSettings.socialLinks?.some(isRenderableSocialLink))
             flags.push("socialLinks");
-        if (nameReportEnabled === true)
+        if (nameReportEnabled === true && !flags.includes("footerActionButton"))
             flags.push("footerActionButton");
         const showBrand = footerSettings.showBrand !== false;
         features.footer = schemeFeatures(flags, [], showBrand && footerSettings.showBrandText !== false ? headerSettings?.brandText : undefined, {
@@ -139,10 +140,13 @@ function footerContentFlags(settings, paths) {
         for (const paragraph of content?.paragraphs ?? [])
             recordParagraph(paragraph, false);
     }
-    links ||= Boolean(settings.asideCta && hasLinkText(settings.asideCta)) || Boolean(settings.bottomLinks?.some(hasLinkText));
+    const hasCta = Boolean(settings.asideCta && hasLinkText(settings.asideCta));
+    const hasCtaButton = hasCta && resolveFooterCtaStyle(settings.asideCtaStyle) === "button";
+    links ||= (hasCta && !hasCtaButton) || Boolean(settings.bottomLinks?.some(hasLinkText));
     return [
         ...(headings ? ["footerHeadings"] : []),
         ...(body ? ["footerBody"] : []),
         ...(links ? ["footerLinks"] : []),
+        ...(hasCtaButton ? ["footerActionButton"] : []),
     ];
 }

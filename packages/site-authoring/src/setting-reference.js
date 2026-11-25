@@ -1,4 +1,18 @@
+import { readFileSync } from "node:fs";
+
 import { APPEARANCE_SCALAR_FIELDS } from "./appearance-contract.js";
+import { BLOCK_SPACINGS, HEADING_SPACING_FIELDS } from "./block-flow.js";
+import { RECIPE_TAGS_BAR_COLOR_TOKENS } from "./brand-color.js";
+import { CONTENT_INSET_OPTIONS, CONTENT_WELL_MAX_REM, contentInsetPixels } from "./content-inset.js";
+import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
+import {
+  DEFAULT_RECIPE_JUMP_CONTROL,
+  DEFAULT_RECIPE_TAGS_ICON,
+  DEFAULT_RECIPE_TAGS_CONTENT,
+  RECIPE_TAGS_CONTENT,
+  RECIPE_JUMP_CONTROLS,
+  RECIPE_TAGS_ICONS,
+} from "./recipe-page-options.js";
 import {
   SETTINGS_GROUPS,
   SETTINGS_TYPE_BRAND,
@@ -6,6 +20,7 @@ import {
   SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "./settings-catalog.js";
+import { projectPulledTheme } from "./theme-projection.js";
 
 /**
  * What every setting the CLI pulls means, which app control it is, and where it
@@ -21,13 +36,61 @@ import {
 const BRAND = "Brand & style > Brand";
 const HEADER = "Header & navigation";
 const FEATURES = "Features";
+const RECIPE_TAG_BAR_COLOR_USAGE = "Use a hex or bounded oklch color, or one of " + [...RECIPE_TAGS_BAR_COLOR_TOKENS].join(", ") + ".";
 
 function entry(appLabel, description, renders, defaultValue) {
   return Object.freeze({
     appLabel,
     description,
-    ...(renders === undefined ? {} : { renders }),
+    renders,
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
+  });
+}
+
+function readOnlyEntry(appLabel, sourceField, renders) {
+  return Object.freeze({
+    ...entry(
+      appLabel,
+      `The delivery URL projected from ${sourceField}.`,
+      `${renders} The server fills this read-only URL when the image is ready.`,
+    ),
+    noDefault: true,
+  });
+}
+
+const HEADING_BEFORE_DEFAULT = Object.freeze({
+  headingStart: "--esp-size-small-to-normal",
+  blockSpacing: Object.freeze({ ...BLOCK_SPACINGS }),
+  where: "Taproot scales the heading’s start margin for direct h1–h5 children in section content, columns, body and "
+    + "introduction slots, recipe stories and legal bodies. The first child of a column, a compact-following "
+    + "section or a legal body has zero start margin. A heading after an image banner also has zero start margin.",
+  source: "Taproot block flow and blockSpacing",
+});
+
+const HEADING_AFTER_DEFAULT = Object.freeze({
+  headingEnd: "--esp-size-tiny-to-small",
+  paragraphStart: "--esp-type-normal",
+  where: "Multiply the following ordinary paragraph’s start margin by blockSpacing. The collapsed gap is the "
+    + "larger of that margin and the heading’s end margin.",
+  source: "Taproot block flow and esp-root heading margins",
+});
+
+function headingSpacingEntry(name) {
+  const before = name.endsWith("Before");
+  const side = before ? "above" : "below";
+  const level = name["headingH".length];
+  const titleGap = name === "headingH1SpaceAfter"
+    ? " Also sets the gap from article, album, recipe and place review titles to the first metadata row. Empty uses the header gap scaled by Block spacing."
+    : "";
+  return Object.freeze({
+    ...entry(
+      `${BRAND} > Heading spacing > Heading ${level} space ${side} (Standard sites only)`,
+      `Exact gap ${side} a level ${level} heading in rem. Use a canonical string such as "0" or "2.5". Empty follows Block spacing.`,
+      "Between authored headings and eligible in-flow siblings in both color schemes. Published spacing follows the "
+        + "rendered heading level. Page preview uses the authored level. Select Taproot styles for the next stage or deploy."
+        + titleGap,
+    ),
+    defaultRendering: before ? HEADING_BEFORE_DEFAULT : HEADING_AFTER_DEFAULT,
   });
 }
 
@@ -44,10 +107,20 @@ const CANVAS_RENDERS = "Only the empty side margins of a page, the left and righ
   + "shell, never behind the content. The browser's default background rules apply, so the image tiles at its natural "
   + "pixel size from the top-left of each margin; nothing resizes it to the margin, and the file delivered is the "
   + "largest rendition (a WebP up to 2000 px wide). A standard site's pages have margins 0 px wide at every "
-  + "viewport, so the image does not appear on one today.";
+  + "viewport, so the canvas image does not appear on Standard sites. Use pageBackgroundImage to paint behind "
+  + "the main content.";
 
 const OPACITY_RENDERS = "Sets the opacity of the canvas image layer in the same side margins; it applies only while a "
   + "canvas image is set.";
+
+const COMPACT_LOGO_RENDERS =
+  "When the header starts shrinking: this scheme's ready compact logo, then the other compact scheme, then the regular logo. "
+  + "Pending or failed compact artwork keeps the regular logo.";
+
+const FAVICON_RENDERS =
+  "Linked from the head of every published page as favicon.ico, square PNGs from 16 to 512 px and a 180 px Apple "
+  + "touch icon. A site with no favicon still serves /favicon.ico: a neutral mark on a standard site, the Taproot mark on a "
+  + "profile site. Use a simplified square mark with a readable silhouette.";
 
 /** The page background image's rendering, stated once for the theme reference, `help settings` and the README. */
 export const PAGE_BACKGROUND_IMAGE_RENDERING =
@@ -62,7 +135,7 @@ export const PAGE_BACKGROUND_VERSUS_CANVAS = Object.freeze({
     + "field for it.",
   canvas:
     "Page canvas > Canvas image is lightCanvasImageId and darkCanvasImageId in settings/taproot-styles.json, with "
-    + "their opacity fields. It paints only the side margins outside the page content.",
+    + "their opacity fields. " + CANVAS_RENDERS,
   shared:
     "Neither sets a size, repeat or position, so both tile at the image's natural pixel size from the top-left. The "
     + "published site copies the file the URL names into its own assets; it does not resize it.",
@@ -93,47 +166,78 @@ const TAPROOT_STYLES_ENTRIES = {
       + "happens when any settings group or navigation is selected for a stage or deploy. Pages copied forward from "
       + "an earlier deploy keep their old spacing until then.",
   ),
+  ...Object.fromEntries(HEADING_SPACING_FIELDS.map(name => [name, headingSpacingEntry(name)])),
+  contentInset: entry(
+    `${BRAND} > Content inset`,
+    "The space between the content and the sides of the page. The light theme's spacing scale sets the inset for both color schemes.",
+    "Padded free-form bands, structured pages, breadcrumbs, the contained header and the footer share a "
+      + `${CONTENT_WELL_MAX_REM}rem well. Wide and centered-brand headers, unpadded bands and surfaced box padding `
+      + "keep their own spacing. The managed Docs content grid keeps its own inset. Root and unpadded unsurfaced banner copy aligns with the page. On a Standard site, "
+      + "include Taproot styles in the next whole-site deployment.",
+  ),
+  breadcrumbSeparator: entry(
+    `${BRAND} > Breadcrumb separator (Standard sites only)`,
+    "The mark between folder crumbs. Use arrow-filled (default), chevron, line-arrow, slash, or none.",
+    "Between folder crumbs on published Standard sites when a page has at least two folder ancestors. Applies in both color schemes.",
+  ),
+  breadcrumbTrailEnd: entry(
+    `${BRAND} > Trail end (Standard sites only)`,
+    "The mark after the last crumb. Use arrow-down-filled (default), same as the selected separator, or none.",
+    "After the last folder crumb on published Standard sites, in both color schemes.",
+  ),
+  breadcrumbSeparatorArtwork: entry(
+    "Breadcrumb artwork (CLI)",
+    "A workspace SVG file reference {file, color} or the geometry returned by pull. It replaces the between-crumb preset when present. Empty restores the preset.",
+    "Between folder crumbs on Standard sites, and after the last crumb when trail end is same.",
+  ),
+  breadcrumbTrailEndArtwork: entry(
+    "Breadcrumb trail end artwork (CLI)",
+    "A separate workspace SVG file reference {file, color} or the geometry returned by pull. Empty restores the trail end preset.",
+    "After the last folder crumb on Standard sites, in both color schemes.",
+  ),
   lightLogoId: entry(
     `${BRAND} > Logo`,
     "The site-owned image used as the brand logo in the light scheme.",
     LOGO_RENDERS,
   ),
-  lightLogoUrl: entry(`${BRAND} > Logo`, "Read-only: the delivery URL of lightLogoId."),
+  lightLogoUrl: readOnlyEntry(`${BRAND} > Logo`, "lightLogoId", LOGO_RENDERS),
   darkLogoId: entry(
     `${BRAND} > Logo`,
     "The site-owned image used as the brand logo in the dark scheme.",
     LOGO_RENDERS,
   ),
-  darkLogoUrl: entry(`${BRAND} > Logo`, "Read-only: the delivery URL of darkLogoId."),
+  darkLogoUrl: readOnlyEntry(`${BRAND} > Logo`, "darkLogoId", LOGO_RENDERS),
   lightCompactLogoId: entry(
     `${HEADER} > Compact logo`,
     "Optional site-owned light-scheme logo for a Fixed header above 1.0. Hidden controls retain saved choices.",
-    "When the header starts shrinking: this scheme's ready compact logo, then the other compact scheme, then the regular logo. Pending or failed compact artwork keeps the regular logo.",
+    COMPACT_LOGO_RENDERS,
   ),
-  lightCompactLogoUrl: entry(`${HEADER} > Compact logo`, "Read-only: the delivery URL of lightCompactLogoId."),
+  lightCompactLogoUrl: readOnlyEntry(`${HEADER} > Compact logo`, "lightCompactLogoId", COMPACT_LOGO_RENDERS),
   darkCompactLogoId: entry(
     `${HEADER} > Compact logo`,
     "Optional site-owned dark-scheme logo for a Fixed header above 1.0. Hidden controls retain saved choices.",
-    "When the header starts shrinking: this scheme's ready compact logo, then the other compact scheme, then the regular logo. Pending or failed compact artwork keeps the regular logo.",
+    COMPACT_LOGO_RENDERS,
   ),
-  darkCompactLogoUrl: entry(`${HEADER} > Compact logo`, "Read-only: the delivery URL of darkCompactLogoId."),
+  darkCompactLogoUrl: readOnlyEntry(`${HEADER} > Compact logo`, "darkCompactLogoId", COMPACT_LOGO_RENDERS),
   lightCanvasImageId: entry(
     "Brand & style > Page canvas > Canvas image",
     "The site-owned image painted in the side margins of a page in the light scheme.",
     CANVAS_RENDERS,
   ),
-  lightCanvasImageUrl: entry(
+  lightCanvasImageUrl: readOnlyEntry(
     "Brand & style > Page canvas > Canvas image",
-    "Read-only: the delivery URL of lightCanvasImageId.",
+    "lightCanvasImageId",
+    CANVAS_RENDERS,
   ),
   darkCanvasImageId: entry(
     "Brand & style > Page canvas > Canvas image",
     "The site-owned image painted in the side margins of a page in the dark scheme.",
     CANVAS_RENDERS,
   ),
-  darkCanvasImageUrl: entry(
+  darkCanvasImageUrl: readOnlyEntry(
     "Brand & style > Page canvas > Canvas image",
-    "Read-only: the delivery URL of darkCanvasImageId.",
+    "darkCanvasImageId",
+    CANVAS_RENDERS,
   ),
   lightCanvasImageOpacity: entry(
     "Brand & style > Page canvas > Canvas image",
@@ -151,12 +255,13 @@ const BRAND_ENTRIES = {
   faviconId: entry(
     `${BRAND} > Favicon`,
     "The square site-owned image the platform turns into the site's icon set.",
-    "Linked from the head of every published page as favicon.ico, square PNGs from 16 to 512 px and a 180 px Apple "
-      + "touch icon. A site with no favicon still serves /favicon.ico: a neutral mark on a standard site, the Taproot mark on a "
-      + "profile site. Use a simplified square mark, not a "
-      + "full wordmark.",
+    FAVICON_RENDERS,
   ),
-  faviconUrl: entry(`${BRAND} > Favicon`, "Read-only: the delivery URL of faviconId."),
+  faviconUrl: readOnlyEntry(
+    `${BRAND} > Favicon`,
+    "faviconId",
+    "Supplies the single icon link in the published page head when the generated icon set is unavailable.",
+  ),
 };
 
 const HEADER_ENTRIES = {
@@ -164,13 +269,11 @@ const HEADER_ENTRIES = {
     `${HEADER} > Logo`,
     "Which artwork the header uses: empty matches the color scheme, light chooses light-background artwork, and dark chooses dark-background artwork.",
     "The header's regular and eligible compact logos; footer and legal PDF choices remain independent.",
-    "",
   ),
   context: entry(
     `${HEADER} > Colors`,
     "The header's theme context, declared by both schemes; empty uses the page colors.",
     "Everything in the header, including navigation and its drawer.",
-    "",
   ),
   headerLayout: entry(
     `${HEADER} > Layout`,
@@ -371,12 +474,64 @@ const PREFERENCES_ENTRIES = {
     "Album pages.",
     90,
   ),
+  recipeJumpControl: entry(
+    `${FEATURES} > Recipe pages > Show "Jump to recipe"`,
+    `Choose ${RECIPE_JUMP_CONTROLS.join(", ")}. An empty value resets this setting to ${DEFAULT_RECIPE_JUMP_CONTROL}.`,
+    "In the byline after the date on public recipe pages. The link or compact button leads to #recipe. Applies after deployment.",
+  ),
+  recipeTagsIcon: entry(
+    `${FEATURES} > Recipe pages > Tag icon`,
+    `Choose ${RECIPE_TAGS_ICONS.join(", ")}. An empty value resets this setting to ${DEFAULT_RECIPE_TAGS_ICON}.`,
+    "Beside the recipe card's tags. Choose none to show the tags on their own. Applies after deployment.",
+  ),
+  recipeTagsContent: entry(
+    `${FEATURES} > Recipe pages > Recipe tag bar contents`,
+    `Choose ${RECIPE_TAGS_CONTENT.join(", ")}. The default is ${DEFAULT_RECIPE_TAGS_CONTENT} and applies independently of pageTagBadges. `
+      + "Both shows authored tags first and adds category, cuisine and method once each, ignoring case. "
+      + "A shared name retains its authored badge and link. Set tagDestinations for that label.",
+    "At the card's bottom on published recipes. An empty bar is omitted. Category, cuisine and method still appear in structured data.",
+  ),
+  recipeMetadataDestinations: entry(
+    "Recipe metadata destinations",
+    'Map metadata values to page resource IDs from pull, for example {"Soup":"<resourceId>"}. Values normalize to slugs. '
+      + "A mapping overrides a matching site tag's destination for metadata badges. Without a map entry, a matching site tag provides its destination, even if unassigned. "
+      + "Use {} to clear the map or omit it to preserve it. Save with theme push using Design permission (site.theme.manage).",
+    "Metadata badges link when the destination is public and stays on the site. A missing destination leaves the badge plain.",
+  ),
+  recipeTagsBarBackground: entry(
+    "Recipe tag bar fill",
+    RECIPE_TAG_BAR_COLOR_USAGE + " Empty uses --esp-color-layer-3. Theme colors follow the scheme.",
+    "The card's full-width bottom tag bar.",
+  ),
+  recipeTagsBarBorderColor: entry(
+    "Recipe tag bar border",
+    RECIPE_TAG_BAR_COLOR_USAGE + " Empty uses --esp-color-border.",
+    "The dotted line at the top of the recipe card tag bar.",
+  ),
+  recipeTagsBarColor: entry(
+    "Recipe tag bar ink",
+    RECIPE_TAG_BAR_COLOR_USAGE + " Empty uses --esp-color-text. Validation warns below 3:1 against the bar fill in either color scheme. Set badge ink in help theme.",
+    "The recipe tag bar's decorative icon.",
+  ),
+  tagDestinations: entry(
+    "Tag destinations",
+    "Map authored tag names to page resource IDs from pull. Names are case-insensitive and pull writes canonical slugs. "
+      + "Use an existing site tag, even if it is not assigned to any page yet. Use {} to clear the map or omit the field to preserve it. "
+      + "Save with theme push (Design permission, site.theme.manage). Validate and preview with theme push --dry-run.",
+    "Published authored badges link to the destination's current public path. A missing, draft or members-only destination leaves "
+      + "the badge plain. Matching values can also use the destination in a recipe tag bar. See help appearance.",
+  ),
+  pageTagBadges: entry(
+    "Settings > Features > Tag badges",
+    "Choose none, page or page-and-cards for headers and listing cards. Defaults to none. Recipe tag bars follow recipeTagsContent independently.",
+    "Standard-site article, recipe, album and place review headers. Page-and-cards also adds badges to folder and Latest Posts cards. "
+      + "Badges sort alphabetically, ignoring case.",
+  ),
   footerSettings: entry(
     "Footer",
     "The whole footer: link columns, aside and bottom text, brand, feature image, theme context and per-scheme background art.",
     "The footer of every published page, but only once footerSettings.enabled is true. help footer has the closed "
       + "schema.",
-    { enabled: false },
   ),
 };
 
@@ -387,20 +542,43 @@ export const SETTING_FIELD_REFERENCE = Object.freeze({
   [SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]: Object.freeze(PREFERENCES_ENTRIES),
 });
 
+const SCALARS_BY_KEY = new Map(
+  APPEARANCE_SCALAR_FIELDS.map((field) => [`${field.settingsType}:${field.name}`, field]),
+);
+const THEME_SCHEMES = new Map([["lightTheme", "light"], ["darkTheme", "dark"]]);
+let seededThemeArtifact;
+
 /** The description, app control and rendering note for one catalog field, for the references that list it. */
 export function describeSettingField(settingsType, name) {
   const known = SETTING_FIELD_REFERENCE[settingsType]?.[name];
   if (known === undefined) throw new TypeError(`No setting reference for ${settingsType} ${name}.`);
+  const scalar = SCALARS_BY_KEY.get(`${settingsType}:${name}`);
+  if (scalar?.name === "contentInset") {
+    const viewportWidths = [375, 1280];
+    return {
+      ...known,
+      default: scalar.default,
+      referenceRootPixels: 16,
+      viewportWidths,
+      sizes: CONTENT_INSET_OPTIONS.map(value => ({
+        value,
+        pixels: viewportWidths.map(width => Number(contentInsetPixels("", value, width).toFixed(2))),
+      })),
+    };
+  }
+  if (scalar) return { ...known, default: scalar.default };
+  const scheme = THEME_SCHEMES.get(name);
+  if (scheme) {
+    seededThemeArtifact ??= JSON.parse(readFileSync(new URL("../test/fixtures/default-site-theme.json", import.meta.url), "utf8"));
+    return { ...known, default: projectPulledTheme(seededThemeArtifact[scheme].theme, scheme) };
+  }
+  if (name === "footerSettings") return { ...known, default: projectFooterSettingsForWorkspace({}) };
   return known;
 }
 
-const WRITABLE_SCALARS = new Set(
-  APPEARANCE_SCALAR_FIELDS.map((field) => `${field.settingsType}:${field.name}`),
-);
-
 /** How the CLI changes a field: the verb that writes it, or that it is read-only here. */
 function writeVerb(group, field) {
-  if (field.wireType === "theme" || WRITABLE_SCALARS.has(`${group.settingsType}:${field.name}`)) return "theme push";
+  if (field.wireType === "theme" || SCALARS_BY_KEY.has(`${group.settingsType}:${field.name}`)) return "theme push";
   if (field.name === "footerSettings") {
     return "footer push (content); theme push (context and logoVariant)";
   }
@@ -451,29 +629,18 @@ export const THEME_CONTROLS = Object.freeze([
 
 /** The reference `help settings` prints: every catalog field with its meaning, app control and write path. */
 export function getSettingsReference() {
-  const scalarDefaults = new Map(
-    APPEARANCE_SCALAR_FIELDS.map((field) => [`${field.settingsType}:${field.name}`, field.default]),
-  );
   return {
     title: "Site settings: what each field is, which app control it is, and where it renders",
     referenceKind: "settings",
     usage: "pull | theme push | footer push",
     groups: SETTINGS_GROUPS.map((group) => ({
       file: `settings/${group.file}`,
-      fields: group.fields.map((field) => {
-        const known = SETTING_FIELD_REFERENCE[group.settingsType][field.name];
-        const scalarKey = `${group.settingsType}:${field.name}`;
-        const defaultValue = scalarDefaults.has(scalarKey) ? scalarDefaults.get(scalarKey) : known.default;
-        return {
-          path: `settings.${field.name}`,
-          wireType: field.wireType,
-          appLabel: known.appLabel,
-          description: known.description,
-          ...(defaultValue === undefined ? {} : { default: defaultValue }),
-          ...(known.renders === undefined ? {} : { renders: known.renders }),
-          write: writeVerb(group, field),
-        };
-      }),
+      fields: group.fields.map((field) => ({
+        path: `settings.${field.name}`,
+        wireType: field.wireType,
+        ...describeSettingField(group.settingsType, field.name),
+        write: writeVerb(group, field),
+      })),
     })),
     themeControls: THEME_CONTROLS.map((control) => ({
       ...control,
@@ -484,15 +651,39 @@ export function getSettingsReference() {
   };
 }
 
+export function formatReferenceDefault(field) {
+  if (field.noDefault) return "no default";
+  if (!Object.hasOwn(field, "default")) return "";
+  const scheme = THEME_SCHEMES.get(field.path?.slice("settings.".length));
+  return scheme
+    ? `default seeded ${scheme} theme (see --json for the complete value)`
+    : `default ${JSON.stringify(field.default)}`;
+}
+
+export function formatDefaultRendering({ defaultRendering }) {
+  if (defaultRendering === undefined) return "";
+  const { where, source, ...values } = defaultRendering;
+  const tokens = Object.entries(values).map(([name, value]) =>
+    `${name} ${typeof value === "string" ? value : JSON.stringify(value)}`
+  );
+  return `Default rendering when empty — ${tokens.join(", ")}. ${where} From ${source}.`;
+}
+
+export function formatSettingSizes(field) {
+  if (!field.sizes) return "";
+  const widths = field.viewportWidths.map(width => `${width}px`).join(" and ");
+  const options = field.sizes.map(({ value, pixels }) => `${value} ${pixels.join(" / ")}px`).join(", ");
+  return `\n    Default theme at ${widths} (with a ${field.referenceRootPixels}px root): ${options}.`;
+}
+
 export function formatSettingsReference(reference) {
   const groups = reference.groups.map((group) =>
     `${group.file}\n${
       group.fields.map((field) =>
-        `  ${field.path}  (${field.wireType}; ${field.write}${
-          field.default === undefined ? "" : `; default ${JSON.stringify(field.default)}`
-        })\n    app: ${field.appLabel}\n    ${field.description}${
-          field.renders === undefined ? "" : `\n    renders: ${field.renders}`
-        }`
+        `  ${field.path}  (${field.wireType}; ${field.write}; ${formatReferenceDefault(field)})\n`
+        + `    app: ${field.appLabel}\n    ${field.description}\n    renders: ${field.renders}`
+        + (field.defaultRendering === undefined ? "" : `\n    ${formatDefaultRendering(field)}`)
+        + formatSettingSizes(field)
       ).join("\n")
     }`
   ).join("\n\n");

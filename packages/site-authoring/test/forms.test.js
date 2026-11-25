@@ -884,6 +884,22 @@ test("forms push saves a newsletter conversion's required email and consent befo
   assert.deepEqual(JSON.parse(await readText(site, "forms/contact.json")), projectFormForWorkspace(desired));
 });
 
+test("forms push explains a disabled newsletter sink and reports the work already applied", async (t) => {
+  const { site, state, scripted } = await newsletterConversion(t);
+  state.beforeWrite = ({ method, pathname }) => method === "PUT" && pathname.endsWith("/settings")
+    ? fieldRefusal("Sink", "newsletter_disabled")
+    : undefined;
+
+  const result = await runWithSite(site, scripted, ["forms", "push"]);
+
+  assert.equal(result.exit, 1);
+  assert.equal(result.result.error.code, "forms.newsletter_disabled");
+  assert.equal(result.result.error.field, "forms/contact.json:sink");
+  assert.deepEqual(result.result.error.completedWrites, ["contact"]);
+  assert.match(result.stderr, /Set sink to 'none'.*Newsletter sink enabled/u);
+  assert.equal(state.forms.contact.form.sink, "SITE_FORM_SINK_NONE");
+});
+
 for (const failure of ["server", "precondition"]) {
   test(`forms push resumes a newsletter conversion after a settings ${failure} failure`, async (t) => {
     const { site, state, scripted, desired } = await newsletterConversion(t);

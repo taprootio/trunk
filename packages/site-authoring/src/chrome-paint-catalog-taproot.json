@@ -2,7 +2,7 @@
   "footer": [
     {
       "element": "social-link",
-      "foreground": "link",
+      "foreground": "footer-link-ink",
       "background": "layer2",
       "state": "rest",
       "kind": "graphic",
@@ -18,7 +18,7 @@
     },
     {
       "element": "social-link",
-      "foreground": "link",
+      "foreground": "footer-link-ink",
       "background": "layer2",
       "state": "focus",
       "kind": "graphic",
@@ -26,7 +26,7 @@
     },
     {
       "element": "social-link",
-      "foreground": "link",
+      "foreground": "footer-link-ink",
       "background": "layer2",
       "state": "focus",
       "kind": "ring",

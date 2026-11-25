@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 
+import { authoredTagSlug } from "./authored-tag-names.js";
 import { loadSiteConfig } from "./config.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { FIXTURE_CONTRACT_VERSION, FIXTURE_MANIFEST_FILE_NAME } from "./fixture-contract.js";
@@ -9,6 +10,7 @@ import { appearanceManifestEntry, footerManifestEntry } from "./footer-workspace
 import { formFileName } from "./forms-contract.js";
 import { formsManifestEntry, readWorkspaceForms } from "./forms-workspace.js";
 import { SETTINGS_GROUPS, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
+import { tagDestinationEntries } from "./tag-destination-warnings.js";
 import { validateWorkspacePageSource } from "./verbs/pages-push.js";
 import { validateThemeWorkspace } from "./verbs/theme-push.js";
 import {
@@ -182,6 +184,8 @@ export async function initializeFixture(invocation, validate) {
     new Set(
       [...identities].filter(([, mapped]) => imageIds.has(mapped)).map(([original]) => original),
     ),
+    undefined,
+    { fixtureExport: true },
   );
   for (
     const [file, limit] of [["nav.json", WORKSPACE_LIMITS.navigationBytes], [
@@ -200,11 +204,11 @@ export async function initializeFixture(invocation, validate) {
       ),
     );
   }
-  // Navigation and footer links may point at pages the fixture has no source
-  // for, such as generated section pages; they travel as metadata-only entries
-  // so the fixture validates as the site does (TR01198).
+  // Navigation, footer and badges can link a page whose source the fixture
+  // does not have. Keep its remapped metadata so the links still resolve.
   const editablePageCount = pages.length;
-  const linkedResourceIds = new Set();
+  const publishing = appearanceDocuments[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES];
+  const linkedResourceIds = new Set(tagDestinationEntries(publishing).map(({ resourceId }) => resourceId));
   (function collect(value) {
     if (Array.isArray(value)) value.forEach(collect);
     else if (value && typeof value === "object") {
@@ -238,6 +242,19 @@ export async function initializeFixture(invocation, validate) {
       workspaceMode: PAGE_WORKSPACE_MODE_METADATA_ONLY,
     }));
   }
+  const exportedPageIds = new Set(pages.map(page => page.resourceId));
+  let omittedDestinations = 0;
+  for (const { setting, name, resourceId } of tagDestinationEntries(publishing)) {
+    if (exportedPageIds.has(resourceId)) continue;
+    const saved = source.presentation?.[setting]?.[authoredTagSlug(name)];
+    if (isCanonicalUuid(saved) && identity(saved) === resourceId) {
+      delete publishing[setting][name];
+      omittedDestinations += 1;
+    }
+  }
+  if (omittedDestinations > 0) {
+    invocation.onProgress?.(`Fixture export omitted ${omittedDestinations} saved badge destination(s) whose pages are absent.`);
+  }
   const redirects = documents.get("redirects.json");
   // A fixture hash is a local placeholder, not authority to mutate the original site.
   const revision = createHash("sha256").update(JSON.stringify(redirects.entries)).digest("hex");
@@ -254,7 +271,7 @@ export async function initializeFixture(invocation, validate) {
       id: identity(source.forms.items[form.key].id),
       version: source.forms.items[form.key].version,
     }]));
-  const footer = footerManifestEntry(appearanceDocuments[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES].footerSettings);
+  const footer = footerManifestEntry(publishing.footerSettings);
   const appearance = appearanceManifestEntry(appearanceDocuments);
   for (const id of [...footer.imageIds, ...appearance.imageIds]) imageIds.add(id);
   add(FIXTURE_MANIFEST_FILE_NAME, {

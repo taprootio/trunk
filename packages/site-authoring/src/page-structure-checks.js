@@ -36,6 +36,7 @@ export const RULE_DESCRIPTION_MISSING = "seo.description_missing";
 export const RULE_DESCRIPTION_SHORT = "seo.description_short";
 export const RULE_DESCRIPTION_LONG = "seo.description_long";
 export const RULE_DESCRIPTION_MATCHES_TITLE = "seo.description_matches_title";
+export const RULE_PLACE_REVIEW_AUTHOR_MISSING = "seo.place_review_author_missing";
 export const RULE_SOCIAL_IMAGE_FALLBACK = "seo.social_image_fallback";
 const RULE_ORDER = [
     RULE_H1_MISSING,
@@ -51,6 +52,7 @@ const RULE_ORDER = [
     RULE_DESCRIPTION_SHORT,
     RULE_DESCRIPTION_LONG,
     RULE_DESCRIPTION_MATCHES_TITLE,
+    RULE_PLACE_REVIEW_AUTHOR_MISSING,
     RULE_SOCIAL_IMAGE_FALLBACK,
 ];
 /** Product guidance for useful metadata, not search-engine limits. */
@@ -348,6 +350,9 @@ function collectFindings(page) {
     const description = normalize(page.description);
     if (title && description && title === description) {
         findings.push({ ruleId: RULE_DESCRIPTION_MATCHES_TITLE, severity: "warning", subject: "", detail: "" });
+    }
+    if (page.reviewAuthorMissing === true) {
+        findings.push({ ruleId: RULE_PLACE_REVIEW_AUTHOR_MISSING, severity: "warning", subject: "", detail: "" });
     }
     if (page.freeForm && page.hasCover === false) {
         findings.push({

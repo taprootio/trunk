@@ -3,6 +3,28 @@
 const COLOR_MAX_LENGTH = 128;
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const OKLCH_COLOR_PATTERN = /^oklch\(\s*((?:0|[1-9]\d*)(?:\.\d+)?)\s+((?:0|[1-9]\d*)(?:\.\d+)?)\s+((?:0|[1-9]\d*)(?:\.\d+)?)\s*\)$/i;
+export const RECIPE_TAGS_BAR_COLOR_TOKENS = new Set([
+    "--esp-color-background",
+    "--esp-color-border",
+    "--esp-color-headings",
+    "--esp-color-layer-1",
+    "--esp-color-layer-2",
+    "--esp-color-layer-3",
+    "--esp-color-layer-4",
+    "--esp-color-link",
+    "--esp-color-text",
+]);
+export const RECIPE_TAGS_BAR_PAINT_DEFAULTS = {
+    background: "--esp-color-layer-3",
+    border: "--esp-color-border",
+    ink: "--esp-color-text",
+};
+export function resolveRecipeTagsBarColor(value, fallback) {
+    const color = value?.trim() ?? "";
+    if (RECIPE_TAGS_BAR_COLOR_TOKENS.has(color))
+        return `var(${color})`;
+    return color.length <= COLOR_MAX_LENGTH && isSupportedCustomColor(color) ? color : `var(${fallback})`;
+}
 const HEADER_BRAND_SEMANTIC_COLOR_TOKENS = new Set([
     "--esp-color-headings",
     "--esp-color-link",

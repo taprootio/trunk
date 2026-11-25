@@ -1,8 +1,15 @@
 import { parseTheme } from "@taprootio/espalier/shared/theme";
 
+import { HEADING_SPACING_FIELDS, normalizeHeadingSpacing } from "./block-flow.js";
+import { BREADCRUMB_ARTWORK_FIELDS, decodeBreadcrumbArtwork } from "./breadcrumb-artwork.js";
+import { normalizeBreadcrumbSeparator, normalizeBreadcrumbTrailEnd } from "./breadcrumb-separators.js";
+import { normalizeContentInset } from "./content-inset.js";
 import { SiteAuthoringError } from "./errors.js";
+import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
 import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
 import { parseHeaderHeightMultiplier, resolveLogoVariant } from "./header-presentation.js";
+import { normalizePageTagBadges } from "./page-tag-badge-modes.js";
+import { normalizeRecipeJumpControl, normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./recipe-page-options.js";
 import { projectPulledTheme } from "./theme-projection.js";
 
 /**
@@ -73,6 +80,22 @@ export const SETTINGS_GROUPS = Object.freeze([
         "darkCanvasImageId",
         "darkCanvasImageUrl",
       ),
+      ...HEADING_SPACING_FIELDS.map(name => ({ name, wireType: "string", normalize: normalizeHeadingSpacing })),
+      { name: "contentInset", wireType: "string", normalize: normalizeContentInset },
+      { name: "breadcrumbSeparator", wireType: "string", normalize: normalizeBreadcrumbSeparator },
+      { name: "breadcrumbTrailEnd", wireType: "string", normalize: normalizeBreadcrumbTrailEnd },
+      ...BREADCRUMB_ARTWORK_FIELDS.map(name => ({
+        name,
+        wireType: "string",
+        normalize(value) {
+          if (value === undefined || value === null || value === "") return "";
+          const artwork = decodeBreadcrumbArtwork(value);
+          if (artwork === undefined) {
+            throw new SiteAuthoringError("api.setting_contract", "Taproot returned invalid breadcrumb artwork.", { field: name });
+          }
+          return artwork;
+        },
+      })),
       { name: "lightCanvasImageOpacity", wireType: "double" },
       { name: "darkCanvasImageOpacity", wireType: "double" },
     ]),
@@ -149,6 +172,15 @@ export const SETTINGS_GROUPS = Object.freeze([
       { name: "albumBorderWidth", wireType: "int" },
       { name: "albumMaxImagesPerRow", wireType: "int" },
       { name: "albumMaxRowHeightVh", wireType: "int" },
+      { name: "recipeJumpControl", wireType: "string", normalize: normalizeRecipeJumpControl },
+      { name: "recipeTagsIcon", wireType: "string", normalize: normalizeRecipeTagsIcon },
+      { name: "pageTagBadges", wireType: "string", normalize: normalizePageTagBadges },
+      { name: "tagDestinations", wireType: "document", optional: true },
+      { name: "recipeTagsContent", wireType: "string", normalize: normalizeRecipeTagsContent, optional: true },
+      { name: "recipeMetadataDestinations", wireType: "document", optional: true },
+      { name: "recipeTagsBarBackground", wireType: "string", optional: true },
+      { name: "recipeTagsBarBorderColor", wireType: "string", optional: true },
+      { name: "recipeTagsBarColor", wireType: "string", optional: true },
       { name: "footerSettings", wireType: "document", zero: {} },
     ]),
   }),
@@ -166,6 +198,7 @@ function zeroValue(field) {
 }
 
 function normalizeField(field, value) {
+  if (field.normalize) return field.normalize(value);
   if (value === undefined || value === null) {
     const zero = zeroValue(field);
     return field.wireType === "document" && field.name === "footerSettings"
@@ -227,6 +260,7 @@ export function projectSettingsGroup(group, response) {
       if (height.canonical !== "") projected[field.name] = height.canonical;
       continue;
     }
+    if (field.optional && source[field.name] === undefined) continue;
     projected[field.name] = normalizeField(field, source[field.name]);
     if (field.wireType === "theme") {
       // A stored theme is what was written, possibly before a required key
@@ -240,4 +274,33 @@ export function projectSettingsGroup(group, response) {
     }
   }
   return projected;
+}
+
+/** Validate against the pull projection, including fields that only the server writes. */
+export function requireKnownAppearanceSettings(documents) {
+  const problems = [];
+  let alternatives;
+  for (const group of SETTINGS_GROUPS) {
+    const type = group.settingsType;
+    if (type !== SETTINGS_TYPE_TAPROOT_STYLES && type !== SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES) continue;
+    const names = group.fields.map(({ name }) => name);
+    const helpTopic = type === SETTINGS_TYPE_TAPROOT_STYLES ? "appearance" : "settings";
+    for (const key of Object.keys(documents[type])) {
+      if (names.includes(key)) continue;
+      const nearest = closeFieldMatch(key, names);
+      const field = group.file.slice(0, -".json".length) + "." + key;
+      if (problems.length === 0 && nearest !== undefined) alternatives = [nearest];
+      problems.push({
+        code: "theme.setting_unknown",
+        file: "settings/" + group.file,
+        field,
+        message: `Unknown setting '${field}'.${unknownFieldHint(nearest, helpTopic)}`,
+      });
+    }
+  }
+  if (problems.length === 0) return;
+  const first = problems[0];
+  throw new SiteAuthoringError(first.code, first.message, {
+    field: first.field, alternatives,
+  }).withProblems(problems);
 }

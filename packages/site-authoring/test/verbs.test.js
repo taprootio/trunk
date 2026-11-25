@@ -11,6 +11,7 @@ import test from "node:test";
 
 import { APPEARANCE_SCALAR_FIELDS } from "../src/appearance-contract.js";
 import { normalizeImage, normalizeStagingReviewPath } from "../src/api.js";
+import { HEADING_SPACING_FIELDS, readHeadingSpacing } from "../src/block-flow.js";
 import {
   CAPABILITY_CONTENT,
   CAPABILITY_DEPLOYMENTS,
@@ -23,6 +24,7 @@ import { runCli, VERB_CAPABILITIES, VERB_SURFACES, verbCapabilitiesForSurface } 
 import { CLI_VERSION, CAPABILITY_REFUSAL_REASON, EXTERNAL_WRITES_SETTING_KEY, LIMITS, STAGING_REVIEW_SESSION_NOTE } from "../src/constants.js";
 import { markdownToProseMirror, validateDocument } from "../src/content/index.js";
 import { saveCredential } from "../src/credentials.js";
+import { BADGE_FOCUS_RING, supportsBadgeFocusRing } from "../src/espalier-shared.js";
 
 import { FOOTER_EXAMPLE, projectFooterSettingsForWorkspace } from "../src/footer-contract.js";
 import { computeFooterContentHash, computeFooterDraftHash } from "../src/footer-draft-hash.js";
@@ -60,6 +62,7 @@ import {
   readWorkspaceFile,
   WORKSPACE_LIMITS,
   workspaceContentHash,
+  workspacePageSourceBodyHash,
   writeWorkspaceFile,
 } from "../src/workspace.js";
 import { INSIDE_MONOREPO, MONOREPO_ONLY } from "./monorepo.js";
@@ -320,6 +323,12 @@ function api(routes) {
       navigationChanged: true,
     },
   });
+  // Tests that do not supply the authored-tag capability describe an older server.
+  effectiveRoutes.push({
+    method: "GET",
+    pattern: /\/authoring-capabilities$/u,
+    reply: () => jsonResponse({}, 404),
+  });
   const calls = [];
   const queryViolations = [];
   const fetchImpl = async (url, init = {}) => {
@@ -495,6 +504,7 @@ function freeFormPageDetail(pageId, text) {
 
 const PAGES_LIST = /^\/api\/v1\/pages\/by_site\//u;
 const PAGE_BY_ID = /^\/api\/v1\/pages\/[^/]+$/u;
+const TAG_CAPABILITIES_PATH = /^\/api\/v1\/sites\/[^/]+\/authoring-capabilities$/u;
 const PUBLISH_DRAFTS = /^\/api\/v1\/pages\/publish_drafts$/u;
 const PAGES_COLLECTION = /^\/api\/v1\/pages$/u;
 const NAVIGATION = /\/navigation$/u;
@@ -595,6 +605,7 @@ const PERMISSION_CAPABILITIES = Object.freeze({
  */
 const ROUTE_PERMISSIONS = Object.freeze([
   { method: "GET", pattern: PAGES_LIST, permission: "site.pages.edit_any" },
+  { method: "GET", pattern: TAG_CAPABILITIES_PATH, permission: "site.pages.edit_any" },
   { method: "POST", pattern: PUBLISH_DRAFTS, permission: "site.pages.publish_any" },
   { method: "POST", pattern: PAGES_COLLECTION, permission: "site.pages.create" },
   { method: "GET", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
@@ -813,6 +824,15 @@ function settingsDocument(settingsType, settings) {
   return { entityId: SITE_ID, settingsType, settings };
 }
 
+function publishingPreferencesDocument(footerSettings) {
+  return settingsDocument("SETTING_TYPE_SITE_PUBLISHING_PREFERENCES", {
+    recipeJumpControl: "none",
+    recipeTagsIcon: "info",
+    pageTagBadges: "none",
+    footerSettings,
+  });
+}
+
 function themeWorkspace(overrides = {}) {
   const footerSettings = {
     context: "feature",
@@ -831,6 +851,10 @@ function themeWorkspace(overrides = {}) {
       darkTheme: agentTheme(DEFAULT_SITE_THEME.dark.theme),
       defaultScheme: "system",
       blockSpacing: "roomy",
+      ...readHeadingSpacing(),
+      contentInset: "small-to-normal",
+      breadcrumbSeparator: "arrow-filled",
+      breadcrumbTrailEnd: "arrow-down-filled",
       lightLogoId: "",
       darkLogoId: "",
       lightCanvasImageId: "",
@@ -862,12 +886,7 @@ function themeWorkspace(overrides = {}) {
       darkBrandColor: "oklch(0.8 0.1 330)",
       ...overrides.header,
     }),
-    "settings/site-publishing-preferences.json": settingsDocument(
-      "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
-      {
-        footerSettings,
-      },
-    ),
+    "settings/site-publishing-preferences.json": publishingPreferencesDocument(footerSettings),
   };
 }
 
@@ -886,10 +905,7 @@ function footerWorkspace(footer = authorableFooter()) {
       title: "About",
       file: "pages/about.pm.json",
     }], { footer: footerManifestEntry(footer) }),
-    "settings/site-publishing-preferences.json": settingsDocument(
-      "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
-      { footerSettings: footer },
-    ),
+    "settings/site-publishing-preferences.json": publishingPreferencesDocument(footer),
   };
 }
 
@@ -1357,6 +1373,10 @@ test("the settings catalog materializes only real enum members", async (site) =>
       darkTheme: projectPulledTheme({}, "dark"),
       defaultScheme: "",
       blockSpacing: "",
+      ...readHeadingSpacing(),
+      contentInset: "small-to-normal",
+      breadcrumbSeparator: "arrow-filled",
+      breadcrumbTrailEnd: "arrow-down-filled",
       lightCanvasImageOpacity: 0,
       darkLogoId: "",
     },
@@ -1382,6 +1402,9 @@ test("the settings catalog materializes only real enum members", async (site) =>
       tiptapImageBorderWidth: 0,
       albumBorderWidth: 0,
       tiptapImagePlacement: "",
+      recipeJumpControl: "none",
+      recipeTagsIcon: "info",
+      pageTagBadges: "none",
       footerSettings: projectFooterSettingsForWorkspace({}),
     },
   };
@@ -1477,6 +1500,7 @@ function presentationReply({
   headerSettings = {},
   styleSettings = {},
   brandSettings = {},
+  publishing = {},
 } = {}) {
   return {
     siteId: SITE_ID,
@@ -1484,7 +1508,7 @@ function presentationReply({
     styleSettings,
     brandSettings,
     headerSettings,
-    sitePublishingPreferences: { footerSettings },
+    sitePublishingPreferences: { ...publishing, footerSettings },
   };
 }
 
@@ -1506,6 +1530,208 @@ function presentationSaveReply(
     }),
   };
 }
+
+test("pull and theme push round-trip both schemes' root and context component properties", async (site) => {
+  const stylesFile = "settings/taproot-styles.json";
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const source = themeWorkspace();
+  const styles = source[stylesFile].settings;
+  const width = "--esp-header-brand-logo-max-width";
+  const color = "--esp-breadcrumb-separator-color";
+  for (const scheme of ["light", "dark"]) {
+    const theme = styles[`${scheme}Theme`];
+    theme.componentProperties = { [width]: "20rem", [color]: `--esp-color-${scheme === "light" ? "border" : "link"}` };
+    theme.contexts.feature = { ...theme.contexts.feature, componentProperties: { [width]: "16rem" } };
+  }
+  const publishing = source[publishingFile].settings;
+  const current = presentationReply({
+    styleSettings: { ...styles, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
+    brandSettings: source["settings/brand.json"].settings,
+    headerSettings: source["settings/site-header.json"].settings,
+    publishing,
+    footerSettings: publishing.footerSettings,
+  });
+  const workspace = await fixture(site);
+  const wire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: PRESENTATION, reply: current },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },
+  ]);
+
+  const assertMaps = (theme, expected) => {
+    assert.deepEqual(theme.componentProperties, expected.componentProperties);
+    assert.deepEqual(theme.contexts.feature.componentProperties, expected.contexts.feature.componentProperties);
+  };
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const { settings: pulled } = await readWorkspaceJson(workspace, stylesFile);
+  for (const key of ["lightTheme", "darkTheme"]) assertMaps(pulled[key], styles[key]);
+  const dryRun = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  assert.equal(dryRun.changed, false, JSON.stringify(dryRun.differences));
+  assert.equal(wire.matching("POST", PRESENTATION).length, 0);
+  const applied = await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+  assert.equal(applied.applied, true);
+  const writes = wire.matching("POST", PRESENTATION)[0].body.settings;
+  for (const key of ["lightTheme", "darkTheme"]) {
+    assertMaps(parseTheme(writes.find(({ setting }) => setting === key).value), styles[key]);
+  }
+});
+
+const appearanceChoiceCases = [
+  {
+    label: "heading spacing",
+    file: "settings/taproot-styles.json",
+    settingsType: "SETTING_TYPE_TAPROOT_STYLES",
+    defaults: readHeadingSpacing(),
+    configured: Object.fromEntries(HEADING_SPACING_FIELDS.map(name => [name, name === "headingH2SpaceBefore" ? "2.5" : "0"])),
+  },
+  {
+    label: "recipe metadata",
+    file: "settings/site-publishing-preferences.json",
+    settingsType: "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
+    defaults: { recipeJumpControl: "none", recipeTagsIcon: "info" },
+    configured: { recipeJumpControl: "button", recipeTagsIcon: "none" },
+  },
+  {
+    label: "tag badges",
+    file: "settings/site-publishing-preferences.json",
+    settingsType: "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
+    defaults: { pageTagBadges: "none" },
+    configured: { pageTagBadges: "page" },
+  },
+  {
+    label: "content inset",
+    file: "settings/taproot-styles.json",
+    settingsType: "SETTING_TYPE_TAPROOT_STYLES",
+    defaults: { contentInset: "small-to-normal" },
+    configured: { contentInset: "medium" },
+  },
+  {
+    label: "breadcrumb marks",
+    file: "settings/taproot-styles.json",
+    settingsType: "SETTING_TYPE_TAPROOT_STYLES",
+    defaults: { breadcrumbSeparator: "arrow-filled", breadcrumbTrailEnd: "arrow-down-filled" },
+    configured: { breadcrumbSeparator: "chevron", breadcrumbTrailEnd: "none" },
+  },
+];
+
+for (const { label, file, settingsType, defaults, configured } of appearanceChoiceCases) {
+  test(`pull and theme push round-trip ${label} and reset empty values`, async (site) => {
+    const stylesFile = "settings/taproot-styles.json";
+    const publishingFile = "settings/site-publishing-preferences.json";
+    const local = themeWorkspace({ footerSettings: { context: "" } });
+    const styles = { ...local[stylesFile].settings };
+    const keys = Object.keys(defaults);
+    if (file === stylesFile) keys.forEach((key) => delete styles[key]);
+    const workspace = await fixture(site);
+    let savedChoices = {};
+    let revision = PRESENTATION_REVISION;
+    const presentation = () => presentationReply({
+      revision,
+      publishing: file === publishingFile ? savedChoices : {},
+      styleSettings: {
+        ...styles,
+        ...(file === stylesFile ? savedChoices : {}),
+        lightTheme: encodeTheme(styles.lightTheme),
+        darkTheme: encodeTheme(styles.darkTheme),
+      },
+      brandSettings: local["settings/brand.json"].settings,
+      headerSettings: local["settings/site-header.json"].settings,
+      footerSettings: local[publishingFile].settings.footerSettings,
+    });
+    const wire = api([
+      { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+      { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+      { method: "GET", pattern: PRESENTATION, reply: presentation },
+      { method: "POST", pattern: PRESENTATION, reply: ({ body }) => {
+        assert.equal(body.expectedRevision, revision);
+        savedChoices = Object.fromEntries(body.settings.filter(
+          ({ settingsType: type, setting }) => type === settingsType && keys.includes(setting),
+        ).map(({ setting, value }) => [setting, value]));
+        revision = revision === PRESENTATION_REVISION ? NEXT_PRESENTATION_REVISION : PRESENTATION_REVISION;
+        return { applied: true, presentation: presentation() };
+      } },
+    ]);
+    const pullSettings = async () => {
+      await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+      const { settings } = await readWorkspaceJson(workspace, file);
+      return Object.fromEntries(keys.map((key) => [key, settings[key]]));
+    };
+    const dryRun = async () => {
+      const result = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+      return result.differences.find((difference) => difference.file === file).paths;
+    };
+    const editSettings = async (values) => {
+      const document = await readWorkspaceJson(workspace, file);
+      Object.assign(document.settings, values);
+      await writeFile(workspacePath(workspace, file), JSON.stringify(document));
+    };
+    const reset = Object.fromEntries(keys.map((key) => [key, ""]));
+    const changedPaths = keys.map((key) => `$.${key}`).sort();
+
+    assert.deepEqual(await pullSettings(), defaults);
+    await editSettings(reset);
+    assert.deepEqual(await dryRun(), []);
+    assert.equal(wire.matching("POST", PRESENTATION).length, 0);
+
+    await editSettings(configured);
+    assert.deepEqual(await dryRun(), changedPaths);
+    assert.equal((await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation)).applied, true);
+    assert.deepEqual(savedChoices, configured);
+    assert.deepEqual(await pullSettings(), configured);
+
+    await editSettings(reset);
+    assert.deepEqual(await dryRun(), changedPaths);
+    assert.equal((await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation)).applied, true);
+    assert.deepEqual(savedChoices, defaults);
+    assert.deepEqual(await pullSettings(), defaults);
+  });
+}
+
+test("theme push reports invalid and missing appearance choices before exchanging a stored sign-in", async (site) => {
+  const choices = appearanceChoiceCases.flatMap(({ file, defaults }) =>
+    Object.keys(defaults).map((name) => ({ file, name })));
+  for (const { file, name } of choices) {
+    for (const missing of [false, true]) {
+      await site.test(`${name} is ${missing ? "missing" : "invalid"}`, async (context) => {
+        const files = themeWorkspace();
+        const { settings } = files[file];
+        if (missing) delete settings[name];
+        else settings[name] = name === "headingH2SpaceBefore" ? "7" : "unknown";
+        const workspace = await fixture(context, files);
+        const before = await Promise.all(Object.keys(files).map(file => readWorkspaceText(workspace, file)));
+        const environment = { XDG_CONFIG_HOME: workspace.configHome };
+        await saveCredential(environment, {
+          apiOrigin: "https://app.taproot.test",
+          accountId: "eeee5555-ffff-4555-8555-aaaa55555555",
+          key: "tr_live_stored_sign_in_that_must_never_be_logged",
+          keyId: "dddd4444-eeee-4444-8444-ffff44444444",
+          keyPrefix: "tr_live_ab12cd34...",
+        });
+        let requests = 0;
+        let output = "";
+        const exitCode = await runCli({
+          arguments_: ["theme", "push"],
+          cwd: workspace.project,
+          environment,
+          stdout: { write: (text) => { output += text; } },
+          stderr: { write: () => {} },
+          fetch: () => {
+            requests += 1;
+            throw new Error("theme workspace validation needs no network");
+          },
+        });
+        assert.equal(exitCode, 1, output);
+        const { error } = JSON.parse(output);
+        assert.equal(error.code, missing ? "theme.settings_missing" : "theme.setting_invalid");
+        assert.equal(error.field, `${file.slice("settings/".length, -".json".length)}.${name}`);
+        assert.equal(requests, 0);
+        assert.deepEqual(await Promise.all(Object.keys(files).map(file => readWorkspaceText(workspace, file))), before);
+        assert.deepEqual((await readdir(workspace.workspaceDir)).sort(), [".taproot-site-manifest.json", "settings"]);
+      });
+    }
+  }
+});
 
 test("theme push saves the complete change set in one request fenced by the pull baseline", async (site) => {
   const workspace = await fixture(site, {
@@ -1575,7 +1801,7 @@ test("theme push saves the complete change set in one request fenced by the pull
   assert.equal(save.body.footerContext, "feature");
   assert.deepEqual(
     save.body.settings.map(write => write.setting),
-    [...APPEARANCE_SCALAR_FIELDS.map(field => field.name), "lightTheme", "darkTheme"],
+    [...APPEARANCE_SCALAR_FIELDS.filter(field => !field.onlyIfPresent).map(field => field.name), "lightTheme", "darkTheme"],
   );
   assert.deepEqual(result.written.items, [
     "footerSettings.context",
@@ -1738,7 +1964,10 @@ test("validate and theme push keep the exact named-context warning ahead of the 
   const compared = await themePush(dryRun.invocation, { loadFit });
   const saved = await themePush(applied.invocation, { loadFit });
 
-  const warning = "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1.";
+  const warning = "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1. "
+    + "headings (drawer brand ink, header brand resolved color, scroll transparent ink) over "
+    + "layer2 (group header hover background, group icon background, host hover background, host active background). "
+    + "See taproot-site theme resolve.";
   const expected = {
     items: legacy.warnings.toSpliced(firstInert, 0, warning).slice(0, MAXIMUM_THEME_WARNINGS),
     count: legacy.warningCount + 1,
@@ -1750,6 +1979,128 @@ test("validate and theme push keep the exact named-context warning ahead of the 
   for (const progress of [validated.stderr.split("\n"), dryRun.progress, applied.progress]) {
     assert.equal(progress.filter((line) => line.includes("Espalier warning: " + warning)).length, 1);
   }
+});
+
+test("theme push warns only when a layout property's effective value differs by scheme", async (site) => {
+  const files = themeWorkspace();
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  const width = "--esp-header-brand-logo-max-width";
+  const thickness = "--esp-footer-link-underline-thickness";
+  const offset = "--esp-footer-link-underline-offset";
+  const decoration = "--esp-footer-link-decoration";
+  const separator = "--esp-breadcrumb-separator-color";
+  lightTheme.componentProperties = {
+    [width]: "20rem",
+    [thickness]: "auto",
+    [offset]: "0",
+    [decoration]: "underline",
+    [separator]: "--esp-color-border",
+  };
+  darkTheme.componentProperties = {
+    [width]: "16rem",
+    [thickness]: ".1em",
+    [offset]: "0em",
+    [separator]: "--esp-color-link",
+  };
+  lightTheme.contexts = { feature: {}, header: {} };
+  darkTheme.contexts = { feature: {}, header: { componentProperties: { [width]: "20.0rem", [thickness]: "auto" } } };
+  const workspace = await fixture(site, files);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },
+  ]);
+
+  const dryRun = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 0);
+  const applied = await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(applied.warnings, dryRun.warnings);
+  const prefix = "theme.component_property_scheme_differs:";
+  const layoutWarnings = dryRun.warnings.items.filter((warning) => warning.startsWith(prefix));
+  assert.deepEqual(layoutWarnings, [
+    `${prefix} root ${thickness} is auto in light and .1em in dark.`,
+    `${prefix} root ${width} is 20rem in light and 16rem in dark.`,
+    `${prefix} contexts.feature ${thickness} is auto in light and .1em in dark.`,
+    `${prefix} contexts.feature ${width} is 20rem in light and 16rem in dark.`,
+  ]);
+});
+
+test("theme push counts reflow warnings past the shared publication cap", async (site) => {
+  const files = themeWorkspace();
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  for (let index = 0; index < 6; index += 1) {
+    lightTheme.contexts[`zone-${index}`] = {};
+    darkTheme.contexts[`zone-${index}`] = {};
+  }
+  const baseline = await validateAndLintThemePair(lightTheme, darkTheme);
+  lightTheme.componentProperties = {
+    "--esp-breadcrumb-separator-size": "0.5rem",
+    "--esp-footer-heading-size": "large",
+    "--esp-footer-link-decoration": "none",
+    "--esp-footer-link-underline-offset": ".1em",
+    "--esp-footer-link-underline-thickness": "auto",
+    "--esp-header-brand-logo-max-width": "20rem",
+  };
+  darkTheme.componentProperties = {
+    "--esp-breadcrumb-separator-size": "2rem",
+    "--esp-footer-heading-size": "medium",
+    "--esp-footer-link-decoration": "underline",
+    "--esp-footer-link-underline-offset": ".2em",
+    "--esp-footer-link-underline-thickness": ".1em",
+    "--esp-header-brand-logo-max-width": "16rem",
+  };
+  const expectedReflowCount = 6 * (1 + Object.keys(lightTheme.contexts).length);
+  const compiled = await validateAndLintThemePair(lightTheme, darkTheme);
+  assert.equal(compiled.warningCount, baseline.warningCount + expectedReflowCount);
+  assert.equal(compiled.warningsTruncated, true);
+
+  const workspace = await fixture(site, files);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const result = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  assert.equal(result.warnings.truncated, true);
+  assert.equal(result.warnings.items.length, MAXIMUM_THEME_WARNINGS);
+  assert.ok(result.warnings.count >= compiled.warningCount);
+  assert.deepEqual(result.warnings.items, compiled.warnings);
+});
+
+test("theme push reports both widths after saving a valid length with redundant decimals", async (site) => {
+  const files = themeWorkspace();
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  const width = "--esp-header-brand-logo-max-width";
+  const authoredWidth = `20.${"0".repeat(2_100)}rem`;
+  lightTheme.componentProperties = { [width]: authoredWidth };
+  darkTheme.componentProperties = { [width]: "16rem" };
+  const longPrefix = "a".repeat(128);
+  const fullNames = [`${longPrefix}-one`, `${longPrefix}-two`];
+  const enormousNames = ["a", "b"].map((middle) => `b${"x".repeat(2_100)}${middle}${"y".repeat(50)}`);
+  for (const name of [...fullNames, ...enormousNames]) {
+    lightTheme.contexts[name] = {};
+    darkTheme.contexts[name] = {};
+  }
+  for (let index = 0; index < MAXIMUM_THEME_WARNINGS; index += 1) {
+    lightTheme.contexts[`zone-${index}`] = {};
+    darkTheme.contexts[`zone-${index}`] = {};
+  }
+  const workspace = await fixture(site, files);
+  const { exitCode, result, stderr, wire } = await runSite(workspace, ["theme", "push"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },
+  ]);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(result.applied, true);
+  assert.equal(result.warnings.truncated, true);
+  assert.ok(result.warnings.count > result.warnings.items.length);
+  const reflow = result.warnings.items.filter((warning) => warning.startsWith("theme.component_property_scheme_differs:"));
+  assert.ok(reflow.length > 1);
+  assert.ok(reflow.every((warning) => warning.endsWith(`${width} is 20rem in light and 16rem in dark.`)));
+  for (const name of fullNames) assert.ok(reflow.some((warning) => warning.includes(`contexts.${name} ${width}`)));
+  for (const position of [3, 4]) {
+    assert.ok(reflow.some((warning) => warning.includes(`…${"y".repeat(40)} [context ${position}] ${width}`)));
+  }
+  const writes = wire.matching("POST", PRESENTATION)[0].body.settings;
+  const uploaded = parseTheme(writes.find(({ setting }) => setting === "lightTheme").value);
+  assert.equal(uploaded.componentProperties[width], authoredWidth);
 });
 
 test("theme push preserves response evidence when chrome measurement fails after save", async (site) => {
@@ -1888,6 +2239,272 @@ test("theme push --dry-run reads the site, names the paths that differ per file,
   assert.ok(progress.some((line) => line.includes("Dry run: nothing was written.")));
   for (const [file, contents] of Object.entries(before)) {
     assert.equal(await readWorkspaceText(workspace, file), contents, file);
+  }
+});
+
+test("theme push --dry-run warns when a saved badge destination is missing", async (site) => {
+  const files = themeWorkspace();
+  const resourceId = resourceIdFor(ABOUT_PAGE_ID);
+  const tagDestinations = { soups: resourceId };
+  files["settings/site-publishing-preferences.json"].settings.tagDestinations = tagDestinations;
+  const workspace = await fixture(site, files);
+  const wire = api([{
+    method: "GET", pattern: PRESENTATION, reply: presentationReply({ publishing: { tagDestinations } }),
+  }]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "theme push", dryRun: true });
+
+  const result = await themePush(invocation);
+
+  assert.deepEqual(result.tagDestinationWarnings, {
+    items: [{ setting: "tagDestinations", name: "soups", resourceId }],
+    count: 1,
+  });
+  assert.ok(progress.some((line) => /soups.*absent.*plain text/u.test(line)));
+  assert.equal(wire.matching("POST", PRESENTATION).length, 0);
+});
+
+test("theme push --dry-run measures proposed recipe bar paint and focus against saved destinations", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const { settings: publishing } = files[publishingFile];
+  const barPaint = "--esp-color-layer-3";
+  const recipeMetadataDestinations = { soups: resourceIdFor(HOME_PAGE_ID) };
+  Object.assign(publishing, {
+    recipeTagsIcon: "info",
+    recipeTagsContent: "metadata",
+    recipeTagsBarBackground: barPaint,
+    recipeTagsBarColor: barPaint,
+    recipeMetadataDestinations,
+  });
+  const hasFocusRing = supportsBadgeFocusRing();
+  if (hasFocusRing) {
+    const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.componentProperties = { ...theme.componentProperties, [BADGE_FOCUS_RING]: barPaint };
+    }
+  }
+  const workspace = await fixture(site, files);
+  const validated = await runSite(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+
+  // An omitted optional setting keeps the site's saved destination on push.
+  delete publishing.recipeMetadataDestinations;
+  await writeFile(workspacePath(workspace, publishingFile), JSON.stringify(files[publishingFile]));
+  const before = await Promise.all(Object.keys(files).map(file => readFile(workspacePath(workspace, file))));
+  const { exitCode, result, stderr, wire } = await runSite(workspace, ["theme", "push", "--dry-run"], [{
+    method: "GET",
+    pattern: PRESENTATION,
+    reply: presentationReply({
+      publishing: { recipeTagsIcon: "none", recipeTagsContent: "tags", recipeMetadataDestinations },
+    }),
+  }]);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(result.dryRun, true);
+  const rootBarWarnings = warnings => warnings.items.filter(warning =>
+    / tag-badges (recipe-tag-icon\/rest|linked-badge\/focus); 1\.00:1 < 3\.00:1\./u.test(warning));
+  const warnings = rootBarWarnings(result.warnings);
+  assert.deepEqual(warnings, rootBarWarnings(validated.result.warnings));
+  const iconWarnings = warnings.filter(warning => warning.includes("theme.recipe_tag_icon_contrast"));
+  const focusWarnings = warnings.filter(warning => warning.includes(BADGE_FOCUS_RING) && warning.includes("recipe-tag-bar"));
+  for (const scheme of ["light", "dark"]) {
+    assert.ok(iconWarnings.some(warning => warning.includes(`${scheme} tag-badges`)));
+    assert.equal(focusWarnings.some(warning => warning.includes(`${scheme} tag-badges`)), hasFocusRing);
+  }
+  assert.deepEqual(writes(wire), []);
+  assert.deepEqual(await Promise.all(Object.keys(files).map(file => readFile(workspacePath(workspace, file)))), before);
+});
+
+test("theme push round-trips recipe bar choices and metadata destination without a matching site tag", async (site) => {
+  const resourceId = resourceIdFor(ABOUT_PAGE_ID);
+  const files = themeWorkspace({ manifest: { pages: [trackedAboutEntry()] } });
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const options = {
+    recipeTagsContent: "both",
+    recipeTagsBarBackground: "--esp-color-layer-2",
+    recipeTagsBarBorderColor: "#876",
+    recipeTagsBarColor: "oklch(0.4 0.12 20)",
+  };
+  Object.assign(files[publishingFile].settings, options, { recipeMetadataDestinations: { "Weeknight Soup": resourceId } });
+  const workspace = await fixture(site, files);
+  const savedDestinations = { "weeknight-soup": resourceId };
+  const routes = [
+    { method: "GET", pattern: PRESENTATION, reply: { ...presentationReply(), tagDestinationCatalog: { authoredTagSlugs: [] } } },
+    { method: "POST", pattern: PRESENTATION, reply: call => ({
+      applied: true,
+      presentation: presentationReply({
+        revision: NEXT_PRESENTATION_REVISION,
+        publishing: { ...options, recipeMetadataDestinations: savedDestinations },
+        footerSettings: { context: call.body.footerContext },
+      }),
+    }) },
+  ];
+  const dry = await runSite(workspace, ["theme", "push", "--dry-run"], routes);
+  assert.equal(dry.exitCode, 0, dry.stderr);
+  assert.equal(dry.result.dryRun, true);
+  assert.equal(dry.wire.matching("POST", PRESENTATION).length, 0);
+
+  const applied = await runSite(workspace, ["theme", "push"], routes);
+  assert.equal(applied.exitCode, 0, applied.stderr);
+  assert.equal(applied.result.applied, true);
+  const sent = Object.fromEntries(applied.wire.matching("POST", PRESENTATION)[0].body.settings
+    .filter(({ setting }) => setting.startsWith("recipe")).map(({ setting, value }) => [setting, value]));
+  for (const [key, value] of Object.entries(options)) assert.equal(sent[key], value, key);
+  assert.deepEqual(JSON.parse(sent.recipeMetadataDestinations), savedDestinations);
+  assert.deepEqual((await readWorkspaceJson(workspace, publishingFile)).settings.recipeMetadataDestinations, savedDestinations);
+  assert.deepEqual((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).presentation.recipeMetadataDestinations,
+    savedDestinations);
+});
+
+test("theme push --dry-run accepts supported component properties in both schemes", async (site) => {
+  const files = themeWorkspace();
+  const style = files["settings/taproot-styles.json"].settings;
+  for (const theme of [style.lightTheme, style.darkTheme]) {
+    theme.anchors = { ...theme.anchors, sage: "#58796b" };
+    theme.componentProperties = {
+      "--esp-breadcrumb-separator-color": "--esp-color-border",
+      "--esp-breadcrumb-separator-size": "0.75rem",
+      "--esp-header-brand-logo-max-width": "20rem",
+      "--esp-blockquote-bar-color": { source: "analogous-left", lightness: "border" },
+      "--esp-heading-1-color": "--esp-color-text",
+      "--esp-heading-2-color": { source: "anchor:sage", lightness: "muted" },
+    };
+    theme.contexts.feature.componentProperties = { "--esp-footer-link-underline-offset": "0.25em" };
+  }
+  const workspace = await fixture(site, files);
+  const { exitCode, result, stderr, wire } = await runSite(workspace, ["theme", "push", "--dry-run"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+  ]);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(result.ok, true);
+  assert.equal(result.dryRun, true);
+  assert.equal(wire.matching("GET", PRESENTATION).length, 1);
+  assert.deepEqual(writes(wire), []);
+});
+
+test("theme push accepts a background-only badge property with page badges enabled", async site => {
+  const files = themeWorkspace();
+  const { lightTheme } = files["settings/taproot-styles.json"].settings;
+  lightTheme.anchors = { ...lightTheme.anchors, charcoal: "oklch(0.16 0 0)" };
+  lightTheme.tones = { ...lightTheme.tones, ground: 0.16 };
+  lightTheme.componentProperties = {
+    "--esp-badge-background": { source: "anchor:charcoal", lightness: "tone:ground" },
+  };
+  files["settings/site-publishing-preferences.json"].settings.pageTagBadges = "page";
+  const workspace = await fixture(site, files);
+  const { exitCode, result, stderr, wire } = await runSite(workspace, ["theme", "push"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+    { method: "POST", pattern: PRESENTATION, reply: call => presentationSaveReply(call) },
+  ]);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(result.applied, true);
+  const settings = wire.matching("POST", PRESENTATION)[0].body.settings;
+  const tagSetting = settings.find(({ setting }) => setting === "pageTagBadges");
+  assert.equal(tagSetting?.value, "page");
+  const saved = parseTheme(settings.find(({ setting }) => setting === "lightTheme").value);
+  assert.deepEqual(saved.componentProperties["--esp-badge-background"], lightTheme.componentProperties["--esp-badge-background"]);
+});
+
+test("theme push refuses a footer underline offset outside its context range", async (site) => {
+  const files = themeWorkspace();
+  const { lightTheme } = files["settings/taproot-styles.json"].settings;
+  lightTheme.contexts.feature.componentProperties = { "--esp-footer-link-underline-offset": "0.6em" };
+  const workspace = await fixture(site, files);
+  const { exitCode, result, wire } = await runSite(workspace, ["theme", "push"], []);
+  assert.equal(exitCode, 1);
+  assert.equal(result.error.code, "theme.validation_failed");
+  assert.equal(result.error.field, "lightTheme.contexts.feature.componentProperties.--esp-footer-link-underline-offset");
+  assert.equal(wire.calls.length, 0);
+});
+
+test("validate and theme push --dry-run refuse unknown settings without dropping pulled fields", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  const stylesFile = "settings/taproot-styles.json";
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const styles = files[stylesFile].settings;
+  const publishing = files[publishingFile].settings;
+  styles.lightLogoUrl = "https://example.test/logo.svg";
+  publishing.timeZone = "UTC";
+  const workspace = await fixture(site, files);
+  const accepted = await cliRun(workspace, ["validate"]);
+  assert.equal(accepted.exitCode, 0, accepted.stderr);
+
+  Object.assign(styles, { breadcrumbSeperator: "slash", headingH2SpaceBefor: "2rem", bogus: true });
+  Object.assign(publishing, { pageTagBadge: "page", tagDestination: {}, bogus: true });
+  await writeFile(workspacePath(workspace, stylesFile), JSON.stringify(files[stylesFile]));
+  await writeFile(workspacePath(workspace, publishingFile), JSON.stringify(files[publishingFile]));
+
+  const expected = [
+    ["taproot-styles.breadcrumbSeperator", "breadcrumbSeparator"],
+    ["taproot-styles.headingH2SpaceBefor", "headingH2SpaceBefore"],
+    ["taproot-styles.bogus", "help appearance"],
+    ["site-publishing-preferences.pageTagBadge", "pageTagBadges"],
+    ["site-publishing-preferences.tagDestination", "tagDestinations"],
+    ["site-publishing-preferences.bogus", "help settings"],
+  ];
+  const offline = await cliRun(workspace, ["validate"]);
+  const dryRun = await runSite(workspace, ["theme", "push", "--dry-run"], []);
+  assert.equal(dryRun.wire.calls.length, 0);
+  for (const { exitCode, result } of [offline, dryRun]) {
+    assert.equal(exitCode, 1);
+    assert.equal(result.error.code, "theme.setting_unknown");
+    assert.deepEqual(result.error.alternatives, ["breadcrumbSeparator"]);
+    assert.deepEqual(result.error.problems.map(({ field }) => field), expected.map(([field]) => field));
+    for (const [index, [, hint]] of expected.entries()) {
+      assert.ok(result.error.problems[index].message.includes(hint));
+    }
+  }
+});
+
+test("theme push --dry-run reports unknown component properties and root fields", async (context) => {
+  for (const [key, value, code, field, nearest] of [
+    [
+      "componentProperties",
+      { "--esp-breadcrumb-seperator-color": "--esp-color-border", "--esp-header-brand-logo-max-width": "20rem" },
+      "theme.validation_failed",
+      "lightTheme.componentProperties.--esp-breadcrumb-seperator-color",
+      "--esp-breadcrumb-separator-color",
+    ],
+    [
+      "componentProperties",
+      { "--esp-breadcrumb-separator-size": "3rem" },
+      "theme.validation_failed",
+      "lightTheme.componentProperties.--esp-breadcrumb-separator-size",
+      undefined,
+    ],
+    [
+      "componentProperties",
+      { "--esp-blockquote-background": "--esp-color-layer-2" },
+      "theme.validation_failed",
+      "lightTheme.componentProperties.--esp-blockquote-background",
+      undefined,
+    ],
+    [
+      "cssCustomProperties", {}, "theme.field_unknown", "lightTheme.cssCustomProperties", undefined,
+    ],
+  ]) {
+    await context.test(key, async (site) => {
+      const files = themeWorkspace();
+      const style = files["settings/taproot-styles.json"].settings;
+      style.lightTheme[key] = value;
+      style.darkTheme[key] = value;
+      const workspace = await fixture(site, files);
+      const { exitCode, result, stderr, wire } = await runSite(workspace, ["theme", "push", "--dry-run"], []);
+
+      assert.equal(exitCode, 1);
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, code);
+      assert.equal(result.error.field, field);
+      if (nearest) {
+        assert.deepEqual(result.error.alternatives, [nearest]);
+        assert.ok(stderr.includes(nearest));
+      } else {
+        assert.equal(result.error.alternatives, undefined);
+      }
+      assert.equal(wire.calls.length, 0);
+    });
   }
 });
 
@@ -2593,6 +3210,76 @@ test("theme push refuses a workspace pulled before the footer-content baseline",
 // footer push
 // ---------------------------------------------------------------------------
 
+test("footer push --dry-run reports draft differences and a stale token without writing", async (site) => {
+  const footer = authorableFooter();
+  const files = footerWorkspace(footer);
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const manifestFile = ".taproot-site-manifest.json";
+  const proposed = structuredClone(footer);
+  proposed.logoVariant = "dark";
+  proposed.bottomLinks[0].label = "Privacy policy";
+  files[publishingFile].settings.footerSettings = proposed;
+  const workspace = await fixture(site, files);
+  const before = await Promise.all([publishingFile, manifestFile].map(file => readWorkspaceText(workspace, file)));
+  const current = { ...footer, brandSpan: 3 };
+  const { exitCode, result, stderr, wire } = await runSite(workspace, ["footer", "push", "--dry-run"], [{
+    method: "GET",
+    pattern: SETTINGS,
+    reply: { sitePublishingPreferences: { footerSettings: current } },
+  }]);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(result.dryRun, true);
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.draftHash, {
+    baseline: computeFooterDraftHash(footer),
+    current: computeFooterDraftHash(current),
+    stale: true,
+  });
+  assert.deepEqual(result.differences, {
+    file: publishingFile,
+    paths: ["$.footerSettings.bottomLinks[0].label", "$.footerSettings.brandSpan"],
+  });
+  assert.deepEqual(result.siteChecks.ranOffline, ["footer.word_breaks"]);
+  assert.match(stderr, /A footer push would refuse/u);
+  assert.deepEqual(wire.calls.map(call => call.method), ["GET"]);
+  assert.deepEqual(await Promise.all([publishingFile, manifestFile].map(file => readWorkspaceText(workspace, file))), before);
+});
+
+test("theme push --dry-run previews local footer content with the proposed context and leaves both files intact", async (site) => {
+  const files = themeWorkspace();
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const manifestFile = ".taproot-site-manifest.json";
+  const footer = files[publishingFile].settings.footerSettings;
+  footer.enabled = true;
+  footer.bottomLinks = [{ id: navId(31), label: "Careers", externalUrl: "https://example.test/careers" }];
+  const workspace = await fixture(site, files);
+  const before = await Promise.all([publishingFile, manifestFile].map(file => readWorkspaceText(workspace, file)));
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "theme push", dryRun: true });
+  const observed = [];
+  const result = await themePush(invocation, { loadFit: async () => ({
+    themeFitReportSuite: (_light, _dark, { paintSurfaces }) => {
+      observed.push(paintSurfaces.find(({ role }) => role === "footer"));
+      return { paint: { light: [], dark: [] } };
+    },
+  }) });
+
+  assert.equal(result.dryRun, true);
+  assert.equal(result.footerContent.changed, true);
+  assert.equal(result.footerContent.draftHash.stale, false);
+  assert.deepEqual(result.footerContent.differences, {
+    file: publishingFile,
+    paths: ["$.footerSettings.bottomLinks[0]", "$.footerSettings.enabled"],
+  });
+  assert.deepEqual(result.differences.find(({ file }) => file === publishingFile).paths, ["$.footerSettings.context"]);
+  assert.equal(observed[0].context, "feature");
+  assert.ok(observed[0].features.light.flags.includes("footerLinks"));
+  assert.ok(progress.some(line => line.includes("Run footer push to save footer content")));
+  assert.deepEqual(wire.calls.map(call => call.method), ["GET"]);
+  assert.deepEqual(await Promise.all([publishingFile, manifestFile].map(file => readWorkspaceText(workspace, file))), before);
+});
+
 test("footer push replaces the complete validated document and advances its local token", async (site) => {
   const footer = authorableFooter({ brandSpan: 3, asideSpan: 2, brandSize: "large", logoScale: "2.1" });
   footer.linkColumns[0].span = 2;
@@ -2737,11 +3424,13 @@ test("footer push advances the presentation baseline only when the save replaced
   ];
   for (const { previous, next, expected, warned } of cases) {
     const footer = authorableFooter();
+    const tagDestinations = { soups: resourceIdFor(ABOUT_PAGE_ID) };
+    const authoredTagSlugs = ["soups", "unused"];
     const workspace = await fixture(site, {
       ...footerWorkspace(footer),
       ".taproot-site-manifest.json": {
         ...footerWorkspace(footer)[".taproot-site-manifest.json"],
-        presentation: presentationManifestEntry(PRESENTATION_REVISION),
+        presentation: presentationManifestEntry(PRESENTATION_REVISION, tagDestinations, authoredTagSlugs),
       },
     });
     const wire = api([{
@@ -2758,7 +3447,7 @@ test("footer push advances the presentation baseline only when the save replaced
 
     assert.equal(result.ok, true);
     const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-    assert.equal(manifest.presentation.revision, expected);
+    assert.deepEqual(manifest.presentation, presentationManifestEntry(expected, tagDestinations, authoredTagSlugs));
     assert.equal(progress.some((line) => line.includes("presentation baseline was left")), warned);
   }
 });
@@ -2820,6 +3509,7 @@ function withPrintedRunFlags(footer) {
 test("the footer round-trips byte-identically through pull, footer push and pull (TR01232)", async (site) => {
   const footer = projectFooterSettingsForWorkspace({
     enabled: true,
+    asideCta: { id: navId(30), label: "Contact us", externalUrl: "https://example.com/contact" },
     bottomLinks: [{ id: navId(31), label: "Privacy", externalUrl: "https://example.com/privacy" }],
     bottomContent: {
       paragraphs: [{ runs: [{ text: "Plain " }, { text: "bold", bold: true }, { text: " and italic", italic: true }] }],
@@ -2866,8 +3556,20 @@ test("the footer round-trips byte-identically through pull, footer push and pull
   await footerPush(invoke(workspace, wire, { verb: "footer push" }).invocation);
   assert.equal(await read(), pulled);
 
+  document.settings.footerSettings.asideCtaStyle = "button";
+  await writeFile(workspacePath(workspace, file), JSON.stringify(document));
+  await footerPush(invoke(workspace, wire, { verb: "footer push" }).invocation);
+  assert.equal(stored.asideCtaStyle, "button");
+  const pushed = await read();
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
-  assert.equal(await read(), pulled);
+  assert.equal(await read(), pushed);
+
+  document.settings.footerSettings.asideCtaStyle = "unsupported";
+  await writeFile(workspacePath(workspace, file), JSON.stringify(document));
+  const refused = await runSite(workspace, ["footer", "push"], []);
+  assert.equal(refused.exitCode, 1);
+  assert.deepEqual(refused.result.error, { code: "footer.field_invalid", field: "footerSettings.asideCtaStyle" });
+  assert.equal(refused.wire.calls.length, 0);
 });
 
 test("footer push maps a stale draft token to stable pull-and-reconcile guidance without local writes", async (site) => {
@@ -4939,6 +5641,26 @@ test("pages delete refuses a page navigation, the footer or a form still uses, n
     "footer: About us",
     "forms/contact.json",
   ]);
+  assert.deepEqual(deleted, []);
+});
+
+test("pages delete --dry-run reports tag destinations without deleting the page", async (site) => {
+  const { workspace, wire, deleted } = await pulledDraftAbout(site);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const resourceId = resourceIdFor(ABOUT_PAGE_ID);
+  manifest.presentation = presentationManifestEntry(PRESENTATION_REVISION, { soups: resourceId });
+  await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify(manifest)));
+  const { invocation, progress } = invoke(workspace, wire, {
+    verb: "pages delete", deletePagePath: "about", dryRun: true,
+  });
+
+  const result = await VERB_HANDLERS["pages delete"](invocation);
+
+  assert.deepEqual(result.tagDestinationWarnings, {
+    items: [{ setting: "tagDestinations", name: "soups", resourceId }],
+    count: 1,
+  });
+  assert.ok(progress.some((line) => /soups.*about.*plain text/u.test(line)));
   assert.deepEqual(deleted, []);
 });
 
@@ -7206,6 +7928,7 @@ function typedCreateRoutes(live = []) {
         created += 1;
         return draftSummary(`5555555${created}-5555-4555-8555-555555555555`, call.body.path, {
           templateType: call.body.template.templateType,
+          ...(call.body.authoredTags === undefined ? {} : { authoredTagRevision: NEW_ARTICLE_TAG_REVISION }),
         });
       },
     },
@@ -7217,13 +7940,25 @@ test("pages push creates an article, a recipe, an album, and a place review with
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([]),
     ".taproot-site-media.json": TYPED_MEDIA_MANIFEST,
-    ...TYPED_SOURCES,
+    ...Object.fromEntries(Object.entries(TYPED_SOURCES).map(([file, source]) => [
+      file,
+      source.replace("\n---\n", '\ntags: ["Trails"]\n---\n'),
+    ])),
   });
-  const wire = api(typedCreateRoutes());
+  const wire = api([
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: ARTICLE_TAG_WRITES_ALLOWED },
+    ...typedCreateRoutes(),
+  ]);
   const result = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
 
   assert.equal(result.pages.created, 4);
+  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 1);
   const byPath = new Map(wire.matching("POST", PAGES_COLLECTION).map((call) => [call.body.path, call.body]));
+  for (const body of byPath.values()) {
+    assert.deepEqual(body.authoredTags, { names: ["Trails"] });
+    assert.equal(Object.hasOwn(body, "expectedBodyRevision"), false);
+    assert.equal(Object.hasOwn(body, "expectedAuthoredTagRevision"), false);
+  }
   const article = byPath.get("blog/story");
   assert.equal(article.template.templateType, "TEMPLATE_TYPE_ARTICLE");
   assert.equal(article.template.articleData.body.type, "doc");
@@ -7248,8 +7983,12 @@ test("pages push creates an article, a recipe, an album, and a place review with
   assert.equal(review.template.placeReviewData.rating, "PLACE_REVIEW_RATING_WILL_RETURN");
   assert.equal(review.template.placeReviewData.placeId, TYPED_PLACE_ID);
 
-  // The manifest records each page's own type so a later push targets it.
+  // The manifest records each page's type and confirmed tag set for the next push.
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  for (const { baseline } of manifest.pages) {
+    assert.equal(baseline.authoredTagRevision, NEW_ARTICLE_TAG_REVISION);
+    assert.deepEqual(baseline.authoredTagSlugs, ["trails"]);
+  }
   assert.deepEqual(
     manifest.pages.map((entry) => [entry.path, entry.templateType]).sort(),
     [
@@ -7262,10 +8001,74 @@ test("pages push creates an article, a recipe, an album, and a place review with
   wire.assertQueryContracts();
 });
 
+test("validate advises when a new or recorded public place review has no author", async (site) => {
+  const fresh = TYPED_SOURCES["pages/cafe.md"];
+  const files = wholeWorkspace({ uploaded: true, files: {
+    "pages/cafe.md": fresh,
+    "pages/tracked.md": fresh.replace("reviews/cafe", "reviews/tracked"),
+    "pages/unknown.md": fresh.replace("reviews/cafe", "reviews/unknown"),
+    "pages/credited.md": fresh.replace("reviews/cafe", "reviews/credited").replace("title: Cafe", "title: Cafe\nauthor: jane-doe"),
+  } });
+  const templateType = "TEMPLATE_TYPE_PLACE_REVIEW";
+  files[".taproot-site-manifest.json"].pages.push(
+    { pageId: STORY_PAGE_ID, file: "pages/tracked.md", title: "Tracked review", path: "reviews/tracked", templateType,
+      workspaceMode: "editable", reviewAuthorMissing: true },
+    { pageId: NEW_PAGE_ID, file: "pages/old-name.md", title: "Unconfirmed review", path: "reviews/unknown", templateType,
+      workspaceMode: "editable" },
+  );
+  const workspace = await fixture(site, files);
+  const result = await runSite(workspace, ["validate"], []);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const findings = result.result.findings.items.filter((finding) => finding.rule === "seo.place_review_author_missing");
+
+  assert.deepEqual(findings.map(({ file, severity }) => [file, severity]), [
+    ["pages/cafe.md", "warning"],
+    ["pages/tracked.md", "warning"],
+  ]);
+});
+
+test("validate and both push modes report recipe steps before any write and preserve the sources", async (site) => {
+  const markdownFile = "pages/stew.md";
+  const jsonFile = "pages/cake.pm.json";
+  const markdown = "---\ntitle: Stew\npath: stew\ntemplate: recipe\n---\n\n## Ingredients\n\n- beans\n\n"
+    + "## Instructions\n\n1. Cook.\n\n   > A note.\n\n2. Rest.\n\n   ### A heading\n";
+  const json = JSON.stringify({
+    template: "recipe",
+    data: {
+      ingredientGroups: [{ name: "", ingredients: [{ rawText: "flour" }] }],
+      instructionSections: [
+        { name: "Bake", stepBodies: [{ type: "doc", content: [{ type: "paragraph", attrs: { textAlign: "right" } }] }] },
+      ],
+    },
+  });
+  const files = wholeWorkspace({
+    uploaded: true,
+    files: { [markdownFile]: markdown, [jsonFile]: json },
+  });
+  files[".taproot-site-manifest.json"].pages.push({ file: jsonFile, title: "Cake", path: "cake", workspaceMode: "editable" });
+  const workspace = await fixture(site, files);
+
+  const validate = await cliRun(workspace, ["validate"]);
+  const dry = await runSite(workspace, ["pages", "push", "--dry-run"], siteRoutes());
+  const push = await runSite(workspace, ["pages", "push"], siteRoutes());
+  for (const { exitCode, result, wire } of [validate, dry, push]) {
+    assert.equal(exitCode, 1);
+    assert.equal(result.error.code, "pages.recipe_step_unsupported");
+    assert.deepEqual(result.error.problems.map(({ code, file, line }) => [code, file, line]), [
+      ["pages.recipe_step_unsupported", jsonFile, undefined],
+      ["pages.recipe_step_unsupported", markdownFile, 15],
+      ["pages.recipe_step_unsupported", markdownFile, 19],
+    ]);
+    if (wire !== undefined) assert.equal(writes(wire).length, 0);
+  }
+  assert.equal(await readWorkspaceText(workspace, markdownFile), markdown);
+  assert.equal(await readWorkspaceText(workspace, jsonFile), json);
+});
+
 test("pull writes each authored type as a document, and a pull-edit-push cycle sends only the edit", async (site) => {
   const workspace = await fixture(site, { ".taproot-site-media.json": TYPED_MEDIA_MANIFEST });
   const pages = [
-    ["blog/story", "TEMPLATE_TYPE_ARTICLE", {
+    ["blog/story", "TEMPLATE_TYPE_ARTICLE", ["Trail running", "trail-running"], {
       articleData: {
         body: {
           type: "doc",
@@ -7276,19 +8079,19 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
         },
       },
     }],
-    ["recipes/lemon-bars", "TEMPLATE_TYPE_RECIPE", {
+    ["recipes/lemon-bars", "TEMPLATE_TYPE_RECIPE", ["Citrus desserts", "citrus-desserts"], {
       recipeData: {
         ingredientGroups: [{ ingredients: [{ rawText: "4 eggs" }] }],
         instructionSections: [{ stepBodies: [paragraphDocument("Bake.")] }],
         servings: 16,
       },
     }],
-    ["albums/trip", "TEMPLATE_TYPE_ALBUM", {
+    ["albums/trip", "TEMPLATE_TYPE_ALBUM", ["Day trips", "day-trips"], {
       albumData: {
         images: [{ imageId: TYPED_ALBUM_IMAGE_ID, caption: "Sunrise", width: 1200, height: 800, urls: [{ url: "https://cdn.example/x.webp", minWidth: 640 }] }],
       },
     }],
-    ["reviews/cafe", "TEMPLATE_TYPE_PLACE_REVIEW", {
+    ["reviews/cafe", "TEMPLATE_TYPE_PLACE_REVIEW", ["Coffee shops", "coffee-shops"], {
       placeReviewData: {
         placeId: TYPED_PLACE_ID,
         rating: "PLACE_REVIEW_RATING_MIGHT_RETURN",
@@ -7296,7 +8099,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
         placeName: "Cafe",
       },
     }],
-  ].map(([pagePath, templateType, data], index) => ({
+  ].map(([pagePath, templateType, [name, slug], data], index) => ({
     summary: pageSummary({
       pageId: `6666666${index}-6666-4666-8666-666666666666`,
       path: pagePath,
@@ -7306,20 +8109,27 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
     }),
     templateType,
     data,
+    tagSnapshot: {
+      entries: [{ id: `7777777${index}-7777-4777-8777-777777777777`, name, slug }],
+      revision: `v1:${String(index + 1).repeat(64)}`,
+    },
   }));
   const detail = (call) => {
     const page = pages.find(({ summary }) => call.pathname.endsWith(`/${summary.pageId}`));
     return {
       pageId: page.summary.pageId,
+      status: page.summary.status,
       title: page.summary.title,
       path: page.summary.path,
       displayDate: page.summary.path === "blog/story" ? "2019-02-03" : undefined,
       coverImageId: page.summary.path === "blog/story" ? TYPED_COVER_ID : undefined,
+      authoredTagSnapshot: page.tagSnapshot,
       template: { templateType: page.templateType, templateVersion: "1.0.0", ...page.data },
     };
   };
   const routes = [
     { method: "GET", pattern: PAGES_LIST, reply: { pages: pages.map(({ summary }) => summary), nextPageToken: "" } },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: ARTICLE_TAG_WRITES_ALLOWED },
     { method: "GET", pattern: PAGE_BY_ID, reply: detail },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "GET", pattern: SETTINGS, reply: {} },
@@ -7328,15 +8138,23 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   const wire = api(routes);
   const pulled = await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
   assert.equal(pulled.pages.bodies, 4);
+  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 1);
 
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   assert.deepEqual(
     manifest.pages.map((entry) => [entry.path, entry.workspaceMode, entry.sourceFormat]),
     pages.map(({ summary }) => [summary.path, "editable", "prosemirror"]),
   );
+  for (const { path, file, baseline } of manifest.pages) {
+    const { tagSnapshot } = pages.find(({ summary }) => summary.path === path);
+    const [{ name, slug }] = tagSnapshot.entries;
+    assert.deepEqual((await readWorkspaceJson(workspace, file)).tags, [name]);
+    assert.equal(baseline.authoredTagRevision, tagSnapshot.revision);
+    assert.deepEqual(baseline.authoredTagSlugs, [slug]);
+  }
   const storyFile = manifest.pages[0].file;
   const story = await readWorkspaceJson(workspace, storyFile);
-  assert.deepEqual(Object.keys(story), ["template", "displayDate", "coverImageId", "data"]);
+  assert.deepEqual(Object.keys(story), ["template", "displayDate", "coverImageId", "data", "tags"]);
   assert.equal(story.displayDate, "2019-02-03");
   const albumFile = manifest.pages[2].file;
   assert.deepEqual((await readWorkspaceJson(workspace, albumFile)).data.images, [
@@ -7353,8 +8171,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
     before,
   );
 
-  // Edit one page's text; push the workspace. Every page is sent back as the
-  // site holds it, and only the edited one differs.
+  // A single body edit sends one page and leaves the pulled tags alone.
   const edited = structuredClone(story);
   edited.data.body.content[0].content[0].text = "Twice upon a time.";
   await writeWorkspaceFile(workspace.workspaceDir, storyFile, Buffer.from(`${JSON.stringify(edited, undefined, 2)}\n`));
@@ -7363,18 +8180,39 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   const sent = new Map(pushWire.matching("PATCH", PAGE_BY_ID).map((call) => [call.body.path, call.body]));
   // Only the edited page is sent; the other three are unchanged since the pull.
   assert.deepEqual([...sent.keys()], ["blog/story"]);
+  assert.equal(pushWire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
+  assert.equal(pushWire.matching("GET", PAGE_BY_ID).length, 0);
   assert.equal(sent.get("blog/story").template.articleData.body.content[0].content[0].text, "Twice upon a time.");
   assert.equal(sent.get("blog/story").displayDate, "2019-02-03");
   assert.equal(sent.get("blog/story").coverImageId, TYPED_COVER_ID);
-  // Edit every source, and each page reaches the wire as the site holds it: only
-  // defaults added, and the server-derived delivery URLs left off.
-  await touchPulledSources(workspace);
+  // Make a content edit to each template. Tag-bearing sources ignore formatting changes.
+  const editBodies = [
+    (data) => { data.body.content[0].content[0].text = "Three times upon a time."; },
+    (data) => { data.instructionSections[0].stepBodies[0].content[0].content[0].text = "Bake until golden."; },
+    (data) => { data.images[0].caption = "Sunrise over the lake"; },
+    (data) => { data.body.content[0].content[0].text = "The coffee was excellent."; },
+  ];
+  for (const [index, { file }] of manifest.pages.entries()) {
+    const source = await readWorkspaceJson(workspace, file);
+    editBodies[index](source.data);
+    await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(`${JSON.stringify(source, undefined, 2)}\n`));
+  }
   const everyWire = api(routes);
   await pagesPush(invoke(workspace, everyWire, { verb: "pages push", content: REAL_CONTENT }).invocation);
   const every = new Map(everyWire.matching("PATCH", PAGE_BY_ID).map((call) => [call.body.path, call.body]));
-  for (const { summary, templateType, data } of pages.slice(1)) {
+  assert.equal(every.size, 4);
+  assert.equal(everyWire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
+  assert.equal(everyWire.matching("GET", PAGE_BY_ID).length, 0);
+  const saved = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  for (const { summary, templateType, data, tagSnapshot } of pages) {
     const body = every.get(summary.path);
     assert.equal(body.template.templateType, templateType);
+    for (const field of ["authoredTags", "expectedAuthoredTagRevision", "expectedBodyRevision"]) {
+      assert.equal(Object.hasOwn(body, field), false);
+    }
+    const { baseline } = saved.pages.find((entry) => entry.pageId === summary.pageId);
+    assert.equal(baseline.authoredTagRevision, tagSnapshot.revision);
+    assert.deepEqual(baseline.authoredTagSlugs, tagSnapshot.entries.map(({ slug }) => slug));
     const [dataKey] = Object.keys(data);
     // The site's template data reaches the wire with only defaults added and
     // the server-derived delivery URLs left off.
@@ -12106,6 +12944,22 @@ test("deploy --staging refuses a candidate Taproot reports media blockers on", a
   assert.equal(wire.matching("POST", DEPLOY).length, 0);
 });
 
+test("deploy --staging explains a Hosting refusal even when the candidate is ready", async (site) => {
+  const workspace = await fixture(site);
+  const serverDetail = "Configure and activate a staging hostname before deploying to staging.";
+  const wire = api(deployRoutes({
+    deployReply: jsonResponse({
+      code: 3,
+      details: [{ field: "Hosting", description: serverDetail }],
+    }, 400),
+  }));
+  const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+  await assert.rejects(deploy(invocation), (error) =>
+    error.code === "deploy.hosting_unavailable" && error.field === "Hosting"
+    && error.message.startsWith(serverDetail) && /Licence & domain/u.test(error.message));
+  assert.equal(wire.matching("POST", DEPLOY).length, 1);
+});
+
 test("deploy --production promotes a staging deployment and never carries a selection", async (site) => {
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([], {
@@ -13095,6 +13949,33 @@ function storedHealthReport(overrides = {}) {
   };
 }
 
+test("status reports unavailable staging hosting independently from a ready candidate", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api([
+    {
+      method: "POST",
+      pattern: READINESS,
+      reply: {
+        state: "PAGE_PUBLISHING_READINESS_STATE_READY",
+        navigationReadiness: { state: "NAVIGATION_PUBLISHING_READINESS_STATE_READY" },
+        blockers: [],
+      },
+    },
+    { method: "GET", pattern: STAGING_PREVIEW_STATUS, reply: { siteId: SITE_ID, hasStagedRelease: false } },
+    { method: "GET", pattern: DEPLOYMENTS, reply: { deployments: [] } },
+  ]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "status" });
+
+  const result = await status(invocation);
+
+  assert.equal(result.readiness.state, "PAGE_PUBLISHING_READINESS_STATE_READY");
+  assert.deepEqual(result.readiness.blockers, []);
+  assert.equal(result.stagingHosting.ready, false);
+  assert.equal(result.stagingHosting.hasStagedRelease, false);
+  assert.match(result.stagingHosting.guidance, /Licence & domain/u);
+  assert.ok(progress.some((line) => /Staging hosting: no ready address/u.test(line)));
+});
+
 test("status reports deployments, readiness, image processing and site health", async (site) => {
   const workspace = await fixture(site);
   const wire = api([
@@ -13373,6 +14254,55 @@ test("deploy --staging reports the report of the release it just staged, and mar
       assert.equal(result.nextStep, "deploy --production");
     });
   }
+});
+
+test("deploy --staging warns when a recorded badge destination is missing", async (site) => {
+  const resourceId = resourceIdFor(NEW_PAGE_ID);
+  const files = healthWorkspaceFiles();
+  files[".taproot-site-manifest.json"].presentation = presentationManifestEntry(
+    PRESENTATION_REVISION, { soups: resourceId },
+  );
+  const workspace = await fixture(site, files);
+  const wire = api(deployRoutes());
+  const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+
+  const result = await deploy(invocation);
+
+  assert.deepEqual(result.tagDestinationWarnings, {
+    items: [{ setting: "tagDestinations", name: "soups", resourceId }],
+    count: 1,
+  });
+  assert.ok(progress.some((line) => /soups.*absent.*plain text/u.test(line)));
+  assert.equal(result.deployment.status, "DEPLOYMENT_STATUS_COMPLETED");
+});
+
+test("deploy --staging prints a missing place reviewer ahead of title advice", async (site) => {
+  const workspace = await fixture(site, healthWorkspaceFiles());
+  const ruleId = "seo.place_review_author_missing";
+  const titleAdvice = Array.from({ length: 20 }, (_, index) => healthPageFinding({
+    ruleId: "seo.title_short", detail: "5", pageId: crabId(index + 1), pagePath: `blog/p${index}`,
+  }));
+  const wire = api([
+    ...healthRoutes({
+      production: storedHealthReport({ deploymentId: SNAPSHOT_ID }),
+      staged: withHealthTotals(storedHealthReport({
+        environment: "staging", deploymentId: DEPLOYMENT_ID,
+        findings: [...titleAdvice, healthPageFinding({ ruleId })],
+      })),
+    }),
+    ...deployRoutes(),
+  ]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+  const result = await deploy(invocation);
+
+  assert.deepEqual(result.siteHealth.findings.map((finding) => finding.rule), [
+    ...titleAdvice.map((finding) => finding.ruleId),
+    ruleId,
+  ]);
+  const warnings = progress.filter((line) => line.startsWith("Warning:") && line.includes("Fix:"));
+  assert.equal(warnings.length, 20);
+  assert.match(warnings[0], /Google review snippets require a reviewer name/u);
+  assert.ok(progress.some((line) => /1 more Site Health finding/u.test(line)));
 });
 
 test("deploy --staging and health --staging return the same siteHealth for an empty staged report", async (site) => {
@@ -13755,6 +14685,8 @@ const undescribed = (count) => Object.fromEntries(Array.from({ length: count }, 
 /** runCli over a pulled workspace by configuration, the site answering `routes`, with GITHUB_OUTPUT and the clock injectable. */
 function runSite(site, arguments_, routes, { environment = {}, content = REAL_CONTENT } = {}) {
   const wire = routes === undefined ? undefined : api(routes);
+  const candidate = arguments_.slice(0, 2).join(" ");
+  const verb = Object.hasOwn(VERB_CAPABILITIES, candidate) ? candidate : arguments_[0];
   let stdout = "";
   let stderr = "";
   return runCli({
@@ -13769,7 +14701,7 @@ function runSite(site, arguments_, routes, { environment = {}, content = REAL_CO
     ])),
     fetch: wire === undefined
       ? async () => assert.fail("an offline run made a request")
-      : capabilityGatedFetch(arguments_[0] === "pages" ? "pages push" : arguments_[0], wire.fetch),
+      : capabilityGatedFetch(verb, wire.fetch),
   }).then((exitCode) => ({ exitCode, result: JSON.parse(stdout), stdout, stderr, wire }));
 }
 
@@ -16246,9 +17178,41 @@ test("delivery check --staging keeps a handoff-bearing browser redirect out of t
   assert.ok(!written.includes(cookieValue));
 });
 
+function stagingReviewStatus(hasStagedRelease = true) {
+  return {
+    method: "GET",
+    pattern: STAGING_PREVIEW_STATUS,
+    reply: { siteId: SITE_ID, ready: true, stagingUrl: `https://${STAGING_HOST}/`, hasStagedRelease },
+  };
+}
+
+test("staging review refuses a site with a ready host and no acknowledged staging release", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api([stagingReviewStatus(false)]);
+  const { invocation } = invoke(workspace, wire, { verb: "staging review" });
+
+  await assert.rejects(stagingReview(invocation), (error) =>
+    error.code === "staging.deployment_required" && /taproot-site deploy --staging/u.test(error.message));
+  assert.equal(wire.matching("POST", STAGING_MINT).length, 0);
+});
+
+test("staging review needs positive evidence of a staging release", async (site) => {
+  const workspace = await fixture(site);
+  for (const staging of [
+    { ...stagingReviewStatus(), reply: { siteId: SITE_ID, ready: true, stagingUrl: `https://${STAGING_HOST}/` } },
+    { ...stagingReviewStatus(false), reply: { siteId: SITE_ID, ready: false, hasStagedRelease: false } },
+  ]) {
+    const wire = api([staging]);
+    const { invocation } = invoke(workspace, wire, { verb: "staging review" });
+    await assert.rejects(stagingReview(invocation), (error) =>
+      error.code === (staging.reply.ready ? "staging.release_status_unavailable" : "staging.host_unavailable"));
+    assert.equal(wire.matching("POST", STAGING_MINT).length, 0);
+  }
+});
+
 test("staging review mints a fresh handoff on the presentation surface and reports it only in the result", async (site) => {
   const workspace = await fixture(site, {}, { config: { authoringSurface: "docs-presentation" } });
-  const wire = api([{
+  const wire = api([stagingReviewStatus(), {
     method: "POST",
     pattern: STAGING_MINT,
     reply: { siteId: SITE_ID, stagingUrl: `https://${STAGING_HOST}/`, url: STAGING_HANDOFF_URL, handoffExpiresAt: HANDOFF_EXPIRES_AT },
@@ -16287,7 +17251,7 @@ test("staging review --path lands the handoff on the requested page (TR01230)", 
   ) {
     await testContext.test(path, async (site) => {
       const workspace = await fixture(site);
-      const wire = api([{ method: "POST", pattern: STAGING_MINT, reply: mintReplyForPath() }]);
+      const wire = api([stagingReviewStatus(), { method: "POST", pattern: STAGING_MINT, reply: mintReplyForPath() }]);
       const { invocation } = invoke(workspace, wire, { verb: "staging review", reviewPath: path });
       const result = await stagingReview(invocation);
       assert.equal(wire.matching("POST", STAGING_MINT)[0].body.returnPath, sent);
@@ -16298,7 +17262,7 @@ test("staging review --path lands the handoff on the requested page (TR01230)", 
 
 test("staging review without --path sends no return path and lands on the home page (TR01230)", async (site) => {
   const workspace = await fixture(site);
-  const wire = api([{ method: "POST", pattern: STAGING_MINT, reply: mintReplyForPath() }]);
+  const wire = api([stagingReviewStatus(), { method: "POST", pattern: STAGING_MINT, reply: mintReplyForPath() }]);
   const { invocation } = invoke(workspace, wire, { verb: "staging review" });
   const result = await stagingReview(invocation);
   assert.equal(wire.matching("POST", STAGING_MINT)[0].body.returnPath, undefined);
@@ -16307,7 +17271,7 @@ test("staging review without --path sends no return path and lands on the home p
 
 test("staging review refuses a handoff that lands on a different page than the one requested (TR01230)", async (site) => {
   const workspace = await fixture(site);
-  const wire = api([{
+  const wire = api([stagingReviewStatus(), {
     method: "POST",
     pattern: STAGING_MINT,
     reply: {
@@ -16841,7 +17805,9 @@ test("validate publishes chrome warnings once and records unknown eligibility ev
   header.settings.brandText = "Taproot";
   const workspace = await fixture(site, files);
   const compare = await cliRun(workspace, ["validate"]);
-  const warning = "chrome: theme.contrast_text_below_aa; site-header.lightBrandColor; light header brand-text/rest; 1.00:1 < 4.50:1.";
+  const warning = "chrome: theme.contrast_text_below_aa; site-header.lightBrandColor; light header brand-text/rest; 1.00:1 < 4.50:1. "
+    + "brand-color over layer2 (group header hover background, group icon background, host hover background, host active background). "
+    + "See taproot-site theme resolve.";
   assert.equal(compare.exitCode, 0, compare.stderr);
   assert.equal(compare.result.warnings.items.filter((item) => item === warning).length, 1);
   assert.equal(compare.stderr.split("\n").filter((line) => line.includes(`Espalier warning: ${warning}`)).length, 1);
@@ -16879,6 +17845,28 @@ test("validate reports footer fit for a full workspace with a logo and long bran
   assert.equal(finding.file, "settings/site-publishing-preferences.json");
   assert.equal(Object.hasOwn(finding, "path"), false);
   assert.match(checked.stderr, /Widen the brand or shorten its text/u);
+});
+
+test("validate distinguishes a collapsed footer button that overflows on a small phone", async (site) => {
+  for (const [style, label, detail] of [
+    ["button", "Read more from the test kitchen", "small_phone:aside-button"],
+    ["bold-link", "Read more from the test kitchen", undefined],
+    ["button", "Contact", undefined],
+  ]) {
+    const files = wholeWorkspace({ uploaded: true });
+    Object.assign(files["settings/site-publishing-preferences.json"].settings.footerSettings, {
+      enabled: true,
+      showBrand: false,
+      asideCtaStyle: style,
+      asideCta: { id: navId(30), label, externalUrl: "https://example.com/contact" },
+    });
+    const workspace = await fixture(site, files);
+    const checked = await cliRun(workspace, ["validate"]);
+    assert.equal(checked.exitCode, 0, checked.stderr);
+    const findings = checked.result.findings.items.filter(item => item.rule === "footer.word_breaks");
+    assert.deepEqual(findings.map(item => item.detail), detail ? [detail] : []);
+    if (detail) assert.match(checked.stderr, /footer button.*may overflow/u);
+  }
 });
 
 test("validate checks a settings-only workspace footer without claiming page rules ran", async site => {
@@ -17305,6 +18293,296 @@ test("plan orders the remaining steps, binds them to a hash, and writes nothing"
   // Nothing in the workspace moved either: the same plan hashes the same.
   const again = await cliRun(workspace, ["plan"], wire);
   assert.equal(again.result.planHash, planned.result.planHash);
+});
+
+
+const TAGGED_ARTICLE_FILE = "pages/tagged.pm.json";
+const TAGGED_ARTICLE_PATH = "tagged";
+const TAGGED_ARTICLE_BODY_REVISION = `v2:${"a".repeat(64)}`;
+const NEW_TAGGED_ARTICLE_BODY_REVISION = `v2:${"b".repeat(64)}`;
+const SAVED_ARTICLE_TAG_REVISION = `v1:${"c".repeat(64)}`;
+const NEW_ARTICLE_TAG_REVISION = `v1:${"d".repeat(64)}`;
+const TAGGED_ARTICLE_EXPECTATIONS = {
+  expectedAuthoredTagRevision: SAVED_ARTICLE_TAG_REVISION,
+  expectedBodyRevision: TAGGED_ARTICLE_BODY_REVISION,
+};
+const ARTICLE_TAG_WRITES_ALLOWED = { authoredTagWritesEnabled: true, authoredTagWritesPermitted: true };
+
+function articleWithTags(tags, text = "A trail through the forest.") {
+  return {
+    template: "article",
+    ...(tags === undefined ? {} : { tags }),
+    data: { body: paragraphDocument(text) },
+  };
+}
+
+test("validate warns and pages push refuses a listing tag absent from the pulled catalog", async (site) => {
+  const files = wholeWorkspace({ uploaded: true, files: {
+    "pages/list.md": [
+      "---", "title: Soups", "path: list", "description: Browse the soups.", "---", "", "# Soups", "",
+      "```component:latest-posts", '{"count":"all","tags":["Soups"]}', "```", "",
+    ].join("\n"),
+    "pages/soup.md": [
+      "---", "title: A soup", "path: soup", "description: A soup.", "template: article", 'tags: ["Soups"]', "---", "",
+      "# A soup", "", "Roast the tomatoes.", "",
+    ].join("\n"),
+  } });
+  files[".taproot-site-manifest.json"].presentation.authoredTagSlugs = [];
+  const workspace = await fixture(site, files);
+  const wire = api([
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: ARTICLE_TAG_WRITES_ALLOWED },
+    ...pushRoutes(),
+  ]);
+  const push = (pagePaths, dryRun) => pagesPush(invoke(workspace, wire, {
+    verb: "pages push", dryRun, pagePaths, content: REAL_CONTENT,
+  }).invocation);
+
+  // Unselected workspace files cannot create a tag for a targeted push.
+  await assert.rejects(push(["list"], false), (error) =>
+    error.code === "pages.latest_posts_tag_unknown" && /pages\/list\.md.*Soups/u.test(error.message));
+  const both = await push(["list", "soup"], true);
+  assert.equal(both.pages.wouldCreate, 2);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+
+  await rm(workspacePath(workspace, "pages/soup.md"));
+  const validation = await cliRun(workspace, ["validate"]);
+  assert.equal(validation.exitCode, 0, validation.stderr);
+  assert.equal(validation.result.latestPostsWarnings.count, 1);
+  assert.equal(validation.result.latestPostsWarnings.items[0].file, "pages/list.md");
+  assert.match(validation.stderr, /Warning:.*pages\/list\.md.*Soups/u);
+
+  const listPath = workspacePath(workspace, "pages/list.md");
+  const unknownTags = Array.from({ length: 100 }, (_, index) => "Missing soup tag " + index);
+  await writeFile(listPath, (await readFile(listPath, "utf8")).replace(
+    '["Soups"]', JSON.stringify(unknownTags),
+  ));
+  const bounded = await cliRun(workspace, ["validate"]);
+  assert.equal(bounded.exitCode, 0, bounded.stderr);
+  const report = bounded.result.latestPostsWarnings;
+  assert.equal(report.count, unknownTags.length);
+  assert.equal(report.truncated, true);
+  assert.ok(report.items.length < report.count);
+  assert.match(bounded.stderr, new RegExp("Additional Latest Posts tag warnings: " + (report.count - report.items.length)));
+  assert.equal(bounded.stderr.match(/Warning:.*absent from the pulled tag catalog/gu)?.length, report.items.length);
+});
+
+async function taggedArticleFixture(site, { tags = ["Wildlife"], baselineSlugs = ["cafe", "trails"], missingBaseline = false } = {}) {
+  const baselineDocument = articleWithTags(["Café", "Trails"]);
+  const source = `${JSON.stringify(baselineDocument, undefined, 2)}\n`;
+  const sourceHash = workspaceContentHash(source);
+  const page = {
+    ...draftSummary(STORY_PAGE_ID, TAGGED_ARTICLE_PATH, { title: "Tagged", templateType: "TEMPLATE_TYPE_ARTICLE" }),
+    file: TAGGED_ARTICLE_FILE,
+    sourceFormat: "prosemirror",
+    workspaceMode: "editable",
+  };
+  const files = wholeWorkspace({ files: { [TAGGED_ARTICLE_FILE]: articleWithTags(tags) } });
+  files[".taproot-site-manifest.json"].pages.push({
+    ...page,
+    baseline: {
+      sourceHash,
+      sourceBodyHash: workspacePageSourceBodyHash(baselineDocument),
+      contentKey: pageContentKey(sourceHash, page),
+      revision: TAGGED_ARTICLE_BODY_REVISION,
+      ...(missingBaseline ? {} : { authoredTagRevision: SAVED_ARTICLE_TAG_REVISION, authoredTagSlugs: baselineSlugs }),
+    },
+  });
+  const workspace = await fixture(site, files);
+  const state = {
+    capabilities: ARTICLE_TAG_WRITES_ALLOWED,
+    bodyRevision: TAGGED_ARTICLE_BODY_REVISION,
+    tagRevision: SAVED_ARTICLE_TAG_REVISION,
+    entries: [{ id: "710c45d9-e69a-4a8b-bb24-fd9dc93ad615", name: "Trails", slug: "trails" }],
+    receipt: NEW_ARTICLE_TAG_REVISION,
+    refusal: undefined,
+  };
+  const wire = api([
+    {
+      method: "GET",
+      pattern: TAG_CAPABILITIES_PATH,
+      reply: () => state.capabilities ?? jsonResponse({}, 404),
+    },
+    {
+      method: "GET",
+      pattern: PAGE_BY_ID,
+      expectQuery: { status: "PAGE_STATUS_DRAFT" },
+      reply: () => ({
+        pageId: STORY_PAGE_ID,
+        status: "PAGE_STATUS_DRAFT",
+        bodyRevision: state.bodyRevision,
+        authoredTagSnapshot: { revision: state.tagRevision, entries: state.entries },
+      }),
+    },
+    {
+      method: "PATCH",
+      pattern: new RegExp(`/pages/${STORY_PAGE_ID}$`, "u"),
+      reply: (call) => {
+        if (state.refusal !== undefined) return jsonResponse(violation(state.refusal), 400);
+        state.bodyRevision = NEW_TAGGED_ARTICLE_BODY_REVISION;
+        if (call.body.authoredTags !== undefined) state.tagRevision = NEW_ARTICLE_TAG_REVISION;
+        return {
+          ...page,
+          bodyRevision: state.bodyRevision,
+          ...(call.body.authoredTags === undefined ? {} : { authoredTagRevision: state.receipt }),
+        };
+      },
+    },
+    ...siteRoutes({
+      live: [
+        pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" }),
+        { ...page, bodyRevision: TAGGED_ARTICLE_BODY_REVISION },
+      ],
+    }),
+  ]);
+  const push = () => cliRun(workspace, ["pages", "push", TAGGED_ARTICLE_PATH], wire);
+  const storedBaseline = async () => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json"))
+    .pages.find((entry) => entry.pageId === STORY_PAGE_ID).baseline;
+  return { workspace, state, wire, push, storedBaseline };
+}
+
+test("tagged apply sends the selected version's two tokens and records the confirmed clear", async (site) => {
+  const { workspace, wire, storedBaseline } = await taggedArticleFixture(site, { tags: [], baselineSlugs: null });
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.equal(planned.result.ready, true, planned.stderr);
+  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 1);
+  const applied = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+  assert.equal(applied.exitCode, 0, applied.stderr);
+  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 2);
+  const call = wire.matching("PATCH", PAGE_BY_ID).find((entry) => entry.body.pageId === STORY_PAGE_ID);
+  assert.deepEqual(call.body.authoredTags, { names: [] });
+  for (const [field, expected] of Object.entries(TAGGED_ARTICLE_EXPECTATIONS)) assert.equal(call.body[field], expected);
+  const baseline = await storedBaseline();
+  assert.equal(baseline.revision, NEW_TAGGED_ARTICLE_BODY_REVISION);
+  assert.equal(baseline.authoredTagRevision, NEW_ARTICLE_TAG_REVISION);
+  assert.deepEqual(baseline.authoredTagSlugs, []);
+});
+
+test("existing tags with only local spelling or order edits need no tag probe, even after remote drift", async (context) => {
+  for (const [name, capabilities] of [
+    ["missing grant", { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesPermitted: false }],
+    ["paused rollout", { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesEnabled: false }],
+    ["older server", undefined],
+  ]) {
+    await context.test(name, async (site) => {
+      const equivalent = ["TRAILS", "CAFE"];
+      const { workspace, state, wire, push, storedBaseline } = await taggedArticleFixture(site, { tags: equivalent });
+      state.capabilities = capabilities;
+      state.tagRevision = NEW_ARTICLE_TAG_REVISION;
+      state.entries = [{ ...state.entries[0], name: "Trail running", slug: "trail-running" }];
+      const noOp = await push();
+      assert.equal(noOp.exitCode, 0, noOp.stderr);
+      assert.equal(noOp.result.pages.unchanged, 1);
+      assert.deepEqual(writes(wire), []);
+
+      await writeFile(workspacePath(workspace, TAGGED_ARTICLE_FILE), JSON.stringify(articleWithTags(equivalent, "A different body.")));
+      const saved = await push();
+      assert.equal(saved.exitCode, 0, saved.stderr);
+      const [call] = wire.matching("PATCH", PAGE_BY_ID);
+      for (const field of ["authoredTags", ...Object.keys(TAGGED_ARTICLE_EXPECTATIONS)]) {
+        assert.equal(Object.hasOwn(call.body, field), false);
+      }
+      assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
+      assert.equal(wire.matching("GET", PAGE_BY_ID).length, 0);
+      assert.equal((await storedBaseline()).authoredTagRevision, SAVED_ARTICLE_TAG_REVISION);
+      assert.deepEqual((await storedBaseline()).authoredTagSlugs, ["cafe", "trails"]);
+      assert.equal(state.tagRevision, NEW_ARTICLE_TAG_REVISION);
+    });
+  }
+});
+
+test("tag writes with absent or stale baselines, or a legacy set, stop before sending", async (context) => {
+  for (const [label, fixtureOptions, alter, expected] of [
+    ["missing baseline", { missingBaseline: true }, () => {}, "pages.tag_revision_required"],
+    ["remote tag change", {}, (state) => { state.tagRevision = NEW_ARTICLE_TAG_REVISION; }, "pages.tag_revision_conflict"],
+    ["remote body change", {}, (state) => { state.bodyRevision = NEW_TAGGED_ARTICLE_BODY_REVISION; }, "pages.tag_body_revision_conflict"],
+    ["legacy set with no baseline", { missingBaseline: true }, (state) => { state.entries[0].name = "t".repeat(101); }, "pages.tags_unrepresentable"],
+  ]) {
+    await context.test(label, async (site) => {
+      const { wire, state, push } = await taggedArticleFixture(site, fixtureOptions);
+      alter(state);
+      const refused = await push();
+      assert.equal(refused.result.error?.code, expected, refused.stderr);
+      assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 1);
+      assert.equal(wire.matching("GET", PAGE_BY_ID).length, 1);
+      assert.deepEqual(writes(wire), []);
+    });
+  }
+});
+
+test("unavailable authored tag writes block push and plan, and invalidate replay before media", async (context) => {
+  for (const [label, tags, denied, expected, remedy] of [
+    ["replacement without grant", ["Wildlife"], { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesPermitted: false }, "pages.tag_grant_required", /site\.tags\.manage/u],
+    ["clear without grant", [], { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesPermitted: false }, "pages.tag_grant_required", /site\.tags\.manage/u],
+    ["paused rollout", ["Wildlife"], { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesEnabled: false }, "pages.tag_writes_paused", /administrator/u],
+    ["older server", ["Wildlife"], undefined, "pages.tag_writes_unsupported", /upgrade the server/u],
+  ]) {
+    await context.test(label, async (site) => {
+      const { workspace, state, wire, push } = await taggedArticleFixture(site, { tags });
+      const planned = await cliRun(workspace, ["plan"], wire);
+      assert.equal(planned.result.ready, true, planned.stderr);
+      assert.equal(planned.result.steps.find((entry) => entry.step === "media upload").status, "ready");
+
+      state.capabilities = denied;
+      const refused = await push();
+      assert.equal(refused.result.error?.code, expected, refused.stderr);
+      assert.match(refused.stderr, remedy);
+      const blocked = await cliRun(workspace, ["plan"], wire);
+      assert.equal(blocked.result.ready, false);
+      assert.equal(blocked.result.steps.find((entry) => entry.step === "pages push").status, "blocked");
+      assert.ok(blocked.result.problems.some((problem) => problem.code === expected && remedy.test(problem.message)));
+
+      const replay = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+      assert.equal(replay.result.error?.code, "apply.plan_stale", replay.stderr);
+      assert.deepEqual(replay.result.error.alternatives, [blocked.result.planHash]);
+      assert.ok(replay.result.error.problems.some((problem) => problem.code === expected && remedy.test(problem.message)));
+      assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 4);
+      assert.equal(wire.matching("GET", PAGE_BY_ID).length, 1);
+      assert.deepEqual(writes(wire), []);
+    });
+  }
+});
+
+test("an unconfirmed tagged receipt advances neither the body nor tag baselines", async (site) => {
+  const { state, wire, push, storedBaseline } = await taggedArticleFixture(site);
+  state.receipt = undefined;
+  const previous = await storedBaseline();
+  const result = await push();
+  assert.equal(result.result.error?.code, "api.page_contract", result.stderr);
+  assert.deepEqual(result.result.error.completedWrites, ["page tagged: unknown"]);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+  assert.deepEqual(await storedBaseline(), previous);
+});
+
+test("tagged writes report server refusals that occur after preflight", async (context) => {
+  for (const [field, code] of [
+    ["AuthoredTagWritesPaused", "pages.tag_writes_paused"],
+    ["AuthoredTagsPermission", "pages.tag_grant_required"],
+    ["ExpectedAuthoredTagRevision", "pages.tag_revision_conflict"],
+    ["ExpectedBodyRevision", "pages.tag_body_revision_conflict"],
+  ]) {
+    await context.test(field, async (site) => {
+      const { state, wire, push, storedBaseline } = await taggedArticleFixture(site);
+      const previous = await storedBaseline();
+      state.refusal = field;
+      const result = await push();
+      assert.equal(result.result.error?.code, code, result.stderr);
+      assert.deepEqual(result.result.error.completedWrites, ["page tagged: failed"]);
+      assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+      assert.deepEqual(await storedBaseline(), previous);
+    });
+  }
+});
+
+test("a free-form JSON body wrapper cannot silently drop tags", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ ...HOME_ENTRY, workspaceMode: "editable" }]),
+    "pages/index.pm.json": { body: paragraphDocument("Welcome home."), tags: ["Trails"] },
+  });
+  const wire = api(siteRoutes());
+  const result = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(result.result.error?.code, "pages.tags_unsupported", result.stderr);
+  assert.equal(result.result.error.field, "tags");
+  assert.deepEqual(writes(wire), []);
 });
 
 test("plan marks the step a problem blocks, and apply refuses that plan without writing", async (site) => {

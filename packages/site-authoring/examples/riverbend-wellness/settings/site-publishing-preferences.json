@@ -2,6 +2,9 @@
   "entityId": "a0000000-0000-4000-8000-000000000023",
   "settingsType": "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
   "settings": {
+    "recipeJumpControl": "none",
+    "pageTagBadges": "none",
+    "recipeTagsIcon": "info",
     "footerSettings": {
       "enabled": true,
       "showBrand": true,

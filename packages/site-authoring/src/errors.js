@@ -193,6 +193,7 @@ export class SiteAuthoringError extends Error {
         ...(typeof problem.file === "string" ? { file: sanitizeDiagnostic(problem.file, "") } : {}),
         code: /^[a-z0-9_.-]+$/u.test(problem.code) ? problem.code : "site.failed",
         ...(typeof problem.field === "string" ? { field: sanitizeDiagnostic(problem.field, "") } : {}),
+        ...(Number.isSafeInteger(problem.line) && problem.line > 0 ? { line: problem.line } : {}),
         ...(typeof problem.rule === "string" && /^[a-z0-9_.]+$/u.test(problem.rule) ? { rule: problem.rule } : {}),
         message: sanitizeDiagnostic(problem.message),
       }));

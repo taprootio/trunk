@@ -9,7 +9,9 @@ import {
   mapComponentImages,
 } from "./content/components.js";
 import { FREE_FORM_SECTION_REGISTRY } from "./content/free-form-sections.js";
+import { BADGE_FOCUS_RING, getSettableComponentProperties, supportsBadgeFocusRing } from "./espalier-shared.js";
 import { formatFontCatalog } from "./font-catalog.js";
+import { DEFAULT_PAGE_TAG_BADGES } from "./page-tag-badge-modes.js";
 import {
   CONTENT_ERROR_CODES,
   CONTENT_LIMITS,
@@ -72,6 +74,8 @@ import {
 } from "./redirects-contract.js";
 import { SETTINGS_GROUPS } from "./settings-catalog.js";
 import { getSettingsReference } from "./setting-reference.js";
+import { formatFixedValues } from "./styling-fixed-values.js";
+import { buildTokenPaintCatalog, formatTokenPaints, getPageTokenReach } from "./token-reach.js";
 import {
   formatTypedPageReference,
   getTypedPageReference,
@@ -95,7 +99,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 63;
+export const REFERENCE_VERSION = 79;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -465,6 +469,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "Design and validate a complete Espalier light/dark theme pair.",
   }),
   Object.freeze({
+    name: "tokens",
+    usage: `${CLI_BINARY_NAME} help tokens`,
+    summary: "See what each semantic color paints and which theme role drives it.",
+  }),
+  Object.freeze({
     name: "appearance",
     usage: `${CLI_BINARY_NAME} help appearance`,
     summary: "Map site presentation decisions to theme-push workspace fields.",
@@ -650,14 +659,17 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "appearance files, the footer, every page, navigation and redirects — against the contracts the site enforces, "
       + "lists every problem in error.problems, and warns when a semanticMappings pin repeats the default on a token "
       + "your roles would have moved (the pin would keep the role from rendering). validate stays offline unless you add "
-      + "--site, which also reads the site's image records to report placed images that have no default description.",
+      + "--site, which also reads the site's image records to report placed images that have no default description. "
+      + "Unknown settings in taproot-styles.json and site-publishing-preferences.json fail validation and theme push, including dry runs.",
       `Plan a combined change: when pages, the footer, the theme and navigation all changed, ${CLI_BINARY_NAME} plan `
       + "checks them against the live site and lists the steps in the order they must run, each ready, blocked or "
       + `nothing to do; ${CLI_BINARY_NAME} apply --plan <planHash> runs them through the ordinary push verbs and refuses `
       + "a plan the workspace or the site has moved past. After a failed step, plan again: finished steps read as "
       + "nothing to do.",
       `Push: ${CLI_BINARY_NAME} theme push --dry-run first: it reads the site and lists the JSON paths at which each `
-      + "settings file differs from it, and says whether the baseline pull recorded is still current. Then "
+      + "settings file differs from it, and says whether the baseline pull recorded is still current. It previews "
+      + "local footer content alongside theme changes. Run footer push --dry-run for the footer draft alone. To apply "
+      + "both edits, run footer push first. Then "
       + `${CLI_BINARY_NAME} theme push saves both themes, the appearance scalars, header/footer contexts and logo variants in `
       + "one transaction fenced by that baseline: a concurrent change to any of those fields refuses the whole push "
       + "(theme.concurrent_modification) and nothing is written; keep copies of the edited files, pull, re-apply, "
@@ -774,7 +786,9 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "authenticates with its own handoff either way. With --handoff, stagingPreview.url is a fresh, single-use "
       + "two-minute handoff, minted after checks. It is emitted only in final JSON, excluded from progress and "
       + "GITHUB_OUTPUT; keep it private. Without it, stagingPreview.reason is staging.handoff_not_requested and "
-      + "'staging review' mints one. The staging cookie lasts five minutes and remains subject to current "
+      + "'staging review' mints one after the first successful staging deployment. Check stagingHosting in status "
+      + "for staging host setup and acknowledged release separately from candidate readiness. The staging cookie lasts "
+      + "five minutes and remains subject to current "
       + "site/host/credential permission. Each run mints its own handoff, which ends an earlier review link "
       + "minted with the same key (see 'help preview').",
       `${REDIRECTS_FILE_NAME} is { siteId, revision, entries }, not a bare array. 'redirects pull' writes it and `
@@ -870,6 +884,8 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + `sink is one of ${FORM_SINKS.join(", ")} and defaults to `
       + "'none' (store submissions only); 'newsletter' requests double-opt-in confirmation for the contact address. "
       + "A newsletter sink requires a required email contact field and at least one consent checkbox; every consent checkbox must be checked. "
+      + "If forms push reports forms.newsletter_disabled, use sink: none or ask a Taproot platform administrator to enable "
+      + "Newsletter sink enabled under Site Forms. "
       + `retention_days is ${FORM_RETENTION_DAYS.minimum} to ${FORM_RETENTION_DAYS.maximum} (a site's plan may cap it lower): `
       + "submissions are deleted that many days after they arrive. Leave it out and the site chooses on creation (its "
       + "plan's default, usually 365) and keeps the current value on an update. Shortening it deletes the submissions that fall outside it, "
@@ -1519,7 +1535,7 @@ function placementMatrix() {
       label: definition.label,
       rootPlacement: definition.placement,
       fullBleed: explicit,
-      contentPadding: explicit ? "standard by default; section may choose none" : "implicit section: standard",
+      contentPadding: explicit ? "standard by default; section may choose none" : "implicit: standard",
       well: explicit ? "shared site well by default; none removes the cap" : "shared site well",
       measure: type === FREE_FORM_SECTION_REGISTRY.section.nodeType ? "child-defined" : definition.measure,
     });
@@ -1532,7 +1548,7 @@ function placementMatrix() {
       label: definition.label,
       rootPlacement: definition.rootPlacement,
       fullBleed: rootBand,
-      contentPadding: rootBand ? "component-owned" : "implicit section: standard",
+      contentPadding: rootBand ? "component-owned" : "implicit: standard",
       well: rootBand ? "none at root" : "shared site well",
       measure: definition.measure,
     });
@@ -1716,89 +1732,62 @@ const FREE_FORM_REFERENCE = Object.freeze({
   workspace: Object.freeze({
     directory: "pages/",
     sourceRule: Object.freeze({
-      rule:
-        "One page path has exactly one authoritative editable source. The manifest records its file and sourceFormat.",
+      rule: "Each page path has exactly one authoritative editable source. The manifest records its file and sourceFormat.",
       manifestFields: Object.freeze(["file", "sourceFormat", "baseline"]),
-      pull:
-        "pull keeps a tracked source that is still on disk and never writes a second editable file for the same page.",
+      pull: "Pull preserves a tracked source still on disk and creates no second editable source.",
       internalState:
-        `${INTERNAL_PAGE_BASELINE_DIRECTORY}/<pageId>.pm.json holds the site's document for a page tracked as Markdown, `
-        + "and <pageId>.revision.json beside it records the revision a refused pull already showed you — which is what "
-        + "lets the refusal's own recovery push proceed. Both are internal state: never discovered as a page source "
-        + "and never pushed, and a pull that reconciles the page rewrites or removes them, so they are safe to ignore "
-        + "in version control.",
-      formatChange:
-        "Remove the tracked source, then author the other format beside it. Two editable sources for one path is a "
-        + "refusal, not a guess.",
+        `${INTERNAL_PAGE_BASELINE_DIRECTORY}/<pageId>.pm.json holds the site's document for tracked Markdown. `
+        + "<pageId>.revision.json records the revision a refused pull showed for a recovery push. These files are "
+        + "never discovered as a page source or pushed. A reconciled pull rewrites or removes them. You can ignore them in version control.",
+      formatChange: "Remove the tracked source before writing the other format. Two sources for one path are refused.",
       formatChangeError: "pages.path_conflict",
-      renamedSource:
-        "A tracked source renamed onto the workspace file another page falls back to leaves that page nowhere to be "
-        + "written. Rename or remove it, then pull again.",
+      renamedSource: "If a renamed source occupies another page's fallback file, rename or remove it and pull again.",
       renamedSourceError: "pages.source_conflict",
       conflict:
-        "Markdown is one-way, so a tracked Markdown page whose site state moved since the last pull cannot be "
-        + "rewritten as Markdown: pull refuses before changing anything under pages/ and preserves the site's version "
-        + "as internal state. The site moved when the page's stored-state revision moved, or its display date moved for "
-        + "a page type that has one. A .pm.json page is refreshed when the site moved, and conflicts only when it also "
-        + "has unpushed local edits (its body, or its title, path, description or author in the manifest). The revision "
-        + "covers the stored body, title, path, short description and cover image. For an authored page (Markdown or "
-        + "ProseMirror) approve, staging and production publication never move it; a legal page's version stamp is "
-        + "written at publication and does move it; a place review's effective category is applied only to the "
-        + "release, so a category override does not move it.",
+        "A new stored-state revision or supported display date signals a site edit. For stale tracked Markdown, "
+        + "pull saves the site version internally and refuses before editing pages/. For .pm.json, pull refreshes the site "
+        + "version unless the body or manifest metadata (title, path, description or author) also has local edits. "
+        + "Revision covers the stored body, title, path, short description and cover image. Approval, staging and production "
+        + "leave authored revisions alone. Publishing a legal page stamps its version and changes its revision. "
+        + "Place review category overrides affect the release alone.",
       conflictError: "pages.pull_conflict",
       metadata:
-        "A .pm.json page's title, path and description live in the manifest, not the file. Change the title or "
-        + "description with pages meta set <path> --title/--description; a Markdown page keeps them in its front "
-        + "matter. pull keeps such an edit until pages push sends it, and a site edit to the same page is a "
-        + "pages.pull_conflict. A description over 160 characters is warned about (search results cut it off); "
-        + "over 1000 is refused.",
+        "A .pm.json page's title, path and description live in the manifest. Edit title or description with "
+        + "pages meta set <path> --title/--description. Edit Markdown metadata in front matter. Pull keeps local edits "
+        + "until push and refuses a concurrent site edit. Descriptions over 160 characters get a search cutoff warning. "
+        + "Over 1000 is refused.",
       authorship:
-        "Pages are authorless by default: a page created without an author publishes with no byline, and pages push "
-        + "lists the pages it created that way in pages.authorless. Name an author with author: in the front matter "
-        + "(every template) or, for a .pm.json page, pages meta set <path> --author. An author is a site author "
-        + "without a Taproot account, named by handle (jane-doe), or a site member who can create pages, named by "
-        + "email address. authors list shows who can be named and rewrites authors.json; authors add <handle> "
-        + "--name <name> [--email <address>] creates a site author, whose address stays private. A site author's "
-        + "name appears on the byline and in structured data, with no profile link or follow button. authors add "
-        + "again with the same handle and name succeeds (existing: true); another name for a taken handle is "
-        + "authors.handle_taken. Only the CLI assigns authors, and only to a page that has none. authors.json is as old "
-        + "as the last pull or authors list, so offline commands (validate, pages meta set) only warn "
-        + "(pages.author_unverified) about a name it lacks; pages push and plan read the site's current list once on a "
-        + "miss and refuse only a name the site lacks. The CLI only fills a page that has no author: a different one "
-        + "already on the page is pages.author_conflict, which names the way out (pages meta set <path> --author "
-        + "<the site's author> for a .pm.json page, the author: line for Markdown, or pages meta set <path> --author "
-        + "\"\" to drop an author that was never sent), naming the author a page already has changes nothing, and a "
-        + "name that is unknown or belongs to a member who cannot create pages is pages.author_unknown either way. "
-        + "Text that is neither a handle nor an address is pages.author_invalid.",
+        "Pages start authorless. pages push lists new pages without a byline in pages.authorless. Set author: in front "
+        + "matter for any template or use pages meta set <path> --author for .pm.json. Use a site author's handle "
+        + "(jane-doe) or the email of a member who can create pages. authors list refreshes authors.json. "
+        + "authors add <handle> --name <name> [--email <address>] creates a site author with a private email, "
+        + "a byline and structured data. Site authors have no Taproot account, profile link or follow button. "
+        + "Reusing a handle and name returns existing: true. A different name triggers authors.handle_taken. "
+        + "Only the CLI assigns authors, and only to authorless pages. Repeating the assigned author is a no-op. "
+        + "A different author triggers pages.author_conflict. Restore the site's author in front matter or with "
+        + "pages meta set <path> --author. Use --author \"\" to clear an unsent assignment. "
+        + "Offline validate and pages meta set warn pages.author_unverified on authors.json misses. pages push "
+        + "and plan check the live list once on a miss. Unknown or ineligible authors trigger pages.author_unknown. "
+        + "Text that is neither a handle nor an address triggers pages.author_invalid.",
       authorshipErrors: Object.freeze(["pages.author_invalid", "pages.author_unknown", "pages.author_conflict"]),
       conflictDetail:
-        "A reported conflict names the JSON paths at which the site's document differs from the copy this workspace "
-        + "last reconciled with, in error.differences, which carries three states. Absent: the two documents were "
-        + "never compared, because this workspace kept no copy of the site's previous version. Empty: they were "
-        + "compared and the body is identical, so the change was to the page's title, path, description, cover image "
-        + "or display date, none of which is part of the body. Non-empty: the JSON paths at which the body differs. "
-        + "These paths explain a refusal; they never decide whether it happens.",
+        "error.differences is absent when the workspace has no baseline document to compare. An empty list means "
+        + "only title, path, description, cover image or display date changed. Otherwise it lists changed JSON body paths. "
+        + "These paths explain the refusal.",
       pushConflict:
-        "pages push fails closed on a concurrent remote edit: the site reports each page's stored-state revision, the "
-        + "workspace records the revision of what it last wrote or pulled, and a push whose target now carries a "
-        + "different revision is refused before any page is sent. The refusal carries both revisions in "
-        + "error.alternatives, recorded first and live second. The guard is armed once both are known — a page this "
-        + "workspace has never reconciled with, or a Taproot that predates the revision contract, leaves it unarmed "
-        + "rather than refusing every push. A pull that refuses records the revision it showed you, so the pull "
-        + "conflict's own recovery push still goes through; a page that moved again since is refused again.",
+        "pages push compares recorded and live revisions when both are known. A mismatch stops all writes and lists "
+        + "the recorded revision first in error.alternatives. A refused pull records the revision it showed for a recovery push. "
+        + "A later site edit invalidates that recovery. Workspaces without a reconciled revision and older servers leave the guard unarmed.",
       pushConflictError: "pages.push_conflict",
       revisionSource:
-        "baseline.revision in the manifest, from bodyRevision on the page read, the page listing, and the create and "
-        + "update responses. It is opaque: compare it, never derive or parse it.",
+        "The manifest's baseline.revision comes from bodyRevision on page reads, listings, creates and updates. "
+        + "Compare the opaque value directly.",
       conflictRecovery:
-        "Either push the local source to make the site match it, or delete the local source and pull again to adopt "
-        + "the site's document as that page's source. A page whose conflict names no body difference (an empty "
-        + "differences list) changed only its title, path, description, cover image or display date, so the "
-        + "same two choices apply.",
+        "Either push the local source or delete the local source and pull the site's document. "
+        + "Use the same choices when an empty differences list reports a metadata-only change.",
       pushSelection:
-        "pages push <path> validates the selected page exactly as a whole push would, including every cross-page "
-        + "guard that can affect it. It does not convert or validate pages it is not sending; pages push with no "
-        + "path is the command that reports every authored page.",
+        "pages push <path> converts and validates the selected page with every cross-page guard that applies. "
+        + "pages push with no path is the command that reports every authored page.",
     }),
     formats: Object.freeze([
       Object.freeze({
@@ -2012,12 +2001,96 @@ export function listPageTypeReferences() {
   });
 }
 
+const PAGE_INSET = Object.freeze({
+  file: "settings/taproot-styles.json",
+  path: "settings.contentInset",
+  helpCommand: `${CLI_BINARY_NAME} help appearance`,
+});
+
+const RECIPE_ANCHOR = Object.freeze({
+  name: "recipe.anchor",
+  value: "#recipe",
+  where: "the recipe card on every recipe page that renders it",
+  source: "recipe card",
+});
+
+const BADGE_PAGE_TYPES = new Set(["article", "album", "recipe", "place-review"]);
+function pageBadgeReference(type) {
+  return {
+    setting: "pageTagBadges",
+    default: DEFAULT_PAGE_TAG_BADGES,
+    renders: "On Standard sites, page displays authored tags in the page header. Page-and-cards also displays them in folder indexes and Latest Posts cards.",
+    visibility: "Badges show explicitly assigned tags from the release’s selected page version, sorted alphabetically ignoring case. System tags and tags from member-only pages are omitted.",
+    preview: "Generator-backed authoring preview shows the badges. The editor page preview and component previews keep their existing markup.",
+    destinations: "Use settings.tagDestinations in settings/site-publishing-preferences.json to link a tag to a page resource ID. "
+      + "Tags without a current published destination appear as plain badges. See help appearance for the complete tag listing workflow.",
+    componentProperties: getSettableComponentProperties()
+      .filter(property => property.component === "esp-badge" && property.syntax === "color").map(({ name }) => name),
+    ...(supportsBadgeFocusRing() ? { focusRing: `Set the outside focus ring separately with ${BADGE_FOCUS_RING}. `
+      + "It defaults to --esp-color-link. Theme resolve checks 3:1 against surrounding surfaces." } : {}),
+    ...(type === "recipe" ? {
+      recipeMetadata: "The bottom tag bar shows the same authored badges and links as the header, even when pageTagBadges is off. "
+        + "Set recipeTagsContent to metadata or both to include category, cuisine and method. Both keeps the authored badge and its link for a shared name, ignoring case. "
+        + "Metadata links can use a matching site tag's destination or an explicit recipeMetadataDestinations entry. See help settings.",
+    } : {}),
+  };
+}
+
 export function getPageTypeReference(type) {
-  if (type === "free-form") return { ...FREE_FORM_REFERENCE, components: listComponentTypeReferences() };
-  return getTypedPageReference(type);
+  if (type === "free-form") {
+    return {
+      ...FREE_FORM_REFERENCE,
+      components: listComponentTypeReferences(),
+      contentInset: PAGE_INSET,
+      fixedValues: Object.freeze([]),
+      tokenReach: getPageTokenReach(type),
+    };
+  }
+  const page = getTypedPageReference(type);
+  if (!page) return undefined;
+  return Object.freeze({
+    ...page,
+    ...(BADGE_PAGE_TYPES.has(type) ? { tagBadges: pageBadgeReference(type) } : {}),
+    contentInset: PAGE_INSET,
+    fixedValues: Object.freeze(type === "recipe" ? [RECIPE_ANCHOR] : []),
+    tokenReach: getPageTokenReach(type),
+  });
+}
+
+export function getTokenReference() {
+  return {
+    ...buildTokenPaintCatalog(),
+    pinning: "structure drives both border and shadow, and pinning either through semanticMappings "
+      + "(with its token in explicitMappingTokens at the root) colors it alone.",
+  };
+}
+
+function formatTokenReference({ tokens, paintCatalog, pinning }) {
+  const derivations = Object.entries(tokens).map(([name, { derivation, note }]) => {
+    const rolePlan = derivation === null ? note : `${derivation.role}.${derivation.slot} — ${derivation.defaultStop}`;
+    return `  ${name.padEnd(18)} ${rolePlan}`;
+  });
+  return [
+    "What each token paints",
+    ...formatTokenPaints(tokens, paintCatalog),
+    "",
+    "Static role plan and default lightness stops",
+    ...derivations,
+    "",
+    pinning,
+    "",
+  ].join("\n");
+}
+
+function formatPageTokenReach(rows = []) {
+  if (!rows.length) return "";
+  return "\n\nTemplate token reach\n" + rows.map(({ token, file, markup, part, label }) =>
+    `  ${label} — ${token} (${file}, ${markup}, ${part})`
+  ).join("\n") + "\n";
 }
 
 function schemaLabel(schema) {
+  if (schema.anyOf) return schema.anyOf.map(schemaLabel).join(" | ");
   if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
   if (schema.type === "array") return `array<${schemaLabel(schema.items)}>`;
   if (Array.isArray(schema.type)) return schema.type.join(" | ");
@@ -2157,6 +2230,8 @@ export function formatReferenceResult(result) {
   switch (result.topic) {
     case "fonts":
       return formatFontCatalog(result.fonts);
+    case "tokens":
+      return formatTokenReference(result);
     case "topics":
       return `Usage: ${CLI_BINARY_NAME} help <topic> [name] [--json]\n\nReference topics:\n${
         result.topics.map((topic) => `  ${topic.usage.padEnd(48)} ${topic.summary}`).join("\n")
@@ -2191,7 +2266,18 @@ export function formatReferenceResult(result) {
     }
     case "page": {
       const page = result.page;
-      if (page.type !== "free-form") return formatTypedPageReference(page);
+      const inset = page.contentInset;
+      const styling = `\n\nContent inset uses ${inset.path} in ${inset.file}. See ${inset.helpCommand}.\n`
+        + formatFixedValues(page.fixedValues) + formatPageTokenReach(page.tokenReach);
+      if (page.type !== "free-form") {
+        const badges = page.tagBadges;
+        const badgeText = badges
+          ? "\n\nTag badges (" + badges.setting + ", default " + badges.default + ")\n  "
+            + [badges.renders, badges.visibility, badges.preview, badges.destinations, badges.recipeMetadata, badges.focusRing].filter(Boolean).join(" ")
+            + "\n  Theme properties: " + badges.componentProperties.join(", ")
+          : "";
+        return `${formatTypedPageReference(page).trimEnd()}${badgeText}${styling}`;
+      }
       const markdownFormat = page.workspace.formats.find((format) => format.extension === ".md");
       const sourceRule = page.workspace.sourceRule;
       return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace:\n${
@@ -2241,7 +2327,7 @@ export function formatReferenceResult(result) {
         page.components.map((component) => `  ${component.type.padEnd(16)} ${component.summary}`).join("\n")
       }\n\nWorkflow:\n${
         page.workflow.map((step) => `  ${step.command}: ${step.result}`).join("\n")
-      }\n\nUse --json for exact metadata and component-node shapes.\n`;
+      }${styling}\nUse --json for exact metadata and component-node shapes.\n`;
     }
     case "component": {
       const component = result.component;

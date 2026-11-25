@@ -1,5 +1,11 @@
-import { mintStagingPreviewHandoff, withRefusalGuidance } from "../api.js";
+import {
+  getStagingPreviewStatus,
+  mintStagingPreviewHandoff,
+  STAGING_HOSTING_SETUP_GUIDANCE,
+  withRefusalGuidance,
+} from "../api.js";
 import { STAGING_REVIEW_SESSION_NOTE, VERB_STAGING_REVIEW } from "../constants.js";
+import { SiteAuthoringError } from "../errors.js";
 import { openSession, successResult } from "../session.js";
 
 export const STAGING_REVIEW_GUIDANCE = "Open the URL once in a browser, then switch the site's theme toggle between "
@@ -20,6 +26,26 @@ export const STAGING_REVIEW_GUIDANCE = "Open the URL once in a browser, then swi
 export async function stagingReview(invocation) {
   const { client, siteId, now, onProgress } = await openSession(invocation);
   return await withRefusalGuidance(onProgress, "staging review", async () => {
+    const staging = await getStagingPreviewStatus(client, siteId);
+    if (!staging.ready) {
+      throw new SiteAuthoringError("staging.host_unavailable", STAGING_HOSTING_SETUP_GUIDANCE, { field: "Hosting" });
+    }
+    if (staging.hasStagedRelease === false) {
+      throw new SiteAuthoringError(
+        "staging.deployment_required",
+        "There is no acknowledged staging release to review. Run 'taproot-site deploy --staging' first "
+          + "or wait for the first staging deployment to finish.",
+        { field: "staging" },
+      );
+    }
+    if (staging.hasStagedRelease !== true) {
+      throw new SiteAuthoringError(
+        "staging.release_status_unavailable",
+        "Taproot could not confirm a staging release. Retry on an updated server, or run "
+          + "'taproot-site deploy --staging --handoff' when ready to stage a release.",
+        { field: "staging" },
+      );
+    }
     onProgress("Minting a fresh single-use staging review handoff.");
     const handoff = await mintStagingPreviewHandoff(client, siteId, { now, returnPath: invocation.reviewPath });
     onProgress(`Staging review handoff minted for ${handoff.stagingUrl}. ${STAGING_REVIEW_GUIDANCE}`);

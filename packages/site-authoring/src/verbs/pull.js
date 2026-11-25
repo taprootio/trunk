@@ -1,7 +1,12 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import {
   getNavigation,
   getPage,
   getSettingsGroup,
+  getSiteAuthoringCapabilities,
   getSitePresentation,
   getSiteRedirectMap,
   listSiteAuthors,
@@ -9,6 +14,7 @@ import {
   listSitePages,
   PAGE_STATUS_DRAFT,
   PAGE_STATUS_UNKNOWN,
+  requireAuthoredTagSnapshot,
   withRefusalGuidance,
 } from "../api.js";
 import {
@@ -17,6 +23,8 @@ import {
   SURFACE_DOCS_PRESENTATION,
   VERB_PULL,
 } from "../constants.js";
+import { tagDestinationCatalogSlugs } from "../appearance-contract.js";
+import { validateAuthoredTagNames } from "../authored-tag-names.js";
 import { AUTHORS_FILE_NAME, parseAuthorReference, projectAuthorsForWorkspace } from "../authors-contract.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry } from "../footer-workspace.js";
@@ -25,6 +33,7 @@ import { projectRedirectMapForWorkspace, REDIRECTS_FILE_NAME } from "../redirect
 import { navigationManifestEntry } from "../navigation-workspace.js";
 import { redirectsManifestEntry } from "../redirects-workspace.js";
 import { projectNavigationForWorkspace } from "./nav-push.js";
+import { parseFrontMatter } from "./pages-push.js";
 import { boundedList, openSession, successResult } from "../session.js";
 import {
   projectSettingsGroup,
@@ -43,7 +52,9 @@ import {
   isLegalTemplateType,
   isAuthorableTemplateType,
   isGeneratedTemplateType,
+  projectAuthoredTagSnapshot,
   sentDisplayDate,
+  supportsAuthoredTagWireType,
   TEMPLATE_LEGAL,
   workspaceDocumentFromPage,
 } from "../typed-pages.js";
@@ -80,6 +91,7 @@ import {
   workspaceContentHash,
   workspaceFileExists,
   workspaceFileNameForPage,
+  workspacePageSourceBodyHash,
   readManifest,
   writeManifest,
   writeWorkspaceFile,
@@ -149,11 +161,13 @@ function retiredSourceRecords(value) {
  * recorded content key covers exactly those and the source bytes.
  */
 function metadataEditedLocally(source, templateType) {
+  const { contentKey, sourceHash, sourceBodyHash } = source.baseline ?? {};
   return source.sourceFormat !== PAGE_SOURCE_FORMAT_MARKDOWN
     && !isGeneratedTemplateType(templateType)
-    && source.baseline?.contentKey !== undefined
-    && source.baseline?.sourceHash !== undefined
-    && pageContentKey(source.baseline.sourceHash, source.metadata) !== source.baseline.contentKey;
+    && contentKey !== undefined
+    && sourceHash !== undefined
+    && pageContentKey(sourceHash, source.metadata) !== contentKey
+    && (sourceBodyHash === undefined || pageContentKey(sourceBodyHash, source.metadata) !== contentKey);
 }
 
 /**
@@ -259,9 +273,9 @@ function describeDifferenceSummary(differences) {
  * A file that cannot be parsed is certainly not what pull wrote, so it counts
  * as authored and is kept rather than refreshed over.
  */
-function holdsRemoteDocument(sourceBytes, remoteHash) {
+function holdsRemoteDocument(sourceBytes, remoteHash, sourceBodyHash) {
   try {
-    return canonicalDocumentHash(JSON.parse(sourceBytes.toString("utf8"))) === remoteHash;
+    return (sourceBodyHash ?? canonicalDocumentHash(JSON.parse(sourceBytes.toString("utf8")))) === remoteHash;
   } catch {
     return undefined;
   }
@@ -275,6 +289,100 @@ function parsePageDocument(bytes) {
   } catch {
     return undefined;
   }
+}
+
+function sourceWithTags(document, tags) {
+  return tags === undefined ? document : { ...document, tags };
+}
+
+function sourceWithoutTags(document) {
+  const { tags: _tags, ...body } = document;
+  return body;
+}
+
+function serializePage(document) {
+  return Buffer.from(`${JSON.stringify(document, undefined, 2)}\n`, "utf8");
+}
+
+function savedTagBaseline(baseline) {
+  return baseline?.authoredTagRevision === undefined ? {} : {
+    authoredTagRevision: baseline.authoredTagRevision,
+    authoredTagSlugs: baseline.authoredTagSlugs,
+  };
+}
+
+function projectedPageTags(page, summary, onProgress) {
+  const snapshot = requireAuthoredTagSnapshot(page);
+  const projection = projectAuthoredTagSnapshot(snapshot);
+  if ("reason" in projection) {
+    onProgress(sanitizeDiagnostic(
+      `Page '${displayPagePath(summary.path)}' has authored tags this workspace cannot represent. ${projection.reason} `
+        + "Omit tags from the source for a body-only push that preserves the site's tag assignments.",
+    ));
+    return projection;
+  }
+  return { ...projection, revision: snapshot.revision };
+}
+
+function markdownSourceTags(sourceBytes, file) {
+  const { fields, candidates, fault } = parseFrontMatter(sourceBytes.toString("utf8"), file);
+  if (fault?.field === "tags") throw fault;
+  if (candidates.has("tags")) {
+    throw new SiteAuthoringError("pages.front_matter_duplicate", `'${file}' declares tags twice.`, { field: "tags" });
+  }
+  if (!fields.has("tags")) return undefined;
+  try {
+    return JSON.parse(fields.get("tags"));
+  } catch {
+    throw new SiteAuthoringError("pages.tags_invalid", `Use a one-line JSON array of tag names in '${file}'.`, {
+      field: "tags",
+    });
+  }
+}
+
+function sameTagSlugs(left, right) {
+  return Array.isArray(right) && left.length === right.length && left.every((slug, index) => slug === right[index]);
+}
+
+function tagPullConflict(source, projection) {
+  const live = boundedList(projection.names, 4);
+  const names = live.items.map((name) => JSON.stringify([...name].slice(0, 40).join("")));
+  const suffix = live.truncated ? " and more" : "";
+  const shown = names.length === 0 ? "no authored tags" : `${names.join(", ")}${suffix}`;
+  return new SiteAuthoringError(
+    "pages.tag_pull_conflict",
+    `Authored tags changed for '${source.file}'. Back up your changes, align its tags with the site's list, then `
+      + `run 'taproot-site pull' again at the same path before reapplying changes. The site has ${shown}.`,
+    { field: source.file, alternatives: live.items },
+  );
+}
+
+/** The local source and the saved tag baseline after a retained page reconciles. */
+function reconcileTrackedTags({ source, projection, sourceBytes, localDocument, markdown, localChanged, conflicted }) {
+  const tags = localDocument?.tags;
+  const saved = savedTagBaseline(source.baseline);
+  if (projection === undefined || conflicted) return { tags, baseline: saved };
+  if ("reason" in projection) return { tags, baseline: {} };
+  if (!markdown && localDocument === undefined) return { tags, baseline: saved };
+
+  const localTags = markdown ? markdownSourceTags(sourceBytes, source.file) : tags;
+  const baseline = (slugs) => ({ authoredTagRevision: projection.revision, authoredTagSlugs: slugs });
+  if (localTags === undefined) return { tags, baseline: baseline(null) };
+
+  const local = validateAuthoredTagNames(localTags);
+  if ("reason" in local) {
+    throw new SiteAuthoringError("pages.tags_invalid", `'${source.file}', ${local.field}. ${local.reason}`, {
+      field: local.field,
+    });
+  }
+  if (projection.revision === saved.authoredTagRevision) return { tags, baseline: saved };
+  if (sameTagSlugs(local.slugs, projection.slugs)) return { tags, baseline: baseline(local.slugs) };
+  if (sameTagSlugs(local.slugs, saved.authoredTagSlugs)) {
+    return markdown || localChanged
+      ? { tags, baseline: saved }
+      : { tags: projection.names, baseline: baseline(projection.slugs) };
+  }
+  throw tagPullConflict(source, projection);
 }
 
 /**
@@ -313,7 +421,7 @@ async function readPreviousRemoteDocument({ workspaceDir, baselineFile, sourceBy
 }
 
 /** The JSON paths at which the site's document moved, when that is knowable. */
-async function describeRemoteMovement({ workspaceDir, baselineFile, sourceBytes, markdown, localChanged, body }) {
+async function describeRemoteMovement({ workspaceDir, baselineFile, sourceBytes, markdown, localChanged, body, taggedTemplate }) {
   const previous = await readPreviousRemoteDocument({
     workspaceDir,
     baselineFile,
@@ -321,7 +429,9 @@ async function describeRemoteMovement({ workspaceDir, baselineFile, sourceBytes,
     markdown,
     localChanged,
   });
-  return previous === undefined ? undefined : describeJsonDifferences(previous, body);
+  return previous === undefined
+    ? undefined
+    : describeJsonDifferences(taggedTemplate ? sourceWithoutTags(previous) : previous, body);
 }
 
 function bodyStatusFor(summary) {
@@ -686,6 +796,7 @@ export async function pull(invocation) {
   // are the whole of what this workspace holds for it.
   const presentationOnly = surface === SURFACE_DOCS_PRESENTATION;
 
+  let stageDirectory;
   return await withRefusalGuidance(onProgress, "pull", async () => {
     let pages = [];
     let truncated = false;
@@ -700,6 +811,63 @@ export async function pull(invocation) {
     }
     const live = pages.filter((summary) => !isGonePage(summary));
     const authorable = live.filter((summary) => isAuthorableTemplateType(summary.templateType));
+    const capabilities = authorable.some((summary) => supportsAuthoredTagWireType(summary.templateType))
+      ? await getSiteAuthoringCapabilities(client, siteId)
+      : undefined;
+    const readsAuthoredTags = (summary) =>
+      capabilities !== undefined && supportsAuthoredTagWireType(summary.templateType);
+
+    const readFreshProjection = async (summary, file) => {
+      onProgress(`Reading page '${summary.path}'.`);
+      const page = await getPage(client, summary.pageId, bodyStatusFor(summary));
+      const tagProjection = readsAuthoredTags(summary) ? projectedPageTags(page, summary, onProgress) : undefined;
+      const body = await workspaceBodyFromPage(page, summary.templateType);
+      const entry = {
+        description: typeof page.shortDescription === "string" ? page.shortDescription : "",
+        title: titleFromRead(page, summary),
+        path: pathFromRead(page, summary),
+      };
+      if (body === undefined) {
+        onProgress(`Page '${summary.path}' has no readable body; snapshotting metadata only.`);
+        return { entry };
+      }
+
+      const confirmedTags = tagProjection === undefined || "reason" in tagProjection ? undefined : tagProjection;
+      const tags = confirmedTags?.names.length > 0 ? confirmedTags.names : undefined;
+      const source = serializePage(sourceWithTags(body, tags));
+      const sourceHash = workspaceContentHash(source);
+      const remoteHash = canonicalDocumentHash(body);
+      const sourceBodyHash = supportsAuthoredTagWireType(summary.templateType) ? remoteHash : undefined;
+      const revision = normalizePageBodyRevision(page.bodyRevision);
+      const displayDate = trackedDisplayDate(page, summary.templateType);
+      return {
+        source,
+        entry: {
+          ...entry,
+          file,
+          workspaceMode: PAGE_WORKSPACE_MODE_EDITABLE,
+          sourceFormat: pageSourceFormat(file),
+          ...(isGeneratedTemplateType(summary.templateType) ? { generated: generatedIdentity(body.data) } : {}),
+          ...(isLegalTemplateType(summary.templateType) ? { legal: legalIdentity(body.data) } : {}),
+          baseline: {
+            remoteHash,
+            sourceHash,
+            contentKey: pageContentKey(tags === undefined ? sourceHash : sourceBodyHash, {
+              ...entry,
+              author: summary.authorRef,
+            }),
+            ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
+            ...(revision === undefined ? {} : { revision }),
+            ...(displayDate === undefined ? {} : { displayDate }),
+            ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
+            ...(confirmedTags === undefined ? {} : {
+              authoredTagRevision: confirmedTags.revision,
+              authoredTagSlugs: tags === undefined ? null : confirmedTags.slugs,
+            }),
+          },
+        },
+      };
+    };
     // Generated-page sources recorded apart as retired. One whose page the site
     // lists again (a bounded listing left it out last time) takes its file back
     // as that page's source; with no baseline, pull compares the bytes with the
@@ -949,6 +1117,8 @@ export async function pull(invocation) {
       if (source === undefined) continue;
       onProgress(`Reading page '${summary.path}'.`);
       const page = await getPage(client, summary.pageId, bodyStatusFor(summary));
+      const taggedTemplate = supportsAuthoredTagWireType(summary.templateType);
+      const tagProjection = readsAuthoredTags(summary) ? projectedPageTags(page, summary, onProgress) : undefined;
       const body = await workspaceBodyFromPage(page, summary.templateType);
       const description = typeof page.shortDescription === "string" ? page.shortDescription : "";
       if (body === undefined) {
@@ -960,7 +1130,16 @@ export async function pull(invocation) {
         // one; without the baseline the next pull could not tell it from the
         // site's values and would overwrite it.
         const metadataKept = metadataEditedLocally(source, summary.templateType);
-        const keptBaseline = metadataKept ? withHeldAuthor(source.baseline, summary.authorRef) : undefined;
+        const {
+          authoredTagRevision: _tagRevision, authoredTagSlugs: _tagSlugs, ...bodyBaseline
+        } = source.baseline ?? {};
+        const tagBaseline = tagProjection !== undefined && "reason" in tagProjection
+          ? {}
+          : savedTagBaseline(source.baseline);
+        const keptBaseline = {
+          ...(metadataKept ? withHeldAuthor(bodyBaseline, summary.authorRef) : {}),
+          ...tagBaseline,
+        };
         if (metadataKept) reportPendingAuthorDisagreement(source, summary, onProgress);
         trackedPlans.set(summary.pageId, {
           // The page is still the generated page it was; losing the record would
@@ -973,7 +1152,7 @@ export async function pull(invocation) {
           author: metadataKept ? source.metadata.author : summary.authorRef,
           file: source.file,
           sourceFormat: source.sourceFormat,
-          ...(keptBaseline === undefined ? {} : { baseline: keptBaseline }),
+          ...(Object.keys(keptBaseline).length === 0 ? {} : { baseline: keptBaseline }),
         });
         continue;
       }
@@ -989,16 +1168,7 @@ export async function pull(invocation) {
           { field: source.file },
         );
       }
-      const serialized = Buffer.from(`${JSON.stringify(body, undefined, 2)}\n`, "utf8");
-      bufferedBytes += serialized.byteLength;
-      if (bufferedBytes > WORKSPACE_LIMITS.pulledBodyBytes) {
-        throw new SiteAuthoringError(
-          "pages.pulled_bodies_too_large",
-          `The tracked pages of this site exceed ${WORKSPACE_LIMITS.pulledBodyBytes} bytes, which is more than one `
-            + "pull can hold before deciding whether any of them conflict.",
-          { field: PAGES_DIRECTORY },
-        );
-      }
+      const serialized = serializePage(body);
       const remoteHash = canonicalDocumentHash(body);
       const sourceBytes = await readWorkspaceFile(config.workspaceDir, source.file, WORKSPACE_LIMITS.documentBytes);
       const sourceHash = workspaceContentHash(sourceBytes);
@@ -1053,10 +1223,24 @@ export async function pull(invocation) {
       // the formats differ, so the bytes never match — and pull never writes
       // one at all. There is nothing to protect and nothing to compare, so an
       // unrecorded hash simply establishes itself.
-      const localKnown = source.baseline?.sourceHash !== undefined;
-      const sourceMatchesRemote = !localKnown && !markdown ? holdsRemoteDocument(sourceBytes, remoteHash) : undefined;
-      const localChanged = localKnown
-        ? source.baseline.sourceHash !== sourceHash
+      const localDocument = taggedTemplate && !markdown ? parsePageDocument(sourceBytes) : undefined;
+      const sourceBodyHash = localDocument === undefined ? undefined : workspacePageSourceBodyHash(localDocument);
+      const tagAwareComparison = sourceBodyHash !== undefined
+        && (Object.hasOwn(localDocument, "tags") || Array.isArray(source.baseline?.authoredTagSlugs));
+      const savedBodyHash = tagAwareComparison ? source.baseline?.sourceBodyHash : undefined;
+      const localKnown = source.baseline?.sourceHash !== undefined || savedBodyHash !== undefined;
+      const sourceMatchesRemote = !localKnown && !markdown
+        ? holdsRemoteDocument(sourceBytes, remoteHash, tagAwareComparison ? sourceBodyHash : undefined)
+        : undefined;
+      // Before the independent body hash existed, pull recorded the same
+      // projection as canonical remote JSON and pretty-printed source bytes.
+      const matchesLegacyBody = tagAwareComparison && savedBodyHash === undefined
+        && (sourceBodyHash === source.baseline?.remoteHash
+          || workspaceContentHash(serializePage(sourceWithoutTags(localDocument))) === source.baseline?.sourceHash);
+      const localChanged = savedBodyHash !== undefined
+        ? savedBodyHash !== sourceBodyHash
+        : localKnown
+        ? source.baseline.sourceHash !== sourceHash && !matchesLegacyBody
         : !markdown && sourceMatchesRemote !== true;
       // A first revision bypasses the old remote hash. Only the unbaselined
       // ProseMirror path above can compare this source with the site's body;
@@ -1077,6 +1261,26 @@ export async function pull(invocation) {
       const metadataEdited = metadataEditedLocally(source, summary.templateType);
       const keepLocal = markdown || localChanged;
       const conflicted = markdown ? remoteChanged : (localChanged || metadataEdited) && remoteChanged;
+      const reconciled = reconcileTrackedTags({
+        source, projection: tagProjection, sourceBytes, localDocument, markdown,
+        localChanged: localChanged || !localKnown, conflicted,
+      });
+      const refresh = keepLocal || conflicted
+        ? undefined
+        : reconciled.tags === undefined
+        ? serialized
+        : serializePage(sourceWithTags(body, reconciled.tags));
+      const refreshHash = refresh === undefined ? undefined : workspaceContentHash(refresh);
+      const refreshBodyHash = taggedTemplate && refresh !== undefined ? remoteHash : undefined;
+      bufferedBytes += (refresh ?? serialized).byteLength;
+      if (bufferedBytes > WORKSPACE_LIMITS.pulledBodyBytes) {
+        throw new SiteAuthoringError(
+          "pages.pulled_bodies_too_large",
+          `The tracked pages of this site exceed ${WORKSPACE_LIMITS.pulledBodyBytes} bytes, which is more than one `
+            + "pull can hold before deciding whether any of them conflict.",
+          { field: PAGES_DIRECTORY },
+        );
+      }
       if (metadataEdited && !remoteChanged) {
         onProgress(`Kept the local title, path and description of '${source.file}'; push them to send them.`);
       }
@@ -1110,6 +1314,7 @@ export async function pull(invocation) {
           ? {
             remoteHash,
             sourceHash: localChanged ? source.baseline?.sourceHash : sourceHash,
+            ...(source.baseline?.sourceBodyHash === undefined ? {} : { sourceBodyHash: source.baseline.sourceBodyHash }),
             // Carried, never minted here: a kept source is only known to match
             // the site if a push or an earlier pull already said so. When this
             // pull adopts the site's title, path and description (they were not
@@ -1120,26 +1325,32 @@ export async function pull(invocation) {
               : {
                 contentKey: markdown || metadataEdited || source.baseline.sourceHash === undefined
                   ? source.baseline.contentKey
-                  : pageContentKey(source.baseline.sourceHash, {
-                    title: titleFromRead(page, summary),
-                    path: pathFromRead(page, summary),
-                    description,
-                    author: summary.authorRef,
-                  }),
+                  : pageContentKey(
+                    tagAwareComparison ? source.baseline.sourceBodyHash ?? source.baseline.sourceHash : source.baseline.sourceHash,
+                    {
+                      title: titleFromRead(page, summary),
+                      path: pathFromRead(page, summary),
+                      description,
+                      author: summary.authorRef,
+                    },
+                  ),
               }),
+            ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           }
           : {
             remoteHash,
-            sourceHash: workspaceContentHash(serialized),
-            contentKey: pageContentKey(workspaceContentHash(serialized), {
+            sourceHash: refreshHash,
+            ...(refreshBodyHash === undefined ? {} : { sourceBodyHash: refreshBodyHash }),
+            contentKey: pageContentKey(reconciled.tags === undefined ? refreshHash : refreshBodyHash, {
               title: titleFromRead(page, summary),
               path: pathFromRead(page, summary),
               description,
               author: summary.authorRef,
             }),
+            ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
@@ -1148,7 +1359,7 @@ export async function pull(invocation) {
         // refusal names that copy as where the site's document now is.
         ...(keepLocal || conflicted
           ? { baselineBody: serialized, baselineFile }
-          : { refresh: serialized, baselineFile }),
+          : { refresh, baselineFile }),
       });
       if (remoteChanged) {
         // A refusal for this same version already worked this out, against a
@@ -1188,6 +1399,7 @@ export async function pull(invocation) {
             markdown,
             localChanged,
             body,
+            taggedTemplate,
           });
         // Sanitized as one message: the page path is server data and the paths
         // are drawn from an untrusted document, and the same strings reach
@@ -1226,6 +1438,22 @@ export async function pull(invocation) {
               + "one wins.",
         );
       }
+    }
+
+    // A malformed snapshot on an untracked typed page must also fail before
+    // touching the workspace. Spool each validated projection as it arrives
+    // so a fresh pull need only hold one of those bodies in memory at a time.
+    const stagedFresh = new Map();
+    for (const summary of authorable) {
+      if (tracked.has(summary.pageId) || !readsAuthoredTags(summary)) continue;
+      const { entry, source } = await readFreshProjection(summary, pageFiles.get(summary.pageId));
+      let stageFile;
+      if (source !== undefined) {
+        stageDirectory ??= await mkdtemp(path.join(tmpdir(), "taproot-pull-pages-"));
+        stageFile = path.join(stageDirectory, String(stagedFresh.size));
+        await writeFile(stageFile, source, { mode: 0o600 });
+      }
+      stagedFresh.set(summary.pageId, { entry, stageFile });
     }
 
     // Internal state, written before the refusal below on purpose: it is what
@@ -1281,6 +1509,7 @@ export async function pull(invocation) {
         isGenerated: summary.isGenerated,
         workspaceMode: PAGE_WORKSPACE_MODE_METADATA_ONLY,
         ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
+        ...(summary.reviewAuthorMissing === undefined ? {} : { reviewAuthorMissing: summary.reviewAuthorMissing }),
       };
       if (isAuthorableTemplateType(summary.templateType)) {
         // This pull is reconciling the page, so the manifest below carries the
@@ -1320,40 +1549,13 @@ export async function pull(invocation) {
           manifestPages.push(entry);
           continue;
         }
-        onProgress(`Reading page '${summary.path}'.`);
-        const page = await getPage(client, summary.pageId, bodyStatusFor(summary));
-        const body = await workspaceBodyFromPage(page, summary.templateType);
-        entry.description = typeof page.shortDescription === "string" ? page.shortDescription : "";
-        entry.title = titleFromRead(page, summary);
-        entry.path = pathFromRead(page, summary);
-        if (body === undefined) {
-          // The server accepts and stores a body it never validates, so an
-          // unreadable one is a real state. It is reported rather than written
-          // as an empty document that a later push would send back.
-          onProgress(`Page '${summary.path}' has no readable body; snapshotting metadata only.`);
-        } else {
-          entry.file = pageFiles.get(summary.pageId);
-          if (isGeneratedTemplateType(summary.templateType)) entry.generated = generatedIdentity(body.data);
-          if (isLegalTemplateType(summary.templateType)) entry.legal = legalIdentity(body.data);
-          const source = Buffer.from(`${JSON.stringify(body, undefined, 2)}\n`, "utf8");
-          entry.workspaceMode = PAGE_WORKSPACE_MODE_EDITABLE;
-          entry.sourceFormat = pageSourceFormat(entry.file);
-          const revision = normalizePageBodyRevision(page.bodyRevision);
-          const displayDate = trackedDisplayDate(page, summary.templateType);
-          entry.baseline = {
-            remoteHash: canonicalDocumentHash(body),
-            sourceHash: workspaceContentHash(source),
-            contentKey: pageContentKey(workspaceContentHash(source), {
-              title: entry.title,
-              path: entry.path,
-              description: entry.description,
-              author: entry.author,
-            }),
-            ...(revision === undefined ? {} : { revision }),
-            ...(displayDate === undefined ? {} : { displayDate }),
-            ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
-          };
-          await writeWorkspaceFile(config.workspaceDir, entry.file, source);
+        const staged = stagedFresh.get(summary.pageId);
+        const fresh = staged === undefined
+          ? await readFreshProjection(summary, pageFiles.get(summary.pageId))
+          : { entry: staged.entry, source: staged.stageFile === undefined ? undefined : await readFile(staged.stageFile) };
+        Object.assign(entry, fresh.entry);
+        if (fresh.source !== undefined) {
+          await writeWorkspaceFile(config.workspaceDir, entry.file, fresh.source);
           bodies += 1;
           const baselineFile = internalPageBaselineFile(summary.pageId);
           if (baselineFile !== undefined) await deleteWorkspaceFile(config.workspaceDir, baselineFile);
@@ -1422,7 +1624,13 @@ export async function pull(invocation) {
           ? { appearance: appearanceManifestEntry(pulledAppearance) }
           : {}
       ),
-      ...(presentationRevision === undefined ? {} : { presentation: presentationManifestEntry(presentationRevision) }),
+      ...(presentationRevision === undefined ? {} : {
+        presentation: presentationManifestEntry(
+          presentationRevision, presentation.sitePublishingPreferences?.tagDestinations,
+          tagDestinationCatalogSlugs(presentation.tagDestinationCatalog),
+          presentation.sitePublishingPreferences?.recipeMetadataDestinations,
+        ),
+      }),
       ...(formsBaseline === undefined ? {} : { forms: formsBaseline }),
       ...(marketingBaseline === undefined ? {} : { [MARKETING_MANIFEST_KEY]: marketingBaseline }),
       pages: manifestPages,
@@ -1493,5 +1701,7 @@ export async function pull(invocation) {
         files: pulledSettings.map((entry) => entry.file),
       },
     });
+  }).finally(async () => {
+    if (stageDirectory !== undefined) await rm(stageDirectory, { recursive: true, force: true });
   });
 }

@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 
+import { FOOTER_DRAFT_VERSION } from "./footer-content.js";
+import { FOOTER_CTA_STYLES } from "./footer-cta-styles.js";
+
 import { computeThemeProperties } from "@taprootio/espalier/shared/theme-properties";
 
 import {
@@ -33,7 +36,8 @@ import {
   CHROME_REPORT_NAME_RULE,
 } from "./chrome-input.js";
 import { CLI_BINARY_NAME } from "./constants.js";
-import { LOGO_VARIANTS } from "./header-presentation.js";
+import { getSettableComponentProperties } from "./espalier-shared.js";
+import { APPEARANCE_FIXED_VALUES, FOOTER_FIXED_VALUES, FOOTER_LINK_DEFAULTS, formatFixedValues } from "./styling-fixed-values.js";
 import { FOOTER_LOGO_BOX, FOOTER_LOGO_SCALE_LIMITS } from "./footer-branding.js";
 import { FOOTER_ALIGNMENT_LAYOUTS, FOOTER_POSITION_VALUES, FOOTER_TEXT_ALIGN_VALUES } from "./footer-alignment.js";
 import {
@@ -43,22 +47,25 @@ import {
   FOOTER_FIELD_INVENTORY,
   FOOTER_LIMITS,
   FOOTER_READ_ONLY_FIELDS,
+  projectFooterSettingsForWorkspace,
   SOCIAL_LINK_URL_REQUIREMENT,
   SOCIAL_PLATFORM_KEYS,
   validateFooterDocument,
 } from "./footer-contract.js";
 import {
   describeSettingField,
+  formatDefaultRendering,
+  formatReferenceDefault,
+  formatSettingSizes,
   formatSettingsReference,
   PAGE_BACKGROUND_IMAGE_RENDERING,
   PAGE_BACKGROUND_VERSUS_CANVAS,
 } from "./setting-reference.js";
-import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, SETTINGS_TYPE_TAPROOT_STYLES } from "./settings-catalog.js";
+import { SETTINGS_TYPE_BRAND, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, SETTINGS_TYPE_TAPROOT_STYLES } from "./settings-catalog.js";
 import {
   APPEARANCE_COLOR_CONSTRAINT,
   MAXIMUM_THEME_OPEN_MAP_ENTRIES,
   MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS,
-  REQUIRED_THEME_PROPERTIES,
   validateAndLintThemePair,
 } from "./theme-validation.js";
 
@@ -66,26 +73,15 @@ let espalierVersion;
 
 function getEspalierVersion() {
   espalierVersion ??= JSON.parse(
-    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-  ).dependencies["@taprootio/espalier"];
+    readFileSync(new URL("package.json", import.meta.resolve("@taprootio/espalier/espalier.token-manifest.json")), "utf8"),
+  ).version;
   return espalierVersion;
 }
 
-const OPTIONAL_THEME_FIELDS = Object.freeze([
-  "explicitMappingTokens",
-  "boxBackgroundImage",
-  "boxBackgroundImageOpacity",
-  "vellumOpacity",
-  "vellumBackgroundImage",
-  "vellumBackgroundImageOpacity",
-]);
-
-export const THEME_FIELD_NAMES = Object.freeze([
-  ...REQUIRED_THEME_PROPERTIES,
-  ...OPTIONAL_THEME_FIELDS,
-]);
+export { OPTIONAL_THEME_FIELDS, THEME_FIELD_NAMES } from "./theme-validation.js";
 
 const THEME_FIELD_TYPES = Object.freeze({
+  componentProperties: "object",
   explicitMappingTokens: "semantic-token[]",
   stylesheets: "string[]",
   pageBackgroundImage: "string",
@@ -187,7 +183,8 @@ const THEME_GROUPS = Object.freeze([
         maximumNameScalars: MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS,
       }),
       themeField("roles", "Closed map of designer-facing functional color roles.", { keys: ROLE_NAMES }),
-      themeField("contexts", "Open map of named zone-level role, lightness, tone, and mapping rebindings.", {
+      themeField("contexts", "Open map of named zones with role, lightness, tone, mapping, and component property overrides. "
+        + "See taproot-site help tokens for the header and footer hairlines under border.", {
         additionalProperties: true,
         maximumEntries: MAXIMUM_THEME_OPEN_MAP_ENTRIES,
       }),
@@ -295,7 +292,8 @@ const THEME_GROUPS = Object.freeze([
         "pageBackgroundImage",
         "CSS background-image (the app's Page style > Background image). " + PAGE_BACKGROUND_IMAGE_RENDERING
           + " Today it is a CSS url(...) of a delivered image, the src that .taproot-site-media.json records; it tiles "
-          + "at the image's natural pixel size from the top-left. The complete Taproot workspace includes an empty value.",
+          + "at the image's natural pixel size from the top-left. See canvas image in help appearance for the "
+          + "separate side margins. The complete Taproot workspace includes an empty value.",
       ),
       themeField(
         "pageBackgroundImageOpacity",
@@ -307,6 +305,13 @@ const THEME_GROUPS = Object.freeze([
       themeField("vellumOpacity", "Optional modal-vellum opacity.", { minimum: 0, maximum: 1 }),
       themeField("vellumBackgroundImage", "Optional inherited vellum background image."),
       themeField("vellumBackgroundImageOpacity", "Optional vellum image opacity.", { minimum: 0, maximum: 1 }),
+    ]),
+  }),
+  Object.freeze({
+    name: "component-properties",
+    summary: "Set supported component styles in a scheme or a named context.",
+    fields: Object.freeze([
+      themeField("componentProperties", "Optional map of Espalier's settable CSS property names to authored values."),
     ]),
   }),
 ]);
@@ -361,8 +366,9 @@ export const ROLE_RESOLUTION = Object.freeze({
     "Otherwise the token is compiled from the roles, and an APCA contrast check may nudge an action or ink stop so "
     + "the pair stays readable.",
     "Otherwise the Espalier default mapping applies.",
-    "A context rebinds roles, lightness, tones and pins for one zone with the same precedence inside that zone; its "
-    + "pins need no explicitMappingTokens.",
+    "A context rebinds roles, lightness, tones and pins for one zone with the same precedence inside that zone. A root "
+    + "pin applies inside every context unless that context pins the token itself. theme resolve shows the inherited "
+    + "pin as inherited_pin.",
   ]),
 });
 
@@ -405,6 +411,14 @@ function assertExampleContrast(theme, scheme) {
   }
 }
 
+const HEADING_AND_QUOTE_COLORS = Object.freeze([
+  "Per-level colors apply to native h1–h4 under esp-root, including prose, folder, archive, not-found, docs, and profile headings. The published page title uses the h1 color and the recipe card title uses the h2 color. Ingredients and group headings use their own rendered levels.",
+  "Light-DOM component headings can inherit those colors, such as a slotted product-grid title. Component shadow headings and locally styled chrome headings keep the semantic headings color.",
+  "The editor and app draft preview color an authored h3 as h3. If publishing normalizes it to h2, the published page uses the h2 color.",
+  "Set --esp-blockquote-bar-color for the quote bar and --esp-blockquote-glyph-color for the glyph. The glyph follows the bar when unset. The quote fill stays at layer1.",
+  "Espalier measures heading overrides against the scheme or context background at APCA Lc 60. The recipe card paints on layer1, where the same heading may have lower contrast.",
+]);
+
 export function getThemeReference() {
   const version = getEspalierVersion();
   return {
@@ -416,6 +430,8 @@ export function getThemeReference() {
     completeBaselineRequired: true,
     nestedMergeGroups: NESTED_THEME_KEYS,
     groups: THEME_GROUPS,
+    componentProperties: structuredClone(getSettableComponentProperties()),
+    headingAndQuoteColors: HEADING_AND_QUOTE_COLORS,
     vocabulary: {
       roles: ROLE_NAMES,
       colorSources: COLOR_SOURCES,
@@ -431,7 +447,7 @@ export function getThemeReference() {
       "Check the filled action before anything else looks finished. Its ramp stop is chosen by the engine near a mid-band target rather than named by the theme, so seating the ramp — the remedy for every other anchored token — cannot move it, and declaring an action role does not either. The only lever is pinning semanticMappings.actionBackground.",
       "A brand colour between roughly L 0.55 and L 0.83 cannot be a button surface at its own lightness: across that band no ink, not even pure black, reaches the Lc 75 APCA asks of a button label. Espalier then walks the label to the far end of the ramp and the button renders inverted — a dark surface carrying a pale label where the swatch wanted the opposite. Pin the stop just past the band instead. A gold at L 0.81 pinned to a tone at L 0.85 carries a dark label at Lc 76; the same gold left to the engine compiles to a brown one.",
       "Name a tone as a lowercase slug — gold-band, not goldBand. theme push refuses any other name, and refuses a mapping that names a tone its theme or context never declares.",
-      "Run taproot-site theme resolve (offline; add --scheme, --context, or --json) after every edit to see what the theme compiles to: for the root page and each context in both schemes, every semantic color as oklch and hex, whether it is compiled from the roles or pinned (origin compiled, pinned, inherited_pin), and the WCAG contrast of each ink-on-surface pair Espalier defines against AA (4.5:1 text, 3:1 large text and UI). A pair under AA is listed in flags as theme.contrast_text_below_aa with the field to edit; it never fails the run, so decide whether it is a deliberate choice. theme resolve --site shows the site's stored theme for comparison.",
+      "Run taproot-site theme resolve (offline; add --scheme, --context, or --json) after every edit to see what the theme compiles to: for the root page and each context in both schemes, every semantic color as oklch and hex, whether it is compiled from the roles or pinned (origin compiled, pinned, inherited_pin), and the WCAG ratios for semantic and site-chrome pairs against AA (4.5:1 text, 3:1 large text and UI). Paired component properties show Espalier's APCA measurements and adjustment. A pair under AA is listed in flags as theme.contrast_text_below_aa with the field to edit; it never fails the run, so decide whether it is a deliberate choice. theme resolve --site shows the site's stored theme for comparison.",
       "theme push runs Espalier's fit report over the root and every context in both schemes and lists each finding as a warning reading 'fit lint <id>'; theme push --dry-run does the same and writes nothing, and validate does it for an offline fixture. Read the lints before calling a theme done: action-anchor-inversion names a filled action that rendered the opposite way round from the swatches it declares, apca-target-unmet names a pair enforcement could not rescue, and action-canvas-separation and link-hover-ordering cover an action lost in its canvas and a hover weaker than its link. A lint is a warning, not a refusal, so a push still goes through with one — the lints are what tell an agent the design did not survive the compile. Contrast and status-color warnings end with 'Nearest passing value: …' when the CLI finds one: it applied that value to a copy of the theme and checked that the warning clears without raising another, so start there and check again. validate and theme push refuse a font weight a catalog family has no face for (theme.font_weight_unavailable), because the publish would fail, and name the nearest weight it has.",
       "Add named contexts for whole zones, including inverted zones, and rebind lightness when the zone changes brightness. A context that declares its own action needs its own actionBackground pin: without one it compiles at the engine's mid-band stop, and where the root is pinned it carries the root's pin instead, whatever action colour the context declares.",
       "Tune typography, type/space ratios, radii, and viewport interpolation as one layout system.",
@@ -454,24 +470,34 @@ function appearanceColorReference(definition) {
     : {};
 }
 
+const TAG_LISTING_WORKFLOW = Object.freeze([
+  "Set tags: [Soups] on your recipes (see help recipe), then run pages push.",
+  'Create pages/soups.md with an introduction and a component:latest-posts fence containing {"tags":["Soups"],"count":"all"}.',
+  "Run pages push and pull, then find the /soups page's resourceId in .taproot-site-manifest.json.",
+  'In settings/site-publishing-preferences.json set settings.tagDestinations to {"Soups":"<resourceId>"} '
+    + 'and pageTagBadges to "page-and-cards". Teammates need Design permission (site.theme.manage) for these settings.',
+  "Run validate, preview with theme push --dry-run, then run theme push. Approve the pages and deploy to staging.",
+  "The Soups badge on each published recipe and card opens /soups. Taproot does not generate tag pages.",
+]);
+
 export function getAppearanceReference() {
   const scalarFields = APPEARANCE_SCALAR_FIELDS.map((field) => ({
     file: APPEARANCE_FILES[field.settingsType],
     path: "settings." + field.name,
     ...describeSettingField(field.settingsType, field.name),
     type: field.type,
-    ...(field.values ? { values: field.values } : {}),
+    ...(field.values ? { values: [...field.values] } : {}),
     ...(field.minimum !== undefined ? { minimum: field.minimum, maximum: field.maximum } : {}),
     ...(field.maximumLength !== undefined ? { maximumLength: field.maximumLength } : {}),
     ...(field.step !== undefined ? { step: field.step } : {}),
     ...(field.optional ? { optional: true } : {}),
     ...appearanceColorReference(field),
-    default: field.default,
   }));
   return {
     title: "Site appearance workspace and theme-push contract",
     referenceKind: "appearance",
     usage: CLI_BINARY_NAME + " theme push",
+    fixedValues: structuredClone(APPEARANCE_FIXED_VALUES),
     fields: [
       {
         file: APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES],
@@ -489,19 +515,19 @@ export function getAppearanceReference() {
       ...APPEARANCE_FOOTER_FIELDS.map(field => ({
         file: field.file,
         path: field.path,
-        appLabel: field.name === "context" ? "Footer > Colors" : "Footer > Logo",
-        description: field.name === "context"
-          ? "The footer's theme context, declared in both schemes; empty follows the page. Theme push owns it."
-          : "The footer's artwork choice: empty matches the scheme; light or dark forces that effective footer artwork after per-scheme overrides. Theme push owns it.",
-        renders: "Everything in the enabled footer, including its background, text, links and controls.",
-        type: field.type,
-        ...(field.values ? { values: field.values } : {}),
+        ...describeFooterField("FooterSettings", field.name),
         optional: field.optional,
-        default: field.default,
       })),
     ],
-    readOnlyProjections: APPEARANCE_READ_ONLY_FIELDS,
+    readOnlyProjections: APPEARANCE_READ_ONLY_FIELDS.map((field) => ({
+      ...field,
+      ...describeSettingField(
+        field.file === APPEARANCE_FILES[SETTINGS_TYPE_BRAND] ? SETTINGS_TYPE_BRAND : SETTINGS_TYPE_TAPROOT_STYLES,
+        field.path.slice("settings.".length),
+      ),
+    })),
     pageBackgroundVersusCanvas: PAGE_BACKGROUND_VERSUS_CANVAS,
+    tagListingWorkflow: TAG_LISTING_WORKFLOW,
     fieldMap: CLI_BINARY_NAME
       + " help settings maps every pulled field, including the read-only ones, to its app control.",
     imageReferences:
@@ -548,7 +574,35 @@ export function getAppearanceReference() {
       + "A heading's top margin scales the same way. The last text block in a padded section gets the gap as extra "
       + "room before the section ends, and an image banner stays flush with its neighbors. A spacer block adds its "
       + "own height to the gap, so review spacers placed by hand. A site shows the change after its next whole-site "
-      + "render.",
+      + "render. Heading spacing fields take canonical strings from 0 to 6 rem in 0.25 steps, with no units, "
+      + 'leading zeroes or trailing decimal zeroes. For example, "2.5" sets two and a half rem, "0" sets an '
+      + "exact zero gap, and an empty string follows Block spacing. Each value sets the distance between an "
+      + "authored heading and an eligible immediate sibling. Together, the heading’s before value takes precedence "
+      + "over the previous heading’s after value, including zero. Page preview styles its authored levels. Published "
+      + "pages and staged server preview use the normalized published outline. Content edges and boundaries beside "
+      + "banners, spacers, layout-empty blocks or unclassified elements follow Block spacing. A flow with a float "
+      + "or an inheriting image whose effective placement is unknown also keeps the preset. An authored body with "
+      + "adopted content or an integration placement keeps the preset throughout its sections and columns. "
+      + "Headings outside authored flows, such as generated introductions and managed static output, keep their original geometry. "
+      + "For article, album, recipe and place review titles, headingH1SpaceAfter also customizes the gap to the first metadata row. "
+      + "By default, the gaps from the title to metadata and from the byline to tags follow Block spacing. "
+      + "The header has its own gap before the body.",
+    breadcrumbContract:
+      "On Standard sites, published breadcrumb trails show folder ancestors only. breadcrumbSeparator chooses the mark between crumbs, "
+      + "so it needs at least two folder ancestors to be visible. breadcrumbTrailEnd chooses the mark after the last "
+      + "ancestor, with 'same' using the separator and 'none' hiding the end. The marks are site-wide. Set "
+      + "--esp-breadcrumb-separator-color and --esp-breadcrumb-separator-size in each scheme's theme component properties. "
+      + "Set --esp-breadcrumb-separator-stroke-width to a number string from 0.5 to 6 (default 2) for built-in chevron, line-arrow and slash. "
+      + 'For custom artwork, set breadcrumbSeparatorArtwork or breadcrumbTrailEndArtwork under settings in taproot-styles.json '
+      + 'to { "file": "sprig.svg", "color": "theme" }. The file path is relative to the workspace. Theme color follows each scheme. '
+      + 'Use "original" to keep solid artwork colors. Pull returns the normalized geometry, which can be kept or replaced with a new file. '
+      + 'Set an artwork field to "" to restore its preset. Custom between-crumb marks mirror in right-to-left trails. '
+      + "A separate end mark keeps its orientation. The 'same' end reuses the between-crumb mark. "
+      + "Use an ASCII SVG up to 8 KiB with one positive viewBox and 1 to 16 direct paths, up to 1024 characters each. "
+      + "Use solid #RGB, #RRGGBB, currentColor or none paints and optional numeric stroke width from 0 to 64. "
+      + "Separate viewBox numbers and arc flags with spaces. Coordinates must fit ±32768. "
+      + "Groups, transforms, styles, links, XML declarations, DOCTYPE and scripts are refused. "
+      + "An invalid file reports theme.breadcrumb_artwork_invalid and names the file.",
     menuContract:
       "navDrawerStyle 'full-screen' (the published default) opens the mobile menu over the whole viewport with the "
       + "brand centered above large centered items and navDrawerTransition choosing how it appears (fade, slide-down, "
@@ -558,7 +612,8 @@ export function getAppearanceReference() {
       + "fontMenu falls back to the body font, never to headings.",
     changeSet: [
       "the footer context and logo variant, saved alongside the theme and header presentation",
-      "default scheme, assets, favicon, and header scalars",
+      "default scheme, assets, favicon, breadcrumb marks, heading spacing and header scalars",
+      "recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges and optional destination maps in settings/site-publishing-preferences.json",
       "the complete light theme and the complete dark theme",
     ],
     atomic: true,
@@ -567,9 +622,12 @@ export function getAppearanceReference() {
       + "the fields theme push writes — from one snapshot, so the recorded baseline is the revision of the "
       + "documents the workspace holds; theme push sends it back as the baseline. The whole change set commits in "
       + "one transaction or none of it does; a change to any of those fields since the pull refuses the push "
-      + "(theme.concurrent_modification) and nothing is written. Footer prose, links and imagery, and the "
-      + "publishing scalars are outside the revision, so an unrelated concurrent edit is preserved rather than "
-      + "refused. Footer content saves retain the stored context and cannot adopt an unrelated newer presentation baseline.",
+      + "(theme.concurrent_modification) and nothing is written. The revision includes recipeJumpControl, recipeTagsIcon and pageTagBadges "
+      + "when they differ from their defaults. The same holds for breadcrumbSeparator and breadcrumbTrailEnd. "
+      + "The revision includes each nonempty heading spacing override, including zero, the tag bar overrides and both destination maps. "
+      + "Footer prose, links and imagery and the other publishing scalars are "
+      + "outside the revision, so concurrent edits to those values are preserved. Footer content saves retain the "
+      + "stored context and cannot adopt an unrelated newer presentation baseline.",
     dryRun: CLI_BINARY_NAME + " theme push --dry-run reads the site, lists the JSON paths at which each settings file "
       + "differs from it, and says whether the recorded baseline is still current or a pending save of the same "
       + "change set would be replayed; it writes nothing.",
@@ -587,7 +645,8 @@ export function getAppearanceReference() {
       "Set site-header.context and footerSettings.context to a name declared by both themes, or empty to follow the page. Deleting either key clears it on theme push. Invalid names fail settings.context_unknown; dropping a context a surface still uses fails theme.context_in_use. Repoint the surface and drop the old context in one atomic push.",
     footerColorMigration:
       "Before upgrading a site with custom footer colors, pull and record its five values per scheme. In each theme declare a context: the background is layer2, text is ink.color, headings are ink.heading, links are accent.text and hover is accent.hover. Add named color anchors for literal values and bind those roles to the anchors. For a semantic background such as --esp-color-layer-1, copy that token's source/lightness mapping into the context's semanticMappings.layer2. Set footerSettings.context to the shared name, remove backgroundColor/textColor/headingColor/linkColor/linkHoverColor from both footer schemes, then theme push. Retired keys fail appearance.retired_footer_color; images, fade and padding remain footer content.",
-    footerContentGuard: "theme push refuses while settings.footerSettings carries unpushed content edits: "
+    footerContentGuard: "theme push --dry-run includes unpushed local footer content in its checks and reports the "
+      + "footerContent differences separately. A live theme push refuses while settings.footerSettings carries unpushed content edits: "
       + "theme.unpushed_footer_content names " + CLI_BINARY_NAME + " footer push to save them "
       + "(" + CLI_BINARY_NAME + " pull discards them). A workspace pulled before this baseline "
       + "fails theme.pull_required; footer push records it non-destructively, while pull "
@@ -595,44 +654,85 @@ export function getAppearanceReference() {
   };
 }
 
+const FOOTER_DEFAULTS = projectFooterSettingsForWorkspace({});
+const FOOTER_SCHEME_DEFAULTS = FOOTER_DEFAULTS.light;
+const FOOTER_LOGO_RENDERS = "The brand logo in the enabled footer, in this color scheme.";
+const FOOTER_BACKGROUND_RENDERS = "The background behind the enabled footer content, in this color scheme.";
 const FOOTER_FIELD_DETAILS = Object.freeze({
-  "FooterSettings.logoVariant": { type: "enum", values: LOGO_VARIANTS, default: "", description: "Theme-owned artwork choice: empty matches the scheme, light or dark forces that effective footer artwork. Footer push strips it and retains the local choice; auto is refused." },
-  "FooterSettings.context": {
-    type: "theme-context",
-    default: "",
-    description:
-      "Theme-owned Colors choice; declare the name in both schemes and save it with theme push. Footer push preserves local presentation edits and never sends this field.",
+  "FooterSettings.logoVariant": {
+    appLabel: "Footer > Logo",
+    description: "Theme-owned artwork choice: empty matches the scheme. Light or dark forces that scheme's effective artwork after its footer override. Footer push strips it and retains the local choice. Only empty, light and dark are accepted.",
+    renders: "The brand logo in the enabled footer.",
   },
-  "FooterSettings.enabled": { type: "boolean", default: false },
-  "FooterSettings.showBrand": { type: "boolean", default: true },
-  "FooterSettings.showBrandText": { type: "boolean", default: true },
-  "FooterSettings.brandSpan": { type: "integer", default: 1, minimum: 1, maximum: FOOTER_LIMITS.brandSpanMax },
-  "FooterSettings.asideSpan": { type: "integer", default: 1, minimum: 1, maximum: FOOTER_LIMITS.asideSpanMax },
+  "FooterSettings.context": {
+    appLabel: "Footer > Colors",
+    description:
+      "Theme-owned color context. Empty follows the page. Declare the name in both schemes and save it with theme push. Footer push preserves local presentation edits.",
+    renders: "The enabled footer's background, text, links and controls.",
+  },
+  "FooterSettings.enabled": {
+    type: "boolean",
+    renders: "Controls whether every published page has the configured footer.",
+  },
+  "FooterSettings.showBrand": {
+    type: "boolean",
+    renders: "Controls whether the enabled footer includes the brand region.",
+  },
+  "FooterSettings.showBrandText": {
+    type: "boolean",
+    renders: "Shows the name in the enabled footer's brand region when the brand is on.",
+  },
+  "FooterSettings.brandSpan": {
+    type: "integer",
+    minimum: 1,
+    maximum: FOOTER_LIMITS.brandSpanMax,
+    renders: "The number of grid columns the brand region spans in the footer's wide layout.",
+  },
+  "FooterSettings.asideSpan": {
+    type: "integer",
+    minimum: 1,
+    maximum: FOOTER_LIMITS.asideSpanMax,
+    renders: "The number of grid columns the aside region spans in the footer's wide and wrapped layouts.",
+  },
+  "FooterSettings.asideCtaStyle": {
+    type: "enum",
+    values: FOOTER_CTA_STYLES,
+    description: "Choose a regular link, bold link or a compact button. An empty value selects link.",
+    renders: "The call to action in the enabled footer's aside region.",
+  },
   "FooterSettings.brandSize": {
     type: "enum",
-    default: "standard",
     values: ["standard", "large"],
     description: "Brand text size; logoScale independently sets the logo size.",
+    renders: "The name in the enabled footer's brand region.",
   },
   "FooterSettings.logoScale": {
     type: "decimal-string",
-    default: "1.0",
     ...FOOTER_LOGO_SCALE_LIMITS,
     description:
       "Logo size from 1.0 through 5.0 in 0.1 steps. Empty and 1 normalize to 1.0. An old absent or null value migrates to 1.5 for large brand text, otherwise 1.0; pull and footer push materialize it. Whitespace, exponents, numeric JSON values and extra decimal places are refused.",
+    renders: "The brand logo at every width in the enabled footer.",
   },
   "FooterSettings.logoBox": {
     type: "enum",
-    default: "fixed",
     values: ["fixed", "natural"],
     description:
       "Fixed keeps scaled logo height, including unused image-box space. Natural fits the constrained artwork dimensions without cropping alpha padding. Omitted, null or empty is fixed.",
+    renders: "The image box in the enabled footer's brand region.",
   },
-  ...Object.fromEntries(["alignment", "brandAlignment", "asideAlignment"].map(name => [
-    `FooterSettings.${name}`,
-    { type: "FooterResponsiveAlignment|null", inheritedWhenOmitted: true },
+  ...Object.fromEntries(Object.entries({
+    alignment: "The default alignment across the enabled footer's content regions in each layout.",
+    brandAlignment: "The brand region in each footer layout.",
+    asideAlignment: "The aside region in each footer layout.",
+  }).map(([name, renders]) => [
+    `FooterSettings.${name}`, { type: "FooterResponsiveAlignment|null", default: null, inheritedWhenOmitted: true, renders },
   ])),
-  "FooterSettings.bottomAlignment": { type: "FooterResponsiveInlineAlignment|null", inheritedWhenOmitted: true },
+  "FooterSettings.bottomAlignment": {
+    type: "FooterResponsiveInlineAlignment|null",
+    default: null,
+    inheritedWhenOmitted: true,
+    renders: "The bottom row's horizontal and text alignment in each footer layout.",
+  },
   ...Object.fromEntries(
     ["FooterResponsiveAlignment", "FooterResponsiveInlineAlignment"].flatMap(type =>
       FOOTER_ALIGNMENT_LAYOUTS.map(layout => [
@@ -649,35 +749,57 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
     [`${type}.textAlign`, { type: "enum", values: ["", ...FOOTER_TEXT_ALIGN_VALUES], inheritedWhenOmitted: true }],
   ])),
   "FooterAlignment.vertical": { type: "enum", values: ["", ...FOOTER_POSITION_VALUES], inheritedWhenOmitted: true },
-  "FooterSettings.linkColumns": { type: "FooterLinkColumn[]", default: [], maximumItems: FOOTER_LIMITS.linkColumns },
+  "FooterSettings.linkColumns": {
+    type: "FooterLinkColumn[]",
+    maximumItems: FOOTER_LIMITS.linkColumns,
+    renders: "Grouped navigation between the brand and aside in the enabled footer.",
+  },
   "FooterSettings.asideHeadingContent": {
     type: "FooterRichText",
-    default: { paragraphs: [] },
     maximumCharacters: FOOTER_LIMITS.asideHeadingLength,
     maximumParagraphs: 1,
+    renders: "The heading above the footer aside's body and call to action.",
   },
   "FooterSettings.asideBodyContent": {
     type: "FooterRichText",
-    default: { paragraphs: [] },
     maximumCharacters: FOOTER_LIMITS.asideBodyLength,
     maximumParagraphs: FOOTER_LIMITS.richTextParagraphs,
+    renders: "The body copy in the enabled footer's aside.",
   },
-  "FooterSettings.asideCta": { type: "FooterLink|null", default: null },
+  "FooterSettings.asideCta": {
+    type: "FooterLink|null",
+    default: null,
+    renders: "The call-to-action link in the enabled footer's aside.",
+  },
   "FooterSettings.bottomContent": {
     type: "FooterRichText",
-    default: { paragraphs: [] },
     maximumCharacters: FOOTER_LIMITS.bottomTextLength,
     maximumParagraphs: FOOTER_LIMITS.richTextParagraphs,
+    renders: "The copy in the bottom row of the enabled footer.",
   },
-  "FooterSettings.bottomLinks": { type: "FooterLink[]", default: [], maximumItems: FOOTER_LIMITS.bottomLinks },
+  "FooterSettings.bottomLinks": {
+    type: "FooterLink[]",
+    maximumItems: FOOTER_LIMITS.bottomLinks,
+    renders: "The utility navigation links in the enabled footer's bottom row.",
+  },
   "FooterSettings.socialLinks": {
     type: "FooterSocialLink[]",
-    default: [],
     maximumItems: FOOTER_LIMITS.socialLinks,
+    renders: "The social icons in the enabled footer's bottom row.",
   },
-  "FooterSettings.light": { type: "FooterSchemeSettings", default: "scheme defaults" },
-  "FooterSettings.dark": { type: "FooterSchemeSettings", default: "scheme defaults" },
-  "FooterSettings.featureImage": { type: "FooterFeatureImageSettings|null", default: null },
+  "FooterSettings.light": {
+    type: "FooterSchemeSettings",
+    renders: "The logo override, background artwork and top padding of the enabled footer in the light scheme.",
+  },
+  "FooterSettings.dark": {
+    type: "FooterSchemeSettings",
+    renders: "The logo override, background artwork and top padding of the enabled footer in the dark scheme.",
+  },
+  "FooterSettings.featureImage": {
+    type: "FooterFeatureImageSettings|null",
+    default: null,
+    renders: "The full-width feature image in the enabled footer's media area.",
+  },
   "FooterLinkColumn.id": { type: "canonical-lowercase-uuid", required: true },
   "FooterLinkColumn.span": { type: "integer", default: 1, minimum: 1, maximum: FOOTER_LIMITS.columnSpanMax },
   "FooterLinkColumn.alignment": { type: "FooterResponsiveAlignment|null", inheritedWhenOmitted: true },
@@ -720,32 +842,54 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
   },
   "FooterSchemeSettings.logoId": {
     type: "site-owned-png-or-webp-image-uuid",
-    default: "",
     description:
       "An optional footer logo override for this scheme. Empty inherits that scheme's site logo; clearing an override leaves the site logo and media unchanged.",
+    renders: FOOTER_LOGO_RENDERS,
   },
-  "FooterSchemeSettings.logoUrl": { type: "url", readOnly: true },
-  "FooterSchemeSettings.backgroundImageId": { type: "site-owned-image-uuid", default: "" },
-  "FooterSchemeSettings.backgroundImageUrl": { type: "url", readOnly: true },
-  "FooterSchemeSettings.backgroundImageOpacity": { type: "number", default: 1, minimum: 0, maximum: 1 },
+  "FooterSchemeSettings.logoUrl": {
+    type: "url",
+    readOnly: true,
+    noDefault: true,
+    renders: `${FOOTER_LOGO_RENDERS} The server fills this read-only URL from the ready logo override.`,
+  },
+  "FooterSchemeSettings.backgroundImageId": {
+    type: "site-owned-image-uuid",
+    renders: FOOTER_BACKGROUND_RENDERS,
+  },
+  "FooterSchemeSettings.backgroundImageUrl": {
+    type: "url",
+    readOnly: true,
+    noDefault: true,
+    renders: `${FOOTER_BACKGROUND_RENDERS} The server fills this read-only URL from the ready background image.`,
+  },
+  "FooterSchemeSettings.backgroundImageOpacity": {
+    type: "number",
+    minimum: 0,
+    maximum: 1,
+    renders: "The opacity of the footer background image in this color scheme.",
+  },
   "FooterSchemeSettings.backgroundPresentation": {
     type: "enum",
-    default: FOOTER_BACKGROUND_PRESENTATIONS[0],
     values: FOOTER_BACKGROUND_PRESENTATIONS,
+    renders: "How the footer background image tiles, repeats horizontally, or covers the footer in this color scheme.",
   },
-  "FooterSchemeSettings.backgroundFade": { type: "enum", default: FOOTER_FADE_MODES[0], values: FOOTER_FADE_MODES },
+  "FooterSchemeSettings.backgroundFade": {
+    type: "enum",
+    values: FOOTER_FADE_MODES,
+    renders: "The fade at the bottom of the footer background image in this color scheme.",
+  },
   "FooterSchemeSettings.backgroundRepeatHeightPx": {
     type: "integer",
-    default: FOOTER_LIMITS.backgroundRepeatHeightDefault,
     minimum: FOOTER_LIMITS.backgroundRepeatHeightMinimum,
     maximum: FOOTER_LIMITS.backgroundRepeatHeightMaximum,
     step: FOOTER_LIMITS.backgroundRepeatHeightStep,
+    renders: "The background image height when it repeats horizontally, in this color scheme.",
   },
   "FooterSchemeSettings.additionalTopPaddingRem": {
     type: "number",
-    default: 0,
     minimum: 0,
     maximum: FOOTER_LIMITS.additionalTopPaddingRemMaximum,
+    renders: "Space at the top of the footer content in this color scheme.",
   },
   "FooterFeatureImageSettings.imageId": { type: "site-owned-image-uuid", requiredWith: "alt" },
   "FooterFeatureImageSettings.imageUrl": { type: "url", readOnly: true },
@@ -759,11 +903,28 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
   "FooterFeatureResponsiveImageUrl.url": { type: "url", readOnly: true },
 });
 
+function describeFooterField(message, name) {
+  const details = FOOTER_FIELD_DETAILS[`${message}.${name}`];
+  if (message === "FooterSettings") {
+    const presentation = APPEARANCE_FOOTER_FIELDS.find((field) => field.name === name);
+    if (presentation) {
+      const { type, values, default: defaultValue } = presentation;
+      return { ...details, type, ...(values ? { values } : {}), default: defaultValue };
+    }
+    if (Object.hasOwn(details, "default")) return details;
+    return { ...details, default: structuredClone(FOOTER_DEFAULTS[name]) };
+  }
+  if (message === "FooterSchemeSettings" && !details.noDefault) {
+    return { ...details, default: FOOTER_SCHEME_DEFAULTS[name] };
+  }
+  return details;
+}
+
 function footerMessages() {
   return Object.entries(FOOTER_FIELD_INVENTORY).map(([name, fields]) => ({
     name,
     additionalProperties: false,
-    fields: fields.map((field) => ({ name: field, ...FOOTER_FIELD_DETAILS[name + "." + field] })),
+    fields: fields.map((field) => ({ name: field, ...describeFooterField(name, field) })),
   }));
 }
 
@@ -771,7 +932,21 @@ export function getFooterReference() {
   return {
     title: "Complete footer workspace and save contract",
     referenceKind: "footer",
-    usage: CLI_BINARY_NAME + " footer push",
+    usage: CLI_BINARY_NAME + " footer push [--dry-run]",
+    fixedValues: structuredClone(FOOTER_FIXED_VALUES),
+    componentProperties: structuredClone(getSettableComponentProperties().filter(({ name }) => [
+      "--esp-footer-link-decoration",
+      "--esp-footer-link-underline-offset",
+      "--esp-footer-link-underline-thickness",
+      "--esp-footer-heading-size",
+    ].includes(name))),
+    linkDefaults: structuredClone(FOOTER_LINK_DEFAULTS),
+    footerStyleRule:
+      "Both footer headings default to the normal text size. The link properties cover column, bottom and brand links, "
+      + "links in the aside and bottom rich text, and the link and bold-link aside actions. Set resting decoration, "
+      + "offset and thickness in the scheme or footer context. Offset is in em. Divide the target pixels by the "
+      + "rendered link font size in pixels, for example 4 px at 16 px is 0.25em. Covered links underline on hover. Social icons keep "
+      + "their own decoration and the button uses the footer action colors.",
     workspaceFile: APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES],
     workspacePath: "settings.footerSettings",
     messages: footerMessages(),
@@ -807,24 +982,26 @@ export function getFooterReference() {
     fitCheck:
       "validate reports footer.word_breaks at five widths: desktop, small desktop, tablet, phone and Small phone (320px); footer push "
       + "prints the same warnings before saving. At most 12 are shown, with the true count and any remainder. "
-      + "Estimates use generated default-font advances, the default type scale and gaps; custom fonts or scale may differ. "
+      + "Estimates use default fonts, spacing and the normal footer heading size. Authored fonts, spacing or heading size can change the result. "
+      + "A button stays on one line, including its padding and borders. The report calls out button overflow and suggests shortening the label or choosing a link style. "
       + "Supported whitespace, hyphen and zero-width break opportunities are estimated; contextual shaping is bounded, "
       + "and Han, Kana or Thai fragments are skipped. When local upload dimensions are unavailable the CLI assumes a maximum "
       + "4:1 logo ratio, so it can over-report brand words beside a narrow logo. Known dimensions follow the footer's own forced artwork. Warnings never refuse a save. "
       + "The deployment check covers standard and profile sites; managed Docs sites use validate and the Footer tab.",
     readOnlyProjections: FOOTER_READ_ONLY_FIELDS,
     concurrency:
-      "pull records the footer-draft-v8 expectedDraftHash, including effective logoScale, logoBox, all sparse profiles "
-      + "and both logo ids, but no context, logoVariant, retired colors, response URLs or effective inherited choices. Old v7 baselines are refused; upgrade and pull again. A conflict returns "
+      `pull records the ${FOOTER_DRAFT_VERSION} expectedDraftHash, including asideCtaStyle, effective logoScale, logoBox, all sparse profiles `
+      + "and both logo ids, but no context, logoVariant, retired colors, response URLs or effective inherited choices. Earlier draft hash versions are refused. Upgrade and pull again. A conflict returns "
       + "footer.concurrent_modification; pull, reconcile, and retry.",
     themeInteraction:
       "theme push saves the footer context and logoVariant atomically with the themes and rewrites the file from the saved result. "
-      + "It refuses while unpushed footer-content edits exist (theme.unpushed_footer_content); run " + CLI_BINARY_NAME
+      + "A live theme push refuses while unpushed footer-content edits exist (theme.unpushed_footer_content); run " + CLI_BINARY_NAME
       + " footer push first, or pull to discard the edit. Footer push strips the context and logoVariant from its request and restores "
       + "the local choice after projecting the response, so presentation edits not yet sent by theme push are preserved.",
     workflow: [
       CLI_BINARY_NAME + " pull",
       "edit settings/site-publishing-preferences.json at settings.footerSettings",
+      CLI_BINARY_NAME + " footer push --dry-run to compare with the current draft and check the baseline",
       CLI_BINARY_NAME + " footer push",
       CLI_BINARY_NAME + " pull to verify the semantic round trip",
     ],
@@ -851,7 +1028,8 @@ function fieldConstraint(field) {
   if (field.requiredWhen) details.push(`required when ${field.requiredWhen}`);
   if (field.requiredWith) details.push(`required with ${field.requiredWith}`);
   if (field.exclusiveWith) details.push(`exclusive with ${field.exclusiveWith}`);
-  if (Object.hasOwn(field, "default")) details.push(`default ${JSON.stringify(field.default)}`);
+  const defaultDetail = formatReferenceDefault(field);
+  if (defaultDetail) details.push(defaultDetail);
   if (field.inheritedWhenOmitted) details.push("inherits when omitted");
   if (field.additionalProperties === true) details.push("open named map");
   if (field.additionalProperties === false) details.push("unlisted keys rejected");
@@ -889,6 +1067,25 @@ function fieldConstraint(field) {
   return (field.type ?? "object") + (details.length > 0 ? `; ${details.join("; ")}` : "");
 }
 
+function formatComponentProperties(entries) {
+  const guidance = [
+    "Set componentProperties at a scheme root or within one of its contexts. Context values override root values for that context.",
+    'For colors, use a semantic token name such as "--esp-color-border" or a mapping such as {"source":"analogous-left","lightness":"border"}.',
+    'For lengths, use the listed unit and inclusive range, or the string "0". Set the same lengths and keywords in both schemes to keep layout and decoration consistent.',
+    "Theme push compares each context value with the other scheme. An omitted value uses the scheme root and then the listed default. Some footer link roles have their own native CSS fallback.",
+    "CSS defaults describe what Espalier renders when a property is omitted. Use the listed authored forms when setting it.",
+  ];
+  const rows = entries.map((entry) => {
+    const constraints = [`Authored syntax ${entry.syntax}.`];
+    if (entry.unit !== undefined) constraints.push(`Range ${entry.min}${entry.unit} to ${entry.max}${entry.unit}.`);
+    if (entry.allowedValues !== undefined) constraints.push(`Allowed values ${entry.allowedValues.join(", ")}.`);
+    if (entry.pairsWith !== undefined) constraints.push(`Pairs with ${entry.pairsWith} at APCA Lc ${entry.targetLc}.`);
+    return `  ${entry.name} (${entry.component ?? "shared hook"})\n    ${entry.description}\n`
+      + `    CSS default ${entry.default}. ${constraints.join(" ")}`;
+  });
+  return ["Component properties", ...guidance, "", ...rows].join("\n");
+}
+
 export function formatPresentationReference(reference) {
   if (reference.referenceKind === "theme") {
     const groups = reference.groups.map((group) =>
@@ -908,7 +1105,9 @@ export function formatPresentationReference(reference) {
       + reference.roleResolution.bindingForms.map((line) => "  - " + line).join("\n")
       + "\n\nPrecedence:\n"
       + reference.roleResolution.precedence.map((line, index) => "  " + (index + 1) + ". " + line).join("\n")
-      + "\n\nTheme groups:\n" + groups + "\n\nValid complete pair (both schemes resolved and contrast-checked):\n"
+      + "\n\nTheme groups:\n" + groups + "\n\n" + formatComponentProperties(reference.componentProperties)
+      + "\n\nHeading and quote colors\n" + reference.headingAndQuoteColors.map((line) => "  " + line).join("\n")
+      + "\n\nValid complete pair (both schemes resolved and contrast-checked):\n"
       + JSON.stringify(reference.example, null, 2) + "\n";
   }
   if (reference.referenceKind === "appearance") {
@@ -917,12 +1116,18 @@ export function formatPresentationReference(reference) {
         "  " + field.file + " :: " + field.path + " — " + fieldConstraint(field)
         + "\n      app: " + field.appLabel + ". " + field.description
         + (field.renders === undefined ? "" : "\n      renders: " + field.renders)
+        + (field.defaultRendering === undefined ? "" : "\n      " + formatDefaultRendering(field))
+        + formatSettingSizes(field)
       ).join("\n")
       + "\n\nRead-only server projections:\n"
-      + reference.readOnlyProjections.map((field) => "  " + field.file + " :: " + field.path).join("\n")
+      + reference.readOnlyProjections.map((field) =>
+        "  " + field.file + " :: " + field.path + " — " + formatReferenceDefault(field)
+        + "\n      renders: " + field.renders
+      ).join("\n")
       + "\n\nPage background image versus canvas image:\n  - " + reference.pageBackgroundVersusCanvas.pageBackground
       + "\n  - " + reference.pageBackgroundVersusCanvas.canvas
       + "\n  - " + reference.pageBackgroundVersusCanvas.shared
+      + "\n\nBuild a tag listing\n" + reference.tagListingWorkflow.map(step => "  - " + step).join("\n")
       + "\n\nField map: " + reference.fieldMap
       + "\n\nImages: " + reference.imageReferences + "\nLogos: " + reference.logoContract
       + "\nLogo contrast: " + reference.logoContrastContract
@@ -930,6 +1135,7 @@ export function formatPresentationReference(reference) {
       + "\nFavicon: " + reference.faviconContract
       + "\nHeader width: " + reference.headerWidthContract
       + "\nBlock spacing: " + reference.blockSpacingContract
+      + "\nBreadcrumbs: " + reference.breadcrumbContract
       + "\nMobile menu and menu font: " + reference.menuContract
       + "\nSurface contexts: " + reference.surfaceContexts
       + "\nRetired footer color recipe: " + reference.footerColorMigration
@@ -939,7 +1145,7 @@ export function formatPresentationReference(reference) {
       + "\nRevision: " + reference.revision
       + "\nDry run: " + reference.dryRun
       + "\nRetry: " + reference.retry
-      + "\nRecovery: " + reference.recovery + "\n";
+      + "\nRecovery: " + reference.recovery + formatFixedValues(reference.fixedValues);
   }
   if (reference.referenceKind === "settings") return formatSettingsReference(reference);
   if (reference.referenceKind === "footer") {
@@ -948,6 +1154,7 @@ export function formatPresentationReference(reference) {
       + message.fields.map((field) =>
         "  " + field.name.padEnd(30) + fieldConstraint(field)
         + (field.description ? "; " + field.description : "")
+        + (field.renders ? "\n    renders: " + field.renders : "")
       ).join("\n")
     ).join("\n\n");
     return reference.title + "\nUsage: " + reference.usage + "\nWorkspace: "
@@ -956,12 +1163,16 @@ export function formatPresentationReference(reference) {
       + "\nImages: " + reference.imageRule
       + "\nLayout: " + reference.layoutRule + "\nAlignment: " + reference.alignmentRule
       + "\nLogo space: " + reference.logoSpaceRule + "\nFit check: " + reference.fitCheck
+      + "\n\nFooter styling: " + reference.footerStyleRule + "\n"
+      + formatComponentProperties(reference.componentProperties)
+      + "\nDefault link appearance by role:\n"
+      + Object.entries(reference.linkDefaults).map(([role, values]) => `  ${role}: ${JSON.stringify(values)}`).join("\n")
       + "\nConcurrency: " + reference.concurrency
       + "\nTheme interaction: " + reference.themeInteraction + "\nRead-only projections: "
       + reference.readOnlyProjections.join(", ") + "\n\nWorkflow:\n"
       + reference.workflow.map((step, index) => "  " + (index + 1) + ". " + step).join("\n")
       + "\n\nValid marketing-site example:\n"
-      + JSON.stringify(reference.example, null, 2) + "\n";
+      + JSON.stringify(reference.example, null, 2) + formatFixedValues(reference.fixedValues);
   }
   throw new TypeError("Unknown presentation reference kind '" + reference.referenceKind + "'.");
 }

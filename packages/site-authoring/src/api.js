@@ -1,3 +1,4 @@
+import { validateAuthoredTagNames } from "./authored-tag-names.js";
 import { normalizeNavigationReadiness } from "./navigation-readiness.js";
 import { isNavigationRevision } from "./navigation-workspace.js";
 import { normalizeLatestCliVersion } from "./cli-release.js";
@@ -45,7 +46,7 @@ import { ApiError, isWellFormedCredential } from "./transport.js";
 // The revision's shape lives with the manifest that records it: a value this
 // module admitted but the registry then dropped would be recorded on a push
 // and unreadable on the next pull, which reads as "never reconciled" forever.
-import { normalizePageBodyRevision } from "./workspace.js";
+import { normalizeAuthoredTagRevision, normalizePageBodyRevision } from "./workspace.js";
 
 /**
  * The proto enum spellings the redirect map travels as. The CLI's own
@@ -537,6 +538,7 @@ export function isGonePage(summary) {
 
 export function normalizePageSummary(value) {
   const summary = requireObject(value, "api.page_contract", "page summary");
+  const hasAuthor = typeof summary.authorDisplayName === "string" && summary.authorDisplayName.trim() !== "";
   return {
     pageId: requireIdentifier(summary.pageId, "api.page_contract", "page.pageId"),
     resourceId: typeof summary.resourceId === "string" ? summary.resourceId : "",
@@ -568,7 +570,10 @@ export function normalizePageSummary(value) {
     authorRef: typeof summary.authorRef === "string" ? parseAuthorReference(summary.authorRef)?.value ?? "" : "",
     // Whether the page credits anyone at all, which an empty authorRef cannot
     // say: it is also empty for an author this credential may not name.
-    hasAuthor: typeof summary.authorDisplayName === "string" && summary.authorDisplayName.trim() !== "",
+    hasAuthor,
+    ...(summary.templateType === "TEMPLATE_TYPE_PLACE_REVIEW" ? {
+      reviewAuthorMissing: !hasAuthor && summary.memberAccess !== "PAGE_MEMBER_ACCESS_MEMBER_ONLY",
+    } : {}),
   };
 }
 
@@ -593,6 +598,130 @@ export async function listSitePages(client, siteId, { onProgress = () => {} } = 
 }
 
 /**
+ * A bare 404 is the compatibility path for a server from before the capability
+ * route existed. A classified refusal or a bad response still fails the read.
+ */
+export async function getSiteAuthoringCapabilities(client, siteId) {
+  let value;
+  try {
+    value = await client.request(sitePath(siteId, "authoring-capabilities"));
+  } catch (error) {
+    if (
+      error instanceof ApiError && error.httpStatus === HTTP_NOT_FOUND && error.grpcCode === undefined
+      && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.fields.length === 0
+    ) return undefined;
+    throw error;
+  }
+
+  const code = "api.authoring_capabilities_contract";
+  const response = requireObject(value, code, "site authoring capabilities");
+  for (const field of ["authoredTagWritesEnabled", "authoredTagWritesPermitted"]) {
+    if (typeof response[field] !== "boolean") {
+      throw new SiteAuthoringError(code, `Taproot did not return a valid ${field} capability.`, { field });
+    }
+  }
+  return {
+    authoredTagWritesEnabled: response.authoredTagWritesEnabled,
+    authoredTagWritesPermitted: response.authoredTagWritesPermitted,
+  };
+}
+
+/** The snapshot for the exact page version returned by the selected read. */
+export function requireAuthoredTagSnapshot(page) {
+  const code = "api.authored_tag_snapshot_contract";
+  const field = "authoredTagSnapshot";
+  const snapshot = page?.[field];
+  if (snapshot === null || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+    throw new SiteAuthoringError(code, "Taproot did not return a valid authored tag snapshot for this page.", { field });
+  }
+  const revision = normalizeAuthoredTagRevision(snapshot.revision);
+  if (revision === undefined) {
+    throw new SiteAuthoringError(code, "Taproot did not return a valid authored tag snapshot revision.", {
+      field: `${field}.revision`,
+    });
+  }
+  if (snapshot.entries !== undefined && !Array.isArray(snapshot.entries)) {
+    throw new SiteAuthoringError(code, "Taproot did not return a valid list of authored tags.", {
+      field: `${field}.entries`,
+    });
+  }
+  const identifiers = new Set();
+  const entries = (snapshot.entries ?? []).map((entry, index) => {
+    const id = typeof entry?.id === "string" ? entry.id.toLowerCase() : "";
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(id)
+      || identifiers.has(id) || typeof entry.name !== "string" || typeof entry.slug !== "string"
+    ) {
+      throw new SiteAuthoringError(code, "Taproot returned an invalid authored tag entry.", {
+        field: `${field}.entries[${index}]`,
+      });
+    }
+    identifiers.add(id);
+    return { id, name: entry.name, slug: entry.slug };
+  });
+  return { entries, revision };
+}
+
+/**
+ * Keep wrapper presence independent of the repeated field inside it. A clear
+ * carries a wrapper with no names, whereas an ordinary write omits the wrapper.
+ */
+export function wireAuthoredTagFields(tags, { expectedAuthoredTagRevision, expectedBodyRevision } = {}) {
+  if (tags === undefined) return {};
+  const names = requireAuthoredTagNames(tags);
+  return {
+    authoredTags: { names },
+    ...(expectedAuthoredTagRevision === undefined ? {} : { expectedAuthoredTagRevision }),
+    ...(expectedBodyRevision === undefined ? {} : { expectedBodyRevision }),
+  };
+}
+
+function requireAuthoredTagNames(tags) {
+  const result = validateAuthoredTagNames(tags);
+  if ("reason" in result) throw new SiteAuthoringError("pages.tags_invalid", result.reason, { field: result.field });
+  return result.names;
+}
+
+function pageMutationBody(body, updating) {
+  if (body.authoredTags === undefined) return body;
+  const wrapper = body.authoredTags;
+  if (wrapper === null || typeof wrapper !== "object" || Array.isArray(wrapper)) {
+    throw new SiteAuthoringError("pages.tags_invalid", "Send authored tags as a tag-name list.", { field: "tags" });
+  }
+
+  const authoredTags = wrapper.names === undefined ? {} : { names: requireAuthoredTagNames(wrapper.names) };
+  if (updating) {
+    for (const [field, revision] of [
+      ["expectedAuthoredTagRevision", normalizeAuthoredTagRevision(body.expectedAuthoredTagRevision)],
+      ["expectedBodyRevision", normalizePageBodyRevision(body.expectedBodyRevision)],
+    ]) {
+      if (revision === undefined) {
+        throw new SiteAuthoringError(
+          "pages.tag_revision_required",
+          "Pull this page before replacing its authored tags so the update can check both revisions.",
+          { field },
+        );
+      }
+    }
+  }
+  return { ...body, authoredTags };
+}
+
+function normalizePageMutation(value, tagged) {
+  const summary = normalizePageSummary(value);
+  if (!tagged) return summary;
+  const authoredTagRevision = normalizeAuthoredTagRevision(value.authoredTagRevision);
+  if (authoredTagRevision === undefined) {
+    throw new SiteAuthoringError(
+      "api.page_contract",
+      "Taproot did not confirm the authored tag revision. Pull this page to see whether the write succeeded.",
+      { field: "authoredTagRevision" },
+    );
+  }
+  return { ...summary, authoredTagRevision };
+}
+
+/**
  * Reads one page's editable body. `GetPageById` refuses an unspecified status,
  * so the caller must name which version it wants: the draft when the summary
  * says one exists, otherwise the version the summary reports.
@@ -606,7 +735,10 @@ export async function getPage(client, pageId, status) {
 }
 
 export async function createPage(client, body) {
-  return normalizePageSummary(await client.request("v1/pages", { method: "POST", body }));
+  return normalizePageMutation(
+    await client.request("v1/pages", { method: "POST", body: pageMutationBody(body, false) }),
+    body.authoredTags !== undefined,
+  );
 }
 
 /**
@@ -619,8 +751,12 @@ export async function deletePage(client, pageId) {
 }
 
 export async function updatePage(client, pageId, body) {
-  return normalizePageSummary(
-    await client.request(`v1/pages/${encodeURIComponent(pageId)}`, { method: "PATCH", body }),
+  return normalizePageMutation(
+    await client.request(`v1/pages/${encodeURIComponent(pageId)}`, {
+      method: "PATCH",
+      body: pageMutationBody(body, true),
+    }),
+    body.authoredTags !== undefined,
   );
 }
 
@@ -1508,19 +1644,27 @@ export function describePageEstimate(estimate) {
   return `${generates} · ${left}${resets}`;
 }
 
+export const STAGING_HOSTING_SETUP_GUIDANCE = "Activate a staging hostname in the site's Settings under Licence & domain. "
+  + "For a local Taproot stack, check the stack's staging hostname setup.";
+
 export async function getStagingPreviewStatus(client, siteId) {
   const response = requireObject(
     await client.request(sitePath(siteId, "staging-preview/status")),
     "api.staging_preview_contract",
     "staging preview status",
   );
-  if (response.siteId !== siteId || typeof response.ready !== "boolean") {
+  const ready = response.ready === undefined ? false : response.ready;
+  if (
+    response.siteId !== siteId || typeof ready !== "boolean"
+    || (response.hasStagedRelease !== undefined && typeof response.hasStagedRelease !== "boolean")
+  ) {
     throw new SiteAuthoringError(
       "api.staging_preview_contract",
       "Taproot returned an invalid staging preview status response.",
     );
   }
-  if (!response.ready) return { ready: false, stagingUrl: "" };
+  const releaseStatus = response.hasStagedRelease === undefined ? {} : { hasStagedRelease: response.hasStagedRelease };
+  if (!ready) return { ready: false, stagingUrl: "", ...releaseStatus };
 
   let url;
   try {
@@ -1548,7 +1692,7 @@ export async function getStagingPreviewStatus(client, siteId) {
       { field: "stagingUrl" },
     );
   }
-  return { ready: true, stagingUrl: `https://${url.hostname}/` };
+  return { ready: true, stagingUrl: `https://${url.hostname}/`, ...releaseStatus };
 }
 
 // The server accepts 2048, but the edge appends a check parameter before its own 2048 test.
@@ -1774,6 +1918,15 @@ export async function deploySite(client, siteId, body) {
         (error.descriptionFor("AuthoringPreviewFailed") ?? "A retained preview of a selected page failed.")
           + " Use --allow-failed-preview only to explicitly override this refusal.",
         { field: "AuthoringPreviewFailed", status: error.status },
+      );
+    }
+    if (error instanceof ApiError && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.hasField("Hosting")) {
+      const staging = body.environment === DEPLOYMENT_ENVIRONMENT_STAGING;
+      const detail = error.descriptionFor("Hosting") ?? "Taproot could not use the site's hosting configuration.";
+      throw new SiteAuthoringError(
+        "deploy.hosting_unavailable",
+        staging ? detail + " " + STAGING_HOSTING_SETUP_GUIDANCE : detail,
+        { field: "Hosting", status: error.status },
       );
     }
     if (error instanceof ApiError && error.hasField("ExpectedPageCount")) {

@@ -4,9 +4,11 @@ import { lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { atomicWriteFile } from "./atomic-file.js";
+import { AUTHORED_TAG_SLUG, MAX_AUTHORED_TAG_NAME_SCALARS, MAX_AUTHORED_TAGS } from "./authored-tag-names.js";
 import { parseAuthorReference } from "./authors-contract.js";
 import { LIMITS } from "./constants.js";
 import { hasAsciiControl, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
+import { isSystemPageTypeTag } from "./page-type-tags.js";
 import {
   noteEntry,
   noteExists,
@@ -170,6 +172,31 @@ export const PAGE_BODY_REVISION = /^[a-z][a-z0-9]{0,15}:[0-9a-f]{16,128}$/u;
 /** A revision as recorded or reported, or `undefined` when there is not one. */
 export function normalizePageBodyRevision(value) {
   return typeof value === "string" && PAGE_BODY_REVISION.test(value) ? value : undefined;
+}
+
+/** Tag revisions use the same bounded envelope and an independent namespace. */
+export const normalizeAuthoredTagRevision = normalizePageBodyRevision;
+
+function normalizeAuthoredTagSlugs(value) {
+  if (value === null) return null;
+  if (!Array.isArray(value) || value.length > MAX_AUTHORED_TAGS) return undefined;
+  const distinct = new Set();
+  for (const slug of value) {
+    if (
+      typeof slug !== "string" || slug.length > MAX_AUTHORED_TAG_NAME_SCALARS || !AUTHORED_TAG_SLUG.test(slug)
+      || isSystemPageTypeTag("", slug) || distinct.has(slug)
+    ) return undefined;
+    distinct.add(slug);
+  }
+  return [...distinct].sort();
+}
+
+export function normalizeAuthoredTagBaseline(value) {
+  const authoredTagRevision = normalizeAuthoredTagRevision(value?.authoredTagRevision);
+  const authoredTagSlugs = normalizeAuthoredTagSlugs(value?.authoredTagSlugs);
+  return authoredTagRevision === undefined || authoredTagSlugs === undefined
+    ? undefined
+    : { authoredTagRevision, authoredTagSlugs };
 }
 
 /**
@@ -344,6 +371,11 @@ export function canonicalDocumentHash(document_) {
   return `sha256:${createHash("sha256").update(canonicalJson(document_, 0), "utf8").digest("hex")}`;
 }
 
+/** The typed source's body and metadata, independent of the authored tag list. */
+export function workspacePageSourceBodyHash({ tags: _tags, ...document_ }) {
+  return canonicalDocumentHash(document_);
+}
+
 /**
  * What a push would send for a page, as one hash: the source's bytes plus the
  * title, path, description and author that travel with it (for a `.pm.json`
@@ -456,17 +488,20 @@ export function pageSourceRegistry(manifest) {
     const declared = entry.baseline;
     const remoteHash = normalizeBaselineHash(declared?.remoteHash);
     const sourceHash = normalizeBaselineHash(declared?.sourceHash);
+    const sourceBodyHash = normalizeBaselineHash(declared?.sourceBodyHash);
     const contentKey = normalizeBaselineHash(declared?.contentKey);
     const revision = normalizePageBodyRevision(declared?.revision);
     const displayDate = normalizeBaselineDisplayDate(declared?.displayDate);
     const author = normalizeAuthorValue(declared?.author);
+    const tagBaseline = normalizeAuthoredTagBaseline(declared);
     const baseline =
       remoteHash === undefined && sourceHash === undefined && revision === undefined && displayDate === undefined
-        && contentKey === undefined && author === undefined
+        && sourceBodyHash === undefined && contentKey === undefined && author === undefined && tagBaseline === undefined
         ? undefined
         : {
           ...(remoteHash === undefined ? {} : { remoteHash }),
           ...(sourceHash === undefined ? {} : { sourceHash }),
+          ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
           ...(contentKey === undefined ? {} : { contentKey }),
           ...(revision === undefined ? {} : { revision }),
           ...(displayDate === undefined ? {} : { displayDate }),
@@ -474,6 +509,7 @@ export function pageSourceRegistry(manifest) {
           // reconciled with it: what a page's own author reference is
           // compared with before anything is sent (TR01196).
           ...(author === undefined || author === "" ? {} : { author }),
+          ...tagBaseline,
         };
     const record = {
       pageId: entry.pageId,

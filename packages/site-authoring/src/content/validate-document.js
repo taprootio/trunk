@@ -798,6 +798,8 @@ function checkMarkAttrs(mark, markPath, state) {
         );
         continue;
       }
+      // The recipe step policy has already checked these values.
+      if (!state.checkLinkValues && mark.type === "link" && ["href", "target", "rel"].includes(key)) continue;
       const detail = attrSpec.check(attrs[key]);
       if (detail) {
         report(
@@ -1100,10 +1102,11 @@ function validateNode(node, path, parentRule, index, state, depth) {
  * component finding continues *through* the `componentData` JSON string into
  * the parsed data). `code` is one of `CONTENT_ERROR_CODES`.
  */
-export function validateDocument(document) {
+export function validateDocument(document, { checkLinkValues = true } = {}) {
   const state = {
     errors: [],
     truncated: false,
+    checkLinkValues,
   };
 
   if (!isPlainObject(document) || document.type !== "doc") {

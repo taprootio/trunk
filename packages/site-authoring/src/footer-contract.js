@@ -14,6 +14,7 @@ import {
   normalizeFooterResponsiveAlignment,
   normalizeFooterResponsiveInlineAlignment,
 } from "./footer-alignment.js";
+import { DEFAULT_FOOTER_CTA_STYLE, FOOTER_CTA_STYLES, resolveFooterCtaStyle } from "./footer-cta-styles.js";
 import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "./social-link-url.js";
 import socialPlatforms from "./social-platforms.json" with { type: "json" };
 
@@ -83,6 +84,7 @@ export const FOOTER_FIELD_INVENTORY = Object.freeze({
     "logoBox",
     "context",
     "logoVariant",
+    "asideCtaStyle",
   ]),
   FooterLinkColumn: Object.freeze(["id", "groups", "span", "alignment"]),
   FooterAlignment: Object.freeze(["horizontal", "vertical", "textAlign"]),
@@ -561,6 +563,7 @@ export function footerDefaults() {
     logoBox: "fixed",
     asideSpan: 1,
     asideCta: undefined,
+    asideCtaStyle: DEFAULT_FOOTER_CTA_STYLE,
     bottomLinks: [],
     light: defaults(),
     dark: defaults(),
@@ -676,6 +679,14 @@ function normalizeFooterDocument(
     ...authoredAlignment(value, "brandAlignment", "footerSettings", tolerateStoredValues),
     ...authoredAlignment(value, "asideAlignment", "footerSettings", tolerateStoredValues),
     ...authoredAlignment(value, "bottomAlignment", "footerSettings", tolerateStoredValues, true),
+    asideCtaStyle: tolerateStoredValues
+      ? resolveFooterCtaStyle(value.asideCtaStyle)
+      : choice(
+        value.asideCtaStyle === "" ? undefined : value.asideCtaStyle,
+        DEFAULT_FOOTER_CTA_STYLE,
+        FOOTER_CTA_STYLES,
+        "footerSettings.asideCtaStyle",
+      ),
     asideSpan: span(value.asideSpan, FOOTER_LIMITS.asideSpanMax, "footerSettings.asideSpan"),
     ...(value.asideCta === undefined || value.asideCta === null
       ? {}

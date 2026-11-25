@@ -141,6 +141,7 @@ export function buildChromeInput({ appearance, resources, nameReportEnabled }) {
   return {
     paintSurfaces: surfaces.filter(({ context, features }) => features !== undefined && (context === null || contexts.has(context))),
     brandColorSourceFields: resolveBrandColorSourceFields(header),
+    badgeSettings: settingsOnly ? undefined : resources.badgeSettings ?? publishing,
     navigationUnavailable: navItems === undefined,
   };
 }

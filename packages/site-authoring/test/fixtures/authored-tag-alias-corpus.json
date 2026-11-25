@@ -1,0 +1,17 @@
+[
+  { "name": " RéCiPe ", "slug": "recipe", "reserved": true },
+  { "name": "Ｒｅｃｉｐｅ", "slug": "recipe", "reserved": true },
+  { "name": "Place—Review", "slug": "place-review", "reserved": true },
+  { "name": "Free\u2000Form", "slug": "free-form", "reserved": true },
+  { "name": "Álbum", "slug": "album", "reserved": true },
+  { "name": "Árticle", "slug": "article", "reserved": true },
+  { "name": "Crème brûlée", "slug": "creme-brulee", "reserved": false },
+  { "name": "Cafe\u0301", "slug": "cafe", "reserved": false },
+  { "name": "Strauß", "slug": "strau", "reserved": false },
+  { "name": "Ð Æ Ø Œ", "slug": "d-a-o-o", "reserved": false },
+  { "name": "©at ¥ear ™ime", "slug": "cat-year-time", "reserved": false },
+  { "name": "A\u00a0B\u2007C", "slug": "abc", "reserved": false },
+  { "name": "Dessert😋", "slug": "dessert", "reserved": false },
+  { "name": "a﹣b—c", "slug": "ab-c", "reserved": false },
+  { "name": "Тест", "slug": "", "reserved": false }
+]

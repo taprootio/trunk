@@ -10,6 +10,7 @@ import { validateAndEncodeThemePair } from "../src/theme-validation.js";
 const EXAMPLE = new URL("../examples/riverbend-wellness/settings/taproot-styles.json", import.meta.url);
 const FOOTER_LOGO_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_LOGO_ID = "22222222-2222-4222-8222-222222222222";
+const HEADER_LAYER_2_REACH = "layer2 (group header hover background, group icon background, host hover background, host active background)";
 
 async function reportInputs(header = {}, footer = {}) {
   const { settings: style } = JSON.parse(await readFile(EXAMPLE, "utf8"));
@@ -41,6 +42,7 @@ test("measures configured alpha, opposite-scheme provenance, and the standalone 
     const flag = unknown.flags.find(({ element, state, scheme: actual }) => element === "brand-text" && state === "rest" && actual === scheme);
     assert.equal(flag.field, "site-header.darkBrandColor");
     assert.equal(flag.file, "settings/site-header.json");
+    assert.ok(flag.message.includes(`paints brand-color over ${HEADER_LAYER_2_REACH} at 1.00:1.`));
   }
   assert.deepEqual(await completeChromeReport({ ...inputs, nameReportEnabled: false }), unknown);
   const eligible = await completeChromeReport({ ...inputs, nameReportEnabled: true });
@@ -130,9 +132,11 @@ test("uses the raw threshold decision and produces one structured flag and bound
   }) });
   assert.equal(result.unavailable, false);
   assert.deepEqual(result.contrast, { pairs: 3, belowAa: 2 });
+  const paint = "headings (drawer brand ink, header brand resolved color, scroll transparent ink) over " + HEADER_LAYER_2_REACH;
+  const guidance = "See taproot-site theme resolve.";
   assert.deepEqual(result.warnings, [
-    "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1.",
-    "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 4.49:1 < 4.50:1.",
+    `chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1. ${paint}. ${guidance}`,
+    `chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 4.49:1 < 4.50:1. ${paint}. ${guidance}`,
   ]);
   assert.deepEqual(result.flags[0], {
     code: "theme.contrast_text_below_aa",
@@ -145,12 +149,41 @@ test("uses the raw threshold decision and produces one structured flag and bound
     context: "raised",
     ratio: 1,
     required: 4.5,
-    message: "header brand-text/rest paints headings on layer2 at 1.00:1. It needs 4.50:1.",
+    message: `header brand-text/rest paints ${paint} at 1.00:1. It needs 4.50:1. ${guidance}`,
     role: "header",
     element: "brand-text",
     state: "rest",
     kind: "text",
   });
+});
+
+test("the released header focus-ring report names the 1.01:1 pair's paints in menu and header order", async () => {
+  const inputs = await reportInputs();
+  const { lightTheme, darkTheme } = inputs.appearance.style;
+  lightTheme.tones = { ...lightTheme.tones, "link-test": 0.3, "hover-test": 0.304 };
+  lightTheme.semanticMappings.link = { source: "anchor:root", lightness: "tone:link-test" };
+  lightTheme.semanticMappings.headingsHover = { source: "anchor:root", lightness: "tone:hover-test" };
+  lightTheme.explicitMappingTokens = [...new Set([...lightTheme.explicitMappingTokens, "link", "headingsHover"])];
+  inputs.themes = validateAndEncodeThemePair(lightTheme, darkTheme);
+  inputs.resources.navigation.navItems = [{ kind: "NAV_ITEM_KIND_PAGE", resourceId: FOOTER_LOGO_ID, children: [] }];
+  inputs.resources.manifest = {
+    pages: [{ resourceId: FOOTER_LOGO_ID, path: "guide", status: "PAGE_STATUS_PUBLISHED" }],
+  };
+
+  const result = await completeChromeReport(inputs);
+  assert.equal(result.unavailable, false);
+  const flag = result.flags.find(({ role, scheme, state, token, background }) =>
+    role === "header" && scheme === "light" && state === "hover-focus" && token === "link" && background === "headingsHover"
+  );
+  assert.ok(flag);
+  assert.equal(flag.ratio, 1.01);
+  assert.equal(flag.kind, "ring");
+  const paint = "link (current page active ink, group toggle focus visible outline color, a focus visible outline color, host active ink) "
+    + "over headingsHover (nav hover indicator, vertical menu hover text, brand hover)";
+  assert.equal(flag.message, `header ${flag.element}/hover-focus paints ${paint} at 1.01:1. It needs 3.00:1. See taproot-site theme resolve.`);
+  assert.ok(result.warnings.includes(
+    `chrome: theme.contrast_text_below_aa; lightTheme; light header ${flag.element}/hover-focus; 1.01:1 < 3.00:1. ${paint}. See taproot-site theme resolve.`,
+  ));
 });
 
 test("a bad report input gives the same advisory result as a failed measurement", async () => {

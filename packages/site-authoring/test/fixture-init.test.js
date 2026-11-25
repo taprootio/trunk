@@ -77,6 +77,7 @@ test("init exports a self-contained version-7 fixture, remaps identities and ori
   const before = await readFile(path.join(source, ".taproot-site-manifest.json"), "utf8");
   const initialized = await invoke(source, ["validate", "--init", "../output"]);
   assert.equal(initialized.exit, 0, initialized.stderr);
+  assert.doesNotMatch(initialized.stderr, /never-copy-this-token/u);
   const output = initialized.result.initialized.directory;
   const result = await invoke(source, ["validate", output]);
   assert.equal(result.exit, 0, result.stderr);
@@ -187,6 +188,51 @@ test("init keeps a generated page navigation points at, so a real workspace vali
   assert.equal(Object.hasOwn(linked[0], "file"), false);
   const exported = JSON.parse(await readFile(path.join(output, "nav.json"), "utf8"));
   assert.equal(exported.navItems.at(-1).resourceId, linked[0].resourceId);
+  const result = await invoke(source, ["validate", output]);
+  assert.equal(result.exit, 0, result.stderr);
+});
+
+test("init remaps tag and recipe metadata destinations to linked fixture pages", async (t) => {
+  const { source, manifest } = await sourceWorkspace(t);
+  const destinations = ["tagDestinations", "recipeMetadataDestinations"].map((setting, index) => {
+    const page = {
+      pageId: "a0000000-0000-4000-8000-0000000000b" + index,
+      resourceId: "a0000000-0000-4000-8000-0000000000c" + index,
+      path: index === 0 ? "soups" : "soup-methods",
+      title: "Soups",
+      status: "PAGE_STATUS_PUBLISHED",
+      templateType: "TEMPLATE_TYPE_GENERATED",
+      hasDraft: false,
+      isGenerated: true,
+      workspaceMode: "metadata-only",
+    };
+    manifest.pages.push(page);
+    return { setting, page };
+  });
+  const removedId = "a0000000-0000-4000-8000-0000000000cc";
+  manifest.presentation = { revision: "a".repeat(64) };
+  for (const { setting } of destinations) manifest.presentation[setting] = { retired: removedId };
+  await writeFile(path.join(source, ".taproot-site-manifest.json"), JSON.stringify(manifest));
+  const publishingFile = path.join("settings", "site-publishing-preferences.json");
+  const doc = JSON.parse(await readFile(path.join(source, publishingFile), "utf8"));
+  for (const { setting, page } of destinations) doc.settings[setting] = { soup: page.resourceId, Retired: removedId };
+  await writeFile(path.join(source, publishingFile), JSON.stringify(doc));
+
+  const initialized = await invoke(source, ["validate", "--init", "../output"]);
+
+  assert.equal(initialized.exit, 0, initialized.stderr);
+  assert.equal(initialized.result.initialized.linkedPages, 2);
+  assert.match(initialized.stderr, /Fixture export omitted 2 saved badge destination/u);
+  const output = initialized.result.initialized.directory;
+  const fixture = JSON.parse(await readFile(path.join(output, "manifest.fixture.json"), "utf8"));
+  const exported = JSON.parse(await readFile(path.join(output, publishingFile), "utf8"));
+  for (const { setting, page } of destinations) {
+    const target = fixture.pages.find((entry) => entry.path === page.path);
+    assert.ok(target);
+    assert.equal(target.workspaceMode, "metadata-only");
+    assert.notEqual(target.resourceId, page.resourceId);
+    assert.deepEqual(exported.settings[setting], { soup: target.resourceId });
+  }
   const result = await invoke(source, ["validate", output]);
   assert.equal(result.exit, 0, result.stderr);
 });

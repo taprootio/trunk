@@ -85,6 +85,7 @@ import {
   getPageTypeReference,
   getSettingsReference,
   getThemeReference,
+  getTokenReference,
   getWorkflowReference,
   listComponentTypeReferences,
   listDesignBlueprints,
@@ -100,7 +101,7 @@ import { assertCliCurrent } from "./session.js";
 import { ApiError } from "./transport.js";
 import { imageDescriptionOptions, imageListOptions, requireImageId } from "./image-description-contract.js";
 import { formatThemeResolve } from "./theme-resolve.js";
-import { MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS } from "./theme-validation.js";
+import { encodePageTokenReach } from "./token-reach.js";
 import { VERB_HANDLERS } from "./verbs/index.js";
 import { siteNeedsWorkspaceError } from "./verbs/validate.js";
 
@@ -166,7 +167,8 @@ const VERBS = Object.freeze([
       + "sign-in, so it is refused with a directory argument or --init (validate.site_needs_workspace), and a managed "
       + "Docs site is not read. Known author-entered metadata also receives missing, "
       + "short, long and repeated-title description advice (title guidance 15–70 characters; description 50–160). "
-      + "These are writing suggestions, never requirements. Generated custom values are checked; generated "
+      + "These are writing suggestions, never requirements. The terminal lists errors and publishing warnings "
+      + "ahead of title and description advice. Generated custom values are checked; generated "
       + "defaults, home-page settings and unknown fields are listed in siteChecks.deferredToDeployment. "
       + "siteChecks.checkedInEditor names rules only the page editor evaluates, such as a selected cover; "
       + "siteChecks.checkedBySite names rules whose evidence comes from site records; 'status' reads their "
@@ -711,22 +713,36 @@ const VERBS = Object.freeze([
     tokens: ["theme", "resolve"],
     json: true,
     resolveOptions: true,
-    summary: "Print the colors Espalier compiles from the theme, per scheme and context, with their contrast ratios.",
+    summary: "Show resolved theme colors and component properties by scheme and context.",
     note: "Reads the pulled workspace's settings/taproot-styles.json offline (run pull first; no credential, no network) "
       + "and compiles it through Espalier's own pipeline, the one theme push lints and the published page renders "
-      + "through, so a value here cannot differ from the render. For the root page and every declared context in "
+      + "through, so a value here cannot differ from the render. For an enabled footer, the report includes its "
+      + "resting link and heading inks against the painted layer2 surface. For the root page and every declared context in "
       + "each scheme it lists every semantic color token as oklch and hex (hex is the sRGB the engine gamut-maps the "
       + "color to), whether it is compiled from the roles or pinned in semanticMappings (origin compiled, pinned, "
-      + "or inherited_pin for a root pin a context carries), and the ramp stop or anchor it came from. It also "
-      + "measures every ink-on-surface pairing Espalier defines (text on background, links, headings, the action "
+      + "or inherited_pin for a root pin a context carries), and the ramp stop or anchor it came from. Each token "
+      + "names its static role plan and explains any contrast adjustment, including a passing lightness stop when "
+      + "one exists. The paint catalog shows where pinned and adjusted colors are used. It also "
+      + "measures the semantic ink-on-surface pairings (text on background, links, headings, the action "
       + "label, and so on): the WCAG ratio against the AA minimum (4.5:1 for text, 3:1 for large text and UI) and "
       + "the APCA Lc against Espalier's target. A pair under AA is listed in flags with the stable code "
       + "theme.contrast_text_below_aa and the field to edit (for example "
       + "darkTheme.contexts.inverted); flags never refuse, so the exit code stays 0. An invalid or incomplete theme "
       + "is refused with the code theme push and validate use, the first fault in error.code and error.field. Without --json the output "
-      + "is a readable table; --json writes the stable result (schemes[].surfaces[].tokens and pairs, contrast, flags). "
+      + "is a readable table. JSON lists tokens, pairs and componentProperties in schemes[].surfaces[], plus contrast "
+      + "and flags. Each component row records its authored and resolved values, whether a context overrides the "
+      + "root, and the APCA measurements and adjustment for a paired color. WCAG ratios cover the semantic and site-chrome pairs. "
       + "--scheme and --context narrow the output only; the whole pair is always validated. A result too large for "
-      + "the output bound names the surfaces it left out in omittedSurfaces (items, count, truncated). --site reads the site's stored theme "
+      + "the output bound lists omittedSurfaces. Retry an omitted named context with --scheme and --context, "
+      + "or an omitted root with --scheme. The root retry keeps its scheme's named contexts and chrome. "
+      + "omittedSurfaces.retryRootSchemes names roots that fit on retry, even if the omission list is truncated. "
+      + "Full context names are under lightTheme.contexts and darkTheme.contexts in settings/taproot-styles.json. "
+      + "When using --site, run taproot-site pull in a separate workspace for the same site to preserve local edits. "
+      + "The reason surface_too_large means the surface exceeds the output bound under its narrowest selection. "
+      + "The command reports theme.resolve_surface_too_large when a single selected surface cannot fit "
+      + "or every selected surface is individually oversized. "
+      + "If the paint catalog does not fit, omittedTokens lists the missing paint entries. See taproot-site help tokens for the full catalog. "
+      + "--site reads the site's stored theme "
       + "instead of the workspace (the effective theme pull would write), which compares a workspace edit with what is "
       + "live: run it with and without --site. A pair under AA is a finding to read, not a failure: a brand color "
       + "may be a deliberate choice. See 'taproot-site help theme'.",
@@ -736,9 +752,11 @@ const VERBS = Object.freeze([
     surface: SURFACE_DOCS_PRESENTATION,
     capabilities: [CAPABILITY_DESIGN],
     tokens: ["footer", "push"],
+    dryRun: true,
     summary: "Validate and replace the workspace's complete footer document.",
     note: "Run pull first. The command validates the whole closed footer locally, uses the pulled draft hash,"
-      + " and refuses a concurrent remote edit with re-pull guidance.",
+      + " and refuses a concurrent remote edit with re-pull guidance. --dry-run reads the current draft and reports"
+      + " changed JSON paths, staleness and fit findings without writing to the site or workspace.",
   },
   {
     name: VERB_MEDIA_UPLOAD,
@@ -828,7 +846,9 @@ const VERBS = Object.freeze([
     summary: "Deploy to staging, or promote staging to production.",
     target: true,
     handoffOptions: true,
-    note: "deploy --staging does not report a review URL, because the URL is a live single-use credential and this "
+    note: "If deploy.hosting_unavailable names Hosting, check stagingHosting in status. Activate the staging "
+      + "hostname in Settings > Licence & domain. For a missing Taproot-provided address on a local stack, "
+      + "check its user-content domain configuration. deploy --staging does not report a review URL, because the URL is a live single-use credential and this "
       + "JSON is often saved to logs. Run 'staging review' to mint one, or pass --handoff to get a fresh "
       + "single-use one in stagingPreview.url (on a managed Docs site too, where it stages settings only): open it "
       + "once, then switch the site's theme toggle to review both schemes before deploy --production. Without "
@@ -902,9 +922,10 @@ const VERBS = Object.freeze([
     surface: SURFACE_DOCS_PRESENTATION,
     capabilities: [CAPABILITY_DEPLOYMENTS],
     tokens: ["staging", "review"],
-    summary: "Mint a fresh single-use review handoff for the site's staging host.",
+    summary: "Mint a fresh single-use review handoff for the site's first or later acknowledged staging release.",
     reviewPath: true,
-    note: "The handoff URL is reported only in the final JSON as stagingPreview.url; keep it private. --path <page> opens the review on that page instead of the "
+    note: "Run deploy --staging first. staging.deployment_required means no staging release has been acknowledged yet. "
+      + "The handoff URL is reported only in the final JSON as stagingPreview.url; keep it private. --path <page> opens the review on that page instead of the "
       + "home page: a page path as 'pull' records it ('about', '/posts/one'), optionally with a query. Open it once, then use the site's theme toggle to review both "
       + "schemes. deploy --staging and redirects check report no review URL unless you pass --handoff, so this is "
       + "the usual way to get one, on a managed Docs site too. "
@@ -919,7 +940,8 @@ const VERBS = Object.freeze([
     tokens: ["status"],
     summary:
       "Report the platform authoring switch, CLI release, deployments, readiness, image processing, and site health.",
-    note: "siteHealth summarizes the stored Site Health report of the last production release, with its findings (a rule id, severity, page, and the value found); stagedSiteHealth summarizes the staged release's report."
+    note: "stagingHosting reports staging host setup separately from candidate readiness. If the host is missing, "
+      + "check the site's Licence & domain settings and local staging host configuration. siteHealth summarizes the stored Site Health report of the last production release, with its findings (a rule id, severity, page, and the value found); stagedSiteHealth summarizes the staged release's report."
       + " Both read what a release stored when it was generated, so edits made since are outside them; run 'health --staging' or 'health --production' for each finding's file and fix."
       + " Content permission is required; a refused or failed production read fails status rather than reporting a clean site, and a failed staged read is reported as unavailable.",
   },
@@ -946,7 +968,8 @@ const VERBS = Object.freeze([
       + "supplies a safe description, and otherwise needsDescription. With --staging each finding says "
       + "newSinceProduction, and comparison says whether production had a report to compare with; without one "
       + "every finding is listed as not compared. Both lists are bounded by size, with findingsTotal, "
-      + "imageFindingsTotal and the truncation flags. A site with no stored report says available false and why. "
+      + "imageFindingsTotal and the truncation flags. The terminal output for health and deploy --staging lists errors "
+      + "and publishing warnings ahead of title and description advice. A site with no stored report says available false and why. "
       + "A managed Docs site returns covered false. Content permission is required.",
   },
 ]);
@@ -1358,6 +1381,7 @@ function parseReferenceArguments(arguments_) {
       || topic === "media"
       || topic === "preview"
       || topic === "theme"
+      || topic === "tokens"
       || topic === "appearance"
       || topic === "settings"
       || topic === "footer"
@@ -1409,7 +1433,11 @@ function referenceResult(parsed) {
           { alternatives: PAGE_TYPES },
         );
       }
-      return { ...result, topic: "page", page };
+      return {
+        ...result,
+        topic: "page",
+        page: parsed.json ? { ...page, tokenReach: encodePageTokenReach(page.tokenReach) } : page,
+      };
     }
     case "component": {
       const component = getComponentReference(parsed.subject);
@@ -1464,6 +1492,8 @@ function referenceResult(parsed) {
     }
     case "theme":
       return { ...result, topic: "presentation", referenceKind: "theme", reference: getThemeReference() };
+    case "tokens":
+      return { ...result, topic: "tokens", ...getTokenReference() };
     case "appearance":
       return { ...result, topic: "presentation", referenceKind: "appearance", reference: getAppearanceReference() };
     case "settings":
@@ -1607,7 +1637,6 @@ function parseThemeContext(arguments_, index) {
   if (
     typeof candidate !== "string"
     || candidate.length === 0
-    || [...candidate].length > MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS
     || hasAsciiControl(candidate)
     || candidate.startsWith("--")
   ) {

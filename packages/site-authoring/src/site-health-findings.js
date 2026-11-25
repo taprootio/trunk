@@ -1,7 +1,7 @@
 import { visitImageDescriptionObjects, imageDescriptionImageId } from "./content/image-description-document.js";
 import { CLI_BINARY_NAME } from "./constants.js";
 import { sanitizeDiagnostic } from "./errors.js";
-import { AFTER_PAGE_FIX, describeSiteFinding, MAXIMUM_PROGRESS_LINES, remedyForRule } from "./site-check-findings.js";
+import { AFTER_PAGE_FIX, describeSiteFinding, MAXIMUM_PROGRESS_LINES, remedyForRule, siteFindingsForProgress } from "./site-check-findings.js";
 import { displayPagePath } from "./workspace.js";
 
 /**
@@ -231,22 +231,22 @@ export function reportHealthProgress(onProgress, { environment, checkedAt, statu
   // Every value here ends up on a terminal, and some come from the manifest or the server unchecked, so each is
   // cleaned for display. The JSON result keeps the original values.
   const safe = (value, fallback = "") => sanitizeDiagnostic(value, fallback);
-  const worth = [
-    ...findings.filter((item) => item.newSinceProduction !== false).map((item) =>
-      `Warning: ${safe(item.file ?? item.path, "site")} ${
-        describeSiteFinding({ ruleId: safe(item.rule), subject: safe(item.subject), detail: safe(item.detail) })
-      }. Fix: ${safe(item.fix)}`
-    ),
-    ...imageFindings.filter((item) => item.newSinceProduction !== false).map(imageFindingLine),
-  ];
+  const newFindings = [...findings, ...imageFindings].filter((item) => item.newSinceProduction !== false);
   const scope = environment === "staging" && compared === false
     ? "not compared with production, so every warning is listed"
     : environment === "staging"
-    ? `${worth.length} new since production`
+    ? `${newFindings.length} new since production`
     : "production";
   onProgress(`Site health (${environment}, checked ${checkedAt}): ${total} finding(s), ${scope}.${incomplete}`);
-  for (const line of worth.slice(0, MAXIMUM_PROGRESS_LINES)) onProgress(line);
-  if (worth.length > MAXIMUM_PROGRESS_LINES) {
-    onProgress(`Warning: ${worth.length - MAXIMUM_PROGRESS_LINES} more Site Health finding(s); see findings and imageFindings.`);
+  for (const item of siteFindingsForProgress(newFindings)) {
+    if ("imageId" in item) {
+      onProgress(imageFindingLine(item));
+      continue;
+    }
+    const words = describeSiteFinding({ ruleId: safe(item.rule), subject: safe(item.subject), detail: safe(item.detail) });
+    onProgress(`Warning: ${safe(item.file ?? item.path, "site")} ${words}. Fix: ${safe(item.fix)}`);
+  }
+  if (newFindings.length > MAXIMUM_PROGRESS_LINES) {
+    onProgress(`Warning: ${newFindings.length - MAXIMUM_PROGRESS_LINES} more Site Health finding(s); see findings and imageFindings.`);
   }
 }

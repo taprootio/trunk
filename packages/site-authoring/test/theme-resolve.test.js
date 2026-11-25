@@ -8,16 +8,21 @@ import { encodeTheme, SEMANTIC_COLOR_NAMES, TOKEN_PAIRINGS } from "@taprootio/es
 import { CAPABILITY_CONTENT, CAPABILITY_DESIGN } from "../src/capabilities.js";
 import { decodeChromePair } from "../src/chrome-output.js";
 import { runCli, VERB_CAPABILITIES, VERB_SURFACES } from "../src/cli.js";
+import { BADGE_FOCUS_RING, getSettableComponentProperties, supportsBadgeFocusRing } from "../src/espalier-shared.js";
 import { LIMITS, SURFACE_DOCS_PRESENTATION, SURFACE_STANDARD } from "../src/constants.js";
 import { footerImageIds } from "../src/footer-contract.js";
 import { withinByteBudget } from "../src/problems.js";
 import { formatThemeResolve, loadThemeEngines, resolveThemePair } from "../src/theme-resolve.js";
+import { decodeTokenPaint } from "../src/token-reach.js";
 import { themeResolve } from "../src/verbs/theme-resolve.js";
+import defaultSiteTheme from "./fixtures/default-site-theme.json" with { type: "json" };
 
 const EXAMPLE = new URL("../examples/riverbend-wellness/", import.meta.url);
 const EXAMPLE_STYLES = new URL("settings/taproot-styles.json", EXAMPLE);
 const TOKEN = "tr_live_site_key_that_must_never_be_logged";
 const HEX = /^#[0-9a-f]{6}$/u;
+const hasFittedFooter = getSettableComponentProperties().some(({ name }) =>
+  name === "--esp-breadcrumb-separator-stroke-width");
 
 function sink() {
   let text = "";
@@ -106,15 +111,80 @@ function surfaceFor(json, scheme, context = null) {
   return json.schemes.find((entry) => entry.scheme === scheme).surfaces.find((surface) => surface.context === context);
 }
 
+test("reports the badge ring against surrounding surfaces in both schemes and named contexts", async (context) => {
+  const hasFocusRing = supportsBadgeFocusRing();
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    if (!hasFocusRing) return;
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.componentProperties = { [BADGE_FOCUS_RING]: "--esp-color-background" };
+      theme.contexts.raised.componentProperties = { [BADGE_FOCUS_RING]: "--esp-color-layer-1" };
+    }
+  });
+  await chromeWorkspace(site, { publishing: {
+    pageTagBadges: "page-and-cards",
+    tagDestinations: { soups: "11111111-1111-4111-8111-111111111111" },
+    recipeTagsBarBackground: "--esp-color-layer-3",
+    recipeTagsBarColor: "--esp-color-layer-3",
+  } });
+  for (const scheme of ["light", "dark"]) {
+    const root = await resolveJson(site, ["--scheme", scheme]);
+    assert.equal(root.exitCode, 0, root.stdout + root.stderr);
+    const pairs = surfaceFor(root.json, scheme).badgePaint;
+    assert.deepEqual(pairs.filter(pair => pair.kind === "ring").map(pair => pair.background),
+      hasFocusRing ? ["page", "card", "card-hover", "recipe-tag-bar"] : []);
+    if (hasFocusRing) assert.equal(pairs.find(pair => pair.background === "page").ratio, 1);
+    assert.ok(pairs.every(pair => pair.required === 3));
+    assert.equal(pairs.find(pair => pair.element === "recipe-tag-icon").ratio, 1);
+    assert.ok(root.json.flags.items.some(flag => flag.code === "theme.recipe_tag_icon_contrast" && flag.scheme === scheme));
+
+    const raised = await resolveJson(site, ["--scheme", scheme, "--context", "raised"]);
+    assert.equal(raised.exitCode, 0, raised.stdout + raised.stderr);
+    if (hasFocusRing) assert.equal(surfaceFor(raised.json, scheme, "raised").badgePaint.find(pair => pair.background === "card").ratio, 1);
+    assert.ok(raised.json.flags.items.some(flag => flag.code === "theme.recipe_tag_icon_contrast" && flag.message.includes("in context 'raised'")));
+    assert.equal(raised.json.flags.items.some(flag => flag.token === BADGE_FOCUS_RING
+      && flag.context === "raised" && flag.background === "card"), hasFocusRing);
+  }
+});
+
+test("an incomplete recipe paint edit keeps the rest of the chrome report", async (context) => {
+  const site = await workspace(context);
+  await chromeWorkspace(site, { header: { brandText: "Main" }, publishing: {
+    recipeTagsBarBackground: 5,
+    recipeTagsBarColor: { token: "text" },
+  } });
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(json.chromeUnavailable, undefined);
+  assert.ok(chromePairs(json, "light", "header").some(row => row.element === "brand-text"));
+  assert.ok(!surfaceFor(json, "light").badgePaint?.some(row => row.element === "recipe-tag-icon"));
+});
+
+function pinPeachFooterLink({ lightTheme, darkTheme }, surface = "inverted") {
+  lightTheme.anchors.peach = "#E8926B";
+  const footer = structuredClone(lightTheme.contexts[surface]);
+  footer.semanticMappings = { ...footer.semanticMappings, link: { source: "anchor:peach", lightness: "accent" } };
+  lightTheme.contexts.footer = footer;
+  darkTheme.contexts.footer = structuredClone(darkTheme.contexts[surface]);
+  return footer;
+}
+
+const PEACH_FOOTER_SCOPE = ["--scheme", "light", "--context", "footer"];
+
+function footerLink(result) {
+  return surfaceFor(result, "light", "footer").tokens.find((token) => token.token === "link");
+}
+
 test("resolves the shipped example theme in both schemes without a credential or the network", async (context) => {
   const site = await workspace(context);
-  const { exitCode, json, calls } = await resolveJson(site);
+  const { exitCode, json, calls, stdout } = await resolveJson(site);
   assert.equal(exitCode, 0);
   assert.equal(json.ok, true);
   assert.equal(json.verb, "theme resolve");
   assert.equal(json.source, "workspace");
   assert.deepEqual(calls, []);
   assert.deepEqual(json.schemes.map((entry) => entry.scheme), ["light", "dark"]);
+  assert.equal(json.omittedSurfaces, undefined);
+  assert.ok(Buffer.byteLength(stdout) < LIMITS.githubOutputBytes);
 
   for (const { scheme, surfaces } of json.schemes) {
     const declared = Object.keys(site.settings[`${scheme}Theme`].contexts).sort();
@@ -154,6 +224,19 @@ test("resolves the shipped example theme in both schemes without a credential or
   assert.ok(root.pairs.find((pair) => pair.token === "text").ratio > 7);
 });
 
+test("resolves theme and chrome without reading a referenced breadcrumb artwork file", async (context) => {
+  const site = await workspace(context, (settings) => {
+    settings.breadcrumbSeparatorArtwork = { file: "settings/missing.svg", color: "theme" };
+    settings.breadcrumbTrailEndArtwork = { file: "settings/also-missing.svg", color: "original" };
+  });
+  await chromeWorkspace(site);
+  const { exitCode, stderr, json, calls } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(json.schemes[0].scheme, "light");
+  assert.ok(json.chrome.light.some((entry) => entry.role === "header"));
+  assert.deepEqual(calls, []);
+});
+
 test("prints a readable table by default and the JSON contract with --json", async (context) => {
   const site = await workspace(context);
   const table = await run(site, ["theme", "resolve", "--scheme", "dark", "--context", "inverted"]);
@@ -168,6 +251,319 @@ test("prints a readable table by default and the JSON contract with --json", asy
   assert.deepEqual(json.schemes.map((entry) => [entry.scheme, entry.surfaces.map((surface) => surface.context)]), [
     ["dark", ["inverted"]],
   ]);
+});
+
+test("resolves both schemes of the shipped default site theme inside the output bound", async (context) => {
+  const site = await workspace(context, (settings) => {
+    settings.lightTheme = defaultSiteTheme.light.theme;
+    settings.darkTheme = defaultSiteTheme.dark.theme;
+  });
+  const { exitCode, stdout, json } = await resolveJson(site);
+  assert.equal(exitCode, 0, stdout.slice(0, 300));
+  assert.ok(Buffer.byteLength(stdout) < LIMITS.githubOutputBytes);
+  assert.equal(json.omittedSurfaces, undefined);
+  assert.deepEqual(json.schemes.map(({ scheme, surfaces }) => [scheme, surfaces.map(({ context }) => context)]), [
+    ["light", [null]],
+    ["dark", [null]],
+  ]);
+});
+
+test("shows paints for a pinned border while structure still drives an unpinned shadow", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.roles.structure = "anchor:root";
+    lightTheme.semanticMappings = { border: { source: "anchor:ember", lightness: "border" } };
+    lightTheme.explicitMappingTokens = ["border"];
+  });
+  const scope = ["--scheme", "light", "--context", "raised"];
+  const { exitCode, json, stderr } = await resolveJson(site, scope);
+  assert.equal(exitCode, 0, stderr);
+  const { tokens } = surfaceFor(json, "light", "raised");
+  const [border, shadow] = ["border", "shadow"].map((name) => tokens.find(({ token }) => token === name));
+  assert.deepEqual([border.derivesFrom.role, shadow.derivesFrom.role], ["structure", "structure"]);
+  assert.deepEqual([border.origin, shadow.origin], ["inherited_pin", "compiled"]);
+  assert.equal(json.tokens.shadow, undefined);
+
+  const { paints, paintNotes } = json.tokens.border;
+  const rows = paints.map((row) => decodeTokenPaint(json.paintCatalog, "border", row));
+  for (const label of ["quote border-inline-start", "quote mark background", "recipe tag badge border"]) {
+    assert.ok(rows.some((row) => row.label === label), label);
+  }
+  const hairlines = paintNotes.filter(({ text }) => text.includes("hairline"));
+  assert.deepEqual(hairlines.map(({ paintIndex }) => rows[paintIndex].label),
+    ["header border value", "footer border block start"]);
+  assert.match(hairlines[0].text, /header bottom hairline uses 1px/u);
+  assert.match(hairlines[1].text, /footer top hairline uses 1px/u);
+
+  const human = await run(site, ["theme", "resolve", ...scope]);
+  assert.equal(human.exitCode, 0, human.stderr);
+  const selected = human.stdout.split("What selected tokens paint")[1];
+  assert.match(selected, /border — recipe tag badge border/u);
+  assert.doesNotMatch(selected, /shadow —/u);
+});
+
+test("resolve exposes the heading and quote overrides next to pinned semantic paints", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    for (const [token, lightness] of [["border", "border"], ["headings", "ink"]]) {
+      lightTheme.semanticMappings[token] = { source: "anchor:root", lightness };
+      lightTheme.explicitMappingTokens.push(token);
+    }
+  });
+  const scope = ["--scheme", "light", "--context", "raised"];
+  const { exitCode, stdout, json } = await resolveJson(site, scope);
+  assert.equal(exitCode, 0, stdout.slice(0, 300));
+  assert.ok(Buffer.byteLength(stdout) < LIMITS.githubOutputBytes);
+  const expected = {
+    border: ["--esp-blockquote-bar-color", "--esp-blockquote-glyph-color"],
+    headings: [1, 2, 3, 4].map((level) => `--esp-heading-${level}-color`),
+  };
+  const text = await run(site, ["theme", "resolve", ...scope]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  for (const [name, properties] of Object.entries(expected)) {
+    for (const property of properties) {
+      const note = json.tokens[name].paintNotes.find(({ text }) => text.includes(property));
+      assert.ok(note, property);
+      assert.ok(text.stdout.includes(note.text));
+    }
+  }
+});
+
+test("explains the peach footer link adjustment against its semantic background", async (context) => {
+  const site = await workspace(context, pinPeachFooterLink);
+  await chromeWorkspace(site, { footer: { context: "footer" } });
+  const { exitCode, json, stderr } = await resolveJson(site, PEACH_FOOTER_SCOPE);
+  assert.equal(exitCode, 0, stderr);
+  const link = footerLink(json);
+  assert.equal(link.origin, "pinned");
+  assert.equal(link.source, "anchor:peach");
+  assert.equal(link.lightness, "accent");
+  assert.equal(link.adjusted, true);
+  assert.deepEqual(Object.keys(link).slice(-2), ["adjusted", "contrast"]);
+  const { requested, resolved, against, againstColor, targetLc, requestedLc, resolvedLc, reference, deltaE, passingStop } = link.contrast;
+  assert.match(requested, /^oklch\(0\.5 /u);
+  assert.equal(resolved, link.value);
+  assert.equal(against, "background");
+  assert.equal(againstColor, surfaceFor(json, "light", "footer").tokens.find((token) => token.token === against).value);
+  assert.equal(targetLc, 75);
+  assert.ok(Math.abs(requestedLc - 23.4447208376) < 1e-8);
+  assert.ok(resolvedLc >= targetLc);
+  assert.equal(reference, "peach");
+  assert.ok(deltaE > 0);
+  assert.deepEqual(passingStop, { stop: "text", lightness: 0.94 });
+  const painted = chromePairs(json, "light", "footer").find(({ element, state }) => element === "footer-link" && state === "rest");
+  assert.deepEqual([painted.foreground, painted.background], [hasFittedFooter ? "footer-link-ink" : "link", "layer2"]);
+  if (hasFittedFooter) {
+    const surface = surfaceFor(json, "light", "footer");
+    const ink = surface.footerInks.find(({ token }) => token === "link");
+    assert.equal(ink.requested, requested);
+    assert.equal(ink.against, "layer2");
+    assert.equal(ink.againstColor, surface.tokens.find(({ token }) => token === "layer2").value);
+    assert.ok(ink.requestedLc < ink.targetLc);
+    assert.ok(ink.resolvedLc >= ink.targetLc);
+    assert.equal(ink.passingStop.stop, "text");
+  }
+
+  const human = await run(site, ["theme", "resolve", ...PEACH_FOOTER_SCOPE]);
+  assert.equal(human.exitCode, 0, human.stderr);
+  assert.match(human.stdout, /link requested L 0\.5 reaches Lc 23\.4 against footer background\. Target Lc 75\. Renders at L 0\.85\. Pin lightness `text` to pass without a lift\./u);
+  assert.match(human.stdout, hasFittedFooter
+    ? /footer link requested L .* against footer layer2\./u
+    : /The site-chrome table shows resting footer links on layer2\./u);
+});
+
+test("links the footer explanation to its exact long context before abbreviating the chrome card", async (context) => {
+  const prefix = `footer-${"x".repeat(128)}`;
+  const footer = `${prefix}-a`;
+  const other = `${prefix}-b`;
+  const site = await workspace(context, (settings) => {
+    pinPeachFooterLink(settings);
+    for (const theme of [settings.lightTheme, settings.darkTheme]) {
+      theme.contexts = { [footer]: theme.contexts.footer, [other]: structuredClone(theme.contexts.footer) };
+    }
+  });
+  await chromeWorkspace(site, { footer: { context: footer } });
+  const { exitCode, json, stdout } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stdout.slice(0, 300));
+  const card = json.chrome.light.find(({ role }) => role === "footer");
+  assert.equal(card.contextTruncated, true);
+  assert.equal(card.contextLength, footer.length);
+  if (hasFittedFooter) {
+    assert.ok(surfaceFor(json, "light", footer).footerInks.some(ink => ink.against === "layer2"));
+    assert.equal(surfaceFor(json, "light", other).footerInks, undefined);
+  } else {
+    assert.equal(surfaceFor(json, "light", footer).footerLinkOnLayer2, true);
+    assert.equal(surfaceFor(json, "light", other).footerLinkOnLayer2, undefined);
+  }
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "light", "--context", footer]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, hasFittedFooter
+    ? /footer link requested L .* against .* layer2\./u
+    : /The site-chrome table shows resting footer links on layer2\./u);
+});
+
+test("skips a nearer tone whose unrounded Lc falls short and suggests a pin that stays unadjusted", async (context) => {
+  const almost = "tone:almost";
+  const withStop = (stop) => (settings) => {
+    const footer = pinPeachFooterLink(settings);
+    footer.tones = { ...footer.tones, almost: 0.84137 };
+    footer.semanticMappings.link.lightness = stop;
+  };
+  const chosen = await resolveJson(await workspace(context, withStop("accent")), PEACH_FOOTER_SCOPE);
+  assert.equal(chosen.exitCode, 0, chosen.stderr);
+  const { passingStop, targetLc } = footerLink(chosen.json).contrast;
+  assert.deepEqual(passingStop, { stop: "text", lightness: 0.94 });
+
+  const rounded = await resolveJson(await workspace(context, withStop(almost)), PEACH_FOOTER_SCOPE);
+  assert.equal(rounded.exitCode, 0, rounded.stderr);
+  const { requestedLc } = footerLink(rounded.json).contrast;
+  assert.ok(requestedLc < targetLc);
+  assert.equal(Number(requestedLc.toFixed(1)), targetLc);
+
+  const repaired = await resolveJson(await workspace(context, withStop(passingStop.stop)), PEACH_FOOTER_SCOPE);
+  assert.equal(repaired.exitCode, 0, repaired.stderr);
+  const link = footerLink(repaired.json);
+  assert.equal(link.lightness, passingStop.stop);
+  assert.match(link.value, /^oklch\(0\.94 /u);
+  assert.equal(link.adjusted, undefined);
+  assert.equal(link.contrast, undefined);
+});
+
+test("uses the rendered numeric lightness as a starting point when no named stop passes", async (context) => {
+  const site = await workspace(context, (settings) => {
+    const footer = pinPeachFooterLink(settings);
+    footer.lightness = Object.fromEntries(Object.keys(settings.lightTheme.lightness).map((name) => [name, 0.5]));
+    footer.tones = { start: 0.2 };
+    footer.semanticMappings.background = { source: "primary", lightness: "tone:start" };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, PEACH_FOOTER_SCOPE);
+  assert.equal(exitCode, 0, stderr);
+  const { passingStop, resolved, resolvedLc, targetLc } = footerLink(json).contrast;
+  assert.equal(passingStop, null);
+  assert.ok(resolvedLc >= targetLc);
+
+  const human = await run(site, ["theme", "resolve", ...PEACH_FOOTER_SCOPE]);
+  assert.equal(human.exitCode, 0, human.stderr);
+  const linkHint = human.stdout.split("\n").find((line) => line.startsWith("  link requested L "));
+  const [renderedLightness] = resolved.slice("oklch(".length).split(" ");
+  assert.ok(linkHint?.includes(`Try a custom tone at L ${renderedLightness}`), linkHint);
+});
+
+test("reports no passing stop when the footer background cannot carry the target", async (context) => {
+  const site = await workspace(context, (settings) => {
+    const footer = pinPeachFooterLink(settings, "raised");
+    footer.lightness = { surface: 0.55 };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, PEACH_FOOTER_SCOPE);
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(footerLink(json).contrast.passingStop, null);
+  const human = await run(site, ["theme", "resolve", ...PEACH_FOOTER_SCOPE]);
+  assert.equal(human.exitCode, 0, human.stderr);
+  assert.match(human.stdout, /link requested L [^\n]+No named stop passes\./u);
+});
+
+test("skips an unadjusted stop whose emitted colors fall short of the APCA target", async (context) => {
+  const withStop = (stop) => (settings) => {
+    const footer = pinPeachFooterLink(settings);
+    settings.lightTheme.anchors.peach = "#E8946B";
+    footer.tones = { ...footer.tones, near: 0.8414290604088455 };
+    footer.semanticMappings.link.lightness = stop;
+  };
+  const near = await resolveJson(await workspace(context, withStop("tone:near")), PEACH_FOOTER_SCOPE);
+  assert.equal(near.exitCode, 0, near.stdout.slice(0, 300));
+  assert.equal(footerLink(near.json).adjusted, undefined);
+  assert.equal(surfaceFor(near.json, "light", "footer").pairs.find(({ token }) => token === "link").apcaMet, false);
+  const chosen = await resolveJson(await workspace(context, withStop("accent")), PEACH_FOOTER_SCOPE);
+  assert.equal(chosen.exitCode, 0, chosen.stdout.slice(0, 300));
+  assert.deepEqual(footerLink(chosen.json).contrast.passingStop, { stop: "text", lightness: 0.94 });
+});
+
+test("reports an emitted APCA shortfall even when the released fit report rounds to the target", async (context) => {
+  const site = await workspace(context, (settings) => {
+    const footer = pinPeachFooterLink(settings, "raised");
+    footer.lightness = { surface: 0.833911 };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, PEACH_FOOTER_SCOPE);
+  assert.equal(exitCode, 0, stderr);
+  const { resolvedLc, targetLc } = footerLink(json).contrast;
+  assert.ok(Math.abs(resolvedLc - 74.9821561791872) < 1e-8);
+  assert.ok(resolvedLc < targetLc);
+  assert.equal(Number(resolvedLc.toFixed(1)), targetLc);
+  const human = await run(site, ["theme", "resolve", ...PEACH_FOOTER_SCOPE]);
+  assert.equal(human.exitCode, 0, human.stderr);
+  assert.match(human.stdout, /link requested L [^\n]+Rendered contrast still falls short at Lc 74\.9\./u);
+});
+
+test("fits neutral badge text to a background-only component property", async context => {
+  const fill = "--esp-badge-background";
+  const ink = "--esp-badge-color";
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.anchors = { ...lightTheme.anchors, charcoal: "oklch(0.16 0 0)" };
+    lightTheme.tones = { ...lightTheme.tones, ground: 0.16 };
+    lightTheme.componentProperties = { [fill]: { source: "anchor:charcoal", lightness: "tone:ground" } };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+  const rows = surfaceFor(json, "light").componentProperties;
+  const background = rows.find(row => row.name === fill);
+  const text = rows.find(row => row.name === ink);
+  assert.equal(background.resolved, "oklch(0.16 0 0)");
+  assert.equal(text.authored, null);
+  assert.equal(text.targetLc, 75);
+  assert.equal(text.adjusted, true);
+  assert.equal(text.apca.against, fill);
+  assert.equal(text.apca.againstColor, background.resolved);
+  assert.ok(text.apca.toLc >= 75);
+});
+
+test("reports the released component-property rows for the root and context in both schemes", async (context) => {
+  const separator = "--esp-breadcrumb-separator-color";
+  const logo = "--esp-header-brand-logo-max-width";
+  const hoverGround = "--esp-breadcrumb-hover-background";
+  const hoverInk = "--esp-breadcrumb-hover-color";
+  const color = { source: "analogous-left", lightness: "border" };
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.componentProperties = {
+        [separator]: color,
+        [logo]: "20rem",
+        [hoverGround]: "--esp-color-link-hover",
+      };
+      theme.contexts = { header: { componentProperties: { [logo]: "16rem" } } };
+    }
+  });
+  const { exitCode, json } = await resolveJson(site);
+  assert.equal(exitCode, 0);
+  assert.equal(json.omittedSurfaces, undefined);
+
+  const { fit } = await loadThemeEngines();
+  const suite = fit.themeFitReportSuite(site.settings.lightTheme, site.settings.darkTheme);
+  for (const scheme of ["light", "dark"]) {
+    for (const zone of [null, "header"]) {
+      const surface = surfaceFor(json, scheme, zone);
+      const expected = suite[scheme].find((report) => report.surface === (zone ?? fit.ROOT_SURFACE));
+      assert.deepEqual(surface.componentProperties, expected.componentProperties);
+      const rows = new Map(surface.componentProperties.map((row) => [row.name, row]));
+      const width = zone === "header" ? "16rem" : "20rem";
+      assert.equal(rows.get(logo).authored, width);
+      assert.equal(rows.get(logo).resolved, width);
+      assert.equal(rows.get(logo).overridesRoot, zone === "header");
+      assert.deepEqual(rows.get(separator).authored, color);
+      assert.match(rows.get(separator).resolved, /^oklch\(/u);
+      assert.equal(rows.get(separator).overridesRoot, false);
+      assert.equal(rows.get(hoverInk).authored, null);
+      assert.equal(rows.get(hoverInk).adjusted, true);
+      assert.equal(rows.get(hoverInk).apca.against, hoverGround);
+      assert.equal(rows.get(hoverInk).apca.againstColor, rows.get(hoverGround).resolved);
+      assert.ok(rows.get(hoverInk).apca.toLc > rows.get(hoverInk).apca.fromLc);
+    }
+  }
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "light", "--context", "header"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /^Component properties$/mu);
+  assert.match(text.stdout, /--esp-header-brand-logo-max-width\n    Authored "16rem" → resolved 16rem\. Root override yes\./u);
+  assert.match(text.stdout, /--esp-breadcrumb-separator-color\n    Authored \{"source":"analogous-left","lightness":"border"\} → resolved oklch\(.+\)\. Root override no\./u);
+  assert.match(text.stdout, /--esp-breadcrumb-hover-color\n    Authored null → resolved oklch\(.+\)\. Root override no\.\n    Lc \d+(?:\.\d+)? → \d+(?:\.\d+)? \(target 75\) on --esp-breadcrumb-hover-background \(oklch\(.+\)\), adjusted$/mu);
 });
 
 test("flags pairs under WCAG AA with stable codes and the field to edit, and still exits 0", async (context) => {
@@ -267,9 +663,15 @@ test("a workspace that was never pulled is refused, and the network stays untouc
   assert.deepEqual(calls, []);
 });
 
-test("names the surfaces a large theme left out so the result stays inside its bound", async (context) => {
+test("keeps complete surfaces with component properties inside the result bound", async (context) => {
+  const componentProperties = {
+    "--esp-breadcrumb-separator-color": "--esp-color-border",
+    "--esp-footer-heading-size": "medium",
+    "--esp-header-brand-logo-max-width": "20rem",
+  };
   const site = await workspace(context, ({ lightTheme, darkTheme }) => {
     for (const theme of [lightTheme, darkTheme]) {
+      theme.componentProperties = componentProperties;
       for (let index = 0; index < 40; index += 1) {
         theme.contexts[`zone-${String(index).padStart(2, "0")}`] = structuredClone(theme.contexts.subtle);
       }
@@ -279,14 +681,174 @@ test("names the surfaces a large theme left out so the result stays inside its b
   assert.equal(exitCode, 0);
   assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
   assert.ok(json.omittedSurfaces.count > 0);
-  const shown = json.schemes.flatMap((entry) => entry.surfaces.map((surface) => `${entry.scheme}/${surface.context}`));
+  const shown = json.schemes.flatMap(({ scheme, surfaces }) => surfaces.map((surface) => {
+    assert.equal(surface.tokens.length, SEMANTIC_COLOR_NAMES.length);
+    assert.equal(surface.pairs.length, Object.keys(TOKEN_PAIRINGS).length);
+    assert.deepEqual(
+      Object.fromEntries(surface.componentProperties.map((row) => [row.name, row.authored])),
+      componentProperties,
+    );
+    return `${scheme}/${surface.context}`;
+  }));
+  assert.ok(shown.length > 0);
   assert.equal(json.omittedSurfaces.count + shown.length, 2 * 44);
   for (const omitted of json.omittedSurfaces.items) assert.ok(!shown.includes(`${omitted.scheme}/${omitted.context}`));
   assert.equal(json.contexts.count, 43);
   // Narrowing to one context gets the surface back.
   const narrowed = await resolveJson(site, ["--scheme", "dark", "--context", "zone-39"]);
   assert.equal(narrowed.json.omittedSurfaces, undefined);
-  assert.equal(narrowed.json.schemes[0].surfaces[0].context, "zone-39");
+  const surface = surfaceFor(narrowed.json, "dark", "zone-39");
+  assert.deepEqual(
+    Object.fromEntries(surface.componentProperties.map((row) => [row.name, row.authored])),
+    componentProperties,
+  );
+});
+
+test("text resolve keeps a long component value without expanding the other rows", async (context) => {
+  const longWidth = `20.${"0".repeat(5_000)}rem`;
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.contexts.raised.componentProperties = {
+      "--esp-header-brand-logo-max-width": longWidth,
+      "--esp-breadcrumb-separator-size": "1rem",
+      "--esp-footer-heading-size": "normal",
+      "--esp-footer-link-decoration": "underline",
+      "--esp-footer-link-underline-offset": ".1em",
+      "--esp-footer-link-underline-thickness": "auto",
+      "--esp-heading-1-color": "--esp-color-headings",
+    };
+  });
+  const { exitCode, stdout, stderr } = await run(site, ["theme", "resolve", "--scheme", "light", "--context", "raised"]);
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(stdout.includes(`Authored "${longWidth}" → resolved ${longWidth}.`));
+  assert.ok(stdout.includes('Authored "1rem" → resolved 1rem.'));
+  assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
+});
+
+test("an oversized component property does not hide other scheme surfaces", async (context) => {
+  const longNames = ["a", "b"].map((middle) => `a${"x".repeat(6_500)}${middle}${"y".repeat(50)}`);
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.componentProperties = {
+      "--esp-header-brand-logo-max-width": `20.${"0".repeat(35_000)}rem`,
+    };
+    for (const name of [...longNames, "root"]) {
+      lightTheme.contexts[name] = {};
+      darkTheme.contexts[name] = {};
+    }
+  });
+  const { exitCode, stdout, json } = await resolveJson(site);
+  assert.equal(exitCode, 0);
+  assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
+  assert.ok(surfaceFor(json, "dark", "raised"));
+  assert.equal(json.omittedSurfaces.oversizedCount, 1 + Object.keys(site.settings.lightTheme.contexts).length);
+  assert.ok(json.omittedSurfaces.items.some(({ scheme, context, reason }) =>
+    scheme === "light" && context === null && reason === "surface_too_large"));
+  const lightOmissions = json.omittedSurfaces.items.filter(({ scheme }) => scheme === "light");
+  for (const position of [1, 2]) {
+    assert.ok(lightOmissions.some(({ context, reason }) =>
+      context?.endsWith(`…${"y".repeat(40)} [context ${position}]`) && reason === "surface_too_large"));
+  }
+  assert.ok(lightOmissions.some(({ context }) => context === "raised"));
+  const text = await run(site, ["theme", "resolve"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  const { count, oversizedCount } = json.omittedSurfaces;
+  assert.ok(text.stdout.includes(`Omitted surfaces (${count} total, ${oversizedCount} too large under the narrowest selectors)`));
+  assert.match(text.stdout, /^  light · page \(root\) \[too large under the narrowest selectors\]$/mu);
+  assert.match(text.stdout, /^  light · context root \[too large under the narrowest selectors\]$/mu);
+
+  const narrowed = await resolveJson(site, ["--scheme", "light", "--context", "raised"]);
+  assert.equal(narrowed.exitCode, 1);
+  assert.equal(narrowed.json.error.code, "theme.resolve_surface_too_large");
+  assert.equal(narrowed.json.error.field, "lightTheme.contexts.raised");
+});
+
+test("a surface omitted from a busy report fits after narrowing", async (context) => {
+  const width = `20.${"0".repeat(15_000)}rem`;
+  const property = "--esp-header-brand-logo-max-width";
+  const selected = `zone-1-${"x".repeat(128)}`;
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.tones = { ...lightTheme.tones, "mid-band": 0.55 };
+    lightTheme.semanticMappings.background = { source: "primary", lightness: "tone:mid-band" };
+    lightTheme.explicitMappingTokens = [...lightTheme.explicitMappingTokens, "background"];
+    lightTheme.componentProperties = { [property]: width };
+    for (let index = 0; index < 32; index += 1) {
+      const name = index === 1 ? selected : `zone-${index}`;
+      lightTheme.contexts[name] = {};
+      darkTheme.contexts[name] = {};
+    }
+  });
+  const full = await resolveJson(site);
+  assert.equal(full.exitCode, 0);
+  assert.equal(full.json.flags.truncated, true);
+  assert.ok(full.json.omittedSurfaces.items.some(({ scheme, context, reason }) =>
+    scheme === "light" && context === selected && reason === undefined));
+  assert.equal(full.json.omittedSurfaces.oversizedCount, undefined);
+  const narrower = await resolveJson(site, ["--scheme", "light", "--context", selected]);
+  assert.equal(narrower.exitCode, 0, narrower.stderr);
+  assert.equal(narrower.json.omittedSurfaces, undefined);
+  const surface = surfaceFor(narrower.json, "light", selected);
+  assert.equal(surface.componentProperties.find(({ name }) => name === property).authored, width);
+});
+
+for (const scope of ["raised", null]) {
+  test(`classifies an oversized ${scope ?? "root"} surface using the chrome its retry keeps`, async (context) => {
+    const property = "--esp-header-brand-logo-max-width";
+    const width = `20.${"0".repeat(28_000)}rem`;
+    const site = await workspace(context, ({ lightTheme }) => {
+      if (scope === null) {
+        lightTheme.componentProperties = { [property]: width };
+        for (const zone of Object.values(lightTheme.contexts)) zone.componentProperties = { [property]: "16rem" };
+      } else {
+        lightTheme.contexts[scope].componentProperties = { [property]: width };
+      }
+    });
+    const selectors = scope === null ? ["--scheme", "light"] : ["--scheme", "light", "--context", scope];
+    const withoutChrome = await resolveJson(site, selectors);
+    assert.equal(withoutChrome.exitCode, 0, withoutChrome.stdout);
+    assert.ok(surfaceFor(withoutChrome.json, "light", scope));
+    await chromeWorkspace(site, { header: { context: "raised" }, footer: { context: "raised" } });
+    const broad = await resolveJson(site);
+    assert.equal(broad.exitCode, 0, broad.stdout);
+    assert.ok(broad.json.chrome.light.some(({ context }) => context === "raised"));
+    assert.ok(broad.json.omittedSurfaces.items.some(({ scheme, context, reason }) =>
+      scheme === "light" && context === scope && reason === "surface_too_large"), JSON.stringify(broad.json.omittedSurfaces));
+    const selected = await resolveJson(site, selectors);
+    if (scope === null) {
+      assert.equal(selected.exitCode, 0, selected.stdout);
+      assert.ok(selected.json.chrome.light.some(({ context }) => context === "raised"));
+      assert.ok(selected.json.omittedSurfaces.items.some(({ context, reason }) =>
+        context === null && reason === "surface_too_large"));
+    } else {
+      assert.equal(selected.exitCode, 1, selected.stdout.slice(0, 300));
+      assert.equal(selected.json.error.code, "theme.resolve_surface_too_large");
+      assert.equal(selected.json.error.field, "lightTheme.contexts.raised");
+    }
+  });
+}
+
+test("keeps a near-limit root using the real aggregate omissions for individually fitting contexts", async (context) => {
+  const property = "--esp-header-brand-logo-max-width";
+  const width = `20.${"0".repeat(26_000)}rem`;
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.componentProperties = { [property]: width };
+    lightTheme.contexts = {};
+    darkTheme.contexts = {};
+    for (let index = 0; index < 128; index += 1) {
+      const name = `z${String(index).padStart(3, "0")}`;
+      lightTheme.contexts[name] = { componentProperties: { [property]: "16rem" } };
+      darkTheme.contexts[name] = {};
+    }
+  });
+  const narrowed = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(narrowed.exitCode, 0, narrowed.stdout.slice(0, 300));
+  assert.ok(Buffer.byteLength(narrowed.stdout) < LIMITS.githubOutputBytes);
+  const root = surfaceFor(narrowed.json, "light");
+  assert.equal(root.componentProperties.find(({ name }) => name === property).authored, width);
+  assert.equal(narrowed.json.omittedSurfaces.count, 128);
+  assert.equal(narrowed.json.omittedSurfaces.oversizedCount, undefined);
+  assert.ok(narrowed.json.omittedSurfaces.items.every(({ context, reason }) => context !== null && reason === undefined));
+  const selected = await resolveJson(site, ["--scheme", "light", "--context", "z127"]);
+  assert.equal(selected.exitCode, 0, selected.stdout.slice(0, 300));
+  assert.equal(surfaceFor(selected.json, "light", "z127").componentProperties.find(({ name }) => name === property).authored, "16rem");
 });
 
 test("a theme at the context limit with long names and many flags still fits the output bound", async (context) => {
@@ -295,6 +857,10 @@ test("a theme at the context limit with long names and many flags still fits the
     lightTheme.semanticMappings.background = { source: "primary", lightness: "tone:mid-band" };
     lightTheme.explicitMappingTokens = [...lightTheme.explicitMappingTokens, "background"];
     for (const theme of [lightTheme, darkTheme]) {
+      theme.semanticMappings = Object.fromEntries(SEMANTIC_COLOR_NAMES.map((name) =>
+        [name, theme.semanticMappings[name] ?? { source: "anchor:root", lightness: "text" }]
+      ));
+      theme.explicitMappingTokens = [...SEMANTIC_COLOR_NAMES];
       theme.contexts = {};
       for (let index = 0; index < 128; index += 1) {
         theme.contexts[`z${String(index).padStart(3, "0")}-${"x".repeat(55)}`] = { canvas: "primary" };
@@ -305,17 +871,36 @@ test("a theme at the context limit with long names and many flags still fits the
     const { exitCode, stdout } = await run(site, ["theme", "resolve", ...extra]);
     assert.equal(exitCode, 0, stdout.slice(0, 300));
     assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
+    if (extra.length === 0) {
+      assert.match(stdout, /Use --scheme dark to view the omitted dark root page\./u);
+      assert.match(stdout, /A root retry keeps its scheme's named contexts and chrome\./u);
+    }
   }
   const { json } = await resolveJson(site);
+  assert.equal(json.omittedSurfaces.truncated, true);
+  assert.ok(json.omittedSurfaces.items.every(({ scheme, context }) => scheme !== "dark" || context !== null));
+  assert.deepEqual(json.omittedSurfaces.retryRootSchemes, ["dark"]);
+  const dark = await resolveJson(site, ["--scheme", "dark"]);
+  assert.equal(dark.exitCode, 0, dark.stdout.slice(0, 300));
+  assert.equal(surfaceFor(dark.json, "dark").context, null);
+  assert.equal(dark.json.omittedSurfaces.truncated, true);
+  assert.ok(dark.json.omittedSurfaces.items.every(({ context }) => context !== null));
+  assert.match(formatThemeResolve(dark.json), /Read full names under lightTheme\.contexts or darkTheme\.contexts in settings\/taproot-styles\.json\./u);
+  assert.match(formatThemeResolve({ ...dark.json, source: "site" }),
+    /Run taproot-site pull in a separate workspace for the same site to preserve local edits\./u);
   assert.equal(json.contexts.count, 128);
   assert.equal(json.contexts.truncated, true);
   assert.equal(json.flags.truncated, true);
   assert.ok(json.flags.count > json.flags.items.length);
+  assert.ok(surfaceFor(json, "light").tokens.every(({ origin }) => origin === "pinned"));
+  assert.ok(json.omittedTokens.length > 0);
+  assert.equal(json.omittedTokensHelp, "taproot-site help tokens");
+  assert.deepEqual([...Object.keys(json.tokens), ...json.omittedTokens].sort(), [...SEMANTIC_COLOR_NAMES].sort());
 });
 
-test("--context refuses a value that is empty, too long, or another option", async (context) => {
+test("--context refuses an empty value, a control character, or another option", async (context) => {
   const site = await workspace(context);
-  for (const value of [["--context", ""], ["--context", "x".repeat(65)], ["--context", "--json"]]) {
+  for (const value of [["--context", ""], ["--context", "line\nfeed"], ["--context", "--json"]]) {
     const { exitCode, stdout } = await run(site, ["theme", "resolve", ...value]);
     assert.equal(exitCode, 2);
     assert.equal(JSON.parse(stdout).error.code, "theme.context_invalid");
@@ -375,7 +960,7 @@ test("indexed chrome shares identities across schemes, preserves provenance and 
   await chromeWorkspace(site, {
     header: { context: "charcoal", lightBrandColor: "#0000" },
     footer: { context: "charcoal" },
-    publishing: { allowSearch: true },
+    publishing: { allowSearch: true, recipeTagsIcon: "none" },
   });
   const { json, exitCode, calls } = await resolveJson(site);
   assert.equal(exitCode, 0);
@@ -429,7 +1014,7 @@ test("huge selected names keep every indexed pair and the 24 KiB allowance insid
   await chromeWorkspace(site, {
     header: { context: longName, lightBrandColor: "#0000", headerPosition: "fixed", headerHeightMultiplier: "3.0" },
     footer: { context: longName },
-    publishing: { allowSearch: true },
+    publishing: { allowSearch: true, recipeTagsIcon: "none" },
   });
   const output = path.join(site.root, "outputs");
   await writeFile(output, "");
@@ -533,8 +1118,8 @@ test("measures root chrome and applies the text threshold to visible footer grou
   }
   const heading = chromePairs(enabled.json, "light", "footer").find(({ element }) => element === "footer-heading");
   assert.deepEqual(heading, {
-    element: "footer-heading", foreground: "headings", background: "layer2", state: "rest", kind: "text", ratio: 3.5,
-    required: 4.5,
+    element: "footer-heading", foreground: hasFittedFooter ? "footer-heading-ink" : "headings", background: "layer2",
+    state: "rest", kind: "text", ratio: hasFittedFooter ? 4.33 : 3.5, required: 4.5,
   });
   assert.ok(enabled.json.flags.items.some(({ element, role, scheme, required }) =>
     element === heading.element && role === "footer" && scheme === "light" && required === 4.5));
@@ -646,7 +1231,7 @@ test("the verb asks for what theme push reads and nothing else, and is listed in
 
   const overview = sink();
   assert.equal(await runCli({ arguments_: ["--help"], stdout: overview, stderr: sink() }), 0);
-  assert.match(overview.read(), /^ {2}theme resolve +Print the colors Espalier compiles/mu);
+  assert.match(overview.read(), /^ {2}theme resolve +Show resolved theme colors and component properties/mu);
 
   const verbHelp = sink();
   assert.equal(await runCli({ arguments_: ["theme", "resolve", "--help"], stdout: verbHelp, stderr: sink() }), 0);
@@ -656,7 +1241,10 @@ test("the verb asks for what theme push reads and nothing else, and is listed in
     "--site",
     "--json",
     "theme.contrast_text_below_aa",
+    "theme.resolve_surface_too_large",
+    "componentProperties",
     "omittedSurfaces",
+    "omittedSurfaces.retryRootSchemes",
   ]) {
     assert.ok(verbHelp.read().includes(expected), expected);
   }

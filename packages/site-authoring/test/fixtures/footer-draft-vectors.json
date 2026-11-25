@@ -1,5 +1,5 @@
 {
-  "version": "footer-draft-v8",
+  "version": "footer-draft-v9",
   "vectors": [
     {
       "name": "default",
@@ -35,7 +35,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "2d9d4c73e25c16dee0f1e7cce249e5acb57989dc0f36d7b8e54c1b10081acf83"
+      "expected": "215aea2fe93617251767add73c8cd9adb34d6bc1dec92eb68b3e24d3b6b89347"
     },
     {
       "name": "social",
@@ -84,7 +84,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "31348f69a9da74706a26b4b40e9d9d0bfd7c0137890313ad9f975570c79144fe"
+      "expected": "f6335b25a059041c6470646e68be165b8c2f09dde2db04c1995c8b0f76b90c5d"
     },
     {
       "name": "spanLegacy",
@@ -126,7 +126,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "2e83854b4e8cc5dd3d5505eba17b0d8d3a78a33204c6153821718d5c538d7b85"
+      "expected": "b62ccb72056dea90566e02999146b8cad821dc5426f920c1a09c419142b45de7"
     },
     {
       "name": "customLogo",
@@ -164,7 +164,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "de438af1261c219992fa6b28ecb9cdcc69783304e74d837aa2a87cb532267347"
+      "expected": "994a03dfdcbf09f1620bc5354d281c9aea3ca424283687711729cb839b379aa4"
     },
     {
       "name": "allAxes",
@@ -288,7 +288,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "8673720bdbc853e836b0958fe9add0e4659cbccbb3e386373adc37b74a7124e1"
+      "expected": "ca641c7d2979fd34ed080fb8c90b9f04705985021beceb4677eded976a72309f"
     },
     {
       "name": "stackedOnly",
@@ -362,7 +362,160 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "365e33d6ee771c217f8c1ea5fb5d9662f52b6615c3d2eaf7764d32fa91733f2b"
+      "expected": "4a14402c9bb68be8ac8f94513440cc17dad449e3d18046123023f4af9cb24f2d"
+    },
+    {
+      "name": "emptyCtaStyle",
+      "settings": {
+        "enabled": false,
+        "showBrand": true,
+        "showBrandText": true,
+        "brandSpan": 1,
+        "asideSpan": 1,
+        "brandSize": "standard",
+        "logoScale": "1.0",
+        "logoBox": "fixed",
+        "linkColumns": [],
+        "asideHeadingContent": {
+          "paragraphs": []
+        },
+        "asideBodyContent": {
+          "paragraphs": []
+        },
+        "bottomContent": {
+          "paragraphs": []
+        },
+        "bottomLinks": [],
+        "socialLinks": [],
+        "light": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "dark": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "asideCtaStyle": ""
+      },
+      "expected": "215aea2fe93617251767add73c8cd9adb34d6bc1dec92eb68b3e24d3b6b89347"
+    },
+    {
+      "name": "explicitLinkCtaStyle",
+      "settings": {
+        "enabled": false,
+        "showBrand": true,
+        "showBrandText": true,
+        "brandSpan": 1,
+        "asideSpan": 1,
+        "brandSize": "standard",
+        "logoScale": "1.0",
+        "logoBox": "fixed",
+        "linkColumns": [],
+        "asideHeadingContent": {
+          "paragraphs": []
+        },
+        "asideBodyContent": {
+          "paragraphs": []
+        },
+        "bottomContent": {
+          "paragraphs": []
+        },
+        "bottomLinks": [],
+        "socialLinks": [],
+        "light": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "dark": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "asideCtaStyle": "link"
+      },
+      "expected": "215aea2fe93617251767add73c8cd9adb34d6bc1dec92eb68b3e24d3b6b89347"
+    },
+    {
+      "name": "buttonCtaStyle",
+      "settings": {
+        "enabled": false,
+        "showBrand": true,
+        "showBrandText": true,
+        "brandSpan": 1,
+        "asideSpan": 1,
+        "brandSize": "standard",
+        "logoScale": "1.0",
+        "logoBox": "fixed",
+        "linkColumns": [],
+        "asideHeadingContent": {
+          "paragraphs": []
+        },
+        "asideBodyContent": {
+          "paragraphs": []
+        },
+        "bottomContent": {
+          "paragraphs": []
+        },
+        "bottomLinks": [],
+        "socialLinks": [],
+        "light": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "dark": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "asideCtaStyle": "button"
+      },
+      "expected": "e1333a629c05cd59f0c94ca51497356e8091c5a7d1ce03cf8f586d0ca6816107"
+    },
+    {
+      "name": "buttonWithCta",
+      "settings": {
+        "enabled": false,
+        "showBrand": true,
+        "showBrandText": true,
+        "brandSpan": 1,
+        "asideSpan": 1,
+        "brandSize": "standard",
+        "logoScale": "1.0",
+        "logoBox": "fixed",
+        "linkColumns": [],
+        "asideHeadingContent": {
+          "paragraphs": []
+        },
+        "asideBodyContent": {
+          "paragraphs": []
+        },
+        "bottomContent": {
+          "paragraphs": []
+        },
+        "bottomLinks": [],
+        "socialLinks": [],
+        "light": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "dark": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "asideCtaStyle": "button",
+        "asideCta": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "label": "Read more",
+          "externalUrl": "https://example.com/about"
+        }
+      },
+      "expected": "adeadd6572a176b559a7d383b3c8fe0eea517c15d36fa018b72f24135de472f5"
     }
   ]
 }

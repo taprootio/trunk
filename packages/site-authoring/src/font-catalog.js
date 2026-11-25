@@ -1,6 +1,7 @@
 import definitions from "@taprootio/espalier/css/fonts/font-definitions.json" with { type: "json" };
 
 import { CLI_BINARY_NAME } from "./constants.js";
+import { formatFixedValues } from "./styling-fixed-values.js";
 
 /**
  * `help fonts` (TR01188): the font families a published site can load, read
@@ -42,6 +43,14 @@ const DETAILS = Object.freeze([
   + "cannot be used.",
 ]);
 
+const FIXED_VALUES = Object.freeze([Object.freeze({
+  name: "fonts.requestedAxes",
+  value: "ital,wght@0,<weight>",
+  where: "Publish requests only ital (at 0, the upright face) and wght (at the font field's configured weight). "
+    + "Publish never requests opsz, SOFT or WONK.",
+  source: "Taproot publish font requests",
+})]);
+
 /** The catalog's categories, or one category's families. */
 export function getFontCatalogReference(category) {
   const base = {
@@ -49,6 +58,7 @@ export function getFontCatalogReference(category) {
     summary: "The font families a published site can load, by category, with the weights each offers.",
     usage: `${CLI_BINARY_NAME} help fonts [category] [--json]`,
     details: DETAILS,
+    fixedValues: FIXED_VALUES,
   };
   if (category === undefined) {
     return Object.freeze({
@@ -70,7 +80,7 @@ export function getFontCatalogReference(category) {
 export function formatFontCatalog(reference) {
   const header = `${reference.title}\n${reference.summary}\n\nUsage: ${reference.usage}\n\n${
     reference.details.map((detail) => `- ${detail}`).join("\n")
-  }\n\n`;
+  }${formatFixedValues(reference.fixedValues)}\n`;
   if (reference.families === undefined) {
     return `${header}${reference.familyCount} families:\n${
       reference.categories.map((entry) =>

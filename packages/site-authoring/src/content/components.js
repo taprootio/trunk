@@ -6,6 +6,7 @@
 import { BUILT_IN_IMAGE_TEXTURES } from "@taprootio/espalier/shared/image-texture-registry";
 import registry from "./free-form-section-registry.json" with { type: "json" };
 import { hasAsciiControl } from "../errors.js";
+import { validateAuthoredTagNames } from "../authored-tag-names.js";
 import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "../social-link-url.js";
 import socialPlatforms from "../social-platforms.json" with { type: "json" };
 import { IMAGE_DESCRIPTION_MODES } from "./image-description-validation.js";
@@ -271,10 +272,13 @@ const LATEST_POSTS = Object.freeze({
     integer: true,
     minimum: 1,
     maximum: 12,
-    description: "How many posts to show, 1 to 12; a single post spans the full width.",
+    alternate: "all",
+    description: 'Show 1 to 12 posts, or "all" for every match. A count of 1 spans the full width.',
   }),
   columns: num({ values: Object.freeze([1, 2, 3, 4]) }),
   pageTypes: list(enumOf(...LATEST_POST_PAGE_TYPES)),
+  tags: list(str({ nonWhitespace: true }), { tagNames: true }),
+  tagMatch: enumOf("any", "all"),
   showPinned: bool(),
   highlightFirst: bool(),
   showDescription: bool(),
@@ -768,7 +772,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
   "latest-posts": component(
     LATEST_POSTS,
     "Latest Posts",
-    "Generation-time list of recent published pages, optionally filtered by page type.",
+    "Generation-time list of published pages, optionally filtered by page type and authored tags.",
     {
       count: 6,
       columns: 3,
@@ -781,7 +785,13 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       borderWidth: 1,
       bannerScheme: "auto",
     },
-    ["Keep descriptions enabled when titles alone do not make each destination clear."],
+    [
+      "Use tags with tagMatch any (the default) or all. Names are case-insensitive. Omit tags or pass [] for no tag filter.",
+      "Assign the tags to pages first or in the same pages push. Validate warns about names absent from the pulled catalog. Pages push refuses them before sending pages, and deploy checks against the current site catalog.",
+      "The listing skips its own page. Tagged lists exclude member-only pages. Pinned matches come first by default, then newest by displayed date.",
+      "The count defaults to 6. Set count to the string all for every match, with no listing cap or pagination. Thumbnails load lazily.",
+      "No matches render no grid. Taproot does not generate tag pages. Create a free-form page and place the listing in its body.",
+    ],
     {
       count: 6,
       columns: 3,
@@ -1162,6 +1172,10 @@ function referenceSchema(spec) {
       };
     case "number": {
       const schema = { type: spec.integer ? "integer" : "number" };
+      if (spec.alternate !== undefined) {
+        const { alternate, description, ...numeric } = spec;
+        return { anyOf: [referenceSchema(numeric), { type: "string", enum: [alternate] }], description };
+      }
       if (spec.values) schema.enum = [...spec.values];
       if (spec.minimum !== undefined) schema.minimum = spec.minimum;
       if (spec.maximum !== undefined) schema.maximum = spec.maximum;
@@ -1330,8 +1344,9 @@ function validateValue(spec, value, path, errors) {
       if (typeof value !== "string" || !spec.values.includes(value)) fail(describe(spec));
       return;
     case "number": {
+      if (spec.alternate !== undefined && value === spec.alternate) return;
       if (typeof value !== "number" || !Number.isFinite(value)) {
-        fail(describe(spec));
+        fail(spec.alternate === undefined ? describe(spec) : `${describe(spec)} or "${spec.alternate}"`);
         return;
       }
       if (spec.values && !spec.values.includes(value)) {
@@ -1350,6 +1365,14 @@ function validateValue(spec, value, path, errors) {
       return;
     }
     case "array": {
+      if (spec.tagNames) {
+        const result = validateAuthoredTagNames(value);
+        if ("field" in result) {
+          const match = /^tags\[(\d+)\]$/u.exec(result.field);
+          errors.push(contentError(match ? `${path}/${match[1]}` : path, CODES.componentData, result.reason));
+        }
+        return;
+      }
       if (!Array.isArray(value)) {
         fail("an array");
         return;

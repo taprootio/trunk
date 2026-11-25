@@ -4,27 +4,36 @@ import {
   APPEARANCE_SCALAR_FIELDS,
   appearanceScalarInput,
   buildAppearanceScalarOperations,
+  refuseRetiredScalarFonts,
+  checkTagDestinationTargets,
+  normalizeTagDestinations,
+  readBreadcrumbArtworkSettings,
+  tagDestinationCatalogSlugs,
   footerPresentationOverlay,
 } from "../appearance-contract.js";
 import { captureChromeResources, selectNameReportEligibility } from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
 import { REFUSAL_UNCLASSIFIED, VERB_THEME_PUSH } from "../constants.js";
 import { MISSING_SETTING_MESSAGE, SiteAuthoringError } from "../errors.js";
-import { projectFooterSettingsForWorkspace } from "../footer-contract.js";
+import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
 import {
   advanceFooterManifest,
   clearPendingPresentationSave,
+  compareFooterContent,
   computePresentationChangeSetHash,
+  hasFooterContentEdits,
   readAppearanceWorkspaceContext,
   readPendingPresentationSave,
   readPresentationBaseline,
   recordPendingPresentationSave,
+  reportFooterPreview,
   requireFooterContentPushed,
 } from "../footer-workspace.js";
 import { describeJsonDifferences } from "../json-path-diff.js";
-import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { boundedList, resolveSiteSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import {
   projectSettingsGroup,
+  requireKnownAppearanceSettings,
   SETTINGS_GROUPS,
   SETTINGS_TYPE_BRAND,
   SETTINGS_TYPE_SITE_HEADER,
@@ -32,6 +41,7 @@ import {
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../settings-catalog.js";
 import { missingThemeFields, requireSurfaceContexts, validateAndLintThemePair, withChromeWarnings } from "../theme-validation.js";
+import { missingTagDestinations, reportTagDestinationWarnings } from "../tag-destination-warnings.js";
 import { ApiError } from "../transport.js";
 import {
   readWorkspaceJson,
@@ -64,7 +74,7 @@ function fail(code, message, field) {
   throw new SiteAuthoringError(code, message, { field });
 }
 
-async function readBoundSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId = siteId) {
+export async function readBoundSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId = siteId) {
   const file = `${SETTINGS_DIRECTORY}/${SETTINGS_FILES[settingsType]}`;
   if (!await workspaceFileExists(workspaceDir, file)) {
     fail("theme.settings_missing", `Workspace file '${file}' is missing. Run 'taproot-site pull' first.`, file);
@@ -86,7 +96,10 @@ async function readBoundSettingsDocument(workspaceDir, siteId, settingsType, exp
 }
 
 export async function readSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId) {
-  return (await readBoundSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId)).settings;
+  const { settings } = await readBoundSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId);
+  return settingsType === SETTINGS_TYPE_TAPROOT_STYLES
+    ? readBreadcrumbArtworkSettings(workspaceDir, settings)
+    : settings;
 }
 
 /** The theme paths the styles document lacks, both schemes, in the order theme push reports them. */
@@ -123,7 +136,7 @@ export async function validateThemeWorkspace(
   siteId,
   knownImageIds,
   expectedEntityIds,
-  { deferContextValidation = false } = {},
+  { deferContextValidation = false, fixtureExport = false } = {},
 ) {
   const [style, brand, header, publishingDocument] = await Promise.all([
     readSettingsDocument(
@@ -152,11 +165,20 @@ export async function validateThemeWorkspace(
     ),
   ]);
   const { settings: publishing } = publishingDocument;
+  for (const name of ["tagDestinations", "recipeMetadataDestinations"]) {
+    if (Object.hasOwn(publishing, name)) {
+      publishing[name] = normalizeTagDestinations(publishing[name], `site-publishing-preferences.${name}`);
+    }
+  }
   const documents = {
     [SETTINGS_TYPE_TAPROOT_STYLES]: style,
     [SETTINGS_TYPE_BRAND]: brand,
     [SETTINGS_TYPE_SITE_HEADER]: header,
+    [SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]: publishing,
   };
+  refuseRetiredScalarFonts(style);
+  // Fixture export validates again after projecting the source onto the settings catalog.
+  if (!fixtureExport) requireKnownAppearanceSettings(documents);
   // Preflight the complete required-key inventory before any value validator
   // can stop at a malformed value in an earlier group. Optional presentation
   // fields retain their empty default.
@@ -269,10 +291,12 @@ function ownedDocuments(validated, projected) {
     remote: Object.fromEntries(names.map((name) => [name, valueOf(settingsType, remote, name)])),
   });
   const scalarNames = (settingsType) =>
-    APPEARANCE_SCALAR_FIELDS.filter((field) => field.settingsType === settingsType).map((field) => field.name);
-  const footerPresentation = footer => ({
+    APPEARANCE_SCALAR_FIELDS.filter((field) => field.settingsType === settingsType
+      && (!field.onlyIfPresent || Object.hasOwn(validated.publishing, field.name))).map((field) => field.name);
+  const publishingDocument = document => ({
+    ...document,
     footerSettings: Object.fromEntries(
-      APPEARANCE_FOOTER_FIELDS.map(field => [field.name, footer?.[field.name] ?? field.default]),
+      APPEARANCE_FOOTER_FIELDS.map(field => [field.name, document.footerSettings?.[field.name] ?? field.default]),
     ),
   });
   return [
@@ -289,11 +313,12 @@ function ownedDocuments(validated, projected) {
       projected[SETTINGS_TYPE_SITE_HEADER],
       scalarNames(SETTINGS_TYPE_SITE_HEADER),
     ),
-    {
-      file: `${SETTINGS_DIRECTORY}/${SETTINGS_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]}`,
-      local: footerPresentation(validated.publishing.footerSettings),
-      remote: footerPresentation(projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES].footerSettings),
-    },
+    owned(
+      SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+      publishingDocument(validated.publishing),
+      publishingDocument(projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]),
+      [...scalarNames(SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES), "footerSettings"],
+    ),
   ];
 }
 
@@ -369,6 +394,25 @@ export async function comparePresentation(client, siteId, validated, manifest) {
   const projected = Object.fromEntries(SETTINGS_GROUPS.map((group) => [
     group.settingsType, projectSettingsGroup(group, current),
   ]));
+  if (validated.publishing.tagDestinations !== undefined) {
+    checkTagDestinationTargets(
+      validated.publishing.tagDestinations,
+      projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES].tagDestinations,
+      manifest,
+      undefined,
+      tagDestinationCatalogSlugs(current.tagDestinationCatalog),
+    );
+  }
+  if (validated.publishing.recipeMetadataDestinations !== undefined) {
+    checkTagDestinationTargets(
+      validated.publishing.recipeMetadataDestinations,
+      projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES].recipeMetadataDestinations,
+      manifest,
+      undefined,
+      undefined,
+      true,
+    );
+  }
   const differences = describeDifferences(validated, projected);
   return {
     baseline,
@@ -485,29 +529,33 @@ async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing) 
   // a failure here leaves a stale baseline that refuses the next push rather
   // than one that overwrites the save.
   const projectedFooter = projectFooterSettingsForWorkspace(savedFooter);
+  const { tagDestinations, recipeMetadataDestinations } = presentation.sitePublishingPreferences ?? {};
+  const settings = { ...publishing, footerSettings: projectedFooter };
+  for (const [name, destinations] of Object.entries({ tagDestinations, recipeMetadataDestinations })) {
+    if (destinations !== undefined || settings[name] !== undefined) settings[name] = destinations ?? {};
+  }
   await writeWorkspaceJson(
     workspaceDir,
     `${SETTINGS_DIRECTORY}/${SETTINGS_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]}`,
     {
       entityId: siteId,
       settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-      settings: { ...publishing, footerSettings: projectedFooter },
+      settings,
     },
   );
   await advanceFooterManifest(workspaceDir, siteId, projectedFooter, undefined, {
     presentationRevision: presentation.revision,
+    tagDestinations,
+    recipeMetadataDestinations,
+    authoredTagSlugs: tagDestinationCatalogSlugs(presentation.tagDestinationCatalog),
   });
   return projectedFooter;
 }
 
 export async function themePush(invocation, chromeDependencies) {
-  const session = await openSession(invocation);
-  const { client, config, siteId, onProgress } = session;
+  const resolved = await resolveSiteSession(invocation);
+  const { config, siteId } = resolved;
   const dryRun = invocation.dryRun === true;
-  // One advisory line before this verb does any work, and only when the
-  // exchange said the platform is paused. It changes nothing else: the write
-  // still runs and its refusal still classifies as platform_paused (TR00692).
-  if (!dryRun) warnIfExternalWritesPaused(session, VERB_THEME_PUSH);
   const appearanceContext = await readAppearanceWorkspaceContext(config.workspaceDir, siteId);
   const validated = await validateThemeWorkspace(
     config.workspaceDir,
@@ -520,11 +568,17 @@ export async function themePush(invocation, chromeDependencies) {
   // The save's response replaces the workspace footer document, so refuse
   // while it still carries footer-content edits that footer push has not
   // saved. Context-only differences are theme push's own to write.
-  requireFooterContentPushed(appearanceContext.footer, publishing.footerSettings);
+  if (!dryRun) requireFooterContentPushed(appearanceContext.footer, publishing.footerSettings);
+  const proposedFooter = dryRun && hasFooterContentEdits(appearanceContext.footer, publishing.footerSettings)
+    ? validateFooterDocument(publishing.footerSettings, appearanceContext)
+    : undefined;
   const baseline = readPresentationBaseline(appearanceContext.manifest);
   if (!dryRun && baseline === undefined) {
     throw presentationPullRequired();
   }
+  const session = await resolved.open();
+  const { client, onProgress } = session;
+  if (!dryRun) warnIfExternalWritesPaused(session, VERB_THEME_PUSH);
   onProgress(`Validated the complete light/dark theme pair and ${scalarOperations.length} appearance settings.`);
   let comparison;
   let resources;
@@ -559,11 +613,19 @@ export async function themePush(invocation, chromeDependencies) {
   const { manifest } = appearanceContext;
 
   if (dryRun) {
-    // The save overlays the proposed context and variant on the site's
-    // footer, and leaves publishing preferences and asset delivery in place.
+    const proposedPublishing = { ...current.sitePublishingPreferences, ...publishing };
+    const tagDestinationWarnings = reportTagDestinationWarnings(missingTagDestinations(proposedPublishing, manifest), onProgress);
+    const footerContent = proposedFooter === undefined
+      ? undefined
+      : compareFooterContent(appearanceContext.footer, comparison.currentFooter, proposedFooter);
     const warnings = await completePushWarnings(
       validated,
-      { ...resources, footerSettings: comparison.currentFooter, presentation: current },
+      {
+        ...resources,
+        footerSettings: proposedFooter ?? comparison.currentFooter,
+        presentation: current,
+        badgeSettings: proposedPublishing,
+      },
       { current, manifest },
       onProgress,
       chromeDependencies,
@@ -572,7 +634,11 @@ export async function themePush(invocation, chromeDependencies) {
       if (entry.paths.length === 0 && entry.truncated !== true) continue;
       onProgress(`${entry.file} differs at: ${entry.paths.join(", ")}${entry.truncated ? ", and more" : ""}.`);
     }
-    if (!changed) onProgress("The workspace's presentation matches the site; a push would change nothing.");
+    if (footerContent !== undefined) {
+      reportFooterPreview(footerContent, onProgress);
+      onProgress("Run footer push to save footer content before a live theme push.");
+    }
+    if (!changed) onProgress("The workspace's presentation matches the site; a theme push would change nothing.");
     if (baseline === undefined) {
       onProgress(
         "The pull manifest records no presentation baseline; a push would refuse until the workspace is re-pulled.",
@@ -605,6 +671,8 @@ export async function themePush(invocation, chromeDependencies) {
       }),
       changed,
       differences,
+      ...(footerContent === undefined ? {} : { footerContent }),
+      ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
       warnings,
     });
   }

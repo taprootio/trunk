@@ -27,6 +27,7 @@ import { SiteAuthoringError } from "../errors.js";
 import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { HANDOFF_NOT_REQUESTED_PROGRESS, handoffNotRequested, inspectStagingPreview } from "../staging-check.js";
 import { confirmStagingServed, readStagingReleaseBefore, unverifiedStagingServed } from "../staging-served.js";
+import { missingTagDestinations, reportTagDestinationWarnings } from "../tag-destination-warnings.js";
 import { ApiError } from "../transport.js";
 import { readManifest, writeManifest } from "../workspace.js";
 import { DEPLOY_HEALTH_BUDGETS, DOCS_SITE_HEALTH_NOT_COVERED, readFailureCode, readSiteHealthReport } from "./health.js";
@@ -270,6 +271,9 @@ export async function deploy(invocation) {
   warnIfExternalWritesPaused(session, VERB_DEPLOY);
   const manifest = await readManifest(config.workspaceDir, siteId, { required: false });
   const selection = explicitSelection(invocation);
+  const tagDestinationWarnings = presentationOnly ? undefined : reportTagDestinationWarnings(
+    missingTagDestinations(manifest?.presentation, manifest), onProgress,
+  );
 
   return await withRefusalGuidance(onProgress, "deploy", async () => {
     if (target === DEPLOY_TARGET_PRODUCTION) {
@@ -309,6 +313,7 @@ export async function deploy(invocation) {
         deployment: completed,
         outcome: created.outcome,
         readiness: reportReadiness(readiness),
+        ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
       });
     }
 
@@ -498,6 +503,7 @@ export async function deploy(invocation) {
       deployment: completed,
       outcome: created.outcome,
       readiness: reportReadiness(readiness),
+      ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
       stagingServed,
       siteHealth,
       routeCheck,

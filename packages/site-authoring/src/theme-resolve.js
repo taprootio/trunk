@@ -1,7 +1,12 @@
 import {
   AA_LARGE_RATIO,
   AA_TEXT_RATIO,
+  DEFAULT_DARK_THEME,
+  DEFAULT_LIGHT_THEME,
+  LIGHTNESS_KEYS,
+  mergeTheme,
   parseTheme,
+  resolveContextTheme,
   SEMANTIC_COLOR_NAMES,
   TOKEN_PAIRINGS,
   wcagRatio,
@@ -11,17 +16,16 @@ import { CHROME_NAVIGATION_UNAVAILABLE_MESSAGE } from "./chrome-input.js";
 import { CHROME_UNAVAILABLE_MESSAGE, decodeChromePair, floorTo } from "./chrome-output.js";
 import { SiteAuthoringError } from "./errors.js";
 import { loadEspalierShared } from "./espalier-shared.js";
+import { pinnedTheme } from "./theme-proposals.js";
 import { validateAndEncodeThemePair } from "./theme-validation.js";
+import { formatTokenPaints, getTokenDerivation } from "./token-reach.js";
 
 /**
  * `theme resolve` (TR01228): the colors Espalier compiles from a stored theme,
  * with the contrast of every ink-on-surface pairing it defines.
  *
- * Nothing here compiles a color. The fit report suite is the same compile
- * `theme push` lints and the page renders through (`computeThemeProperties`,
- * and `resolveContextTheme` for each context), so a resolved value cannot
- * disagree with the render. This module only reads that result and measures
- * it.
+ * The fit report suite uses the same compiler as the page. The raw trace from
+ * that compiler gives the pre-fit APCA measurements and verifies passing stops.
  */
 
 export const THEME_STYLES_FILE = "settings/taproot-styles.json";
@@ -34,16 +38,24 @@ const LARGE_TEXT_LC = 60;
 export const CONTRAST_TEXT_BELOW_AA = "theme.contrast_text_below_aa";
 
 const THEME_SCHEMES = Object.freeze(["light", "dark"]);
+const THEME_DEFAULTS = Object.freeze({ light: DEFAULT_LIGHT_THEME, dark: DEFAULT_DARK_THEME });
 
 let engines;
+let traceCompiler;
 
-/** The fit report and color engine are Espalier modules beside the exported theme module (see espalier-shared.js). */
 export function loadThemeEngines() {
   engines ??= Promise.all([
     loadEspalierShared("theme-fit-report.js"),
     loadEspalierShared("color-engine.js"),
   ]).then(([fit, color]) => ({ fit, color }));
   return engines;
+}
+
+/** Only adjusted colors need the exact Espalier pin's raw compiler trace. */
+export function loadThemeTraceCompiler() {
+  traceCompiler ??= loadEspalierShared("../root/helpers/compute-theme-properties.js")
+    .then(({ computeThemeProperties }) => computeThemeProperties);
+  return traceCompiler;
 }
 
 /** The sRGB the engine gamut-maps a compiled color to, as channels in 0..1 and as #rrggbb. */
@@ -91,12 +103,73 @@ function contrastFlag(pair, scheme, context) {
   };
 }
 
-function describeSurface(color, report, scheme, rootSurface) {
-  const context = report.surface === rootSurface ? null : report.surface;
+function measureLc(color, foreground, background) {
+  return Math.abs(color.apcaContrast(foreground, background));
+}
+
+function emittedLc(color, foreground, background) {
+  return measureLc(color, color.parseOklch(foreground), color.parseOklch(background));
+}
+
+function describeTokenContrast(color, token, raw) {
+  const { requested, resolved, apca: { against, againstColor, targetLc }, anchor } = token;
+  return {
+    requested,
+    resolved,
+    against,
+    againstColor,
+    targetLc,
+    requestedLc: measureLc(color, raw.requested, raw.contrast.background),
+    resolvedLc: emittedLc(color, resolved, againstColor),
+    ...(anchor === undefined ? {} : { reference: anchor.reference, deltaE: anchor.deltaE }),
+  };
+}
+
+function traceSurface(computeThemeProperties, theme, scheme, footerTrace) {
+  const trace = [];
+  computeThemeProperties(theme, scheme, trace, undefined, undefined, footerTrace);
+  return new Map(trace.map((entry) => [entry.token, entry]));
+}
+
+function effectiveSurface(theme, context) {
+  return context === null ? theme : resolveContextTheme(theme, context);
+}
+
+function candidateStops(effective) {
+  return LIGHTNESS_KEYS.map((stop) => ({ stop, lightness: effective.lightness[stop] }));
+}
+
+function passingStopFieldBytes(stop) {
+  // Adding a field takes one comma and all of its object body bytes.
+  return Buffer.byteLength(JSON.stringify({ passingStop: stop }), "utf8") - 1;
+}
+
+function nearestPassingStop({ fit, color }, theme, effective, stops, scheme, context, token, trace, footer = false) {
+  const { base, requested: { l: requestedL }, contrast: { background, targetLc } } = trace;
+  const { min, max } = effective.chroma[token.token];
+  const emittedBackground = color.serializeOklch(background);
+  // Equal distances keep ramp order.
+  const ordered = [...stops].sort((left, right) => Math.abs(left.lightness - requestedL) - Math.abs(right.lightness - requestedL));
+  for (const candidate of ordered) {
+    const requested = color.deriveSemantic(base, candidate.lightness, min, max);
+    if (measureLc(color, requested, background) < targetLc) continue;
+    if (emittedLc(color, color.serializeOklch(requested), emittedBackground) < targetLc) continue;
+    const mapping = { source: token.source, lightness: candidate.stop };
+    const patched = mergeTheme(THEME_DEFAULTS[scheme], pinnedTheme(theme, context, token.token, mapping));
+    const report = fit.themeFitReport(patched, scheme, { context: context ?? undefined });
+    const fitted = (footer ? report.footerTokens : report.tokens).find((entry) => entry.token === token.token);
+    if (fitted.explicit !== "declared" || fitted.adjusted) continue;
+    if (emittedLc(color, fitted.resolved, fitted.apca.againstColor) >= fitted.apca.targetLc) return candidate;
+  }
+  return null;
+}
+
+function describeSurface(color, report, scheme, context, trace) {
   const resolved = new Map();
   const tokens = report.tokens.map((token) => {
     const measured = toSrgb(color, token.resolved);
     resolved.set(token.token, measured);
+    const derivation = getTokenDerivation(token.token);
     return {
       token: token.token,
       value: token.resolved,
@@ -104,8 +177,11 @@ function describeSurface(color, report, scheme, rootSurface) {
       origin: origin(token),
       source: token.source,
       lightness: token.lightness,
-      // Only when APCA enforcement moved it off the requested value; absent is the usual case.
-      ...(token.adjusted ? { adjusted: true } : {}),
+      derivesFrom: derivation === null ? null : { role: derivation.role, slot: derivation.slot },
+      ...(token.adjusted ? {
+        adjusted: true,
+        contrast: describeTokenContrast(color, token, trace.get(token.token)),
+      } : {}),
     };
   });
   const pairs = [];
@@ -115,7 +191,7 @@ function describeSurface(color, report, scheme, rootSurface) {
     if (foreground === undefined || background === undefined) continue;
     const required = pairing.targetLc <= LARGE_TEXT_LC ? AA_LARGE_RATIO : AA_TEXT_RATIO;
     const ratio = wcagRatio(foreground.srgb, background.srgb);
-    const lc = Math.abs(color.apcaContrast(foreground.parsed, background.parsed));
+    const lc = measureLc(color, foreground.parsed, background.parsed);
     pairs.push({
       token: ink,
       background: pairing.bg,
@@ -129,7 +205,13 @@ function describeSurface(color, report, scheme, rootSurface) {
   }
   const flags = pairs.filter((pair) => !pair.aa).map((pair) => contrastFlag(pair, scheme, context));
   return {
-    surface: { context, tokens, pairs, pinned: tokens.filter((token) => token.origin !== "compiled").map((token) => token.token) },
+    surface: {
+      context,
+      tokens,
+      pairs,
+      pinned: tokens.filter((token) => token.origin !== "compiled").map((token) => token.token),
+      componentProperties: report.componentProperties,
+    },
     flags,
   };
 }
@@ -142,12 +224,16 @@ function describeSurface(color, report, scheme, rootSurface) {
  * Throws what `theme push` would throw for an incomplete or invalid theme, and
  * a `theme.context_unknown` refusal for a context the theme does not declare.
  */
-export async function resolveThemePair(lightTheme, darkTheme, { scheme, context } = {}) {
+export async function resolveThemePair(lightTheme, darkTheme, {
+  scheme, context, footerContext, deferPassingStops = false,
+} = {}) {
   const encoded = validateAndEncodeThemePair(lightTheme, darkTheme);
   const { light, dark } = encoded;
-  const { fit, color } = await loadThemeEngines();
+  const themeEngines = await loadThemeEngines();
+  const { fit, color } = themeEngines;
   // The stored pair is encoded and parsed back, as theme push's fit lints do, so this is what the page resolves.
-  const suite = fit.themeFitReportSuite(parseTheme(light) ?? {}, parseTheme(dark) ?? {});
+  const themes = { light: parseTheme(light) ?? {}, dark: parseTheme(dark) ?? {} };
+  const suite = fit.themeFitReportSuite(themes.light, themes.dark);
   const contexts = suite.surfaces.filter((surface) => surface !== fit.ROOT_SURFACE);
   if (context !== undefined && !contexts.includes(context)) {
     throw new SiteAuthoringError(
@@ -159,21 +245,79 @@ export async function resolveThemePair(lightTheme, darkTheme, { scheme, context 
     );
   }
 
+  const details = new WeakMap();
+  // The verb checks the preliminary surface against its budget before fitting candidates.
+  function enrichSurface(name, surface) {
+    const detail = details.get(surface);
+    if (detail === undefined) return surface;
+    detail.complete ??= {
+      ...surface,
+      tokens: surface.tokens.map((token) => token.adjusted ? {
+        ...token,
+        contrast: {
+          ...token.contrast,
+          passingStop: nearestPassingStop(
+            themeEngines, themes[name], detail.effective, detail.stops, name, surface.context, token,
+            detail.trace.get(token.token),
+          ),
+        },
+      } : token),
+      ...(surface.footerInks ? {
+        footerInks: surface.footerInks.map(ink => ink.adjusted ? {
+          ...ink,
+          passingStop: nearestPassingStop(
+            themeEngines, themes[name], detail.effective, detail.stops, name, surface.context, ink,
+            detail.footerTrace.get(ink.token), true,
+          ),
+        } : ink),
+      } : {}),
+    };
+    return detail.complete;
+  }
+
   const schemes = [];
   const flags = [];
+  let computeThemeProperties;
   for (const name of THEME_SCHEMES) {
     if (scheme !== undefined && scheme !== name) continue;
+    const root = mergeTheme(THEME_DEFAULTS[name], themes[name]);
     const surfaces = [];
     for (const report of suite[name]) {
       if (context !== undefined && report.surface !== context) continue;
-      const described = describeSurface(color, report, name, fit.ROOT_SURFACE);
-      surfaces.push(described.surface);
+      const contextName = report.surface === fit.ROOT_SURFACE ? null : report.surface;
+      const footerTokens = footerContext === contextName ? report.footerTokens : undefined;
+      const requiresTrace = report.adjustedTokens.length > 0 || footerTokens !== undefined;
+      const effective = requiresTrace ? effectiveSurface(root, contextName) : undefined;
+      const footerTrace = footerTokens === undefined ? undefined : [];
+      if (requiresTrace) computeThemeProperties ??= await loadThemeTraceCompiler();
+      const trace = requiresTrace ? traceSurface(computeThemeProperties, effective, name, footerTrace) : new Map();
+      const footers = new Map(footerTrace?.map(entry => [entry.token, entry]));
+      const described = describeSurface(color, report, name, contextName, trace);
+      if (footerTokens !== undefined) {
+        described.surface.footerInks = footerTokens.map(token => ({
+          token: token.token,
+          source: token.source,
+          lightness: token.lightness,
+          adjusted: token.adjusted,
+          ...describeTokenContrast(color, token, footers.get(token.token)),
+        }));
+      }
+      if (requiresTrace) {
+        const stops = candidateStops(effective);
+        const largestStop = Math.max(passingStopFieldBytes(null), ...stops.map(passingStopFieldBytes));
+        details.set(described.surface, {
+          effective, trace, stops, footerTrace: footers,
+          passingStopBytes: (report.adjustedTokens.length + (footerTokens?.filter(token => token.adjusted).length ?? 0))
+            * largestStop,
+        });
+      }
+      surfaces.push(deferPassingStops ? described.surface : enrichSurface(name, described.surface));
       flags.push(...described.flags);
     }
     schemes.push({ scheme: name, surfaces });
   }
   const pairs = schemes.flatMap((entry) => entry.surfaces).flatMap((surface) => surface.pairs);
-  return Object.defineProperty({
+  return Object.defineProperties({
     contexts,
     schemes,
     flags,
@@ -182,7 +326,11 @@ export async function resolveThemePair(lightTheme, darkTheme, { scheme, context 
       belowAa: pairs.filter((pair) => !pair.aa).length,
       belowApca: pairs.filter((pair) => !pair.apcaMet).length,
     },
-  }, "encoded", { value: encoded });
+  }, {
+    encoded: { value: encoded },
+    enrichSurface: { value: enrichSurface },
+    passingStopByteBound: { value: (surface) => details.get(surface)?.passingStopBytes ?? 0 },
+  });
 }
 
 const TOKEN_ORDER = new Map(SEMANTIC_COLOR_NAMES.map((name, index) => [name, index]));
@@ -196,6 +344,45 @@ function table(rows) {
   return rows.map((row) => `  ${row.map((cell, column) => pad(cell, widths[column])).join("  ").trimEnd()}`).join("\n");
 }
 
+function formatComponentContrast({ apca, adjusted, targetLc }) {
+  if (apca === undefined) return "";
+  return `Lc ${floorTo(apca.fromLc, 1)} → ${floorTo(apca.toLc, 1)} (target ${targetLc}) on ${apca.against} `
+    + `(${apca.againstColor}), ${adjusted ? "adjusted" : "unchanged"}`;
+}
+
+function displayLc(value, target) {
+  const shown = floorTo(value, 1);
+  return value < target && shown >= target ? target - 0.1 : shown;
+}
+
+function colorLightness(oklch) {
+  return oklch.slice("oklch(".length, oklch.indexOf(" "));
+}
+
+function formatTokenContrast({ token, contrast }, context) {
+  const { requested, resolved, against, targetLc, requestedLc, resolvedLc, passingStop } = contrast;
+  const ground = context === null ? against : `${context} ${against}`;
+  const renderedLightness = colorLightness(resolved);
+  const sentences = [
+    `${token} requested L ${colorLightness(requested)} reaches Lc ${displayLc(requestedLc, targetLc)} against ${ground}.`,
+    `Target Lc ${targetLc}.`,
+    `Renders at L ${renderedLightness}.`,
+  ];
+  if (resolvedLc < targetLc) sentences.push(`Rendered contrast still falls short at Lc ${displayLc(resolvedLc, targetLc)}.`);
+  if (passingStop === null) {
+    if (resolvedLc >= targetLc) {
+      sentences.push(`Try a custom tone at L ${renderedLightness} and rerun theme resolve to verify the pin.`);
+    } else {
+      sentences.push("No named stop passes.");
+    }
+  } else if (passingStop !== undefined) sentences.push(`Pin lightness \`${passingStop.stop}\` to pass without a lift.`);
+  return sentences.join(" ");
+}
+
+function surfaceName(context) {
+  return context === null ? "page (root)" : `context ${context}`;
+}
+
 /**
  * The human table for a result. Tokens keep Espalier's own order, so a
  * background and its layers read together; a pinned or inherited value is
@@ -205,17 +392,27 @@ export function formatThemeResolve(result) {
   const lines = [`Compiled colors from the ${result.source === "site" ? "site's" : "workspace"} theme.`];
   for (const { scheme, surfaces } of result.schemes) {
     for (const surface of surfaces) {
-      lines.push("", `${scheme} · ${surface.context === null ? "page (root)" : `context ${surface.context}`}`);
+      lines.push("", `${scheme} · ${surfaceName(surface.context)}`);
       const tokens = [...surface.tokens].sort((left, right) => TOKEN_ORDER.get(left.token) - TOKEN_ORDER.get(right.token));
       lines.push(table([
-        ["token", "value", "hex", "from"],
+        ["token", "value", "hex", "from", "static role plan"],
         ...tokens.map((token) => [
           token.token,
           token.value,
           token.hex ?? "-",
           `${token.origin === "compiled" ? "" : `${token.origin.replace("_", " ")}: `}${token.source} @ ${token.lightness}${token.adjusted ? " (adjusted for contrast)" : ""}`,
+          token.derivesFrom ? `${token.derivesFrom.role}.${token.derivesFrom.slot}` : "-",
         ]),
       ]));
+      const adjusted = tokens.filter((token) => token.contrast !== undefined);
+      for (const token of adjusted) lines.push(`  ${formatTokenContrast(token, surface.context)}`);
+      for (const ink of surface.footerInks ?? []) {
+        lines.push(`  ${formatTokenContrast({ token: "footer " + ink.token, contrast: ink }, surface.context)}`);
+        lines.push(`    Requested ${ink.requested}. Rendered ${ink.resolved} at Lc ${displayLc(ink.resolvedLc, ink.targetLc)}.`);
+      }
+      if (surface.footerLinkOnLayer2) {
+        lines.push("  The site-chrome table shows resting footer links on layer2.");
+      }
       lines.push("", table([
         ["ink", "on", "ratio", "needs", "apca", ""],
         ...surface.pairs.map((pair) => [
@@ -227,6 +424,27 @@ export function formatThemeResolve(result) {
           pair.aa ? "ok" : "BELOW AA",
         ]),
       ]));
+      if (surface.badgePaint?.length) {
+        lines.push("", "Tag badges", table([
+          ["element/state", "ink", "on", "ratio", "needs", ""],
+          ...surface.badgePaint.map(pair => [
+            `${pair.element}/${pair.state}`, pair.foreground, pair.background,
+            `${pair.ratio.toFixed(2)}:1`, `${pair.required.toFixed(2)}:1`, pair.ratio < pair.required ? (pair.kind === "ring" ? "BELOW AA" : "LOW CONTRAST") : "ok",
+          ]),
+        ]));
+      }
+      if (surface.componentProperties.length > 0) {
+        lines.push("", "Component properties");
+        for (const property of surface.componentProperties) {
+          const override = property.overridesRoot ? "yes" : "no";
+          const contrast = formatComponentContrast(property);
+          lines.push(
+            `  ${property.name}`,
+            `    Authored ${JSON.stringify(property.authored)} → resolved ${property.resolved}. Root override ${override}.`,
+          );
+          if (contrast !== "") lines.push(`    ${contrast}`);
+        }
+      }
     }
   }
   for (const [scheme, entries] of Object.entries(result.chrome ?? {})) {
@@ -256,9 +474,33 @@ export function formatThemeResolve(result) {
   lines.push("", belowAa === 0
     ? `All ${pairs}${measured} pairs meet WCAG AA.`
     : `${belowAa} of ${pairs}${measured} pairs are below WCAG AA${flags}.`);
+  if (result.paintCatalog !== undefined) {
+    lines.push("", "What selected tokens paint", ...formatTokenPaints(result.tokens, result.paintCatalog));
+  }
+  if (result.omittedTokens?.length > 0) {
+    lines.push("", `Paint details omitted for ${result.omittedTokens.join(", ")}. See '${result.omittedTokensHelp}'.`);
+  }
   if (result.omittedSurfaces !== undefined) {
-    const names = result.omittedSurfaces.items.map((entry) => `${entry.scheme}/${entry.context ?? "root"}`);
-    lines.push(`Not shown (result size): ${names.join(", ")}${result.omittedSurfaces.truncated ? ", and more" : ""}. Narrow with --scheme and --context.`);
+    const { items, count, oversizedCount = 0, retryRootSchemes = [], truncated } = result.omittedSurfaces;
+    const oversizedLabel = "too large under the narrowest selectors";
+    lines.push("", `Omitted surfaces (${count} total, ${oversizedCount} ${oversizedLabel})`);
+    for (const { scheme, context, reason } of items) {
+      const note = reason === "surface_too_large" ? ` [${oversizedLabel}]` : "";
+      lines.push(`  ${scheme} · ${surfaceName(context)}${note}`);
+    }
+    if (truncated) lines.push("  Additional omitted surfaces exceed the name list budget.");
+    for (const scheme of retryRootSchemes) {
+      lines.push(`Use --scheme ${scheme} to view the omitted ${scheme} root page.`);
+    }
+    if (retryRootSchemes.length > 0) lines.push("A root retry keeps its scheme's named contexts and chrome.");
+    if (count > oversizedCount + retryRootSchemes.length) {
+      lines.push("Use --scheme and --context to view named contexts that fit when selected.");
+      lines.push("Read full names under lightTheme.contexts or darkTheme.contexts in settings/taproot-styles.json.");
+      if (result.source === "site") {
+        lines.push("Run taproot-site pull in a separate workspace for the same site to preserve local edits.");
+      }
+    }
+    if (oversizedCount > 0) lines.push("Shorten long component property values or context names to view oversized surfaces.");
   }
   return `${lines.join("\n")}\n`;
 }

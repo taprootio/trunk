@@ -3,10 +3,12 @@ import {
   getDeploySelection,
   getPublishingReadiness,
   getSiteHealth,
+  getStagingPreviewStatus,
   IMAGE_PROCESSING_STATE_COMPLETE,
   IMAGE_PROCESSING_STATE_FAILED,
   listDeployments,
   listSiteImages,
+  STAGING_HOSTING_SETUP_GUIDANCE,
   withRefusalGuidance,
 } from "../api.js";
 import { installedWhatsNew } from "../changelog.js";
@@ -162,6 +164,24 @@ async function summarizeStagedHealth(client, siteId, stagedDeploymentId, onProgr
   };
 }
 
+async function reportStagingHosting(client, siteId, onProgress) {
+  let hosting;
+  try {
+    hosting = await getStagingPreviewStatus(client, siteId);
+  } catch (error) {
+    const reason = `Staging hosting status could not be read (${readFailureCode(error)}).`;
+    onProgress(reason);
+    return { readyKnown: false, reason };
+  }
+  const releaseStatus = hosting.hasStagedRelease === undefined ? {} : { hasStagedRelease: hosting.hasStagedRelease };
+  if (!hosting.ready) {
+    onProgress(`Staging hosting: no ready address. ${STAGING_HOSTING_SETUP_GUIDANCE}`);
+    return { ready: false, guidance: STAGING_HOSTING_SETUP_GUIDANCE, ...releaseStatus };
+  }
+  onProgress(`Staging hosting: ${hosting.stagingUrl}`);
+  return { ready: true, url: hosting.stagingUrl, ...releaseStatus };
+}
+
 export async function status(invocation) {
   const { client, siteId, surface, platform, release, onProgress } = await openSession(invocation);
   const presentationOnly = surface === SURFACE_DOCS_PRESENTATION;
@@ -183,6 +203,7 @@ export async function status(invocation) {
       ? { ...reviewed, stagedPageIds: [], includeNavigation: false }
       : reviewed;
     const readiness = await getPublishingReadiness(client, siteId, selection);
+    const stagingHosting = await reportStagingHosting(client, siteId, onProgress);
     onProgress("Reading the deployment log.");
     const {
       deployments,
@@ -251,6 +272,7 @@ export async function status(invocation) {
         blockers: blockers.items,
         ...(blockers.truncated ? { blockersTruncated: true } : {}),
       },
+      stagingHosting,
       deployments: {
         // One page of the log, not the site's history. `listTruncated` says so
         // rather than letting `total` read as a count of every deployment the

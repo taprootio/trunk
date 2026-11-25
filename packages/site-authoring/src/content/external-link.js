@@ -61,7 +61,8 @@ export function newTabAttributeMarkup(rel) {
  * `esp-button` read alike. `generator/browser-tests/new-tab-cue.spec.ts` holds
  * the two together.
  */
-export const NEW_TAB_CUE_TEXT = " (opens in a new tab)";
+export const NEW_TAB_LABEL = "opens in a new tab";
+export const NEW_TAB_CUE_TEXT = ` (${NEW_TAB_LABEL})`;
 /**
  * The cue for a native anchor, as its last child. Pagefind indexes raw HTML, so
  * `data-pagefind-ignore` keeps the words out of search content and excerpts.

@@ -20,8 +20,7 @@ import {
 import { initializeFixture } from "../fixture-init.js";
 import { evaluateLogoSurfaceChecks } from "../logo-surface-checks.js";
 import { loadThemeEngines } from "../theme-resolve.js";
-import { footerBrandInputsFromSettings } from "../footer-brand-inputs.js";
-import { buildFooterFitInput } from "../footer-fit.js";
+import { footerFitInputFromSettings } from "../footer-brand-inputs.js";
 import { appearanceManifestEntry, footerManifestEntry } from "../footer-workspace.js";
 import { FORMS_DIRECTORY } from "../forms-contract.js";
 import { authorWarnings, descriptionWarnings } from "../page-metadata.js";
@@ -696,12 +695,12 @@ async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, i
   const footer = checked.footer?.footerSettings;
   const footerInput = footer === undefined
     ? undefined
-    : buildFooterFitInput(footer, footerBrandInputsFromSettings(
+    : footerFitInputFromSettings(
       checked.presentation?.header,
       checked.presentation?.style,
       mediaManifest.media,
       footer,
-    ));
+    );
   const evaluated = evaluateOfflineSiteChecks({
     planned: checked.settingsOnly ? [] : checked.pages?.planned,
     footerInput,
@@ -864,7 +863,7 @@ export async function validateFixture(invocation = {}, {
     siteId: manifest.siteId,
     manifest,
     mediaManifest,
-    binding: { knownImageIds: imageIds, settingsEntityIds: contract.settingsEntityIds, pageIds, resourceIds },
+    binding: { fixture: true, knownImageIds: imageIds, settingsEntityIds: contract.settingsEntityIds, pageIds, resourceIds },
     content: invocation.content,
     onProgress,
   });
@@ -970,6 +969,8 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     ...await offlineSiteChecks(checked, manifest, mediaManifest, onProgress, site.imageCheck, options),
   };
   // The Docs settings checks do not own the skipped image reason reported by --site.
+  if (checked.latestPostsWarnings?.count > 0) warnings.latestPostsWarnings = checked.latestPostsWarnings;
+  if (checked.tagDestinationWarnings !== undefined) warnings.tagDestinationWarnings = checked.tagDestinationWarnings;
   const docsReason = checked.settingsOnly && invocation.fromSite === true
     ? {
       imageCheckReason: {

@@ -220,7 +220,16 @@ export async function resolveApiBaseUrl(environment) {
 }
 
 export async function openSession(invocation = {}) {
-  if (invocation.resolvedSession !== undefined) return invocation.resolvedSession;
+  const resolved = await resolveSiteSession(invocation);
+  return await resolved.open();
+}
+
+/** Resolves the credential and bound site locally before a verb needs to use either on the wire. */
+export async function resolveSiteSession(invocation = {}) {
+  if (invocation.resolvedSession !== undefined) {
+    const session = invocation.resolvedSession;
+    return { config: session.config, siteId: session.siteId, open: () => session };
+  }
   const environment = invocation.environment ?? process.env;
   const onProgress = progressSink(invocation);
   const now = invocation.now ?? Date.now;
@@ -240,23 +249,7 @@ export async function openSession(invocation = {}) {
     const config = await loadConfig(invocation);
     if (!config.siteId) throw siteMissingError();
     requireRecordedSurface(invocation, config);
-    const client = invocation.client
-      ?? new SiteApiClient(buildClientOptions(invocation, apiBaseUrl, environmentToken));
-    // No exchange happens on this path, and nothing else on the contract reads
-    // the platform switch — so its state is genuinely unknown here rather than
-    // assumed. Reporting it as enabled would be a guess, and reporting it as
-    // paused would warn on every write against a healthy platform.
-    return {
-      config,
-      client,
-      legalDrafts: false,
-      siteId: config.siteId,
-      surface: config.authoringSurface,
-      platform: UNKNOWN_PLATFORM,
-      release: UNKNOWN_CLI_RELEASE,
-      now,
-      onProgress,
-    };
+    return resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, environmentToken);
   }
 
   if (invocation.legalDrafts) {
@@ -278,11 +271,7 @@ export async function openSession(invocation = {}) {
           + `If Taproot refuses it, run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.`,
       );
     }
-    return {
-      config, client: invocation.client ?? new SiteApiClient(buildClientOptions(invocation, apiBaseUrl, credential.key)),
-      legalDrafts: true, siteId: config.siteId, surface: config.authoringSurface,
-      platform: UNKNOWN_PLATFORM, release: UNKNOWN_CLI_RELEASE, now, onProgress,
-    };
+    return resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, credential.key);
   }
 
   let config;
@@ -295,6 +284,32 @@ export async function openSession(invocation = {}) {
   if (!config.siteId) throw siteMissingError();
   requireRecordedSurface(invocation, config);
 
+  return {
+    config,
+    siteId: config.siteId,
+    open: () => openStoredSiteSession(invocation, { environment, apiBaseUrl, config, signIn, now, onProgress }),
+  };
+}
+
+function resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, key) {
+  return {
+    config,
+    siteId: config.siteId,
+    open: () => ({
+      config,
+      client: invocation.client ?? new SiteApiClient(buildClientOptions(invocation, apiBaseUrl, key)),
+      legalDrafts: Boolean(invocation.legalDrafts),
+      siteId: config.siteId,
+      surface: config.authoringSurface,
+      platform: UNKNOWN_PLATFORM,
+      release: UNKNOWN_CLI_RELEASE,
+      now,
+      onProgress,
+    }),
+  };
+}
+
+async function openStoredSiteSession(invocation, { environment, apiBaseUrl, config, signIn, now, onProgress }) {
   // The server is the authority on expiry, so an expired sign-in is still sent
   // — the clock here may simply be wrong. What is worth saying out loud is that
   // the credential is already past the expiry it recorded, so a refusal that
@@ -324,7 +339,7 @@ export async function openSession(invocation = {}) {
 
   const accountClient = new SiteApiClient(buildClientOptions(invocation, apiBaseUrl, signIn.key));
   // Announced here, not left to the generic failure line. The exchange is the
-  // first request every site verb makes and it sits outside each verb's own
+  // first network request a site verb makes and it sits outside each verb's own
   // `withRefusalGuidance`, so a refusal raised by it used to reach the operator
   // as a field name and nothing else. That matters most for `cli_outdated`,
   // whose whole remedy is a command the operator has to be handed (TR00703),

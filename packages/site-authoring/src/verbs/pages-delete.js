@@ -14,6 +14,7 @@ import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
 import { afterSubmitPage, FORM_FILE_EXTENSION, FORMS_DIRECTORY, normalizePagePath as normalizeFormPagePath } from "../forms-contract.js";
 import { normalizeRedirectPath } from "../site-checks.js";
 import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { reportTagDestinationWarnings, tagDestinationEntries } from "../tag-destination-warnings.js";
 import { isAuthorableTemplateType, isGeneratedTemplateType, isLegalTemplateType } from "../typed-pages.js";
 import {
   deleteWorkspaceFile,
@@ -131,15 +132,12 @@ async function formsSendingTo(workspaceDir, pagePath, resourceId) {
   return found;
 }
 
-async function footerLinks(workspaceDir, resourceId, shown) {
-  if (!await workspaceFileExists(workspaceDir, FOOTER_SETTINGS_FILE)) return [];
-  return footerLinksTo(
-    await readReferenceSource(
-      async () => await readWorkspaceJson(workspaceDir, FOOTER_SETTINGS_FILE, WORKSPACE_LIMITS.documentBytes),
-      FOOTER_SETTINGS_FILE,
-      shown,
-    ),
-    resourceId,
+async function readPublishingDocument(workspaceDir, shown) {
+  if (!await workspaceFileExists(workspaceDir, FOOTER_SETTINGS_FILE)) return undefined;
+  return await readReferenceSource(
+    async () => await readWorkspaceJson(workspaceDir, FOOTER_SETTINGS_FILE, WORKSPACE_LIMITS.documentBytes),
+    FOOTER_SETTINGS_FILE,
+    shown,
   );
 }
 
@@ -259,10 +257,12 @@ export async function pagesDelete(invocation) {
 
     const references = { navigation: [], footer: [], forms: [] };
     let redirects = [];
+    let publishingDocument;
     if (!alreadyGone) {
       onProgress("Checking what refers to the page.");
       references.navigation = navigationItemsTo((await getNavigation(client, siteId)).navItems, live.resourceId);
-      references.footer = await footerLinks(config.workspaceDir, live.resourceId, shown);
+      publishingDocument = await readPublishingDocument(config.workspaceDir, shown);
+      references.footer = footerLinksTo(publishingDocument, live.resourceId);
       references.forms = await formsSendingTo(config.workspaceDir, pagePath, live.resourceId);
       if (references.navigation.length + references.footer.length + references.forms.length > 0) {
         throw refusal(
@@ -286,7 +286,16 @@ export async function pagesDelete(invocation) {
       redirects = redirectsLandingOn((await getSiteRedirectMap(client, siteId)).entries, pagePath);
     }
 
+    const resourceId = live?.resourceId || entry.resourceId;
+    const destinations = new Map();
+    for (const source of [manifest.presentation, publishingDocument?.settings]) {
+      for (const item of tagDestinationEntries(source)) {
+        if (item.resourceId === resourceId) destinations.set(item.setting + "." + item.name, item);
+      }
+    }
+    const tagDestinationWarnings = reportTagDestinationWarnings([...destinations.values()], onProgress, shown);
     const report = {
+      ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
       page: {
         path: shown,
         ...(entry.file === undefined ? {} : { file: entry.file }),

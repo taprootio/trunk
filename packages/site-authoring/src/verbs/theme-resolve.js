@@ -1,16 +1,17 @@
-import { AA_LARGE_RATIO, AA_TEXT_RATIO } from "@taprootio/espalier/shared/theme";
+import { AA_LARGE_RATIO, AA_TEXT_RATIO, SEMANTIC_COLOR_NAMES } from "@taprootio/espalier/shared/theme";
 
 import { getNavigation, getSitePresentation, withRefusalGuidance } from "../api.js";
 import { appearanceImageIds, footerPresentationOverlay, validateAppearanceScalarGroup } from "../appearance-contract.js";
+import { BREADCRUMB_ARTWORK_FIELDS } from "../breadcrumb-artwork.js";
 import { CAPABILITY_CONTENT } from "../capabilities.js";
 import { captureChromeResources } from "../chrome-input.js";
-import { displayChromeContext, indexChromePaint } from "../chrome-output.js";
-import { completeChromeReport } from "../chrome-report.js";
+import { displayChromeContext, displayChromeRatio, indexChromePaint } from "../chrome-output.js";
+import { completeChromeReport, RECIPE_TAG_ICON_CONTRAST } from "../chrome-report.js";
 import { LIMITS, SURFACE_DOCS_PRESENTATION, SURFACE_STANDARD, VERB_THEME_RESOLVE } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { footerImageIds, validateFooterDocument } from "../footer-contract.js";
 import { appearanceResourceIds } from "../footer-workspace.js";
-import { CHECK_AREA, collectProblems, refuseProblems, withinByteBudget } from "../problems.js";
+import { CHECK_AREA, collectProblems, refuseProblems } from "../problems.js";
 import { boundedByBytes, openAnonymousSession, openSession, successResult } from "../session.js";
 import {
   projectSettingsGroup,
@@ -20,18 +21,18 @@ import {
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../settings-catalog.js";
 import { resolveThemePair, THEME_STYLES_FILE } from "../theme-resolve.js";
+import { abbreviateThemeContext } from "../theme-validation.js";
+import { buildTokenPaintCatalog } from "../token-reach.js";
 import { readManifest, readMediaManifest } from "../workspace.js";
 import { validateNavigationWorkspaceDocument } from "./nav-push.js";
-import { missingThemeSettings, readSettingsDocument, requireNoMissingSettings } from "./theme-push.js";
+import { missingThemeSettings, readBoundSettingsDocument, readSettingsDocument, requireNoMissingSettings } from "./theme-push.js";
 
-// A result must fit LIMITS.githubOutputBytes (64 KiB), and a theme may declare 128 contexts a scheme. The lists that
-// grow with the theme are bounded first, each by its own share; surfaces then take what is left, and the ones past
-// it are named in omittedSurfaces to be fetched with --scheme and --context.
-const RESULT_ENVELOPE_BYTES = 4 * 1024;
+// Bound variable diagnostics before budgeting complete surfaces against the real result.
 const FLAG_BYTE_BUDGET = 10 * 1024;
 const NAME_LIST_BYTE_BUDGET = 6 * 1024;
-// The maximal indexed catalog and cards occupy 9,772 bytes. Adding 25% rounds up to 12 KiB.
-export const CHROME_BYTE_BUDGET = 12 * 1024;
+// The chrome catalog contract keeps the maximal fixture within this ceiling.
+// Resolve charges each command for the cards it actually returns.
+export const CHROME_BYTE_BUDGET = 13 * 1024;
 
 const STYLES_GROUP = SETTINGS_GROUPS.find((group) => group.settingsType === SETTINGS_TYPE_TAPROOT_STYLES);
 const HEADER_GROUP = SETTINGS_GROUPS.find((group) => group.settingsType === SETTINGS_TYPE_SITE_HEADER);
@@ -59,7 +60,10 @@ async function readThemes(invocation) {
       "No site is selected. Run 'taproot-site use <site>' to choose one, or set siteId in taproot-site.json.",
     );
   }
-  const style = await readSettingsDocument(config.workspaceDir, config.siteId, SETTINGS_TYPE_TAPROOT_STYLES);
+  const { settings } = await readBoundSettingsDocument(config.workspaceDir, config.siteId, SETTINGS_TYPE_TAPROOT_STYLES);
+  const style = { ...settings };
+  // Artwork does not affect the colors or chrome this report measures.
+  for (const field of BREADCRUMB_ARTWORK_FIELDS) delete style[field];
   // The same preflight push and validate run, so a stale workspace gets the same code and the full path list.
   requireNoMissingSettings(missingThemeSettings(style));
   return { siteId: config.siteId, source: "workspace", style, config };
@@ -152,13 +156,125 @@ function selectChrome(report, { themeScheme, themeContext }) {
     .filter(([scheme]) => themeScheme === undefined || themeScheme === scheme)
     .map(([scheme, surfaces]) => [scheme, surfaces.filter(matchesContext)]));
   const flags = report.flags.filter((flag) => Object.hasOwn(entries, flag.scheme) && matchesContext(flag));
+  const badgePairs = Object.keys(entries).flatMap(scheme => report.badges[scheme].filter(matchesContext).flatMap(({ pairs }) => pairs.filter(({ kind }) => kind === "ring")));
   return {
     ...indexChromePaint(entries),
     unavailable: report.unavailable,
     navigationUnavailable: report.navigationUnavailable,
     flags: flags.map((flag) => ({ ...flag, context: displayChromeContext(flag.context).context })),
-    contrast: { pairs: Object.values(entries).flat().reduce((count, entry) => count + entry.pairs.length, 0), belowAa: flags.length },
+    contrast: { pairs: Object.values(entries).flat().reduce((count, entry) => count + entry.pairs.length, badgePairs.length), belowAa: flags.filter(({ code }) => code !== RECIPE_TAG_ICON_CONTRAST).length },
   };
+}
+
+function footerLinkOnLayer2(report, scheme, surface) {
+  return surface.footerInks === undefined && surface.tokens.some(({ token, adjusted }) => token === "link" && adjusted)
+    && report.entries[scheme]?.some(({ role, context, pairs }) =>
+      role === "footer" && context === surface.context && pairs.some(({ element, state, foreground, background }) =>
+        element === "footer-link" && state === "rest" && foreground === "link" && background === "layer2"
+      )
+    );
+}
+
+function resultBytes(result) {
+  return Buffer.byteLength(JSON.stringify(result), "utf8");
+}
+
+function reportEnvelope(siteId, source, contexts, entries, semanticFlags, chrome) {
+  const allFlags = [...semanticFlags, ...chrome.flags];
+  const flags = { ...boundedByBytes(allFlags, FLAG_BYTE_BUDGET), count: allFlags.length };
+  const contrast = { pairs: chrome.contrast.pairs, belowAa: chrome.contrast.belowAa, belowApca: 0 };
+  for (const { surface } of entries) {
+    for (const pair of surface.pairs) {
+      contrast.pairs += 1;
+      contrast.belowAa += Number(!pair.aa);
+      contrast.belowApca += Number(!pair.apcaMet);
+    }
+    for (const ink of surface.footerInks ?? []) contrast.belowApca += Number(ink.resolvedLc < ink.targetLc);
+  }
+  return successResult(VERB_THEME_RESOLVE, siteId, {
+    source,
+    thresholds: { textRatio: AA_TEXT_RATIO, largeRatio: AA_LARGE_RATIO },
+    contexts,
+    chrome: chrome.chrome,
+    chromeCatalog: chrome.chromeCatalog,
+    ...(chrome.unavailable ? { chromeUnavailable: true } : {}),
+    ...(chrome.navigationUnavailable ? { chromeNavigationUnavailable: true } : {}),
+    contrast,
+    flags,
+  });
+}
+
+function tokenCandidates(entries) {
+  const selected = new Set();
+  for (const { surface } of entries) {
+    for (const { token, origin, adjusted } of surface.tokens) {
+      if (origin !== "compiled" || adjusted) selected.add(token);
+    }
+  }
+  return SEMANTIC_COLOR_NAMES.filter((name) => selected.has(name));
+}
+
+function paintsForReport(candidates, shown = []) {
+  const omittedTokens = candidates.filter((name) => !shown.includes(name));
+  return {
+    ...(shown.length > 0 ? buildTokenPaintCatalog(shown) : { tokens: {} }),
+    ...(omittedTokens.length > 0 ? { omittedTokens, omittedTokensHelp: "taproot-site help tokens" } : {}),
+  };
+}
+
+function assembleReport(envelope, entries, omissions, paints) {
+  const byScheme = new Map();
+  for (const { scheme, surface, footerLinkOnLayer2, badgePaint } of entries) {
+    if (!byScheme.has(scheme)) byScheme.set(scheme, []);
+    byScheme.get(scheme).push({
+      ...surface,
+      ...(footerLinkOnLayer2 ? { footerLinkOnLayer2 } : {}),
+      ...(badgePaint?.length ? { badgePaint } : {}),
+    });
+  }
+  const schemes = [...byScheme].map(([scheme, surfaces]) => ({ scheme, surfaces }));
+  const oversizedCount = omissions.filter(({ reason }) => reason === "surface_too_large").length;
+  const retryRootSchemes = omissions.filter(({ context, reason }) => context === null && reason === undefined)
+    .map(({ scheme }) => scheme);
+  return {
+    ...envelope,
+    schemes,
+    ...paints,
+    ...(omissions.length > 0 ? {
+      omittedSurfaces: {
+        ...boundedByBytes(omissions, NAME_LIST_BYTE_BUDGET),
+        count: omissions.length,
+        ...(oversizedCount > 0 ? { oversizedCount } : {}),
+        ...(retryRootSchemes.length > 0 ? { retryRootSchemes } : {}),
+      },
+    } : {}),
+  };
+}
+
+function omission(entry, contextPositions, tooLarge) {
+  const { scheme, surface: { context } } = entry;
+  const label = context === null ? null : abbreviateThemeContext(context, LIMITS.diagnosticScalars, contextPositions.get(context));
+  return { scheme, context: label, ...(tooLarge ? { reason: "surface_too_large" } : {}) };
+}
+
+function canShowAfterNarrowing(entry, { resolution, entries, contexts, chromeReport, contextPositions, siteId, source, oversized }) {
+  const { scheme, surface } = entry;
+  // Root retry keeps the named contexts and chrome in the same scheme.
+  const context = surface.context ?? undefined;
+  const matches = (row, rowContext) => row.scheme === scheme && (context === undefined || rowContext === context);
+  const narrowed = entries.filter((row) => matches(row, row.surface.context));
+  const flags = resolution.flags.filter((flag) => matches(flag, flag.context));
+  const chrome = selectChrome(chromeReport, { themeScheme: scheme, themeContext: context });
+  const envelope = reportEnvelope(siteId, source, contexts, narrowed, flags, chrome);
+  const paints = paintsForReport(tokenCandidates(narrowed));
+  const otherOmissions = narrowed.filter((row) => row !== entry)
+    .map((row) => omission(row, contextPositions, oversized.has(row)));
+  const bytes = (candidate) =>
+    resultBytes(assembleReport(envelope, [{ ...entry, surface: candidate }], otherOmissions, paints));
+  const unexpanded = bytes(surface);
+  if (unexpanded > LIMITS.githubOutputBytes) return false;
+  if (unexpanded + resolution.passingStopByteBound(surface) <= LIMITS.githubOutputBytes) return true;
+  return bytes(resolution.enrichSurface(scheme, surface)) <= LIMITS.githubOutputBytes;
 }
 
 /**
@@ -171,57 +287,75 @@ export async function themeResolve(invocation, chromeDependencies) {
   const input = await readThemes(invocation);
   const { siteId, source, style: { lightTheme, darkTheme } } = input;
   const problems = [];
+  const evidence = await readReportEvidence(input);
+  const footer = evidence.resources.footerSettings;
   const resolution = await collectProblems(
     problems,
     { area: CHECK_AREA.presentation, file: THEME_STYLES_FILE },
     async () => await resolveThemePair(lightTheme, darkTheme, {
       scheme: invocation.themeScheme,
       context: invocation.themeContext,
+      footerContext: footer?.enabled === true ? footer.context || null : undefined,
+      deferPassingStops: true,
     }),
   );
   refuseProblems(problems, "theme resolve");
 
-  const evidence = await readReportEvidence(input);
-  const chrome = selectChrome(await completeChromeReport({ ...evidence, themes: resolution.encoded }, chromeDependencies), invocation);
-  const allFlags = [...resolution.flags, ...chrome.flags];
-  const flags = { ...boundedByBytes(allFlags, FLAG_BYTE_BUDGET), count: allFlags.length };
+  const chromeReport = await completeChromeReport({ ...evidence, themes: resolution.encoded }, chromeDependencies);
+  const chrome = selectChrome(chromeReport, invocation);
   const contexts = { ...boundedByBytes(resolution.contexts, NAME_LIST_BYTE_BUDGET), count: resolution.contexts.length };
-  const surfaceBudget = LIMITS.githubOutputBytes - RESULT_ENVELOPE_BYTES - NAME_LIST_BYTE_BUDGET - CHROME_BYTE_BUDGET
-    - Buffer.byteLength(JSON.stringify({ flags, contexts }), "utf8");
-  const entries = resolution.schemes.flatMap(({ scheme, surfaces }) => surfaces.map((surface) => ({ scheme, surface })));
-  const shown = withinByteBudget(entries, surfaceBudget);
-  const omitted = entries.slice(shown.length);
-  const schemes = resolution.schemes
-    .map(({ scheme }) => ({
-      scheme,
-      surfaces: shown.filter((entry) => entry.scheme === scheme).map((entry) => entry.surface),
-    }))
-    .filter((entry) => entry.surfaces.length > 0);
-  return successResult(VERB_THEME_RESOLVE, siteId, {
-    source,
-    thresholds: { textRatio: AA_TEXT_RATIO, largeRatio: AA_LARGE_RATIO },
-    contexts,
-    schemes,
-    chrome: chrome.chrome,
-    chromeCatalog: chrome.chromeCatalog,
-    ...(chrome.unavailable ? { chromeUnavailable: true } : {}),
-    ...(chrome.navigationUnavailable ? { chromeNavigationUnavailable: true } : {}),
-    contrast: {
-      pairs: resolution.contrast.pairs + chrome.contrast.pairs,
-      belowAa: resolution.contrast.belowAa + chrome.contrast.belowAa,
-      belowApca: resolution.contrast.belowApca,
-    },
-    flags,
-    ...(omitted.length === 0
-      ? {}
-      : {
-        omittedSurfaces: {
-          ...boundedByBytes(
-            omitted.map((entry) => ({ scheme: entry.scheme, context: entry.surface.context })),
-            NAME_LIST_BYTE_BUDGET,
-          ),
-          count: omitted.length,
-        },
-      }),
-  });
+  const contextPositions = new Map(resolution.contexts.map((name, index) => [name, index + 1]));
+  const entries = resolution.schemes.flatMap(({ scheme, surfaces }) => surfaces.map((surface) => ({
+    scheme,
+    surface,
+    footerLinkOnLayer2: footerLinkOnLayer2(chromeReport, scheme, surface),
+    badgePaint: chromeReport.badges[scheme].find(entry => entry.context === surface.context)?.pairs
+      .map(({ ratio, required, ...pair }) => ({ ...pair, ratio: displayChromeRatio(ratio, required), required })),
+  })));
+  const candidates = tokenCandidates(entries);
+  const emptyPaints = paintsForReport(candidates);
+  const envelope = reportEnvelope(siteId, source, contexts, entries, resolution.flags, chrome);
+  const oversized = new Set();
+  const narrowingInputs = { resolution, entries, contexts, chromeReport, contextPositions, siteId, source, oversized };
+  // A scheme-only root retry includes omissions for that scheme's named contexts.
+  const named = entries.filter(({ surface }) => surface.context !== null);
+  const roots = entries.filter(({ surface }) => surface.context === null);
+  for (const entry of [...named, ...roots]) {
+    if (!canShowAfterNarrowing(entry, narrowingInputs)) oversized.add(entry);
+  }
+  const possibleOmissions = entries.map((entry) => omission(entry, contextPositions, oversized.has(entry)));
+  const shown = [];
+  const omitted = [];
+  for (const [index, entry] of entries.entries()) {
+    const labels = [...omitted, ...possibleOmissions.slice(index + 1)];
+    const bytes = (candidate) => resultBytes(assembleReport(envelope, [...shown, candidate], labels, emptyPaints));
+    if (bytes(entry) <= LIMITS.githubOutputBytes) {
+      const surface = resolution.enrichSurface(entry.scheme, entry.surface);
+      const expanded = { ...entry, surface };
+      if (bytes(expanded) <= LIMITS.githubOutputBytes) {
+        shown.push(expanded);
+        continue;
+      }
+    }
+    omitted.push(possibleOmissions[index]);
+  }
+  if (shown.length === 0 && omitted.length > 0 && omitted.every(({ reason }) => reason === "surface_too_large")) {
+    const [{ scheme, context }] = omitted;
+    const field = context === null ? `${scheme}Theme` : `${scheme}Theme.contexts.${context}`;
+    throw new SiteAuthoringError(
+      "theme.resolve_surface_too_large",
+      "The selected theme report exceeds the output budget. Shorten long component property values or context names for the affected surfaces, then run theme resolve again.",
+      { field },
+    );
+  }
+  let result = assembleReport(envelope, shown, omitted, emptyPaints);
+  const paintNames = [];
+  for (const name of candidates) {
+    const trial = assembleReport(envelope, shown, omitted, paintsForReport(candidates, [...paintNames, name]));
+    if (resultBytes(trial) <= LIMITS.githubOutputBytes) {
+      paintNames.push(name);
+      result = trial;
+    }
+  }
+  return result;
 }

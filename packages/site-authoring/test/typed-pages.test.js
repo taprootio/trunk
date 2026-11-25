@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { markdownToProseMirror, validateDocument } from "../src/content/index.js";
 import { getPageTypeReference } from "../src/reference-help.js";
+import { RECIPE_STEP_CONTRACT } from "../src/recipe-step-contract.js";
 import { formatTypedPageReference } from "../src/typed-page-reference.js";
 import {
   contentDocuments,
@@ -422,7 +423,7 @@ test("an introduction the site returns empty is not a document, and a blank one 
   });
 });
 
-test("an introduction or step is refused for a node the API would reject, before anything is sent", async () => {
+test("introductions keep the wider typed-page vocabulary and recipe steps use their own contract", async () => {
   const paragraph = { type: "paragraph", content: [{ type: "text", text: "x" }] };
   const section = { type: "section", attrs: {}, content: [paragraph] };
   const inlineFacts = { type: "inlineFacts", attrs: { items: [{ value: "1", label: "x" }] } };
@@ -450,7 +451,7 @@ test("an introduction or step is refused for a node the API would reject, before
         instructionSections: [{ name: "", stepBodies: [{ type: "doc", content: [inlineFacts] }] }],
       },
     }),
-    refusal,
+    { code: "pages.recipe_step_unsupported" },
   );
   // A table is fine at the root of an introduction and refused inside a list.
   const table = (rows) => ({ type: "table", content: rows });
@@ -484,44 +485,254 @@ test("a display date must be a real date the API can parse", async (context) => 
   }
 });
 
-test("a recipe step keeps the nesting and code it was written with", async (context) => {
-  const converted = [];
-  const page = await typedDocumentFromMarkdown({
-    template: "recipe",
-    fields: new Map(),
-    markdown: [
-      "## Ingredients",
-      "",
-      "- egg",
-      "",
-      "## Instructions",
-      "",
-      "1. Mix:",
-      "   - sub one",
-      "     - sub two",
-      "",
-      "   ```",
-      "   - not a step",
-      "   heat 3 min",
-      "   ```",
-      "",
-      "   Then rest.",
-      "10. Serve.",
-      "",
-    ].join("\n"),
-    file: "pages/r.md",
-    convert: async (markdown) => {
-      converted.push(markdown);
-      return paragraphDoc(markdown);
-    },
-    resolveImage: async () => ({}),
+test("reports every unsupported Markdown recipe block by section, step and source line", async (context) => {
+  const lines = [
+    "---",
+    "title: Recipe",
+    "path: recipe",
+    "template: recipe",
+    "---",
+    "",
+    "> A quote is allowed here.",
+    "",
+    "## Ingredients",
+    "",
+    "- eggs",
+    "",
+    "## Instructions",
+    "",
+    "### Bake",
+    "",
+    "1. Mix.",
+    "",
+    "   > A quote",
+    "",
+    "   - a bullet",
+    "",
+    "   1. a substep",
+    "",
+    "   ### A heading",
+    "",
+    "   ---",
+    "",
+    "   ![No upload](/missing.jpg)",
+    "",
+    "   | First | Second |",
+    "   | ----- | ------ |",
+    "   | A | B |",
+    "",
+    "   ```js",
+    "   3. this is code",
+    "   ```",
+    "",
+    "2. ```component:spacer",
+    "   {}",
+    "   ```",
+    "",
+    "3. ```inline-facts",
+    "   []",
+    "   ```",
+    "",
+    "   :::section {}",
+    "   Outside step structure",
+    "   :::",
+    "",
+    "   :::columns {}",
+    "   :::endcolumns",
+    "",
+    '4. Read [the guide](/baking){class="custom"}.',
+  ];
+  const expected = [
+    ["   > A quote", 1, "contains a quote"],
+    ["   - a bullet", 1, "contains a bulleted list. Move it to the introduction or make it a paragraph."],
+    ["   1. a substep", 1, "contains a numbered list"],
+    ["   ### A heading", 1, "contains a heading"],
+    ["   ---", 1, "contains a horizontal rule. Remove it from the step."],
+    ["   ![No upload](/missing.jpg)", 1, "contains an image. Move it to the introduction."],
+    ["   | First | Second |", 1, "contains a table"],
+    ["   ```js", 1, "contains a code block"],
+    ["2. ```component:spacer", 2, "contains a component. Move it to the introduction."],
+    ["3. ```inline-facts", 3, "contains inline facts"],
+    ["   :::section {}", 3, "contains a section"],
+    ["   :::columns {}", 3, "contains a columns layout"],
+    ['4. Read [the guide](/baking){class="custom"}.', 4, "does not support the class attribute"],
+  ];
+  await assert.rejects(readSource(context, "recipe.md", lines.join("\r\n")), error => {
+    assert.equal(error.code, "pages.recipe_step_unsupported");
+    assert.equal(error.problems.length, expected.length);
+    for (const [index, [text, step, kind]] of expected.entries()) {
+      const problem = error.problems[index];
+      assert.equal(problem.code, error.code);
+      assert.equal(problem.file, "pages/recipe.md");
+      assert.equal(problem.line, lines.indexOf(text) + 1);
+      assert.equal(problem.field, `data.instructionSections[0].stepBodies[${step - 1}]`);
+      assert.ok(problem.message.includes(`section 1 ('Bake'), step ${step} (line ${problem.line})`), problem.message);
+      assert.ok(problem.message.endsWith(kind) || problem.message.includes(kind + "."), problem.message);
+    }
+    return true;
   });
-  assert.equal(page.data.instructionSections[0].stepBodies.length, 2);
-  assert.equal(
-    converted[0],
-    "Mix:\n- sub one\n  - sub two\n\n```\n- not a step\nheat 3 min\n```\n\nThen rest.",
-  );
-  assert.equal(converted[1], "Serve.");
+});
+
+test("reports each inline recipe issue on its original line within a multiline mark", async (context) => {
+  const inlineImage = "   together around ![first](/first.png)**. Read [the guide](/baking){class=\"custom\"";
+  const continuation = "   style=\"color\"} then add ![second](/second.png) and [the source](custom://[).";
+  const lines = [
+    "---", "title: Recipe", "path: recipe", "template: recipe", "---",
+    "", "## Ingredients", "", "- beans", "", "## Instructions",
+    "", "### Mix", "", "1. **Stir the ingredients",
+    inlineImage, continuation,
+  ];
+  await assert.rejects(readSource(context, "recipe.md", lines.join("\n")), error => {
+    assert.equal(error.code, "pages.recipe_step_unsupported");
+    assert.deepEqual(error.problems.map(({ line }) => line), [16, 16, 17, 17, 17]);
+    assert.match(error.problems[0].message, /contains an inline image\. Move it to the introduction\.$/u);
+    assert.match(error.problems[1].message, /does not support the class attribute/u);
+    assert.match(error.problems[2].message, /does not support the style attribute/u);
+    assert.match(error.problems[3].message, /contains an inline image\. Move it to the introduction\.$/u);
+    assert.match(error.problems[4].message, /A link destination must be a safe/u);
+    assert.ok(error.problems.every(problem => problem.field === "data.instructionSections[0].stepBodies[0]"));
+    return true;
+  });
+
+  const allowed = await readSource(context, "recipe.md", [
+    ...lines.slice(0, 15), "   together** then cook.",
+  ].join("\n"));
+  assert.deepEqual(allowed.document.data.instructionSections[0].stepBodies[0].content[0].content, [
+    { type: "text", text: "Stir the ingredients together", marks: [{ type: "bold" }] },
+    { type: "text", text: " then cook." },
+  ]);
+});
+
+test("a malformed recipe block does not hide inline problems on either side", async context => {
+  const lines = [
+    "---", "title: Recipe", "path: recipe", "template: recipe", "---",
+    "", "## Ingredients", "", "- beans", "", "## Instructions",
+    "1. Mix ![a photo](a.png).",
+    "   | malformed row |",
+    "   Stir <i>slowly</i>.",
+  ];
+  await assert.rejects(readSource(context, "recipe.md", lines.join("\n")), error => {
+    assert.equal(error.code, "pages.recipe_step_unsupported");
+    assert.deepEqual(error.problems.map(({ line }) => line), [12, 13, 14, 14]);
+    assert.match(error.problems[0].message, /contains an inline image\. Move it to the introduction\.$/u);
+    assert.match(error.problems[1].message, /malformed pipe table/u);
+    assert.match(error.problems[2].message, /Inline HTML/u);
+    return true;
+  });
+});
+
+test("reports disallowed recipe JSON nodes, marks and attributes without hiding later steps", () => {
+  const page = structuredClone(getPageTypeReference("recipe").document.example);
+  const unsupported = [
+    "heading", "bulletList", "orderedList", "table", "blockquote", "taprootImage", "componentBlock",
+    "codeBlock", "horizontalRule", "section", "columns", "inlineFacts", "integrationFragment", "integrationPlacement",
+  ];
+  page.data.instructionSections = [{
+    name: "Cook",
+    stepBodies: [{
+      type: "doc",
+      content: unsupported.map(type => ({ type })),
+    }, {
+      type: "doc",
+      content: [{
+        type: "paragraph",
+        attrs: { textAlign: "center" },
+        content: [
+          { type: "text", text: "Stir", marks: [{ type: "textStyle", attrs: { fontSize: "18px" } }] },
+          { type: "text", text: "Serve", marks: [{ type: "link", attrs: { href: "/serve", class: null } }] },
+        ],
+      }],
+    }],
+  }];
+  assert.throws(() => typedDocumentFromJson(page, "pages/recipe.pm.json"), error => {
+    assert.equal(error.code, "pages.recipe_step_unsupported");
+    assert.equal(error.problems.length, unsupported.length + 3);
+    assert.deepEqual(error.problems.slice(0, unsupported.length).map(({ field }) => field),
+      unsupported.map((_, index) => `data.instructionSections[0].stepBodies[0].content[${index}]`));
+    for (const [type, guidance] of [
+      ["bulletList", "a bulleted list. Move it to the introduction or make it a paragraph."],
+      ["taprootImage", "an image. Move it to the introduction."],
+      ["componentBlock", "a component. Move it to the introduction."],
+      ["horizontalRule", "a horizontal rule. Remove it from the step."],
+    ]) {
+      const problem = error.problems[unsupported.indexOf(type)];
+      assert.ok(problem.message.endsWith(`This step contains ${guidance}`), problem.message);
+    }
+    for (const [index, where] of [".attrs.textAlign", ".marks[0]", ".attrs.class"].entries()) {
+      const problem = error.problems[unsupported.length + index];
+      assert.ok(problem.field.endsWith(where), problem.field);
+      assert.ok(problem.message.includes("section 1 ('Cook'), step 2"));
+      assert.equal(problem.line, undefined);
+    }
+    return true;
+  });
+});
+
+test("recipe source refuses blank saved steps even alongside meaningful text", async () => {
+  const page = structuredClone(getPageTypeReference("recipe").document.example);
+  const section = page.data.instructionSections[0];
+  const valid = section.stepBodies[0];
+  const blank = { type: "doc", content: [{ type: "paragraph" }] };
+  const file = "pages/recipe.pm.json";
+  for (const empty of [blank, ...["\uFEFF", "\u200B", "\u0085", "\uFE0F", "\u{E0100}", "   "].map(paragraphDoc)]) {
+    section.stepBodies = [valid, empty];
+    assert.throws(() => typedDocumentFromJson(page, file), error => {
+      assert.equal(error.code, "pages.recipe_step_unsupported");
+      assert.equal(error.problems.length, 1);
+      assert.equal(error.problems[0].field, "data.instructionSections[0].stepBodies[1]");
+      assert.match(error.problems[0].message, /step 2.*This step has no text/u);
+      return true;
+    });
+  }
+  section.stepBodies = [];
+  assert.throws(() => typedDocumentFromJson(page, file), { code: "pages.recipe_incomplete" });
+  section.stepBodies = [paragraphDoc("\u200bStir the soup.\u200d")];
+  const withJoiners = typedDocumentFromJson(page, file);
+  await validateWorkspacePageDocument({
+    workspaceDir: "/unused", siteId: "unused", file, document: withJoiners, content: CONTENT,
+  });
+});
+
+test("recipe help and validation cover the same inline step vocabulary and keep introduction quotes", async (context) => {
+  const reference = getPageTypeReference("recipe");
+  const { errorCode, guidance, ...contract } = reference.document.stepContract;
+  assert.deepEqual(contract, RECIPE_STEP_CONTRACT);
+  assert.equal(errorCode, "pages.recipe_step_unsupported");
+  assert.match(guidance, /notes, tips, quotes and photos in the introduction/u);
+  const output = formatTypedPageReference(reference);
+  assert.match(output, /Recipe step contract/u);
+  assert.match(output, /bold, italic, underline, strike, code, link/u);
+  assert.match(output, /pages\.recipe_step_unsupported/u);
+
+  const recipe = structuredClone(reference.document.example);
+  const marked = Object.keys(contract.marks).map(type => ({
+    type: "text",
+    text: type,
+    marks: [{
+      type,
+      ...(type === "link" ? { attrs: { href: "/recipe", target: "_blank", rel: "nofollow", title: "Recipe" } } : {}),
+    }],
+  }));
+  const step = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: [...marked, { type: "hardBreak" }, { type: "text", text: "rest" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Serve." }] },
+    ],
+  };
+  recipe.data.instructionSections[0].stepBodies = [step];
+  const document = typedDocumentFromJson(recipe, "pages/recipe.pm.json");
+  assert.deepEqual(document.data.instructionSections[0].stepBodies, [step]);
+  await validateWorkspacePageDocument({
+    workspaceDir: "/unused", siteId: "unused", file: "pages/recipe.pm.json", document, content: CONTENT,
+  });
+  const markdown = await readSource(context, "recipe.md", reference.markdown.example);
+  assert.ok(markdown.document.data.introductionBody.content.some(node => node.type === "blockquote"));
+  const steps = markdown.document.data.instructionSections[0].stepBodies;
+  assert.deepEqual(steps.map(step => step.content.length), [1, 2]);
+  assert.ok(steps[1].content[0].content.some(node => node.type === "hardBreak"));
+  assert.equal(steps[1].content[1].content.flatMap(node => node.marks ?? [])
+    .find(mark => mark.type === "link")?.attrs.title, "Baking temperatures");
 });
 
 function paragraphDoc(text) {
@@ -556,7 +767,7 @@ test("a cover image the page's own content does not use is refused before anythi
     validate(`${head("recipe")}## Ingredients\n\n- egg\n\n## Instructions\n\n1. Cook.\n`),
     refused,
   );
-  await validate(`${head("recipe")}## Ingredients\n\n- egg\n\n## Instructions\n\n1. Cook.\n\n   ![Cover](media/cover.jpg)\n`);
+  await validate(`${head("recipe")}![Cover](media/cover.jpg)\n\n## Ingredients\n\n- egg\n\n## Instructions\n\n1. Cook.\n`);
   await assert.rejects(
     validate(`${head("place-review")}Placeholder.\n`.replace("---\n\n", `placeId: ${PLACE_ID}\nrating: will-return\n---\n\n`)),
     refused,
@@ -777,4 +988,50 @@ test("legal drafts project defaults and omit assigned metadata, then round-trip 
 test("legal Markdown is refused instead of falling through to a recipe", async () => {
   await assert.rejects(typedDocumentFromMarkdown({ template: "legal", fields: new Map(), markdown: "Terms", file: "terms.md" }),
     (error) => error.code === "pages.legal_markdown");
+});
+
+test("tagged typed sources preserve omission and clear and trim labels in both source formats", async (context) => {
+  const sources = {
+    "lemon-bars.md": RECIPE,
+    "trip.md": "---\ntitle: Trip\npath: trip\ntemplate: album\n---\n\n## Images\n\n![Sunrise](media/one.jpg)\n",
+    "story.md": "---\ntitle: Story\npath: story\ntemplate: article\n---\n\nOnce.\n",
+    "cafe.md":
+      `---\ntitle: Cafe\npath: cafe\ntemplate: place-review\nplaceId: ${PLACE_ID}\nrating: might-return\n---\n\nFine.\n`,
+  };
+  for (const [file, source] of Object.entries(sources)) {
+    const { document: omitted } = await readSource(context, file, source);
+    const { document: cleared } = await readSource(context, file, source.replace("\n---\n", "\ntags: []\n---\n"));
+    const { document: tagged } = await readSource(
+      context,
+      file,
+      source.replace("\n---\n", '\ntags: [" PNW ", "Trail running"]\n---\n'),
+    );
+    assert.equal(Object.hasOwn(omitted, "tags"), false, file);
+    assert.deepEqual(cleared.tags, [], file);
+    assert.deepEqual(tagged.tags, ["PNW", "Trail running"], file);
+    assert.deepEqual(wireTemplate(tagged), wireTemplate(omitted), file);
+    assert.deepEqual(wirePageFields(tagged), wirePageFields(omitted), file);
+    for (const document of [omitted, cleared, tagged]) {
+      assert.deepEqual(typedDocumentFromJson(document, file), document, file);
+    }
+  }
+});
+
+test("unsupported and malformed tag lists report the source field", async (context) => {
+  await assert.rejects(
+    readSource(context, "recipe.md", RECIPE.replace("\n---\n", "\ntags: Trail running, PNW\n---\n")),
+    { code: "pages.tags_invalid", field: "tags" },
+  );
+  await assert.rejects(
+    readSource(context, "free-form.md", "---\ntitle: Home\npath: home\ntags: []\n---\n\nWelcome.\n"),
+    { code: "pages.front_matter_unknown", field: "tags" },
+  );
+  assert.throws(() => typedDocumentFromJson({ template: "generated", tags: [], data: {} }, "archive.pm.json"), {
+    code: "pages.tags_unsupported",
+    field: "tags",
+  });
+  assert.throws(() => typedDocumentFromJson({ template: "article", tags: ["PNW", 42], data: {} }, "story.pm.json"), {
+    code: "pages.tags_invalid",
+    field: "tags[1]",
+  });
 });

@@ -1,7 +1,9 @@
 import { CLI_BINARY_NAME } from "./constants.js";
+import { RECIPE_STEP_CONTRACT } from "./recipe-step-contract.js";
 import {
   frontMatterKeysFor,
   PLACE_REVIEW_RATINGS,
+  RECIPE_STEP_UNSUPPORTED,
   TEMPLATE_ALBUM,
   TEMPLATE_ARTICLE,
   TEMPLATE_GENERATED,
@@ -44,6 +46,14 @@ const FIELD_HELP = Object.freeze({
       + "address. Pages are authorless unless you name one, and an author already on the page is never replaced. "
       + "'authors list' shows who can be named; 'authors add' creates a site author without an account.",
   },
+  tags: {
+    type: "JSON array of names",
+    required: false,
+    description:
+      'Set topic tags with a list such as ["Trail running", "PNW"]. Omit tags to preserve the site\'s assignment. '
+      + "An unchanged pulled list is also omitted from the save. Set [] to clear topic tags. "
+      + "To replace a list on an existing page, pull first and use a key with site.tags.manage.",
+  },
   displayDate: {
     type: "YYYY-MM-DD",
     required: false,
@@ -56,7 +66,7 @@ const FIELD_HELP = Object.freeze({
     required: false,
     description:
       "A file recorded by 'media upload', e.g. media/cover.jpg. The site requires the cover to be one of the page's own "
-      + "images, so the same file must also appear in the body, introduction, steps or album images "
+      + "images, so the same file must also appear in the body, introduction or album images "
       + "(pages.cover_image_unused). Omit it for automatic selection; an empty value clears it.",
   },
   prepTimeMinutes: { type: "whole number", required: false, description: "Preparation time in minutes." },
@@ -123,6 +133,8 @@ cookingMethod: Baking
 
 Tart, sweet, and easy to double.
 
+> Let the crust cool before slicing. Add longer notes or photos here.
+
 ## Ingredients
 
 ### Crust
@@ -137,10 +149,11 @@ Tart, sweet, and easy to double.
 
 ## Instructions
 
-1. Press the crust into a pan and bake for 20 minutes.
-2. Whisk the filling and pour it over the warm crust.
+1. Press the **crust** into a pan and bake for 20 minutes.
+2. Whisk the filling and pour it over the *warm* crust.\\
+   Check it after 15 minutes.
 
-   Bake until set.
+   Bake until set. See the [baking temperature guide](/baking){title="Baking temperatures"}.
 `;
 
 const ALBUM_EXAMPLE = `---
@@ -196,12 +209,18 @@ const TYPE_DETAILS = Object.freeze({
     displayName: "Recipe",
     summary: "Structured ingredients and steps with times, servings and category, published with recipe markup.",
     body:
-      "Text before '## Ingredients' is the introduction (optional). '## Ingredients' holds '- ' bullets, optionally split "
-      + "by '### Group name' headings. '## Instructions' holds numbered or bulleted steps, optionally split by "
-      + "'### Section name' headings; indent a step's later paragraphs by two spaces. Those two headings are the only "
-      + "level-2 headings allowed, and both are required: text that does not fit is refused, never dropped. The "
-      + "introduction and each step take paragraphs, headings, lists, quotes, code, images, tables and components, but "
-      + "not sections or inline facts, which the site rejects there (pages.node_unsupported_for_template).",
+      "Text before '## Ingredients' is the optional introduction. It accepts paragraphs, headings, lists, quotes, "
+      + "code, images, tables and components. Sections and inline facts are refused (pages.node_unsupported_for_template). "
+      + "'## Ingredients' holds text bullets, optionally grouped by '### Group name'. '## Instructions' holds a list "
+      + "whose items are steps, optionally grouped by '### Section name'. Use plain text for group and section names. "
+      + "Indent later paragraphs to the start of the step text. Use both level-2 headings in that order.",
+    stepContract: Object.freeze({
+      ...RECIPE_STEP_CONTRACT,
+      errorCode: RECIPE_STEP_UNSUPPORTED,
+      guidance: "Use paragraphs and line breaks. Put notes, tips, quotes and photos in the introduction. "
+        + "Unsupported blocks, marks and attributes are refused by validate and pages push. "
+        + "The CLI reports the file, section and step, plus the source line for Markdown.",
+    }),
     markdownExample: RECIPE_EXAMPLE,
     documentExample: documentExample(
       TEMPLATE_RECIPE,
@@ -212,7 +231,27 @@ const TYPE_DETAILS = Object.freeze({
           name: "Crust",
           ingredients: [{ rawText: "2 cups flour", quantity: "", unit: "", name: "", parsed: false }],
         }],
-        instructionSections: [{ name: "", stepBodies: [PARAGRAPH("Press the crust into a pan and bake.")] }],
+        instructionSections: [{
+          name: "",
+          stepBodies: [{
+            type: "doc",
+            content: [{
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Press the crust into a pan.", marks: [{ type: "bold" }] },
+                { type: "hardBreak" },
+                { type: "text", text: "Bake until set.", marks: [{ type: "underline" }] },
+              ],
+            }, {
+              type: "paragraph",
+              content: [{
+                type: "text",
+                text: "Read the baking temperature guide.",
+                marks: [{ type: "link", attrs: { href: "/baking", title: "Baking temperatures" } }],
+              }],
+            }],
+          }],
+        }],
         prepTimeMinutes: 15,
         cookTimeMinutes: 35,
         servings: 16,
@@ -224,12 +263,17 @@ const TYPE_DETAILS = Object.freeze({
     dataFields: [
       "introductionBody: ProseMirror document (optional)",
       "ingredientGroups: [{ name, ingredients: [{ rawText, quantity, unit, name, parsed }] }]; at least one ingredient",
-      "instructionSections: [{ name, stepBodies: [ProseMirror document] }]; at least one step",
+      "instructionSections: [{ name, stepBodies: [ProseMirror document] }]. Include at least one step. Every step must contain text.",
       "prepTimeMinutes, cookTimeMinutes, servings: whole numbers; recipeCategory, recipeCuisine, cookingMethod: strings",
     ],
     note:
       "A Markdown source supplies each ingredient as text only, so it publishes as written. A .pm.json source may also "
-      + "carry quantity, unit and name with parsed: true.",
+      + "carry quantity, unit and name with parsed: true. The site-wide recipeJumpControl sets the Jump to recipe "
+      + "control beside the date in the public recipe byline. recipeTagsContent chooses the bar contents and recipeTagsIcon sets its icon. "
+      + "See help settings for these choices, the bar colors and metadata destinations. A default-height sticky header can cover the top of the card after a jump to "
+      + "#recipe. Member-only recipes have no jump control. Opening a URL with #recipe before the card decrypts can "
+      + "leave the reader at the top of the page. Public recipes publish recipe markup with ingredients and steps "
+      + "even without an author. Google recommends a credited author for recipe rich results.",
   },
   [TEMPLATE_ALBUM]: {
     displayName: "Album",
@@ -280,6 +324,10 @@ const TYPE_DETAILS = Object.freeze({
       `rating: ${Object.keys(PLACE_REVIEW_RATINGS).join(" | ")}`,
       "body: ProseMirror document (required, not empty)",
     ],
+    note:
+      "Google review snippets require a valid reviewer name under 100 characters, a supported place type, and a rating. "
+      + "A public review with missing or ineligible review data still publishes article markup. For public reviews "
+      + "without a credited reviewer, validate and deploy --staging report an advisory. Pull first to refresh a tracked page.",
   },
   [TEMPLATE_GENERATED]: {
     displayName: "Generated page",
@@ -465,7 +513,11 @@ function typedReference(type) {
       ]),
     }),
     ...(generated ? {} : { markdown: Object.freeze({ body: details.body, example: details.markdownExample }) }),
-    document: Object.freeze({ example: details.documentExample, ...(details.note ? { note: details.note } : {}) }),
+    document: Object.freeze({
+      example: details.documentExample,
+      ...(details.stepContract === undefined ? {} : { stepContract: details.stepContract }),
+      ...(details.note ? { note: details.note } : {}),
+    }),
     workflow: Object.freeze([
       ...(generated
         ? [Object.freeze({
@@ -514,12 +566,17 @@ export function formatTypedPageReference(page) {
   if (page.type === LEGAL_PAGE_TYPE) return formatLegalReference(page);
   const markdown = page.workspace.formats.find((format) => format.extension === ".md");
   const json = page.workspace.formats.find((format) => format.extension === ".pm.json");
+  const contract = page.document.stepContract;
+  const stepHelp = contract === undefined ? "" : `\nRecipe step contract\n  ${contract.guidance}\n`
+    + `  Inline formatting includes ${Object.keys(contract.marks).join(", ")}.\n`
+    + `  A link can carry ${contract.marks.link.join(", ")}. Use .pm.json for underline. In Markdown put title in a link's attribute braces.\n`
+    + `  Refusal code ${contract.errorCode}.\n`;
   const markdownSection = markdown === undefined
     ? ""
     : `Markdown front matter:\n${markdown.metadata.map(formatField).join("\n")}\n\nMarkdown body: ${page.markdown.body}\n\nMarkdown example:\n${page.markdown.example}\n`;
   return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace (${page.workspace.directory}):\n  source rule           ${page.workspace.sourceRule}\n  pull                  ${page.workspace.pull}\n\n${markdownSection}.pm.json (${json.purpose})\n  data:\n${
     json.dataFields.map((field) => `    ${field}`).join("\n")
-  }\n${page.document.note === undefined ? "" : `  ${page.document.note}\n`}\n.pm.json example:\n${
+  }\n${page.document.note === undefined ? "" : `  ${page.document.note}\n`}${stepHelp}\n.pm.json example:\n${
     JSON.stringify(page.document.example, null, 2)
   }\n\nWorkflow:\n${
     page.workflow.map((step) => `  ${step.command}: ${step.result}`).join("\n")

@@ -1,9 +1,11 @@
 import { FREE_FORM_TEMPLATE_VERSION, TEMPLATE_TYPE_FREE_FORM } from "./api.js";
+import { authoredTagSlug, validateAuthoredTagNames } from "./authored-tag-names.js";
 import { isVideoEmbedId } from "./content/video-embed-url.js";
-import { SiteAuthoringError } from "./errors.js";
+import { hasControlCharacter, SiteAuthoringError } from "./errors.js";
 import { isImageDescriptionMode } from "./content/image-description-validation.js";
 import { stripImageDescriptionHydration } from "./content/image-description-document.js";
 import { requireDescriptionLength } from "./page-metadata.js";
+import { recipeStepProblems } from "./recipe-step-contract.js";
 
 /**
  * The authored page templates (TR00893).
@@ -61,7 +63,7 @@ export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "descrip
  * its bare document, which has nowhere to carry them, so it does not accept
  * them.
  */
-const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "coverImage"]);
+const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "coverImage", "tags"]);
 
 /** Front-matter fields only one template accepts. Others are refused for it. */
 const TEMPLATE_FRONT_MATTER_KEYS = Object.freeze({
@@ -171,6 +173,36 @@ export function isAuthorableTemplateType(wireType) {
   return templateNameForWireType(wireType) !== undefined;
 }
 
+/** Whether the workspace template accepts an authored tag list. */
+export function supportsAuthoredTags(template) {
+  return Object.hasOwn(TEMPLATE_FRONT_MATTER_KEYS, template) && TEMPLATE_FRONT_MATTER_KEYS[template].includes("tags");
+}
+
+/** Whether a site's wire template supports authored tags. */
+export function supportsAuthoredTagWireType(wireType) {
+  return supportsAuthoredTags(templateNameForWireType(wireType));
+}
+
+/** A snapshot can have valid wire data that a present source list could not write back. */
+export function projectAuthoredTagSnapshot({ entries }) {
+  const projected = validateAuthoredTagNames(entries.map(({ name }) => name));
+  if ("reason" in projected) return projected;
+
+  const bySlug = new Map();
+  for (const [index, entry] of entries.entries()) {
+    const name = projected.names[index];
+    const slug = authoredTagSlug(name);
+    if (hasControlCharacter(entry.name)) {
+      return { field: `tags[${index}]`, reason: "A stored tag name contains control characters." };
+    }
+    if (slug !== entry.slug.toLowerCase()) {
+      return { field: `tags[${index}]`, reason: "A stored tag name cannot round-trip to its current slug." };
+    }
+    bySlug.set(slug, name);
+  }
+  return { names: projected.slugs.map((slug) => bySlug.get(slug)), slugs: projected.slugs };
+}
+
 /** Whether this wire template type is a legal document. */
 export function isLegalTemplateType(wireType) {
   return wireType === PAGE_TEMPLATES[TEMPLATE_LEGAL].wireType;
@@ -271,6 +303,43 @@ function requireDocument(value, file, path, { nonEmpty = false } = {}) {
     throw fail("pages.body_empty", `'${file}' ${path} has no content.`, file);
   }
   return value;
+}
+
+export const RECIPE_STEP_UNSUPPORTED = "pages.recipe_step_unsupported";
+
+function appendRecipeStepProblems(problems, issues, { file, name, sectionIndex, stepIndex, firstLine }) {
+  const section = name?.trim() ? `section ${sectionIndex + 1} ('${name.trim()}')` : `section ${sectionIndex + 1}`;
+  const stepPath = `data.instructionSections[${sectionIndex}].stepBodies[${stepIndex}]`;
+  for (const issue of issues) {
+    const line = issue.line ?? firstLine;
+    const source = line === undefined ? "" : ` (line ${line})`;
+    problems.push({
+      code: RECIPE_STEP_UNSUPPORTED,
+      file,
+      field: stepPath + (issue.path ?? ""),
+      ...(line === undefined ? {} : { line }),
+      message: `'${file}', ${section}, step ${stepIndex + 1}${source}. ${issue.message}`,
+    });
+  }
+}
+
+function refuseRecipeStepProblems(problems) {
+  const first = problems[0];
+  if (first === undefined) return;
+  throw fail(first.code, first.message, first.field).withProblems(problems);
+}
+
+export function requireRecipeStepDocuments(sections, file) {
+  const problems = [];
+  for (const [sectionIndex, { name, stepBodies }] of sections.entries()) {
+    for (const [stepIndex, step] of stepBodies.entries()) {
+      appendRecipeStepProblems(problems, recipeStepProblems(step), { file, name, sectionIndex, stepIndex });
+    }
+  }
+  refuseRecipeStepProblems(problems);
+  if (!sections.some(({ stepBodies }) => stepBodies.length > 0)) {
+    throw fail("pages.recipe_incomplete", `'${file}' needs at least one instruction step with text.`, file);
+  }
 }
 
 function requireArray(value, file, path) {
@@ -539,18 +608,12 @@ function canonicalSourceData(template, data, file) {
     const at = `${path}.instructionSections[${sectionIndex}]`;
     requireKeys(section, ["name", "stepBodies"], file, at);
     if (section.name !== undefined) requireString(section.name, file, `${at}.name`);
-    requireArray(section.stepBodies, file, `${at}.stepBodies`).forEach((step, index) =>
-      requireDocument(step, file, `${at}.stepBodies[${index}]`, { nonEmpty: true })
-    );
+    requireArray(section.stepBodies, file, `${at}.stepBodies`);
   });
+  requireRecipeStepDocuments(instructionSections, file);
   const hasIngredient = ingredientGroups.some((group) => group.ingredients.length > 0);
-  const hasStep = instructionSections.some((section) => section.stepBodies.length > 0);
-  if (!hasIngredient || !hasStep) {
-    throw fail(
-      "pages.recipe_incomplete",
-      `'${file}' is a recipe, which needs at least one ingredient and one instruction step.`,
-      file,
-    );
+  if (!hasIngredient) {
+    throw fail("pages.recipe_incomplete", `'${file}' needs at least one ingredient.`, file);
   }
   if (data.prepTimeMinutes !== undefined) {
     requireCount(data.prepTimeMinutes, file, `${path}.prepTimeMinutes`, MAXIMUM_MINUTES);
@@ -572,19 +635,21 @@ function canonicalSourceData(template, data, file) {
  * The canonical workspace document for a typed page, with keys in one fixed
  * order. The order is part of the byte-stability contract.
  */
-function typedDocument(template, { displayDate, coverImageId, data }) {
+function typedDocument(template, { displayDate, coverImageId, tags, data }) {
   return {
     template,
     ...(displayDate === undefined ? {} : { displayDate }),
     ...(coverImageId === undefined ? {} : { coverImageId }),
+    ...(tags === undefined ? {} : { tags }),
     data,
   };
 }
 
 /** Validates a parsed `.pm.json` that declares a template, and returns its canonical form. */
 export function typedDocumentFromJson(parsed, file) {
-  requireKeys(parsed, ["template", "displayDate", "coverImageId", "data"], file, "document");
+  requireKeys(parsed, ["template", "displayDate", "coverImageId", "tags", "data"], file, "document");
   const template = requireTemplateName(parsed.template, file);
+  const tags = Object.hasOwn(parsed, "tags") ? requireSourceTags(template, parsed.tags, file).names : undefined;
   if (template === TEMPLATE_FREE_FORM) {
     throw fail(
       "pages.document_shape",
@@ -609,8 +674,18 @@ export function typedDocumentFromJson(parsed, file) {
   return typedDocument(template, {
     displayDate,
     coverImageId,
+    tags,
     data: canonicalSourceData(template, parsed.data, file),
   });
+}
+
+function requireSourceTags(template, value, file) {
+  if (!supportsAuthoredTags(template)) {
+    throw fail("pages.tags_unsupported", `'${file}' declares tags, which the ${template} template does not accept.`, "tags");
+  }
+  const result = validateAuthoredTagNames(value);
+  if ("reason" in result) throw fail("pages.tags_invalid", `'${file}', ${result.field}. ${result.reason}`, result.field);
+  return result;
 }
 
 // ── The site's page → the workspace document (pull) ──────────────────────────
@@ -729,12 +804,12 @@ export function contentDocuments(document_) {
   };
   add(data.body, "data.body");
   // The server accepts an empty introduction (the editor saves one for every
-  // recipe and album that has none), so it is validated but may be blank. It,
-  // and every recipe step, also accepts a narrower set of nodes than a body.
+  // recipe and album that has none), so it is validated but may be blank.
+  // Introductions accept fewer nodes than free-form and more than recipe steps.
   add(data.introductionBody, "data.introductionBody", { mayBeEmpty: true, restricted: true });
   for (const [sectionIndex, section] of (data.instructionSections ?? []).entries()) {
     for (const [stepIndex, step] of section.stepBodies.entries()) {
-      add(step, `data.instructionSections[${sectionIndex}].stepBodies[${stepIndex}]`, { restricted: true });
+      add(step, `data.instructionSections[${sectionIndex}].stepBodies[${stepIndex}]`, { recipeStep: true });
     }
   }
   return found;
@@ -746,8 +821,8 @@ export function sentDisplayDate(wireType) {
   return name !== undefined && name !== TEMPLATE_FREE_FORM && name !== TEMPLATE_GENERATED && name !== TEMPLATE_LEGAL;
 }
 
-// The nodes the API accepts in an album or recipe introduction and in a recipe
-// step (`MembershipTermsDocumentRules.AllowedNodeTypes`). A page body accepts
+// The nodes the API accepts in an album or recipe introduction
+// (`MembershipTermsDocumentRules.AllowedNodeTypes`). A page body accepts
 // more, such as `section` and `inlineFacts`, so a document valid as a body can
 // still be refused there, after earlier pages have been saved.
 const RESTRICTED_NODE_TYPES = new Set([
@@ -768,8 +843,8 @@ const RESTRICTED_NODE_TYPES = new Set([
 ]);
 
 /**
- * The first node type in `doc` that a restricted document (an introduction or a
- * recipe step) cannot hold, or `undefined`. A table is allowed only directly
+ * The first node type a restricted introduction cannot hold, or
+ * `undefined`. A table is allowed only directly
  * under the document root; the content validator already checks its cells.
  */
 export function unsupportedRestrictedNode(doc) {
@@ -959,12 +1034,12 @@ const IMAGE_LINE = /^!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)$/u;
 const CONTINUATION = /^(?: {2,}|\t)/u;
 
 /** Splits a body at its level-2 headings, ignoring anything inside a code fence. */
-function splitSections(markdown) {
+function splitSections(markdown, firstLine = 1) {
   const lead = [];
   const sections = [];
   let current;
   let fence;
-  for (const line of markdown.split(/\r?\n/u)) {
+  for (const [index, line] of markdown.split(/\r?\n/u).entries()) {
     const fenceMatch = FENCE.exec(line);
     if (fenceMatch !== null) {
       if (fence === undefined) fence = fenceMatch[1];
@@ -972,7 +1047,7 @@ function splitSections(markdown) {
     }
     const heading = fence === undefined && fenceMatch === null ? H2.exec(line) : null;
     if (heading !== null) {
-      current = { title: heading[1].trim(), lines: [] };
+      current = { title: heading[1].trim(), lines: [], firstLine: firstLine + index + 1 };
       sections.push(current);
     } else {
       (current?.lines ?? lead).push(line);
@@ -1011,86 +1086,94 @@ function dedent(line, width) {
   return line.slice(removed);
 }
 
-function groupedLines(lines, file, template, itemPattern, describe) {
+function groupedLines({ lines, firstLine }, file, itemPattern, describe) {
   const groups = [{ name: "", items: [] }];
-  let step;
-  // How far the open item's marker pushes its text in ("1. " is 3), which is
-  // how far its continuation lines are indented. Removing exactly that much
-  // keeps the relative indentation of nested lists and code inside the step.
+  let item;
   let markerWidth = 0;
   let blanks = 0;
-  const closeStep = () => {
-    if (step !== undefined) groups.at(-1).items.push(step.join("\n"));
-    step = undefined;
-  };
   let fence;
-  for (const line of lines) {
-    const insideFence = fence !== undefined;
-    const fenceMatch = FENCE.exec(line);
-    if (fenceMatch !== null && fence === undefined) fence = fenceMatch[1];
-    else if (fenceMatch !== null && fenceMatch[1] === fence) fence = undefined;
+  const closeItem = () => {
+    if (item !== undefined) groups.at(-1).items.push({ text: item.lines.join("\n"), line: item.line });
+    item = undefined;
+  };
+  const readFence = (text) => {
+    const delimiter = /^( {0,3})(```+|~~~+)/u.exec(text)?.[2];
+    if (fence === undefined) fence = delimiter;
+    else if (delimiter?.[0] === fence[0] && delimiter.length >= fence.length && text.trim() === delimiter) fence = undefined;
+  };
+  for (const [index, line] of lines.entries()) {
     if (line.trim() === "") {
       blanks += 1;
       continue;
     }
-    // A fence, and everything inside it, belongs to the step that holds it: its
-    // lines are code, not list items or headings, whatever they start with.
-    if ((insideFence || fenceMatch !== null) && step !== undefined) {
-      for (let index = 0; index < blanks; index += 1) step.push("");
-      step.push(dedent(line, markerWidth));
+    const continuation = item === undefined ? null : CONTINUATION.exec(line);
+    if (item !== undefined && (fence !== undefined || continuation !== null)) {
+      for (let blank = 0; blank < blanks; blank += 1) item.lines.push("");
+      const text = dedent(line, markerWidth);
+      item.lines.push(text);
+      if (itemPattern === STEP) readFence(text);
       blanks = 0;
       continue;
     }
     const group = H3.exec(line);
     if (group !== null) {
-      closeStep();
+      closeItem();
       groups.push({ name: group[1].trim(), items: [] });
       blanks = 0;
       continue;
     }
-    const item = itemPattern.exec(line);
-    if (item !== null) {
-      closeStep();
-      step = [item[1]];
-      markerWidth = line.length - item[1].length;
-      blanks = 0;
-      continue;
-    }
-    const continuation = step === undefined ? null : CONTINUATION.exec(line);
-    if (continuation !== null) {
-      for (let index = 0; index < blanks; index += 1) step.push("");
-      step.push(dedent(line, markerWidth));
+    const first = itemPattern.exec(line);
+    if (first !== null) {
+      closeItem();
+      item = { lines: [first[1]], line: firstLine + index };
+      markerWidth = line.length - first[1].length;
+      if (itemPattern === STEP) readFence(first[1]);
       blanks = 0;
       continue;
     }
     throw fail(
-      `pages.${template}_section_invalid`,
-      `'${file}' has a line in ${describe} that is not a list item or a '### group' heading: `
+      "pages.recipe_section_invalid",
+      `'${file}' has a line in ${describe} that is not a list item or a '### group' heading. `
         + `'${line.trim().slice(0, 80)}'.`,
       file,
     );
   }
-  closeStep();
+  closeItem();
   return groups.filter((group) => group.items.length > 0 || group.name !== "");
 }
 
-async function parseRecipeBody(markdown, { file, convert }) {
-  const { lead, sections } = splitSections(markdown);
+async function parseRecipeBody(markdown, { file, convert, convertStep, firstLine }) {
+  const { lead, sections } = splitSections(markdown, firstLine);
   requireSectionTitles(sections, RECIPE_HEADINGS, file, TEMPLATE_RECIPE);
-  const ingredientGroups = groupedLines(sections[0].lines, file, TEMPLATE_RECIPE, BULLET, "the Ingredients section")
+  const ingredientGroups = groupedLines(sections[0], file, BULLET, "the Ingredients section")
     .map((group) => ({
       name: group.name,
-      ingredients: group.items.map((rawText) => ({ rawText: rawText.trim() })),
+      ingredients: group.items.map(({ text }) => ({ rawText: text.trim() })),
     }))
     .filter((group) => group.ingredients.length > 0);
   const instructionSections = [];
-  for (
-    const group of groupedLines(sections[1].lines, file, TEMPLATE_RECIPE, STEP, "the Instructions section")
-  ) {
+  const problems = [];
+  for (const { name, items } of groupedLines(sections[1], file, STEP, "the Instructions section")) {
+    if (items.length === 0) continue;
+    const sectionIndex = instructionSections.length;
     const stepBodies = [];
-    for (const text of group.items) stepBodies.push(await convert(text));
-    if (stepBodies.length > 0) instructionSections.push({ name: group.name, stepBodies });
+    for (const [stepIndex, { text, line }] of items.entries()) {
+      const location = { file, name, sectionIndex, stepIndex, firstLine: line };
+      try {
+        const { doc, recipeStepIssues = [] } = await convertStep(text, line);
+        appendRecipeStepProblems(problems, recipeStepIssues.length > 0 ? recipeStepIssues : recipeStepProblems(doc), location);
+        stepBodies.push(doc);
+      } catch (error) {
+        if (!(error instanceof SiteAuthoringError)) throw error;
+        appendRecipeStepProblems(problems, [{
+          line: error.markdownLine,
+          message: error.message.replace(/ \(line \d+\)$/u, ""),
+        }], location);
+      }
+    }
+    instructionSections.push({ name, stepBodies });
   }
+  refuseRecipeStepProblems(problems);
   return {
     introductionBody: lead.trim() === "" ? undefined : await convert(lead),
     ingredientGroups,
@@ -1189,9 +1272,14 @@ export function templateFrontMatterFault(template, fieldNames, file) {
  * a media reference through the media manifest; both are injected so this
  * module stays pure.
  */
-export async function typedDocumentFromMarkdown({ template, fields, markdown, file, convert, resolveImage }) {
+export async function typedDocumentFromMarkdown({
+  template, fields, markdown, file, convert, resolveImage,
+  firstLine = 1,
+  convertStep = async text => ({ doc: await convert(text) }),
+}) {
   if (template === TEMPLATE_GENERATED) throw generatedMarkdownFault(file);
   if (template === TEMPLATE_LEGAL) throw legalMarkdownFault(file);
+  const tags = fields.has("tags") ? parseMarkdownTags(fields.get("tags"), file) : undefined;
   const displayDate = fields.has("displayDate") ? requireDisplayDate(fields.get("displayDate"), file) : undefined;
   let coverImageId;
   if (fields.has("coverImage")) {
@@ -1222,7 +1310,7 @@ export async function typedDocumentFromMarkdown({ template, fields, markdown, fi
     };
   } else {
     data = {
-      ...(await parseRecipeBody(markdown, { file, convert })),
+      ...(await parseRecipeBody(markdown, { file, convert, convertStep, firstLine })),
       prepTimeMinutes: parseCount(fields, "prepTimeMinutes", file, MAXIMUM_MINUTES),
       cookTimeMinutes: parseCount(fields, "cookTimeMinutes", file, MAXIMUM_MINUTES),
       servings: parseCount(fields, "servings", file, MAXIMUM_SERVINGS),
@@ -1236,11 +1324,23 @@ export async function typedDocumentFromMarkdown({ template, fields, markdown, fi
   return typedDocumentFromJson(
     {
       template,
-      ...definedEntries([["displayDate", displayDate], ["coverImageId", coverImageId]]),
+      ...definedEntries([["displayDate", displayDate], ["coverImageId", coverImageId], ["tags", tags]]),
       data: withoutUndefined(data),
     },
     file,
   );
+}
+
+function parseMarkdownTags(value, file) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw fail(
+      "pages.tags_invalid",
+      `'${file}' needs a one-line JSON array of tag names, for example tags: ["Trail running", "PNW"].`,
+      "tags",
+    );
+  }
 }
 
 function withoutUndefined(value) {

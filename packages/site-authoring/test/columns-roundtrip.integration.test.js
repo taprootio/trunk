@@ -86,6 +86,8 @@ async function fixture(context, pages = [record()]) {
     if (method === "GET" && pathname === `/api/v1/pages/by_site/${SITE_ID}`) {
       return reply({ pages: state.pages.map(summary) });
     }
+    // These body round trips model a server without authored-tag capabilities.
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authoring-capabilities`) return reply({}, 404);
     const page = state.pages.find(candidate => pathname === `/api/v1/pages/${candidate.id}`);
     if (method === "GET" && page !== undefined) return reply(pageDetail(page));
     if (method === "PATCH" && page !== undefined) {
@@ -237,8 +239,17 @@ for (const template of ["article", "recipe"]) {
     const refused = await run(["pages", "push", "story"]);
 
     assert.notEqual(refused.exit, 0);
-    assert.equal(refused.result.error.code, "pages.document_invalid");
-    assert(refused.result.error.problems.some(problem => problem.code === "columns.not_allowed"));
+    if (template === "article") {
+      assert.equal(refused.result.error.code, "pages.document_invalid");
+      assert(refused.result.error.problems.some(problem => problem.code === "columns.not_allowed"));
+    } else {
+      assert.equal(refused.result.error.code, "pages.recipe_step_unsupported");
+      assert(refused.result.error.problems.some(problem =>
+        problem.code === "pages.recipe_step_unsupported" && problem.file === sourceFile
+        && problem.field === "data.instructionSections[0].stepBodies[0].content[0]"
+        && problem.message.includes("section 1 ('First'), step 1")
+      ));
+    }
     assert.equal(state.writes.length, 0);
     assert.equal(await readFile(path.join(workspaceDir, sourceFile), "utf8"), bytes);
   });

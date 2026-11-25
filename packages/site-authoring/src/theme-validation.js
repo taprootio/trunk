@@ -6,11 +6,15 @@ import {
   mergeTheme,
   parseTheme,
   SEMANTIC_COLOR_NAMES,
+  validateComponentProperties,
   validateThemePair,
 } from "@taprootio/espalier/shared/theme";
 
+import { LIMITS } from "./constants.js";
 import { hasControlCharacter, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
-import { loadEspalierShared } from "./espalier-shared.js";
+import { getSettableComponentProperties, loadEspalierShared } from "./espalier-shared.js";
+import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
+import { withinByteBudget } from "./problems.js";
 import { sharedDeclaredThemeContextNames, sharedEncodedThemeContextNames } from "./theme-contexts.js";
 import { proposePassingValues, refuseUnavailableFontWeights } from "./theme-proposals.js";
 
@@ -19,6 +23,8 @@ export const MAXIMUM_THEME_WARNINGS = 32;
 // missed its floor before the remedy, and a surface that fails across the
 // board runs past 900 scalars. Truncating it would cut the remedy off.
 export const MAXIMUM_THEME_WARNING_SCALARS = 2048;
+// Leave room for change paths and save evidence in the CLI result.
+const MAXIMUM_THEME_WARNING_BYTES = LIMITS.githubOutputBytes / 2;
 export const MAXIMUM_THEME_OPEN_MAP_ENTRIES = 128;
 export const MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS = 64;
 
@@ -60,6 +66,21 @@ export const REQUIRED_THEME_PROPERTIES = Object.freeze([
   "fontWeightBrand",
   "fontWeightMonospace",
   "fontWeightMenu",
+]);
+
+export const OPTIONAL_THEME_FIELDS = Object.freeze([
+  "explicitMappingTokens",
+  "boxBackgroundImage",
+  "boxBackgroundImageOpacity",
+  "vellumOpacity",
+  "vellumBackgroundImage",
+  "vellumBackgroundImageOpacity",
+  "componentProperties",
+]);
+
+export const THEME_FIELD_NAMES = Object.freeze([
+  ...REQUIRED_THEME_PROPERTIES,
+  ...OPTIONAL_THEME_FIELDS,
 ]);
 
 const REQUIRED_ANGLE_LEAVES = Object.freeze([
@@ -300,6 +321,19 @@ function requireCompleteTheme(theme, scheme) {
   }
 }
 
+function requireKnownThemeFields(theme, scheme) {
+  const key = Object.keys(theme).find((name) => !THEME_FIELD_NAMES.includes(name));
+  if (key === undefined) return;
+
+  const nearest = closeFieldMatch(key, THEME_FIELD_NAMES);
+  const field = `${scheme}Theme.${key}`;
+  throw new SiteAuthoringError(
+    "theme.field_unknown",
+    `Unknown theme field '${field}'.${unknownFieldHint(nearest)}`,
+    { field, alternatives: nearest === undefined ? undefined : [nearest] },
+  );
+}
+
 function refuseAgentStylesheets(theme, scheme) {
   // Espalier keeps this array in its complete theme document, but an external
   // stylesheet is mutable code outside the frozen authoring-preview inventory.
@@ -475,14 +509,63 @@ async function fitLints(light, dark) {
   return { fit, items };
 }
 
+function effectiveComponentProperty(theme, context, { name, default: fallback }) {
+  return (context === null ? undefined : theme.contexts[context]?.componentProperties?.[name])
+    ?? theme.componentProperties?.[name]
+    ?? fallback;
+}
+
+function comparableComponentProperty(value, unit) {
+  if (unit === undefined) return value;
+  if (value === "0") return 0;
+  return value.endsWith(unit) ? Number(value.slice(0, -unit.length)) : value;
+}
+
+function displayComponentProperty(authored, comparable, unit) {
+  if (typeof comparable !== "number") return authored;
+  const compact = comparable === 0 ? "0" : `${comparable}${unit}`;
+  return compact.length < authored.length ? compact : authored;
+}
+
+export function abbreviateThemeContext(context, maximumLength, position) {
+  if (context.length <= maximumLength) return context;
+  const ending = `…${context.slice(-40)} [context ${position}]`;
+  return context.slice(0, maximumLength - ending.length) + ending;
+}
+
+function componentPropertyReflowWarnings(lightTheme, darkTheme) {
+  const properties = getSettableComponentProperties().filter(({ syntax }) => syntax !== "color");
+  const contexts = sharedDeclaredThemeContextNames(lightTheme, darkTheme);
+  const prefix = "theme.component_property_scheme_differs: ";
+  const warnings = [];
+  for (const [position, context] of [null, ...contexts].entries()) {
+    for (const property of properties) {
+      const light = effectiveComponentProperty(lightTheme, context, property);
+      const dark = effectiveComponentProperty(darkTheme, context, property);
+      const lightComparable = comparableComponentProperty(light, property.unit);
+      const darkComparable = comparableComponentProperty(dark, property.unit);
+      if (lightComparable === darkComparable) continue;
+      const lightValue = displayComponentProperty(light, lightComparable, property.unit);
+      const darkValue = displayComponentProperty(dark, darkComparable, property.unit);
+      const details = ` ${property.name} is ${lightValue} in light and ${darkValue} in dark.`;
+      const nameBudget = Math.min(LIMITS.diagnosticScalars, MAXIMUM_THEME_WARNING_SCALARS)
+        - prefix.length - "contexts.".length - details.length;
+      const surface = context === null ? "root" : `contexts.${abbreviateThemeContext(context, nameBudget, position)}`;
+      warnings.push(prefix + surface + details);
+    }
+  }
+  return warnings;
+}
+
 function boundedThemeWarnings(allWarnings) {
-  const warnings = allWarnings
+  const candidates = allWarnings
     .slice(0, MAXIMUM_THEME_WARNINGS)
     .map((warning) =>
       [...sanitizeDiagnostic(warning, "Theme validation warning.")]
         .slice(0, MAXIMUM_THEME_WARNING_SCALARS)
         .join("")
     );
+  const warnings = withinByteBudget(candidates, MAXIMUM_THEME_WARNING_BYTES);
   return {
     warnings,
     warningCount: allWarnings.length,
@@ -515,21 +598,24 @@ export async function validateAndLintThemePair(lightTheme, darkTheme) {
     fit,
   });
   const unbuilt = items.filter((item) => item.lint === undefined).map((item) => item.text);
-  const warningGroups = { validation: proposed.warnings, unbuilt, lints: proposed.lints, inert };
+  const reflow = componentPropertyReflowWarnings(lightTheme, darkTheme);
+  const warningGroups = { validation: proposed.warnings, reflow, unbuilt, lints: proposed.lints, inert };
   const themes = Object.defineProperty({ light, dark }, "warningGroups", { value: warningGroups });
   return withChromeWarnings(themes, []);
 }
 
 /** Finish warning publication from the complete groups, before the shared cap. */
 export function withChromeWarnings(themes, chromeWarnings) {
-  const { validation, unbuilt, lints, inert } = themes.warningGroups;
-  const bounded = boundedThemeWarnings([...validation, ...unbuilt, ...lints, ...chromeWarnings, ...inert]);
+  const { validation, reflow, unbuilt, lints, inert } = themes.warningGroups;
+  const bounded = boundedThemeWarnings([...validation, ...reflow, ...unbuilt, ...lints, ...chromeWarnings, ...inert]);
   return Object.defineProperty({ ...themes, ...bounded }, "warningGroups", { value: themes.warningGroups });
 }
 
 function checkThemePair(lightTheme, darkTheme) {
   requireCompleteTheme(lightTheme, "light");
   requireCompleteTheme(darkTheme, "dark");
+  requireKnownThemeFields(lightTheme, "light");
+  requireKnownThemeFields(darkTheme, "dark");
 
   let light;
   let dark;
@@ -545,8 +631,11 @@ function checkThemePair(lightTheme, darkTheme) {
   }
 
   const result = validateThemePair(light, dark);
-  if (!result.valid) {
-    const first = result.errors[0] ?? "The theme pair is invalid.";
+  // Espalier appends one error per component finding after its ordinary errors.
+  const findings = result.valid ? [] : validateComponentProperties(light, dark);
+  const componentFinding = findings.length === result.errors.length ? findings[0] : undefined;
+  const first = result.errors[0] ?? "The theme pair is invalid.";
+  if (!result.valid && componentFinding === undefined) {
     const field = /^\s*(?:light|dark):\s*Every entry in ([A-Za-z0-9_.-]+)/u.exec(first)?.[1]
       ?? /^\s*(?:light|dark):\s*([A-Za-z0-9_.-]+)/u.exec(first)?.[1]
       ?? (/^\s*contexts\b/u.test(first) ? "contexts" : undefined);
@@ -558,6 +647,28 @@ function checkThemePair(lightTheme, darkTheme) {
   }
   refuseAgentStylesheets(lightTheme, "light");
   refuseAgentStylesheets(darkTheme, "dark");
+  if (componentFinding !== undefined) {
+    const { scheme, context, property, code } = componentFinding;
+    const field = [`${scheme}Theme`];
+    if (context !== null) field.push("contexts", context);
+    field.push("componentProperties");
+    if (property !== null) field.push(property);
+    // Espalier suggests the nearest settable name even for unrelated inputs.
+    const unknownProperty = code === "unknown" && property !== null;
+    const nearest = unknownProperty
+      ? closeFieldMatch(property.slice("--esp-".length), getSettableComponentProperties().map(({ name }) =>
+        name.slice("--esp-".length)))
+      : undefined;
+    const fullName = nearest === undefined ? undefined : "--esp-" + nearest;
+    const message = unknownProperty
+      ? `Unknown component property '${property}'.${unknownFieldHint(fullName)}`
+      : `Espalier rejected the theme: ${first}`;
+    throw new SiteAuthoringError(
+      "theme.validation_failed",
+      message,
+      { field: field.join("."), alternatives: fullName === undefined ? undefined : [fullName] },
+    );
+  }
   return {
     light,
     dark,

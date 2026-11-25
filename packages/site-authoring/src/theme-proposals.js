@@ -158,34 +158,23 @@ function toneName(token) {
 }
 
 /**
- * The theme with `token` pinned to `lightness` through a tone, on the lint's
- * surface. A root without a marker already treats every mapping as a pin, so
- * none is added; one is extended, never replaced.
+ * Pin a token on one surface. A root without a marker already treats every
+ * mapping as a pin.
  */
-function pinnedTheme(theme, surface, root, token, source, tone, lightness) {
-  const mapping = { source, lightness: `tone:${tone}` };
-  if (surface === root) {
-    return {
-      ...theme,
-      tones: { ...theme.tones, [tone]: lightness },
-      semanticMappings: { ...theme.semanticMappings, [token]: mapping },
-      ...(Array.isArray(theme.explicitMappingTokens)
-        ? { explicitMappingTokens: [...new Set([...theme.explicitMappingTokens, token])] }
-        : {}),
-    };
-  }
-  const context = theme.contexts?.[surface] ?? {};
-  return {
-    ...theme,
-    contexts: {
-      ...theme.contexts,
-      [surface]: {
-        ...context,
-        tones: { ...context.tones, [tone]: lightness },
-        semanticMappings: { ...context.semanticMappings, [token]: mapping },
-      },
-    },
+export function pinnedTheme(theme, context, token, mapping, tones) {
+  const surface = context === null ? theme : theme.contexts?.[context] ?? {};
+  const pinned = {
+    ...surface,
+    semanticMappings: { ...surface.semanticMappings, [token]: mapping },
+    ...(tones === undefined ? {} : { tones: { ...surface.tones, ...tones } }),
   };
+  if (context !== null) {
+    return { ...theme, contexts: { ...theme.contexts, [context]: pinned } };
+  }
+  if (Array.isArray(theme.explicitMappingTokens)) {
+    pinned.explicitMappingTokens = [...new Set([...theme.explicitMappingTokens, token])];
+  }
+  return pinned;
 }
 
 function surfaceOf(report, root) {
@@ -211,6 +200,7 @@ function proposeLintFix(item, themes, fit, engine, budget, before) {
   const base = entry === undefined ? null : engine.parseCssColor(entry.resolved);
   if (base === null || base === undefined || typeof entry.source !== "string") return undefined;
   const root = fit.ROOT_SURFACE;
+  const context = report.surface === root ? null : report.surface;
   const tone = toneName(target);
   const lightnesses = [];
   for (let step = 1; lightnesses.length < MAXIMUM_CANDIDATES && step <= 1 / LIGHTNESS_STEP; step += 1) {
@@ -221,7 +211,8 @@ function proposeLintFix(item, themes, fit, engine, budget, before) {
   for (const lightness of lightnesses) {
     if (budget.remaining <= 0) return undefined;
     budget.remaining -= 1;
-    const patched = pinnedTheme(themes[scheme], report.surface, root, target, entry.source, tone, lightness);
+    const mapping = { source: entry.source, lightness: `tone:${tone}` };
+    const patched = pinnedTheme(themes[scheme], context, target, mapping, { [tone]: lightness });
     const encoded = encodePair(...withScheme(themes, scheme, patched));
     let after;
     try {

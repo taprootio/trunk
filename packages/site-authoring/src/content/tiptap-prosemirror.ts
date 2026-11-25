@@ -89,9 +89,10 @@ export interface RenderProseMirrorOptions {
     /** The page shell emits this default once so rich-text formats inherit it. */
     maxHeightVh?: TiptapImageMaxHeightVh | number | null;
   };
+  headingSpacing?: { imagePlacement: unknown };
   /** Generator-only render hooks for structured nodes that need page context. */
   nodeRenderers?: {
-    componentBlock?: (node: ProseMirrorNode) => string | undefined;
+    componentBlock?: (node: ProseMirrorNode, headingFlow: boolean) => string | undefined;
     taprootImage?: (
       node: ProseMirrorNode,
       context: { groupColumns?: number; fullWidth: boolean },
@@ -111,6 +112,8 @@ export interface RenderProseMirrorOptions {
    * previews and PDFs render as before.
    */
   siteHosts?: ReadonlySet<string>;
+  /** Recipe step links carry their stored, validated title. */
+  linkTitles?: boolean;
 }
 
 export function createEmptyProseMirrorDocument(): ProseMirrorDocument {
@@ -131,9 +134,12 @@ export function renderProseMirrorDocumentToHtml(
   options: RenderProseMirrorOptions = {},
 ): string {
   if (!document?.content?.length) return "";
+  const layout = options.headingSpacing
+    ? { ...options, headingSpacingAllowed: headingSpacingEligibility(document, options.headingSpacing.imagePlacement) }
+    : options;
   return options.freeFormSections
-    ? renderFreeFormRootNodes(document.content, options)
-    : renderNodes(document.content, options, "root");
+    ? renderFreeFormRootNodes(document.content, layout)
+    : renderNodes(document.content, layout, "root");
 }
 
 export function renderRichTextBodyToHtml(
@@ -181,13 +187,68 @@ function isTextBlock(type: string): boolean {
 }
 
 type RenderPlacement = "root" | "section" | "column" | "nested";
-type RenderOptionsWithLayout = RenderProseMirrorOptions & { fullWidthImages?: boolean };
+type RenderOptionsWithLayout = RenderProseMirrorOptions & {
+  fullWidthImages?: boolean;
+  headingSpacingAllowed?: (nodes: readonly ProseMirrorNode[]) => boolean;
+};
+
+function anyNode(
+  nodes: readonly ProseMirrorNode[],
+  matches: (node: ProseMirrorNode) => boolean,
+  skipDescendants?: (node: ProseMirrorNode) => boolean,
+): boolean {
+  return nodes.some(node =>
+    matches(node)
+    || (!skipDescendants?.(node) && anyNode(node.content ?? [], matches, skipDescendants))
+  );
+}
+
+export function headingSpacingEligibility(
+  document: ProseMirrorDocument,
+  effectivePlacement: unknown,
+): (nodes: readonly ProseMirrorNode[]) => boolean {
+  if (
+    anyNode(document.content ?? [], node => node.type === "integrationFragment" || node.type === "integrationPlacement")
+  ) {
+    return () => false;
+  }
+  return nodes =>
+    !anyNode(nodes, node => {
+      if (node.type !== "taprootImage") return false;
+      const attrs = node.attrs ?? {};
+      if (effectivePlacement === undefined && inheritsImagePlacement(attrs)) return true;
+      const placement = resolvePlacement(attrs, effectivePlacement);
+      return placement === "left-text-right" || placement === "right-text-left";
+    }, node => node.type === "columns" || node.type === "section");
+}
+
+function textHasLineBox(node: ProseMirrorNode): boolean {
+  return anyNode(node.content ?? [], child =>
+    child.type === "hardBreak"
+    || (child.type === "text" && (
+      /[^ \t\n\r\f]/u.test(child.text ?? "")
+      || (Boolean(child.text) && child.marks?.some(mark => mark.type === "code") === true)
+    )));
+}
+
+function headingFlowAttrs(
+  node: ProseMirrorNode,
+  kind: "heading" | "paragraph",
+  allowed: boolean,
+): Record<string, string> {
+  return allowed ? { "data-heading-flow": textHasLineBox(node) ? kind : "empty" } : {};
+}
+
+function headingNeighborAttrs(kind: string, allowed: boolean): Record<string, string> {
+  return allowed ? { "data-heading-flow-neighbor": kind } : {};
+}
 
 function renderNodes(
   nodes: readonly ProseMirrorNode[],
   options: RenderOptionsWithLayout,
   placement: RenderPlacement,
 ): string {
+  const headingFlow = placement !== "nested" && options.headingSpacingAllowed?.(nodes) === true;
   let imageRunEnd = 0;
   let groupColumns: number | undefined;
   return nodes.map((node, index) => {
@@ -200,7 +261,7 @@ function renderNodes(
         ? Math.min(count, normalizeTiptapImageMaxImagesPerRow(options.imageDefaults?.maxImagesPerRow))
         : undefined;
     }
-    const html = renderNode(node, options, placement, false, isImage ? groupColumns : undefined);
+    const html = renderNode(node, options, placement, false, isImage ? groupColumns : undefined, headingFlow);
     options.onRenderedNode?.(node, html);
     return html;
   }).join("");
@@ -208,7 +269,7 @@ function renderNodes(
 
 function renderFreeFormRootNodes(
   nodes: readonly ProseMirrorNode[],
-  options: RenderProseMirrorOptions,
+  options: RenderOptionsWithLayout,
 ): string {
   const rendered: string[] = [];
   let flow: ProseMirrorNode[] = [];
@@ -263,6 +324,7 @@ function renderNode(
   placement: RenderPlacement,
   compactFollowing = false,
   groupColumns?: number,
+  headingFlow = false,
 ): string {
   switch (node.type) {
     case "doc":
@@ -270,7 +332,11 @@ function renderNode(
     case "paragraph":
       return renderElement(
         "p",
-        withProseMeasure(textBlockAttrs(node.attrs), node.type, options),
+        withProseMeasure(
+          { ...textBlockAttrs(node.attrs), ...headingFlowAttrs(node, "paragraph", headingFlow) },
+          node.type,
+          options,
+        ),
         renderNodes(node.content ?? [], options, "nested"),
       );
     case "text":
@@ -278,27 +344,27 @@ function renderNode(
     case "hardBreak":
       return "<br>";
     case "heading":
-      return renderHeading(node, options);
+      return renderHeading(node, options, headingFlow);
     case "bulletList":
       return renderElement(
         "ul",
-        withProseMeasure({}, node.type, options),
+        withProseMeasure(headingNeighborAttrs("list", headingFlow), node.type, options),
         renderNodes(node.content ?? [], options, "nested"),
       );
     case "orderedList":
       return renderElement(
         "ol",
-        withProseMeasure({}, node.type, options),
+        withProseMeasure(headingNeighborAttrs("list", headingFlow), node.type, options),
         renderNodes(node.content ?? [], options, "nested"),
       );
     case "listItem":
       return renderElement("li", {}, renderNodes(node.content ?? [], options, "nested"));
     case "blockquote":
-      return renderBlockquote(node, options);
+      return renderBlockquote(node, options, headingFlow);
     case "codeBlock":
-      return renderCodeBlock(node, options);
+      return renderCodeBlock(node, options, headingFlow);
     case "horizontalRule":
-      return "<hr>";
+      return `<hr${serializeAttributes(headingNeighborAttrs("rule", headingFlow))}>`;
     case "table":
       return placement === "root" || placement === "section" || placement === "column"
         ? renderTable(node, options)
@@ -309,7 +375,7 @@ function renderNode(
     case "inlineFacts":
       return renderInlineFacts(node, options, placement);
     case "componentBlock":
-      return options.nodeRenderers?.componentBlock?.(node) ?? renderComponentBlock(node);
+      return options.nodeRenderers?.componentBlock?.(node, headingFlow) ?? renderComponentBlock(node, headingFlow);
     case "integrationPlacement":
       return renderIntegrationPlacement(node, options);
     case "columns":
@@ -387,22 +453,33 @@ function wrapMark(html: string, mark: ProseMirrorMark, options: RenderProseMirro
   }
 }
 
-function renderHeading(node: ProseMirrorNode, options: RenderProseMirrorOptions): string {
+function renderHeading(node: ProseMirrorNode, options: RenderOptionsWithLayout, headingFlow: boolean): string {
   const rawLevel = numberAttr(node.attrs?.level) ?? 1;
   const authored = Math.min(4, Math.max(1, Math.trunc(rawLevel)));
   const level = Math.min(6, Math.max(1, options.headingLevel?.(authored) ?? authored));
   return renderElement(
     `h${level}`,
-    withProseMeasure(textBlockAttrs(node.attrs), node.type, options),
+    withProseMeasure(
+      { ...textBlockAttrs(node.attrs), ...headingFlowAttrs(node, "heading", headingFlow) },
+      node.type,
+      options,
+    ),
     renderNodes(node.content ?? [], options, "nested"),
   );
 }
 
-function renderBlockquote(node: ProseMirrorNode, options: RenderProseMirrorOptions): string {
+function renderBlockquote(node: ProseMirrorNode, options: RenderOptionsWithLayout, headingFlow: boolean): string {
   const metadata = readBlockquoteMetadata(node.attrs) ?? {};
   const quote = renderElement(
     "blockquote",
-    withProseMeasure({ ...(metadata.cite ? { cite: metadata.cite } : {}) }, node.type, options),
+    withProseMeasure(
+      {
+        ...(metadata.cite ? { cite: metadata.cite } : {}),
+        ...headingNeighborAttrs("quote", headingFlow),
+      },
+      node.type,
+      options,
+    ),
     renderNodes(node.content ?? [], { ...options, freeFormSections: false }, "nested"),
   );
   const parts = blockquoteCaptionParts(metadata);
@@ -419,15 +496,15 @@ function renderBlockquote(node: ProseMirrorNode, options: RenderProseMirrorOptio
   }, quote + renderElement("figcaption", {}, caption));
 }
 
-function renderCodeBlock(node: ProseMirrorNode, options: RenderProseMirrorOptions): string {
+function renderCodeBlock(node: ProseMirrorNode, options: RenderProseMirrorOptions, headingFlow: boolean): string {
   const language = stringAttr(node.attrs?.language);
   const attrs = language ? { class: `language-${language}` } : {};
   const text = (node.content ?? [])
     .map((child) => child.text ?? "")
     .join("");
-  return `<pre${serializeAttributes(withProseMeasure({}, node.type, options))}><code${serializeAttributes(attrs)}>${
-    escapeHtml(text)
-  }</code></pre>`;
+  return `<pre${
+    serializeAttributes(withProseMeasure(headingNeighborAttrs("code", headingFlow), node.type, options))
+  }><code${serializeAttributes(attrs)}>${escapeHtml(text)}</code></pre>`;
 }
 
 type NormalizedTable = {
@@ -805,14 +882,8 @@ function renderSection(
       "--esp-section-padding-block: 0",
     );
   } else {
-    // Espalier pads a section's sides with `--esp-size-medium` and its top and bottom with the larger
-    // `--esp-size-section`. A free-form section pads evenly all round with the page padding, and says so
-    // here, in the one place that renders it, so the published page, the editor's live preview and the
-    // CLI all get the same padding (TR01258: the page shell used to add it, and the preview has no shell).
-    sectionStyleParts.push(
-      "--esp-section-padding-inline: var(--esp-size-padding)",
-      "--esp-section-padding-block: var(--esp-size-padding)",
-    );
+    // The inset sits inside the well while the band retains its block padding (TR01395).
+    sectionStyleParts.push("--esp-section-padding-inline: 0", "--esp-section-padding-block: var(--esp-size-padding)");
   }
 
   // Espalier paints the decoration plane only on a section carrying the
@@ -833,9 +904,13 @@ function renderSection(
     sectionStyleParts.push("--esp-section-background: transparent");
   }
   const sectionStyle = sectionStyleParts.length > 0 ? sectionStyleParts.join("; ") : undefined;
+  const inset = "var(--taproot-content-inset, var(--esp-size-small-to-normal))";
   const content = renderElement(
     "div",
-    { "data-section-content": true },
+    {
+      "data-section-content": true,
+      style: contentPadding !== "none" && surface === "none" ? `padding-inline: ${inset}` : undefined,
+    },
     renderNodes(nodes, { ...options, fullWidthImages: contentPadding === "none" }, contentPlacement),
   );
   const surfaced = surface === "none"
@@ -844,9 +919,12 @@ function renderSection(
       "esp-box",
       {
         "data-surface": surface,
-        style: surface === "elevated"
-          ? "--esp-color-box-background: var(--esp-color-layer-2); --esp-box-shadow: var(--esp-shadow-2)"
-          : undefined,
+        style: [
+          contentPadding !== "none" ? `margin-inline: ${inset}` : undefined,
+          surface === "elevated"
+            ? "--esp-color-box-background: var(--esp-color-layer-2); --esp-box-shadow: var(--esp-shadow-2)"
+            : undefined,
+        ].filter(Boolean).join("; ") || undefined,
       },
       content,
     );
@@ -1215,13 +1293,14 @@ function isBoundedNumber(value: unknown, minimum: number, maximum: number): valu
   return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum;
 }
 
-function renderComponentBlock(node: ProseMirrorNode): string {
+function renderComponentBlock(node: ProseMirrorNode, headingFlow: boolean): string {
   const componentType = stringAttr(node.attrs?.componentType) || "placeholder";
   const componentData = stringAttr(node.attrs?.componentData) || "{}";
   return renderElement(
     "div",
     {
       "data-component-block": "",
+      "data-heading-flow-component": headingFlow || undefined,
       "data-component-type": componentType,
       "data-component-data": componentData,
       class: "component-block",
@@ -1324,14 +1403,16 @@ function resolvePlacement(
   // choice. The node's own alignment attributes still win — mirroring the
   // editor's node view — and the site default applies only when those are
   // absent too.
-  if (
-    isAbsentPresentationValue(attrs.imageAlign)
-    && isAbsentPresentationValue(attrs.imagePlacement)
-    && isAbsentPresentationValue(attrs.textAlign)
-  ) {
-    return normalizeImagePresentationPlacement(defaultValue);
-  }
+  if (inheritsImagePlacement(attrs)) return normalizeImagePresentationPlacement(defaultValue);
   return imagePresentationPlacementForAttrs(attrs);
+}
+
+function inheritsImagePlacement(attrs: Record<string, JsonValue | undefined>): boolean {
+  const explicit = attrs.presentationPlacement;
+  return (typeof explicit !== "string" || explicit === TIPTAP_SITE_DEFAULT)
+    && isAbsentPresentationValue(attrs.imageAlign)
+    && isAbsentPresentationValue(attrs.imagePlacement)
+    && isAbsentPresentationValue(attrs.textAlign);
 }
 
 function isAbsentPresentationValue(value: unknown): boolean {
@@ -1551,7 +1632,8 @@ function renderLink(
 ): string {
   const linkAttributes = linkRelAttributes(attrs, href, options.siteHosts);
   const cue = options.siteHosts !== undefined && linkAttributes.target === "_blank" ? NEW_TAB_CUE_HTML : "";
-  return renderElement("a", { href, ...linkAttributes }, `${html}${cue}`);
+  const title = options.linkTitles ? stringAttr(attrs?.title) : undefined;
+  return renderElement("a", { href, title, ...linkAttributes }, `${html}${cue}`);
 }
 
 function jsonAttr(value: unknown): string | null {

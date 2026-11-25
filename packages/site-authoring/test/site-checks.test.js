@@ -131,6 +131,29 @@ test("the bounded findings keep the link warnings when a frequent rule fires on 
   assert.match(lines[0], /pages\/p399\.md links to \/gone/u);
 });
 
+test("validate prints missing reviewer advisories before title advice fills the progress limit", () => {
+  const description = "A detailed look at local places, with practical tips for planning your visit.";
+  const planned = Array.from({ length: 22 }, (_, index) => ({
+    file: `pages/p${index}.md`,
+    pagePath: `p${index}`,
+    title: index < 20 ? "Page" : "A detailed review of a local place",
+    description,
+    document: { template: index < 20 ? "article" : "place-review", data: {} },
+    reviewAuthorMissing: index >= 20,
+  }));
+  const lines = [];
+  const { findings } = evaluateOfflineSiteChecks({ planned, pagePaths: [], onProgress: (line) => lines.push(line) });
+
+  assert.equal(findings.total, 22);
+  assert.deepEqual(findings.items.slice(-2).map((item) => item.rule), [
+    "seo.place_review_author_missing", "seo.place_review_author_missing",
+  ]);
+  assert.match(lines[0], /pages\/p20\.md has no credited reviewer/u);
+  assert.match(lines[1], /pages\/p21\.md has no credited reviewer/u);
+  assert.equal(lines.length, 21);
+  assert.match(lines.at(-1), /2 more site check finding/u);
+});
+
 test("a truncated page manifest skips the link check rather than calling a link broken", () => {
   const planned = [{ file: "pages/a.md", pagePath: "a", document: { href: "/elsewhere" } }];
   const complete = evaluateOfflineSiteChecks({ planned, pagePaths: ["a"], pagesComplete: true });
@@ -241,6 +264,12 @@ test("footer finding copy names known widths and remedies and tolerates unknown 
     assert.ok(sentence.includes("at small desktop width"));
     assert.ok(sentence.includes(advice));
   }
+  const overflow = describeSiteFinding({
+    ruleId: "footer.word_breaks",
+    subject: "Read more from the test kitchen",
+    detail: "small_phone:aside-button",
+  });
+  assert.match(overflow, /footer button.*may overflow at small phone \(320px\) width.*choose a link style/u);
   assert.match(describeSiteFinding({ ruleId: "footer.word_breaks", subject: "Word", detail: "future:unknown" }), /at this width.*Widen the region/u);
   for (const width of FOOTER_WIDTHS) {
     const sentence = describeSiteFinding({ ruleId: "footer.word_breaks", subject: "Documentation", detail: `${width}:column` });

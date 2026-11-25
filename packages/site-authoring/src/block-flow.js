@@ -21,11 +21,36 @@ export const BLOCK_SPACINGS = {
 };
 /** What a site that never chose gets; it is also the value the page leaves unwritten. */
 export const DEFAULT_BLOCK_SPACING = "standard";
+export const HEADING_SPACING_MIN = 0;
+export const HEADING_SPACING_MAX = 6;
+export const HEADING_SPACING_STEP = 0.25;
+export const HEADING_SPACING_FIELDS = [
+    "headingH1SpaceBefore",
+    "headingH1SpaceAfter",
+    "headingH2SpaceBefore",
+    "headingH2SpaceAfter",
+    "headingH3SpaceBefore",
+    "headingH3SpaceAfter",
+    "headingH4SpaceBefore",
+    "headingH4SpaceAfter",
+];
+const canonicalHeadingSpacing = /^(?:[0-5](?:\.(?:25|5|75))?|6)(?![\s\S])/u;
+export function isHeadingSpacing(value) {
+    return typeof value === "string" && canonicalHeadingSpacing.test(value);
+}
+export function normalizeHeadingSpacing(value) {
+    return isHeadingSpacing(value) ? value : "";
+}
+export function readHeadingSpacing(settings) {
+    return Object.fromEntries(HEADING_SPACING_FIELDS.map(field => [
+        field, normalizeHeadingSpacing(settings?.[field]),
+    ]));
+}
 // A flow container holds a page's blocks as direct children. This is the
 // shell's older list with `.taproot-free-form` swapped for the section
 // content: the free-form element's own children are sections and root bands,
 // which must not gain a margin.
-const FLOW_CONTAINERS = [
+export const FLOW_CONTAINERS = [
     "[data-section-content]",
     "[data-taproot-column]",
     "[slot=\"body\"]",
@@ -123,3 +148,80 @@ esp-section[data-content-padding="standard"] [data-section-content] > :is(${TEXT
   margin-block-start: 0;
 }
 `.trim();
+export function hasHeadingSpacing(settings) {
+    return HEADING_SPACING_FIELDS.some(field => isHeadingSpacing(settings?.[field]));
+}
+export const HEADING_FLOW_NEIGHBORS = [
+    { surface: "both", selector: '[data-heading-flow="paragraph"], [data-heading-flow="heading"]', edge: "line-box" },
+    { surface: "both", selector: '[data-heading-flow="empty"]', edge: "excluded" },
+    { surface: "both", selector: '[data-heading-flow-neighbor="list"], [data-heading-flow-neighbor="code"]', edge: "barrier" },
+    { surface: "both", selector: '[data-heading-flow-neighbor="quote"], [data-heading-flow-neighbor="rule"]', edge: "self-contained" },
+    { surface: "both", selector: "figure[data-taproot-quote]", edge: "barrier" },
+    { surface: "both", selector: ".taproot-table-scroll", edge: "self-contained" },
+    { surface: "published", selector: ".taproot-free-form ul.taproot-inline-facts", edge: "self-contained" },
+    { surface: "published", selector: "ul.taproot-inline-facts:not(.taproot-free-form *)", edge: "barrier" },
+    { surface: "preview", selector: "ul.taproot-inline-facts", edge: "barrier" },
+    { surface: "both", selector: "esp-columns[data-taproot-columns]", edge: "self-contained" },
+    { surface: "both", selector: "esp-section[data-taproot-section], taproot-integration-placement[data-placement-id]", edge: "excluded" },
+    { surface: "both", selector: "esp-image[data-tiptap-image]:not([banner])", edge: "self-contained" },
+    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-component]:not([data-heading-flow-ready]):not(:empty)", edge: "barrier" },
+    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-ready]", edge: "self-contained" },
+    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-component]:not([data-heading-flow-ready]):empty", edge: "excluded" },
+    { surface: "both", selector: "taproot-feature-grid:not(:empty), taproot-card-grid:not(:empty), taproot-product-grid:not(:empty), taproot-testimonial:not(:empty)", edge: "barrier" },
+    { surface: "published", selector: "taproot-latest-posts:not(:empty)", edge: "barrier" },
+    { surface: "preview", selector: '[data-heading-flow-neighbor="latest-posts"]:not(:empty)', edge: "barrier" },
+    { surface: "published", selector: ".testimonial-summary:not(:empty)", edge: "barrier" },
+    { surface: "published", selector: "p.testimonial-attribution:not(:empty)", edge: "line-box" },
+    { surface: "preview", selector: "[data-testimonial-google]:not(:empty)", edge: "barrier" },
+    { surface: "published", selector: "taproot-form", edge: "self-contained" },
+    { surface: "published", selector: ".place-review-header, .place-review-rating", edge: "excluded" },
+    { surface: "preview", selector: "p[data-recipe-preview-summary], p.integration-fragment-placeholder", edge: "excluded" },
+    { surface: "preview", selector: "[data-form-preview]", edge: "self-contained" },
+    { surface: "published", selector: ".taproot-video, taproot-video-embed", edge: "self-contained" },
+    { surface: "preview", selector: ".component-preview--video, .component-preview--video-embed, .component-preview--default", edge: "self-contained" },
+    { surface: "both", selector: "taproot-image-row:not(:empty), .taproot-social-links:not(:empty)", edge: "self-contained" },
+    { surface: "both", selector: "taproot-image-banner, esp-image[banner], taproot-spacer", edge: "excluded" },
+    { surface: "preview", selector: "[data-component-block], .preview-empty, [data-testimonial-google]:empty", edge: "excluded" },
+    { surface: "preview", selector: "taproot-feature-grid:empty, taproot-card-grid:empty, taproot-product-grid:empty, taproot-testimonial:empty, taproot-image-row:empty, .taproot-social-links:empty", edge: "excluded" },
+];
+export const HEADING_GROUP_END_PROPERTY = "--taproot-heading-group-gap-end";
+export function buildHeadingSpacingCss(settings, surface = "published") {
+    if (!hasHeadingSpacing(settings))
+        return "";
+    const entries = HEADING_FLOW_NEIGHBORS.filter(entry => entry.surface === "both" || entry.surface === surface);
+    const matching = (selected) => `:where(${selected.map(entry => entry.selector).join(", ")})`;
+    const allowed = matching(entries.filter(entry => entry.edge !== "excluded"));
+    const barrier = matching(entries.filter(entry => entry.edge === "barrier"));
+    const from = `:is(${FLOW_CONTAINERS}):nth-child(n) > `;
+    const known = (selector) => `${selector}:not([data-heading-flow="empty"])`;
+    const neighbor = known(allowed);
+    const blocked = known(barrier);
+    const rules = [];
+    const pair = (selector, declaration) => rules.push(`${selector} { ${declaration} }`);
+    const contain = 'content: ""; display: table; block-size: 0;';
+    // Before wins for adjacent headings, including an explicit zero.
+    for (const edge of ["After", "Before"]) {
+        for (const [index, field] of HEADING_SPACING_FIELDS.entries()) {
+            const value = settings?.[field];
+            if (!field.endsWith(edge) || !isHeadingSpacing(value))
+                continue;
+            const heading = `:where(h${Math.floor(index / 2) + 1})[data-heading-flow="heading"]`;
+            if (edge === "After") {
+                pair(`${from}${heading}:has(+ ${neighbor})`, "margin-block-end: 0;");
+                pair(`${from}${heading} + ${neighbor}`, `margin-block-start: ${value}rem;`);
+                pair(`${from}${heading} + ${blocked}::before`, contain);
+            }
+            else {
+                pair(`${from}${neighbor}:has(+ ${heading})`, "margin-block-end: 0;");
+                pair(`${from}${neighbor} + ${heading}`, `margin-block-start: ${value}rem;`);
+                pair(`${from}${blocked}:has(+ ${heading})::after`, contain);
+                pair(`${from}esp-image[data-tiptap-image]:not([banner]):has(+ ${heading})`, `${HEADING_GROUP_END_PROPERTY}: ${value}rem;`);
+                pair(`${from}esp-image[data-tiptap-image-grouped]:not([banner]) + ${heading}`, "margin-block-start: 0;");
+                if (surface === "preview") {
+                    pair(`${from}[data-testimonial-google]:has(+ ${heading}) .testimonial-attribution:last-child`, "margin-block-end: 0;");
+                }
+            }
+        }
+    }
+    return rules.join("\n");
+}

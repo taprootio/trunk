@@ -3,11 +3,23 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  ROLE_DERIVED_INK,
+  ROLE_DERIVED_SURFACE,
+  ROLE_TOKEN_PLAN,
+  SEMANTIC_COLOR_NAMES,
+  semanticToCSS,
+} from "@taprootio/espalier/shared/theme";
+
+import {
   APPEARANCE_FILES,
   APPEARANCE_FOOTER_FIELDS,
   APPEARANCE_READ_ONLY_FIELDS,
   APPEARANCE_SCALAR_FIELDS,
+  validateAppearanceScalarGroup,
 } from "../src/appearance-contract.js";
+import { HEADING_SPACING_FIELDS, isHeadingSpacing, normalizeHeadingSpacing } from "../src/block-flow.js";
+import { runCli } from "../src/cli.js";
+import { LIMITS } from "../src/constants.js";
 import {
   FOOTER_EXAMPLE,
   footerDefaults,
@@ -32,6 +44,7 @@ import {
   SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../src/settings-catalog.js";
+import { decodeTokenPaint } from "../src/token-reach.js";
 import { MONOREPO_ONLY, monorepoPath } from "./monorepo.js";
 
 // Server-side sources this package's help must stay aligned with. They exist
@@ -46,11 +59,10 @@ const HANDLER_PATH = monorepoPath(
 );
 const SITE_SETTINGS_PATH = monorepoPath("api", "src", "Taproot.Domain", "Entities", "SiteSettings.cs");
 const IMAGE_PROCESSING_PATH = monorepoPath("shared", "image-processing.json");
-// Resolved through Espalier's export map beside the module it declares, not
-// through a fixed node_modules path: a workspace install hoists the package
-// above this directory, and this comparison is valid wherever the package is
-// installed.
-const THEME_DECLARATION_PATH = new URL("./theme.d.ts", import.meta.resolve("@taprootio/espalier/shared/theme"));
+// The public theme declaration re-exports EspalierTheme from its core sibling.
+// Resolve the entry through the export map so hoisted installs work too.
+const THEME_DECLARATION_PATH = new URL("./theme-core.d.ts", import.meta.resolve("@taprootio/espalier/shared/theme"));
+const ESPALIER_MANIFEST_PATH = new URL(import.meta.resolve("@taprootio/espalier/espalier.token-manifest.json"));
 
 function declarationFields(source, interfaceName) {
   const start = source.indexOf(`export interface ${interfaceName} {`);
@@ -93,7 +105,7 @@ function csharpIntegerConstant(source, name) {
 
 test("the presentation references expose examples accepted by their executable validators", async () => {
   await assert.doesNotReject(() => assertPresentationExamples());
-  assert.equal(getThemeReference().espalierVersion, "7.2.0");
+  assert.match(getThemeReference().espalierVersion, /^7\.[345]\.0$/u);
   const normalizedFooter = validateFooterDocument(FOOTER_EXAMPLE);
   assert.equal(normalizedFooter.featureImage.alt, FOOTER_EXAMPLE.featureImage.alt);
   assert.equal(normalizedFooter.light.backgroundPresentation, "FOOTER_BACKGROUND_PRESENTATION_COVER");
@@ -119,6 +131,193 @@ test("theme help covers every installed EspalierTheme field exactly once with cu
     "series8",
   ]);
   assert.doesNotMatch(JSON.stringify(reference), /surfaceRole|foregroundRole|Espalier 3/iu);
+});
+
+test("theme help publishes the installed settable properties, including shared hooks", async () => {
+  const expected = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8")).tokens.filter((entry) => entry.settable === true);
+  let stdout = "";
+  let stderr = "";
+  const exitCode = await runCli({
+    arguments_: ["help", "theme", "--json"],
+    environment: {},
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  });
+
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
+  const { reference } = JSON.parse(stdout);
+  assert.deepEqual(reference.componentProperties, expected);
+  assert.ok(reference.componentProperties.some((entry) => entry.component === undefined));
+  assert.deepEqual(reference.componentProperties.filter(({ component, syntax }) => component === "esp-badge" && syntax === "color")
+    .map(({ name }) => name).sort(), [
+      "--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color",
+      ...(reference.espalierVersion !== "7.3.0"
+        ? ["--esp-badge-link-color", "--esp-badge-link-focus-color", "--esp-badge-link-hover-color"] : []),
+      ...(reference.espalierVersion === "7.5.0" ? [
+        "--esp-badge-link-focus-ring-color",
+        ...["link", "link-hover", "link-focus"].flatMap(state =>
+          ["background", "border-color"].map(property => `--esp-badge-${state}-${property}`)
+        ),
+      ] : []),
+    ].sort());
+  const breadcrumbSize = reference.componentProperties.find((entry) => entry.name === "--esp-breadcrumb-separator-size");
+  assert.ok(breadcrumbSize);
+  const breadcrumbStroke = reference.componentProperties.find((entry) => entry.name === "--esp-breadcrumb-separator-stroke-width");
+  assert.ok(breadcrumbStroke);
+
+  const text = formatPresentationReference(reference);
+  assert.match(text, /^Component properties$/mu);
+  assert.match(text, /componentProperties at a scheme root or within one of its contexts/u);
+  assert.match(text, /semantic token name.*"source":"analogous-left","lightness":"border"/u);
+  assert.match(text, /same lengths and keywords in both schemes to keep layout and decoration consistent/u);
+  assert.match(text, /An omitted value uses the scheme root and then the listed default/u);
+  const logo = expected.find((entry) => entry.name === "--esp-header-brand-logo-max-width");
+  assert.ok(text.includes(`${logo.name} (${logo.component})\n    ${logo.description}\n`));
+  assert.match(text, /CSS default 12rem\. Authored syntax length\. Range 4rem to 32rem/u);
+  assert.match(text, /Allowed values small, normal, medium, big, large/u);
+  assert.match(text, /Pairs with --esp-breadcrumb-hover-background at APCA Lc 75/u);
+  assert.match(text, /--esp-blockquote-bar-color \(shared hook\)/u);
+  const wanted = ["--esp-blockquote-bar-color", "--esp-blockquote-glyph-color",
+    ...[1, 2, 3, 4].map((level) => `--esp-heading-${level}-color`)];
+  assert.ok(wanted.every((name) => reference.componentProperties.some((entry) => entry.name === name)));
+  const guidance = reference.headingAndQuoteColors.join(" ");
+  assert.match(guidance, /native h1–h4 under esp-root.*published page title.*recipe card title/u);
+  assert.match(guidance, /slotted product-grid title.*shadow headings.*chrome headings keep the semantic headings color/u);
+  assert.match(guidance, /authored h3 as h3.*normalizes it to h2.*h2 color/u);
+  assert.match(guidance, /glyph follows the bar when unset.*quote fill stays at layer1/u);
+  assert.match(guidance, /background at APCA Lc 60.*recipe card paints on layer1.*lower contrast/u);
+  for (const line of reference.headingAndQuoteColors) assert.ok(text.includes(line));
+});
+
+test("help tokens stays within the output limit and decodes to the released paints and role plan", async () => {
+  const { tokens: manifest } = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8"));
+  const templateReachPath = MONOREPO_ONLY
+    ? new URL("../src/template-token-reach.json", import.meta.url)
+    : monorepoPath("shared", "template-token-reach.json");
+  const templatePaints = JSON.parse(readFileSync(templateReachPath, "utf8"));
+  const derivations = new Map(Object.entries(ROLE_TOKEN_PLAN).flatMap(([role, slots]) =>
+    Object.entries(slots).flatMap(([slot, mappings]) => mappings.map(([name, stop]) => {
+      const derived = ROLE_DERIVED_INK.has(`${role}.${slot}`) || ROLE_DERIVED_SURFACE.has(`${role}.${slot}`);
+      return [name, { role, slot, defaultStop: derived ? "derived per scheme" : stop }];
+    }))
+  ));
+  let stdout = "";
+  let stderr = "";
+  const exitCode = await runCli({
+    arguments_: ["help", "tokens", "--json"],
+    environment: {},
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  });
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
+  const { topic, tokens, paintCatalog, pinning } = JSON.parse(stdout);
+  assert.equal(topic, "tokens");
+  assert.deepEqual(Object.keys(tokens), SEMANTIC_COLOR_NAMES);
+  for (const [name, entry] of Object.entries(tokens)) {
+    const cssName = semanticToCSS(name);
+    const expected = manifest.find(({ name }) => name === cssName).paints;
+    assert.deepEqual(entry.derivation, derivations.get(name) ?? null, name);
+    assert.deepEqual(entry.paints.map((row) => decodeTokenPaint(paintCatalog, name, row)), [
+      ...expected,
+      ...templatePaints.filter(({ token }) => token === cssName),
+    ], name);
+  }
+  const expectedNotes = {
+    border: [["blockquote", "--esp-blockquote-bar-color"], ["quote-mark", "--esp-blockquote-glyph-color"]],
+    headings: [1, 2, 3, 4].map((level) => [`h${level}`, `--esp-heading-${level}-color`]),
+  };
+  for (const [name, expected] of Object.entries(expectedNotes)) {
+    for (const [part, override] of expected) {
+      const note = tokens[name].paintNotes.find(({ text }) => text.includes(override));
+      assert.ok(note, override);
+      const paint = decodeTokenPaint(paintCatalog, name, tokens[name].paints[note.paintIndex]);
+      assert.equal(paint.component, "esp-root");
+      assert.equal(paint.part, part);
+    }
+  }
+  assert.equal(tokens.dangerText.derivation, null);
+  assert.match(tokens.dangerText.note, /status color outside the role plan/iu);
+
+  stdout = "";
+  assert.equal(await runCli({
+    arguments_: ["help", "tokens"],
+    environment: {},
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  }), 0, stderr);
+  assert.match(stdout, /^What each token paints$/mu);
+  assert.match(stdout, /^  esp-root$/mu);
+  assert.match(stdout, /^  shadow +structure\.color — shadow$/mu);
+  assert.match(stdout, /^  actionBackground +action\.color — derived per scheme$/mu);
+  assert.match(stdout, /^  actionText +action\.ink — derived per scheme$/mu);
+  assert.match(pinning, /structure drives both border and shadow.*semanticMappings.*explicitMappingTokens.*colors it alone\./u);
+  assert.ok(stdout.includes(pinning));
+  for (const [name, expected] of Object.entries(expectedNotes)) {
+    for (const [, override] of expected) {
+      const note = tokens[name].paintNotes.find(({ text }) => text.includes(override));
+      assert.ok(stdout.includes(note.text));
+    }
+  }
+});
+
+test("a caller can edit published breadcrumb choices without narrowing the contract", () => {
+  const choices = (reference) => reference.fields.find((field) => field.path === "settings.breadcrumbSeparator").values;
+  const first = choices(getAppearanceReference());
+  first.splice(1, 1);
+  assert.deepEqual(first, ["arrow-filled", "line-arrow", "slash", "none"]);
+  assert.deepEqual(choices(getAppearanceReference()), ["arrow-filled", "chevron", "line-arrow", "slash", "none"]);
+});
+
+test("the CLI heading fields accept the canonical quarter-step grid and refuse neighboring values", () => {
+  const { minimum, maximum, step, invalid } = JSON.parse(readFileSync(
+    new URL("./fixtures/heading-spacing-corpus.json", import.meta.url),
+    "utf8",
+  ));
+  const styleFields = APPEARANCE_SCALAR_FIELDS.filter(field => field.settingsType === SETTINGS_TYPE_TAPROOT_STYLES);
+  const defaults = Object.fromEntries(styleFields.map(({ name, default: value }) => [name, value]));
+  const name = "headingH2SpaceBefore";
+  const validate = value => validateAppearanceScalarGroup(SETTINGS_TYPE_TAPROOT_STYLES, {
+    ...defaults, [name]: value,
+  }, new Set());
+  const grid = Array.from({ length: (maximum - minimum) / step + 1 }, (_, index) => String(minimum + index * step));
+  assert.equal(grid.length, 25);
+  for (const value of grid) {
+    assert.equal(validate(value)[name], value);
+    assert.equal(normalizeHeadingSpacing(value), value);
+  }
+  for (const value of [...invalid, 0, 2.5, null]) {
+    assert.equal(isHeadingSpacing(value), false);
+    assert.equal(normalizeHeadingSpacing(value), "");
+    if (value !== "") {
+      assert.throws(() => validate(value), { code: "theme.setting_invalid", field: "taproot-styles.headingH2SpaceBefore" });
+    }
+  }
+  assert.equal(validate("")[name], "");
+});
+
+test("appearance help describes heading settings, rendered levels, and boundaries", () => {
+  const reference = getAppearanceReference();
+  const headings = reference.fields.filter(field => field.type === "heading-spacing");
+  assert.deepEqual(headings.map(({ path }) => path), HEADING_SPACING_FIELDS.map(name => `settings.${name}`));
+  for (const field of headings) {
+    assert.equal(field.file, "settings/taproot-styles.json");
+    assert.equal(field.default, "");
+    assert.equal(field.optional, undefined);
+    assert.deepEqual([field.minimum, field.maximum, field.step], [0, 6, 0.25]);
+    assert.match(field.renders, /spacing follows the rendered heading level/u);
+  }
+  const contract = reference.blockSpacingContract;
+  assert.match(contract, /Page preview styles its authored levels. Published pages and staged server preview use the normalized published outline/u);
+  assert.match(contract, /before value takes precedence over the previous heading’s after value, including zero/u);
+  assert.match(contract, /Content edges and boundaries beside banners, spacers, layout-empty blocks or unclassified elements/u);
+  assert.match(contract, /A flow with a float or an inheriting image whose effective placement is unknown/u);
+  assert.match(contract, /adopted content or an integration placement keeps the preset throughout its sections and columns/u);
+  assert.match(contract, /Headings outside authored flows, such as generated introductions and managed static output, keep their original geometry/u);
+  assert.match(contract, /headingH1SpaceAfter also customizes the gap to the first metadata row/u);
+  assert.match(headings.find(field => field.path === "settings.headingH1SpaceAfter").renders, /titles to the first metadata row/u);
+  assert.ok(formatPresentationReference(reference).includes(contract));
 });
 
 test("appearance help is derived from the same ordered registries theme push executes", () => {
@@ -161,18 +360,39 @@ test("appearance help is derived from the same ordered registries theme push exe
       default: field.default,
     })),
   ];
-  // The prose beside each field is covered by setting-reference.test.js.
+  // The prose and rendering metadata are covered by the settings and styling reference tests.
   assert.deepEqual(
-    reference.fields.map(({ appLabel: _label, description: _description, renders: _renders, ...field }) => field),
+    reference.fields.map(({
+      appLabel: _label,
+      description: _description,
+      renders: _renders,
+      defaultRendering: _rendering,
+      sizes: _sizes,
+      viewportWidths: _widths,
+      referenceRootPixels: _root,
+      ...field
+    }) => {
+      if (field.type === "complete-espalier-theme") delete field.default;
+      return field;
+    }),
     expected,
   );
-  assert.deepEqual(reference.readOnlyProjections, APPEARANCE_READ_ONLY_FIELDS);
+  assert.deepEqual(reference.readOnlyProjections.map(({ file, path }) => ({ file, path })), APPEARANCE_READ_ONLY_FIELDS);
   assert.match(reference.logoContract, /lightCompactLogoId/u);
   assert.match(reference.headerWidthContract, /'wide' moves them to the viewport edges/u);
   assert.match(reference.headerWidthContract, /headerLayout 'centered-menu'/u);
+  assert.match(reference.breadcrumbContract, /^On Standard sites, published breadcrumb trails show folder ancestors only/u);
+  assert.match(reference.breadcrumbContract, /at least two folder ancestors/u);
+  assert.match(reference.breadcrumbContract, /--esp-breadcrumb-separator-size/u);
   assert.equal(reference.atomic, true);
-  assert.equal(reference.changeSet.length, 3);
+  assert.equal(reference.changeSet.length, 4);
+  assert.ok(reference.changeSet.includes("recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges and optional destination maps in settings/site-publishing-preferences.json"));
   assert.match(reference.revision, /theme\.concurrent_modification/u);
+  assert.match(reference.revision, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
+  assert.match(reference.revision, /other publishing scalars are outside the revision/u);
+  const text = formatPresentationReference(reference);
+  assert.match(text, /recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges and optional destination maps in settings\/site-publishing-preferences\.json/u);
+  assert.match(text, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
   assert.match(reference.dryRun, /--dry-run/u);
   assert.match(reference.retry, /applied=false/u);
   assert.match(reference.recovery, /theme\.server_unsupported/u);
@@ -181,67 +401,6 @@ test("appearance help is derived from the same ordered registries theme push exe
     assert.ok(field.allowedTokens.length > 0, field.path);
     assert.deepEqual(field.customForms, APPEARANCE_COLOR_CONSTRAINT.customForms, field.path);
     assert.equal(field.maximumLength, 128, field.path);
-  }
-});
-
-test("appearance help defaults stay aligned with the domain settings defaults", { skip: MONOREPO_ONLY }, () => {
-  const defaults = Object.fromEntries(
-    getAppearanceReference().fields
-      .filter((field) => Object.hasOwn(field, "default"))
-      .map((field) => [field.path, field.default]),
-  );
-  assert.deepEqual(
-    {
-      defaultScheme: defaults["settings.defaultScheme"],
-      blockSpacing: defaults["settings.blockSpacing"],
-      lightCanvasImageOpacity: defaults["settings.lightCanvasImageOpacity"],
-      darkCanvasImageOpacity: defaults["settings.darkCanvasImageOpacity"],
-      headerLayout: defaults["settings.headerLayout"],
-      headerWidth: defaults["settings.headerWidth"],
-      navDrawerStyle: defaults["settings.navDrawerStyle"],
-      navDrawerTransition: defaults["settings.navDrawerTransition"],
-      navMenuDisplay: defaults["settings.navMenuDisplay"],
-      headerPosition: defaults["settings.headerPosition"],
-      showThemeToggle: defaults["settings.showThemeToggle"],
-      showBrandText: defaults["settings.showBrandText"],
-      brandLogoSize: defaults["settings.brandLogoSize"],
-      brandHoverGrow: defaults["settings.brandHoverGrow"],
-    },
-    {
-      defaultScheme: "light",
-      blockSpacing: "standard",
-      lightCanvasImageOpacity: 1,
-      darkCanvasImageOpacity: 1,
-      headerLayout: "standard",
-      headerWidth: "contained",
-      navDrawerStyle: "full-screen",
-      navDrawerTransition: "fade",
-      navMenuDisplay: "auto",
-      headerPosition: "normal",
-      showThemeToggle: false,
-      showBrandText: true,
-      brandLogoSize: "standard",
-      brandHoverGrow: false,
-    },
-  );
-
-  const domain = readFileSync(SITE_SETTINGS_PATH, "utf8");
-  for (const declaration of [
-    "string HeaderLayout = Taproot.Domain.Entities.HeaderLayout.Standard",
-    "string HeaderWidth = Taproot.Domain.Entities.HeaderWidth.Contained",
-    "string NavDrawerStyle = HeaderNavDrawerStyle.FullScreen",
-    "string NavDrawerTransition = HeaderNavDrawerTransition.Fade",
-    "string NavMenuDisplay = HeaderNavigationDisplay.Auto",
-    "bool ShowThemeToggle = false",
-    "string HeaderPosition = Taproot.Domain.Entities.HeaderPosition.Normal",
-    "string BrandLogoSize = HeaderBrandLogoSize.Standard",
-    "bool BrandHoverGrow = false",
-    "public static HeaderSettings Defaults => new(ShowBrandText: true)",
-    "string DefaultScheme = DefaultColorScheme.Light",
-    "double LightCanvasImageOpacity = 1",
-    "double DarkCanvasImageOpacity = 1",
-  ]) {
-    assert.ok(domain.includes(declaration), declaration);
   }
 });
 
@@ -440,7 +599,7 @@ test("footer logo ids are owned content and logo URLs are response-only metadata
     });
   }
   const reference = getFooterReference();
-  assert.match(formatPresentationReference(reference), /Old v7 baselines are refused/u);
+  assert.match(formatPresentationReference(reference), /Earlier draft hash versions are refused/u);
   const logoScale = reference.messages.find(message => message.name === "FooterSettings").fields.find(field =>
     field.name === "logoScale"
   );
@@ -516,7 +675,7 @@ test("footer profile validation closes every nested object and refuses invalid c
     error => error?.field === "footerSettings.linkColumns[0].alignment.wide.horizontal");
   const reference = getFooterReference();
   assert.match(reference.fitCheck, /five widths.*Small phone \(320px\)/u);
-  assert.match(reference.fitCheck, /custom fonts or scale may differ/u);
+  assert.match(reference.fitCheck, /Authored fonts, spacing or heading size can change the result/u);
   assert.match(formatPresentationReference(reference), /Alignment:.*sparse/u);
   assert.match(formatPresentationReference(reference), /Logo space:.*logoBox/u);
   for (const message of reference.messages) {

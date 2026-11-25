@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { SiteAuthoringError } from "./errors.js";
 import { resolveFooterLogoScale } from "./footer-branding.js";
 import { footerAlignmentProfileValues, normalizeFooterLogoBox } from "./footer-alignment.js";
-import { projectFooterContent } from "./footer-content.js";
+import { FOOTER_DRAFT_VERSION, projectFooterContent } from "./footer-content.js";
+import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
 
 // Matches the package's document-depth convention (CONTENT_LIMITS.documentDepth):
 // the baseline hashes raw hand-editable JSON, and unbounded nesting would
@@ -76,7 +77,7 @@ export function stableJson(value) {
 // Response-only image URLs stay outside the canonical form.
 export function computeFooterDraftHash(settings = {}) {
   const canonical = [];
-  append(canonical, "footer-draft-v8");
+  append(canonical, FOOTER_DRAFT_VERSION);
   append(canonical, settings.enabled === true);
   append(canonical, settings.showBrand ?? true);
   append(canonical, settings.showBrandText ?? true);
@@ -109,6 +110,7 @@ export function computeFooterDraftHash(settings = {}) {
   const hasAsideCta = settings.asideCta !== undefined && settings.asideCta !== null;
   append(canonical, hasAsideCta);
   if (hasAsideCta) appendLink(canonical, settings.asideCta);
+  append(canonical, resolveFooterCtaStyle(settings.asideCtaStyle));
   append(canonical, settings.asideSpan ?? 1);
   appendRichText(canonical, settings.bottomContent);
   appendLinks(canonical, settings.bottomLinks);

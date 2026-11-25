@@ -30,6 +30,8 @@ import { SiteAuthoringError } from "../errors.js";
 import { computeFooterContentHash, computeFooterDraftHash, stableJson } from "../footer-draft-hash.js";
 import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
+import { preflightPageTagWrites } from "../page-tag-writes.js";
+import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { CHECK_AREA, collectProblems, problemsError, problemsOf, problemsWithinBudget, withinByteBudget } from "../problems.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { IMAGE_IDENTIFIER, usedImageIds } from "../typed-pages.js";
@@ -54,6 +56,7 @@ import {
   placedVideoProblems,
   planPages,
   plannedPageItem,
+  plannedPageWriteIdentity,
   staleGeneratedSourcesField,
 } from "./pages-push.js";
 import { comparePresentation, presentationMovedRefusal, presentationPullRequired, themePush } from "./theme-push.js";
@@ -289,7 +292,8 @@ async function preflight(session, invocation) {
           : sharedThemeContextNames(offline.presentation.style.lightTheme, offline.presentation.style.darkTheme),
       onProgress,
     });
-    problems.push(...pages.problems);
+    const pageTagCapabilities = await preflightPageTagWrites(client, siteId, pages);
+    problems.push(...pages.problems, ...latestPostsTagProblems(pages.planned, manifest, { sendingOnly: true }));
     problems.push(...await placedVideoProblems(client, siteId, pages.planned));
     problems.push(...(await placedFormProblems(client, siteId, pages.planned, () => workspaceFormKeys(workspaceDir))).problems);
     const sending = pages.planned.filter((page) => !page.unchanged);
@@ -430,7 +434,7 @@ async function preflight(session, invocation) {
       version: 1,
       siteId,
       media: pendingMedia.map((entry) => [entry.file, entry.identity]),
-      pages: pages.planned.map((page) => [page.file, page.action, page.unchanged, page.contentKey, page.pageId ?? "", page.revision ?? ""]),
+      pages: pages.planned.map((page) => [page.file, page.unchanged, page.contentKey, plannedPageWriteIdentity(page)]),
       footer: [footerChanged, workspaceFooter === undefined ? "" : computeFooterContentHash(workspaceFooter), liveFooterDraftHash ?? ""],
       theme: theme === undefined ? [] : [theme.changeSetHash, theme.current.revision],
       navigation: [stableJson(offline.navigation?.navItems ?? null), stableJson(liveNavigation ?? null)],
@@ -443,7 +447,8 @@ async function preflight(session, invocation) {
       planHash,
       // The live state each step must still find: page revisions and the navigation tree, which the steps check
       // themselves (the theme and footer saves are fenced by the server, and the navigation save is as well).
-      plannedPages: new Map(sending.map((page) => [page.file, stableJson([page.pageId ?? "", page.revision ?? "", page.action])])),
+      plannedPages: new Map(sending.map((page) => [page.file, stableJson(plannedPageWriteIdentity(page))])),
+      pageTagCapabilities,
       plannedLiveNavigation: stableJson(liveNavigation ?? null),
     };
   });
@@ -522,6 +527,7 @@ const STEP_RUNNERS = Object.freeze({
     pagePaths: undefined,
     dryRun: false,
     plannedPages: planned.plannedPages,
+    pageTagCapabilities: planned.pageTagCapabilities,
   }),
   [PLAN_STEP.footer]: (invocation) => footerPush({ ...invocation, verb: PLAN_STEP.footer }),
   [PLAN_STEP.theme]: (invocation) => themePush({ ...invocation, verb: PLAN_STEP.theme, dryRun: false }),
@@ -548,7 +554,7 @@ export async function apply(invocation) {
       "The workspace or the site changed since that plan was made, so nothing was applied. Run 'taproot-site plan' "
         + "again, read it, and apply the new planHash.",
       { field: "planHash", alternatives: [planned.planHash] },
-    );
+    ).withProblems(planned.problems);
   }
   if (planned.problems.length > 0) throw problemsError(planned.problems, "apply sent nothing; the plan has problems");
 

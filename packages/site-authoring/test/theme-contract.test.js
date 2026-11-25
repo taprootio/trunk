@@ -4,8 +4,11 @@ import test from "node:test";
 import { encodeTheme, parseTheme } from "@taprootio/espalier/shared/theme";
 
 
+import { LIMITS } from "../src/constants.js";
 import { projectFooterSettingsForWorkspace } from "../src/footer-contract.js";
 import { computeFooterContentHash, computeFooterDraftHash } from "../src/footer-draft-hash.js";
+import { FOOTER_DRAFT_VERSION } from "../src/footer-content.js";
+
 import footerDraftVectors from "./fixtures/footer-draft-vectors.json" with { type: "json" };
 import {
   isSupportedAppearanceColor,
@@ -59,15 +62,20 @@ test("Espalier validation failures name the rejected theme field", async () => {
   );
 });
 
-test("pair-level context mismatches name the contexts field", async () => {
+test("pair-level context mismatches name the contexts field before component errors", async () => {
   const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
-  defaults.light.theme.contexts = { feature: { canvas: "primary" } };
-  defaults.dark.theme.contexts = {};
+  const light = defaults.light.theme;
+  const dark = defaults.dark.theme;
+  light.contexts = { feature: { canvas: "primary" } };
+  dark.contexts = {};
 
-  assert.throws(
-    () => validateAndEncodeThemePair(defaults.light.theme, defaults.dark.theme),
-    (error) => error?.code === "theme.validation_failed" && error?.field === "contexts",
-  );
+  for (const componentProperties of [{}, { "--esp-header-brand-logo-max-width": "40rem" }]) {
+    light.componentProperties = componentProperties;
+    assert.throws(
+      () => validateAndEncodeThemePair(light, dark),
+      (error) => error?.code === "theme.validation_failed" && error?.field === "contexts",
+    );
+  }
 });
 
 test("completeness rejects missing defaulted scalars and fixed nested leaves", async () => {
@@ -78,11 +86,109 @@ test("completeness rejects missing defaulted scalars and fixed nested leaves", a
   ]) {
     const light = structuredClone(defaults.light.theme);
     remove(light);
+    light.cssCustomProperties = {};
     assert.throws(
       () => validateAndEncodeThemePair(light, defaults.dark.theme),
       (error) => error?.code === "theme.incomplete" && error?.field === field,
     );
   }
+});
+
+test("unknown theme fields report the first key in light-then-dark order with a suggestion", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const light = { ...defaults.light.theme, componentPropeties: {}, seedColour: "#ffffff", tonse: {} };
+  const dark = { ...defaults.dark.theme, rootFontSze: "1rem" };
+
+  for (const [field, nearest, remove] of [
+    ["lightTheme.componentPropeties", "componentProperties", () => delete light.componentPropeties],
+    ["lightTheme.seedColour", "seedColor", () => delete light.seedColour],
+    ["lightTheme.tonse", "tones", () => delete light.tonse],
+    ["darkTheme.rootFontSze", "rootFontSize", () => delete dark.rootFontSze],
+  ]) {
+    assert.throws(() => validateAndEncodeThemePair(light, dark), (error) => {
+      assert.equal(error.code, "theme.field_unknown");
+      assert.equal(error.field, field);
+      assert.deepEqual(error.alternatives, [nearest]);
+      assert.ok(error.message.includes(field));
+      assert.ok(error.message.includes(nearest));
+      return true;
+    });
+    remove();
+  }
+  light.bogus = {};
+  assert.throws(() => validateAndEncodeThemePair(light, dark), (error) => {
+    assert.equal(error.code, "theme.field_unknown");
+    assert.equal(error.field, "lightTheme.bogus");
+    assert.equal(error.alternatives, undefined);
+    assert.match(error.message, /help theme/u);
+    return true;
+  });
+});
+
+test("malformed component maps name the map on the scheme or context", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const light = defaults.light.theme;
+  const dark = defaults.dark.theme;
+  light.contexts = { header: {} };
+  dark.contexts = { header: {} };
+
+  for (const [surface, value, field] of [
+    [light, [], "lightTheme.componentProperties"],
+    [dark.contexts.header, null, "darkTheme.contexts.header.componentProperties"],
+  ]) {
+    surface.componentProperties = value;
+    assert.throws(() => validateAndEncodeThemePair(light, dark), (error) => {
+      assert.equal(error.code, "theme.validation_failed");
+      assert.equal(error.field, field);
+      assert.equal(error.alternatives, undefined);
+      assert.match(error.message, /JSON object/u);
+      return true;
+    });
+    delete surface.componentProperties;
+  }
+});
+
+test("component properties report the rejected declaration and accepted forms", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const light = defaults.light.theme;
+  const dark = defaults.dark.theme;
+  light.contexts = { header: {} };
+  dark.contexts = { header: {} };
+
+  for (const [property, value, diagnostic, nearest] of [
+    ["--esp-breadcrumb-seperator-color", "--esp-color-border", /unknown component property/iu,
+      "--esp-breadcrumb-separator-color"],
+    ["--esp-button-radius", "--esp-color-border", /help theme/u],
+    ["--esp-footer-link-color", "--esp-color-border", /public token/u],
+    ["--_esp-footer-link-color", "--esp-color-border", /private component property/u],
+    ["--esp-breadcrumb-separator-color", "#7a8b6c", /semantic color token.*source, lightness/u],
+    ["--esp-header-brand-logo-max-width", "20px", /length.*rem/u],
+    ["--esp-header-brand-logo-max-width", "40rem", /4rem.*32rem/u],
+  ]) {
+    dark.contexts.header.componentProperties = { [property]: value };
+    assert.throws(() => validateAndEncodeThemePair(light, dark), (error) => {
+      assert.equal(error.code, "theme.validation_failed");
+      assert.equal(error.field, `darkTheme.contexts.header.componentProperties.${property}`);
+      assert.deepEqual(error.alternatives, nearest === undefined ? undefined : [nearest]);
+      assert.match(error.message, diagnostic);
+      return true;
+    });
+  }
+});
+
+test("ordinary context errors keep their field and precede stylesheet and component refusals", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const light = defaults.light.theme;
+  const dark = defaults.dark.theme;
+  light.contexts = { header: {} };
+  dark.contexts = { header: { mysteryRole: "primary" } };
+  light.stylesheets = ["https://styles.example/agent-theme.css"];
+  light.componentProperties = { "--esp-header-brand-logo-max-width": "40rem" };
+
+  assert.throws(
+    () => validateAndEncodeThemePair(light, dark),
+    (error) => error?.code === "theme.validation_failed" && error?.field === "contexts.header.mysteryRole",
+  );
 });
 
 test("complete themes reject array-shaped open maps in both schemes", async () => {
@@ -130,6 +236,19 @@ test("agent-authored themes refuse external stylesheets before persistence", asy
         && error?.field === `${scheme}Theme.stylesheets`,
     );
   }
+});
+
+test("external stylesheets are refused before component-only validation errors", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const light = defaults.light.theme;
+  const dark = defaults.dark.theme;
+  light.componentProperties = { "--esp-header-brand-logo-max-width": "40rem" };
+  dark.stylesheets = ["https://styles.example/agent-theme.css"];
+
+  assert.throws(
+    () => validateAndEncodeThemePair(light, dark),
+    (error) => error?.code === "theme.stylesheets_unsupported" && error?.field === "darkTheme.stylesheets",
+  );
 });
 
 test("invalid stylesheet shapes take precedence over the agent stylesheet restriction", async () => {
@@ -289,8 +408,20 @@ test("Espalier warnings are terminal-safe and bounded before callers receive the
   }
 });
 
-test("footer v8 agrees with all six shared cross-port vectors", async context => {
-  assert.equal(footerDraftVectors.version, "footer-draft-v8");
+test("theme warning publication bounds serialized bytes while counting every warning", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const pair = await validateAndLintThemePair(defaults.light.theme, defaults.dark.theme);
+  const warnings = Array.from({ length: MAXIMUM_THEME_WARNINGS }, (_, index) => `Color ${index} ${"🟠".repeat(1_600)}`);
+  const result = withChromeWarnings(pair, warnings);
+
+  assert.equal(result.warningCount, pair.warningCount + warnings.length);
+  assert.equal(result.warningsTruncated, true);
+  assert.ok(result.warnings.length > 0 && result.warnings.length < MAXIMUM_THEME_WARNINGS);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.warnings), "utf8") <= LIMITS.githubOutputBytes / 2);
+});
+
+test("footer draft hashes agree with the shared cross-port vectors", async context => {
+  assert.equal(footerDraftVectors.version, FOOTER_DRAFT_VERSION);
   assert.deepEqual(footerDraftVectors.vectors.map(vector => vector.name), [
     "default",
     "social",
@@ -298,6 +429,10 @@ test("footer v8 agrees with all six shared cross-port vectors", async context =>
     "customLogo",
     "allAxes",
     "stackedOnly",
+    "emptyCtaStyle",
+    "explicitLinkCtaStyle",
+    "buttonCtaStyle",
+    "buttonWithCta",
   ]);
   for (const vector of footerDraftVectors.vectors) {
     await context.test(vector.name, () => {
@@ -314,6 +449,8 @@ test("footer v8 normalizes omitted defaults and retains span intent", () => {
     computeFooterDraftHash({ brandSpan: 1, asideSpan: 1, brandSize: "standard" }),
   );
   assert.equal(computeFooterDraftHash({ brandSize: "" }), computeFooterDraftHash({}));
+  assert.equal(computeFooterDraftHash({ asideCtaStyle: "old-style" }), computeFooterDraftHash({ asideCtaStyle: "link" }));
+  assert.notEqual(computeFooterDraftHash({ asideCtaStyle: "button" }), computeFooterDraftHash({ asideCtaStyle: "link" }));
   const column = { id: "33333333-3333-4333-8333-333333333333", groups: [] };
   assert.equal(
     computeFooterDraftHash({ linkColumns: [column] }),
@@ -642,7 +779,9 @@ test("chrome warning completion preserves the private legacy groups and runs the
   const legacyJson = JSON.stringify(legacy);
   assert.equal(Object.hasOwn(JSON.parse(legacyJson), "warningGroups"), false);
   assert.equal(JSON.stringify(withChromeWarnings(legacy, [])), legacyJson);
-  const chrome = "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1.";
+  const chrome = "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1. "
+    + "brand-color over layer2 (group header hover background, group icon background, host hover background, host active background). "
+    + "See taproot-site theme resolve.";
   const completed = withChromeWarnings(legacy, [chrome]);
   const firstInert = legacy.warnings.findIndex((warning) => warning.includes("is not named in explicitMappingTokens"));
   const expected = legacy.warnings.toSpliced(firstInert, 0, chrome).slice(0, MAXIMUM_THEME_WARNINGS);

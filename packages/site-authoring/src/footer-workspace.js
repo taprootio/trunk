@@ -1,9 +1,11 @@
 import { HEX_DIGEST } from "./constants.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { appearanceImageIds } from "./appearance-contract.js";
+import { projectFooterContent } from "./footer-content.js";
 import { footerImageIds } from "./footer-contract.js";
 import { createHash } from "node:crypto";
 import { computeFooterContentHash, computeFooterDraftHash, stableJson } from "./footer-draft-hash.js";
+import { describeJsonDifferences } from "./json-path-diff.js";
 import { readManifest, readMediaManifest, writeManifest } from "./workspace.js";
 
 export const FOOTER_SETTINGS_FILE = "settings/site-publishing-preferences.json";
@@ -87,7 +89,7 @@ export async function advanceFooterManifest(
   siteId,
   footerSettings,
   expectedDraftHash,
-  { presentationRevision } = {},
+  { presentationRevision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations } = {},
 ) {
   const manifest = await readManifest(workspaceDir, siteId);
   const prior = requireFooterMetadata(manifest);
@@ -108,7 +110,7 @@ export async function advanceFooterManifest(
   // Update both baselines in one manifest write. The caller only supplies a
   // presentation revision when it is already safe for this workspace to own.
   if (presentationRevision !== undefined) {
-    manifest.presentation = presentationManifestEntry(presentationRevision);
+    manifest.presentation = presentationManifestEntry(presentationRevision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations);
   }
   await writeManifest(workspaceDir, manifest);
   return hash;
@@ -119,7 +121,7 @@ export async function advanceFooterManifest(
  * pulled at (TR00807): what `theme push` sends as its baseline, and what a
  * dry run compares the site's current revision against.
  */
-export function presentationManifestEntry(revision) {
+export function presentationManifestEntry(revision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations) {
   if (!SHA256.test(revision ?? "")) {
     throw new SiteAuthoringError(
       "api.presentation_contract",
@@ -127,7 +129,12 @@ export function presentationManifestEntry(revision) {
       { field: "revision" },
     );
   }
-  return { revision };
+  return {
+    revision,
+    ...(tagDestinations && Object.keys(tagDestinations).length > 0 ? { tagDestinations } : {}),
+    ...(recipeMetadataDestinations && Object.keys(recipeMetadataDestinations).length > 0 ? { recipeMetadataDestinations } : {}),
+    ...(authoredTagSlugs === undefined ? {} : { authoredTagSlugs }),
+  };
 }
 
 /**
@@ -182,7 +189,7 @@ export async function recordPendingPresentationSave(workspaceDir, siteId, { expe
       { field: "presentation.revision" },
     );
   }
-  manifest.presentation = { revision: baseline.revision, pending: { expectedRevision, changeSetHash, startedAt } };
+  manifest.presentation = { ...manifest.presentation, pending: { expectedRevision, changeSetHash, startedAt } };
   await writeManifest(workspaceDir, manifest);
 }
 
@@ -191,7 +198,7 @@ export async function clearPendingPresentationSave(workspaceDir, siteId) {
   const manifest = await readManifest(workspaceDir, siteId);
   const baseline = readPresentationBaseline(manifest);
   if (baseline === undefined || readPendingPresentationSave(manifest) === undefined) return;
-  manifest.presentation = presentationManifestEntry(baseline.revision);
+  delete manifest.presentation.pending;
   await writeManifest(workspaceDir, manifest);
 }
 
@@ -202,6 +209,36 @@ export function footerManifestEntry(footerSettings) {
     expectedContentHash: computeFooterContentHash(footerSettings),
     imageIds: footerImageIds(footerSettings),
   };
+}
+
+export function hasFooterContentEdits(footer, workspaceFooterSettings) {
+  return computeFooterContentHash(workspaceFooterSettings) !== footer.expectedContentHash;
+}
+
+/** Compare the same content fields and draft token that a footer save uses. */
+export function compareFooterContent(footer, current, proposed) {
+  const baseline = footer.expectedDraftHash;
+  const currentDraftHash = computeFooterDraftHash(current);
+  const { paths, truncated } = describeJsonDifferences(
+    { footerSettings: projectFooterContent(current) },
+    { footerSettings: projectFooterContent(proposed) },
+  );
+  return {
+    changed: paths.length > 0 || truncated,
+    draftHash: { baseline, current: currentDraftHash, stale: baseline !== currentDraftHash },
+    differences: { file: FOOTER_SETTINGS_FILE, paths, ...(truncated ? { truncated: true } : {}) },
+  };
+}
+
+export function reportFooterPreview({ changed, draftHash, differences }, onProgress) {
+  if (changed) {
+    onProgress(`${differences.file} differs at: ${differences.paths.join(", ")}${differences.truncated ? ", and more" : ""}.`);
+  } else {
+    onProgress("The workspace's footer content matches the site's draft.");
+  }
+  if (draftHash.stale) {
+    onProgress("The site's footer draft changed since this workspace was pulled. A footer push would refuse. Pull and reconcile the footer before retrying.");
+  }
 }
 
 /**
@@ -222,7 +259,7 @@ export function requireFooterContentPushed(footer, workspaceFooterSettings) {
       { field: "footer.expectedContentHash" },
     );
   }
-  if (computeFooterContentHash(workspaceFooterSettings) !== footer.expectedContentHash) {
+  if (hasFooterContentEdits(footer, workspaceFooterSettings)) {
     throw new SiteAuthoringError(
       "theme.unpushed_footer_content",
       `${FOOTER_SETTINGS_FILE} carries footer-content edits that 'theme push' would overwrite with the server's copy. `

@@ -1,4 +1,5 @@
 import { SiteAuthoringError } from "../errors.js";
+import { isRecipeStepLinkHref, recipeStepUnsupportedContentMessage } from "../recipe-step-contract.js";
 import { readBlockquoteMetadata, validateBlockquoteMetadata } from "./blockquote-metadata.js";
 import {
   canonicalizeComponentData,
@@ -91,11 +92,13 @@ const TABLE_DELIMITER_TOKEN_RE = new RegExp(
 const TABLE_DELIMITERISH_TOKEN_RE = /^:?-*:?$/u;
 
 function fail(code, construct, message, line, cause) {
-  return new SiteAuthoringError(
+  const error = new SiteAuthoringError(
     code,
     line === undefined ? message : `${message} (line ${line})`,
     { field: construct, cause },
   );
+  if (line !== undefined) Object.defineProperty(error, "markdownLine", { value: line });
+  return error;
 }
 
 // ---------------------------------------------------------------------------
@@ -128,7 +131,7 @@ function isBlank(text) {
  * name the line the author has to look at, including inside a blockquote or a
  * list item where the text has been re-indented.
  */
-function toLines(markdown) {
+function toLines(markdown, firstLine = 1) {
   const normalized = markdown.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   for (const character of normalized) {
     const codePoint = character.codePointAt(0);
@@ -136,7 +139,7 @@ function toLines(markdown) {
       throw fail(CODES.markdownControl, "control character", "The Markdown source contains a control character.");
     }
   }
-  return normalized.split("\n").map((text, index) => ({ text, number: index + 1 }));
+  return normalized.split("\n").map((text, index) => ({ text, number: firstLine + index }));
 }
 
 /**
@@ -294,6 +297,64 @@ function guardBlockConstructs(text, line, nextText) {
   }
 }
 
+function nextRecipeStepLine(lines, start, keepGoing) {
+  let next = start;
+  while (next < lines.length && keepGoing(expandLeadingTabs(lines[next].text))) next += 1;
+  return next;
+}
+
+// A step uses the same block recognizers. Skip discarded constructs without
+// resolving their media or parsing their payload as if it belonged to a step.
+function unsupportedRecipeStepBlock(lines, index, text) {
+  const nextText = expandLeadingTabs(lines[index + 1]?.text ?? "");
+  const table = tablePrelude(lines, index);
+  if (table) {
+    return ["table", nextRecipeStepLine(lines, table.headerIndex + 2, line => !isBlank(line) && tableRowCells(line) !== undefined)];
+  }
+  const fence = FENCE_RE.exec(text);
+  if (fence) {
+    const info = fence[3].trim();
+    const end = fenceClosing(fence[2]);
+    const type = info.startsWith("component:") ? "componentBlock"
+      : info === INLINE_FACTS_CONTRACT.markdown.fence ? "inlineFacts" : "codeBlock";
+    return [type, Math.min(lines.length, nextRecipeStepLine(lines, index + 1, line => !end.test(line)) + 1)];
+  }
+  if (indentOf(text) >= 4) {
+    return ["indentedCodeBlock", nextRecipeStepLine(lines, index + 1, line => indentOf(line) >= 4 || isBlank(line))];
+  }
+  if (ATX_RE.test(text)) return ["heading", index + 1];
+  if (SETEXT_RE.test(nextText) && !isBlockStart(text)) return ["heading", index + 2];
+  if (THEMATIC_RE.test(text)) return ["horizontalRule", index + 1];
+  if (BLOCKQUOTE_RE.test(text)) {
+    return ["blockquote", nextRecipeStepLine(lines, index + 1, line =>
+      BLOCKQUOTE_RE.test(line) || (!isBlank(line) && !isBlockStart(line)))];
+  }
+  if (STANDALONE_IMAGE_RE.test(text.trim())) return ["taprootImage", index + 1];
+  const list = BULLET_RE.test(text) ? [BULLET_RE, "bulletList"] : ORDERED_RE.test(text) ? [ORDERED_RE, "orderedList"] : undefined;
+  if (list) {
+    const [marker, type] = list;
+    return [type, nextRecipeStepLine(lines, index + 1, line => marker.test(line) || (!isBlank(line) && !isBlockStart(line)))];
+  }
+  if (BLOCKQUOTE_DIRECTIVE_LIKE_RE.test(text)) {
+    const marker = BLOCKQUOTE_CONTRACT.markdown.close;
+    const next = text.trim() === marker ? index + 1
+      : Math.min(lines.length, nextRecipeStepLine(lines, index + 1, line => line.trim() !== marker) + 1);
+    return ["blockquote", next];
+  }
+  if (SECTION_HEADER_LIKE_RE.test(text) || SECTION_CLOSE_RE.test(text)) {
+    const next = SECTION_CLOSE_RE.test(text) ? index + 1
+      : Math.min(lines.length, nextRecipeStepLine(lines, index + 1, line => !SECTION_CLOSE_RE.test(line)) + 1);
+    return ["section", next];
+  }
+  if (COLUMNS_DIRECTIVE_LIKE_RE.test(text)) {
+    const next = text.startsWith(":::columns")
+      ? Math.min(lines.length, nextRecipeStepLine(lines, index + 1, line => line.trim() !== ":::endcolumns") + 1)
+      : index + 1;
+    return ["columns", next];
+  }
+  return undefined;
+}
+
 async function parseBlocks(lines, context, depth) {
   if (depth > CONTENT_LIMITS.markdownNesting) {
     throw fail(
@@ -313,6 +374,19 @@ async function parseBlocks(lines, context, depth) {
     if (isBlank(text)) {
       index += 1;
       continue;
+    }
+
+    if (context.recipeStepIssues !== undefined) {
+      const unsupported = unsupportedRecipeStepBlock(lines, index, text);
+      if (unsupported !== undefined) {
+        const [type, next] = unsupported;
+        context.recipeStepIssues.push({
+          line: line.number,
+          message: recipeStepUnsupportedContentMessage(type),
+        });
+        index = next;
+        continue;
+      }
     }
 
     // Four columns of indentation is an indented code block in CommonMark,
@@ -436,9 +510,19 @@ async function parseBlocks(lines, context, depth) {
       continue;
     }
 
-    const consumed = await consumeParagraph(lines, index, context);
-    if (consumed.node) nodes.push(consumed.node);
-    index = consumed.next;
+    try {
+      const consumed = await consumeParagraph(lines, index, context);
+      if (consumed.node) nodes.push(consumed.node);
+      index = consumed.next;
+    } catch (error) {
+      if (context.recipeStepIssues === undefined || !(error instanceof SiteAuthoringError)) throw error;
+      context.recipeStepIssues.push({
+        line: error.markdownLine ?? line.number,
+        message: error.message.replace(/ \(line \d+\)$/u, ""),
+      });
+      index = nextRecipeStepLine(lines, index + 1, line =>
+        !isBlank(line) && !isBlockStart(line) && !STANDALONE_IMAGE_RE.test(line.trim()));
+    }
   }
 
   return nodes;
@@ -1255,31 +1339,48 @@ async function consumeParagraph(lines, start, context) {
     const line = lines[index];
     const text = expandLeadingTabs(line.text);
     if (isBlank(text)) break;
-    if (collected.length > 0) {
-      if (SETEXT_RE.test(text)) {
-        throw fail(
-          CODES.markdownSetext,
-          "setext heading",
-          "Setext headings are outside the supported subset; use '#' or '##'.",
-          line.number,
-        );
+    try {
+      if (collected.length > 0) {
+        if (SETEXT_RE.test(text)) {
+          throw fail(
+            CODES.markdownSetext,
+            "setext heading",
+            "Setext headings are outside the supported subset; use '#' or '##'.",
+            line.number,
+          );
+        }
+        if (tablePrelude(lines, index)) break;
+        if (isBlockStart(text)) break;
+        if (context.recipeStepIssues !== undefined && STANDALONE_IMAGE_RE.test(text.trim())) break;
       }
-      if (tablePrelude(lines, index)) break;
-      if (isBlockStart(text)) break;
+      guardBlockConstructs(text, line, index + 1 < lines.length ? expandLeadingTabs(lines[index + 1].text) : undefined);
+    } catch (error) {
+      if (context.recipeStepIssues === undefined || !(error instanceof SiteAuthoringError)) throw error;
+      // Parse the buffered inline text before resuming after the offending line.
+      context.recipeStepIssues.push({
+        line: error.markdownLine ?? line.number,
+        message: error.message.replace(/ \(line \d+\)$/u, ""),
+      });
+      index += 1;
+      break;
     }
-    guardBlockConstructs(text, line, index + 1 < lines.length ? expandLeadingTabs(lines[index + 1].text) : undefined);
     collected.push({ text: text.trim(), number: line.number, raw: text });
     index += 1;
   }
 
   const line = lines[start];
-  const joined = joinParagraphLines(collected);
+  const inlineSource = context.recipeStepIssues === undefined ? undefined : {
+    lineStarts: [],
+    offset: 0,
+    issues: context.recipeStepIssues,
+  };
+  const joined = joinParagraphLines(collected, inlineSource?.lineStarts);
   const standalone = STANDALONE_IMAGE_RE.exec(joined);
   if (standalone) {
     return { node: await imageNode(standalone[1], standalone[2], context, line), next: index };
   }
 
-  const content = parseInline(joined, context.scan, line.number, []);
+  const content = parseInline(joined, context.scan, line.number, [], inlineSource);
   return { node: content.length > 0 ? { type: "paragraph", content } : undefined, next: index };
 }
 
@@ -1291,13 +1392,14 @@ async function consumeParagraph(lines, start, context) {
  * stores continued text. Joining before the inline pass — rather than parsing
  * each line separately — is what lets `**bold` on one line close on the next.
  */
-function joinParagraphLines(collected) {
+function joinParagraphLines(collected, lineStarts) {
   let joined = "";
   collected.forEach((entry, position) => {
     const last = position === collected.length - 1;
     const hardBySpaces = /[ ]{2,}$/u.test(entry.raw);
     const hardByBackslash = /(^|[^\\])\\$/u.test(entry.text);
     const text = hardByBackslash ? entry.text.slice(0, -1) : entry.text;
+    lineStarts?.push({ offset: joined.length, line: entry.number });
     joined += text;
     if (last) return;
     joined += hardBySpaces || hardByBackslash ? HARD_BREAK : " ";
@@ -1456,7 +1558,41 @@ function findLinkTextEnd(text, start, scan, lineNumber) {
   return -1;
 }
 
-function parseInline(text, scan, lineNumber, marks) {
+function inlineSourceLine(source, offset, fallback) {
+  if (source === undefined) return fallback;
+  // Find the last physical line whose joined-text offset starts at or before
+  // this token. Recursive mark scans keep the same map with a shifted offset.
+  const position = source.offset + offset;
+  let start = 0;
+  let end = source.lineStarts.length;
+  while (start + 1 < end) {
+    const middle = start + Math.floor((end - start) / 2);
+    if (source.lineStarts[middle].offset <= position) start = middle;
+    else end = middle;
+  }
+  return source.lineStarts[start].line;
+}
+
+function sliceInlineSource(source, start) {
+  return source === undefined ? undefined : { ...source, offset: source.offset + start };
+}
+
+function reportInlineIssue(error, source) {
+  if (source === undefined) throw error;
+  source.issues.push({
+    line: error.markdownLine,
+    message: error.message.replace(/ \(line \d+\)$/u, ""),
+  });
+}
+
+function inlineImageEnd(text, index, scan, lineNumber) {
+  const bracket = findLinkTextEnd(text, index + 2, scan, lineNumber);
+  if (bracket < 0) return index + 2;
+  const end = text[bracket + 1] === "(" ? findDestinationEnd(text, bracket + 2, scan, lineNumber) : -1;
+  return Math.max(bracket, end) + 1;
+}
+
+function parseInline(text, scan, lineNumber, marks, source) {
   const nodes = [];
   let buffer = "";
   const flush = () => {
@@ -1489,32 +1625,40 @@ function parseInline(text, scan, lineNumber, marks) {
       continue;
     }
 
-    if (character === "&" && ENTITY_RE.test(text.slice(index))) {
-      throw fail(
+    const entity = character === "&" ? ENTITY_RE.exec(text.slice(index)) : null;
+    if (entity) {
+      reportInlineIssue(fail(
         CODES.markdownEntity,
         "HTML entity",
         "HTML entities are outside the supported subset; write the character itself.",
-        lineNumber,
-      );
+        inlineSourceLine(source, index, lineNumber),
+      ), source);
+      index += entity[0].length;
+      continue;
     }
 
     if (character === "<") {
       const rest = text.slice(index);
-      if (AUTOLINK_RE.test(rest)) {
-        throw fail(
+      const autolink = AUTOLINK_RE.exec(rest);
+      if (autolink) {
+        reportInlineIssue(fail(
           CODES.markdownAutolink,
           "autolink",
           "Autolinks are outside the supported subset; write [text](url).",
-          lineNumber,
-        );
+          inlineSourceLine(source, index, lineNumber),
+        ), source);
+        index += autolink[0].length;
+        continue;
       }
       if (HTML_TAG_RE.test(rest)) {
-        throw fail(
+        reportInlineIssue(fail(
           CODES.markdownHtml,
           "inline HTML",
           "Inline HTML is outside the supported subset; it would publish verbatim and unsanitised.",
-          lineNumber,
-        );
+          inlineSourceLine(source, index, lineNumber),
+        ), source);
+        index = Math.max(index, text.indexOf(">", index + 1)) + 1;
+        continue;
       }
       buffer += character;
       index += 1;
@@ -1522,7 +1666,7 @@ function parseInline(text, scan, lineNumber, marks) {
     }
 
     if (character === "`") {
-      const span = matchCodeSpan(text, index, scan, lineNumber);
+      const span = matchCodeSpan(text, index, scan, inlineSourceLine(source, index, lineNumber));
       if (span) {
         flush();
         nodes.push(textNode(normalizeCodeSpan(span.content), [...marks, { type: "code" }]));
@@ -1535,24 +1679,31 @@ function parseInline(text, scan, lineNumber, marks) {
     }
 
     if (character === "!" && text[index + 1] === "[") {
-      throw fail(
+      const sourceLine = inlineSourceLine(source, index, lineNumber);
+      reportInlineIssue(fail(
         CODES.markdownImage,
         "inline image",
-        "An image must stand alone in its own block; the document model has no inline image.",
-        lineNumber,
-      );
+        source === undefined
+          ? "An image must stand alone in its own block; the document model has no inline image."
+          : recipeStepUnsupportedContentMessage("inlineImage"),
+        sourceLine,
+      ), source);
+      index = inlineImageEnd(text, index, scan, sourceLine);
+      continue;
     }
 
     if (character === "[") {
       if (text[index + 1] === "^") {
-        throw fail(
+        reportInlineIssue(fail(
           CODES.markdownFootnote,
           "footnote",
           "Footnotes are outside the supported Markdown subset.",
-          lineNumber,
-        );
+          inlineSourceLine(source, index, lineNumber),
+        ), source);
+        index = Math.max(index, text.indexOf("]", index + 2)) + 1;
+        continue;
       }
-      const link = parseLink(text, index, scan, lineNumber, marks);
+      const link = parseLink(text, index, scan, lineNumber, marks, source);
       if (link) {
         flush();
         nodes.push(...link.nodes);
@@ -1564,7 +1715,7 @@ function parseInline(text, scan, lineNumber, marks) {
       continue;
     }
 
-    const emphasis = parseEmphasis(text, index, scan, lineNumber, marks);
+    const emphasis = parseEmphasis(text, index, scan, lineNumber, marks, source);
     if (emphasis) {
       flush();
       nodes.push(...emphasis.nodes);
@@ -1601,7 +1752,7 @@ const EMPHASIS_DELIMITERS = Object.freeze([
   { delimiter: "_", types: Object.freeze(["italic"]), underscore: true },
 ]);
 
-function parseEmphasis(text, index, scan, lineNumber, marks) {
+function parseEmphasis(text, index, scan, lineNumber, marks, source) {
   for (const candidate of EMPHASIS_DELIMITERS) {
     if (!text.startsWith(candidate.delimiter, index)) continue;
     if (!isFlanking(text, index, candidate.delimiter.length)) continue;
@@ -1610,69 +1761,61 @@ function parseEmphasis(text, index, scan, lineNumber, marks) {
     if (candidate.underscore && index > 0 && !/[\s\p{P}]/u.test(text[index - 1])) continue;
     if (candidate.types.some((type) => marks.some((mark) => mark.type === type))) continue;
     const from = index + candidate.delimiter.length;
-    const close = findClosing(text, from, candidate.delimiter, candidate.underscore, scan, lineNumber);
+    const close = findClosing(text, from, candidate.delimiter, candidate.underscore, scan, inlineSourceLine(source, index, lineNumber));
     if (close < 0) continue;
     const inner = text.slice(from, close);
     if (inner.trim() === "") continue;
     return {
-      nodes: parseInline(inner, scan, lineNumber, [...marks, ...candidate.types.map((type) => ({ type }))]),
+      nodes: parseInline(inner, scan, lineNumber, [...marks, ...candidate.types.map((type) => ({ type }))], sliceInlineSource(source, from)),
       end: close + candidate.delimiter.length,
     };
   }
   return undefined;
 }
 
-function parseLink(text, index, scan, lineNumber, marks) {
-  const textEnd = findLinkTextEnd(text, index + 1, scan, lineNumber);
+function parseLink(text, index, scan, lineNumber, marks, source) {
+  const line = inlineSourceLine(source, index, lineNumber);
+  const textEnd = findLinkTextEnd(text, index + 1, scan, line);
   if (textEnd < 0) return undefined;
   const after = text[textEnd + 1];
   if (after === "[") {
-    throw fail(
+    reportInlineIssue(fail(
       CODES.markdownReferenceLink,
       "reference link",
       "Reference-style links are outside the supported subset; write the URL inline.",
-      lineNumber,
-    );
+      line,
+    ), source);
+    const referenceEnd = findLinkTextEnd(text, textEnd + 2, scan, line);
+    return { nodes: [], end: Math.max(textEnd + 1, referenceEnd) + 1 };
   }
   if (after !== "(") return undefined;
 
-  const destinationEnd = findDestinationEnd(text, textEnd + 2, scan, lineNumber);
+  const destinationEnd = findDestinationEnd(text, textEnd + 2, scan, line);
   if (destinationEnd < 0) return undefined;
   const destination = text.slice(textEnd + 2, destinationEnd).trim();
+  const isAllowedDestination = source === undefined ? isSafeUrl : isRecipeStepLinkHref;
+  const before = source?.issues.length;
+  let refusal;
   if (marks.some((mark) => mark.type === "link")) {
-    throw fail(CODES.markdownLink, "link", "Links cannot be nested.", lineNumber);
+    refusal = "Links cannot be nested.";
+  } else if (destination.startsWith("<")) {
+    refusal = "Pointy-bracket link destinations are outside the supported subset; write the URL directly.";
+  } else if (/\s/u.test(destination)) {
+    refusal = source === undefined
+      ? "Link titles are outside the supported subset; the document model has nowhere to put one."
+      : "Use a plain link destination and put the title in attribute braces.";
+  } else if (destination === "" || !isAllowedDestination(destination)) {
+    refusal = "A link destination must be a safe HTTP(S), mailto, tel, non-protocol-relative root, fragment, query, or relative URL without backslashes or ASCII controls; the renderer drops an unsafe link and publishes only its text.";
   }
-  if (destination.startsWith("<")) {
-    throw fail(
-      CODES.markdownLink,
-      "link",
-      "Pointy-bracket link destinations are outside the supported subset; write the URL directly.",
-      lineNumber,
-    );
-  }
-  if (/\s/u.test(destination)) {
-    throw fail(
-      CODES.markdownLink,
-      "link",
-      "Link titles are outside the supported subset; the document model has nowhere to put one.",
-      lineNumber,
-    );
-  }
-  if (destination === "" || !isSafeUrl(destination)) {
-    throw fail(
-      CODES.markdownLink,
-      "link",
-      "A link destination must be a safe HTTP(S), mailto, tel, non-protocol-relative root, fragment, query, or relative URL without backslashes or ASCII controls; the renderer drops an unsafe link and publishes only its text.",
-      lineNumber,
-    );
-  }
+  if (refusal !== undefined) reportInlineIssue(fail(CODES.markdownLink, "link", refusal, line), source);
 
-  const options = parseLinkAttributes(text, destinationEnd + 1, lineNumber);
+  const options = parseLinkAttributes(text, destinationEnd + 1, line, source);
   const attrs = { href: destination, ...options?.attrs };
   const inner = text.slice(index + 1, textEnd);
-  const nodes = parseInline(inner, scan, lineNumber, [...marks, { type: "link", attrs }]);
-  if (nodes.length === 0) {
-    throw fail(CODES.markdownLink, "link", "A link must have text.", lineNumber);
+  const innerMarks = refusal === undefined ? [...marks, { type: "link", attrs }] : marks;
+  const nodes = parseInline(inner, scan, lineNumber, innerMarks, sliceInlineSource(source, index + 1));
+  if (nodes.length === 0 && before === source?.issues.length) {
+    reportInlineIssue(fail(CODES.markdownLink, "link", "A link must have text.", line), source);
   }
   return { nodes, end: options ? options.end : destinationEnd + 1 };
 }
@@ -1683,32 +1826,53 @@ function parseLink(text, index, scan, lineNumber, marks) {
  * Braces that start `{rel=` or `{target=` are attributes and must be well
  * formed; any other brace after a link stays literal text.
  */
-function parseLinkAttributes(text, from, lineNumber) {
+function parseLinkAttributes(text, from, lineNumber, source) {
+  const recipeStep = source !== undefined;
   const rest = text.slice(from);
-  if (!/^\{\s*(?:rel|target)\s*=/u.test(rest)) return undefined;
-  const match = /^\{((?:\s*(?:rel|target)="[^"\\{}]*")+)\s*\}/u.exec(rest);
-  const pairs = match ? [...match[1].matchAll(/(rel|target)="([^"]*)"/gu)] : [];
-  const names = pairs.map((pair) => pair[1]);
-  if (!match || new Set(names).size !== names.length) {
-    throw fail(
+  const prefix = recipeStep ? /^\{\s*[A-Za-z][\w-]*\s*=/u : /^\{\s*(?:rel|target)\s*=/u;
+  if (!prefix.test(rest)) return undefined;
+  const attributes = recipeStep ? /^\{((?:\s*[A-Za-z][\w-]*="[^"\\{}]*")+)\s*\}/u
+    : /^\{((?:\s*(?:rel|target)="[^"\\{}]*")+)\s*\}/u;
+  const match = attributes.exec(rest);
+  const pairs = match ? [...match[1].matchAll(/([A-Za-z][\w-]*)="([^"]*)"/gu)] : [];
+  if (!match || (!recipeStep && new Set(pairs.map(pair => pair[1])).size !== pairs.length)) {
+    reportInlineIssue(fail(
       CODES.markdownLink,
       "link attributes",
       'Write a link\'s attributes right after it as {rel="nofollow" target="_blank"}: each at most once, '
         + "double-quoted. Escape a literal brace as \\{.",
-      lineNumber,
-    );
+      inlineSourceLine(source, from, lineNumber),
+    ), source);
+    return { attrs: {}, end: from + Math.max(0, rest.indexOf("}")) + 1 };
   }
   const attrs = {};
-  for (const [, name, value] of pairs) {
+  const seen = new Set();
+  for (const pair of pairs) {
+    const [, name, value] = pair;
+    const line = inlineSourceLine(source, from + 1 + pair.index, lineNumber);
+    if (seen.has(name)) {
+      reportInlineIssue(fail(CODES.markdownLink, "link attributes", `A link repeats the ${name} attribute.`, line), source);
+      continue;
+    }
+    seen.add(name);
+    if (name === "title" && recipeStep) {
+      attrs.title = value;
+      continue;
+    }
+    if (name !== "rel" && name !== "target") {
+      reportInlineIssue(fail(CODES.markdownLink, "link attributes", `A recipe step link does not support the ${name} attribute.`, line), source);
+      continue;
+    }
     if (name === "target") {
       const target = value.trim().toLowerCase();
       if (!LINK_TARGETS.includes(target)) {
-        throw fail(
+        reportInlineIssue(fail(
           CODES.linkTarget,
           "link target",
           `A link's target is "_blank" (open in a new tab) or "_self"; "${value}" is not one.`,
-          lineNumber,
-        );
+          line,
+        ), source);
+        continue;
       }
       attrs.target = target;
       continue;
@@ -1716,7 +1880,7 @@ function parseLinkAttributes(text, from, lineNumber) {
     const tokens = value.trim().toLowerCase().split(/\s+/u).filter(Boolean);
     const unknown = tokens.filter((token) => !LINK_REL_TOKENS.includes(token));
     if (tokens.length === 0 || unknown.length > 0) {
-      throw fail(
+      reportInlineIssue(fail(
         CODES.linkRel,
         "link rel",
         `A link's rel takes space-separated link types from ${LINK_REL_TOKENS.join(", ")}; ${
@@ -1724,8 +1888,9 @@ function parseLinkAttributes(text, from, lineNumber) {
             ? `${unknown.map((token) => `"${token}"`).join(", ")} ${unknown.length === 1 ? "is" : "are"} not one`
             : "this one is empty"
         }.`,
-        lineNumber,
-      );
+        line,
+      ), source);
+      continue;
     }
     // Vocabulary order, so a written rel can never read as the editor's old
     // default ("noopener noreferrer nofollow"), which means no choice.
@@ -1907,14 +2072,19 @@ export async function markdownToProseMirror(markdown, options = {}) {
     );
   }
 
-  const lines = toLines(markdown);
-  rejectFrontMatter(lines);
+  const recipeStepIssues = options.recipeStep === true ? [] : undefined;
+  const lines = toLines(markdown, recipeStepIssues === undefined ? 1 : options.firstLine);
+  if (recipeStepIssues === undefined) rejectFrontMatter(lines);
   const content = await parseBlocks(
     lines,
-    { resolveImage, scan: createScanBudget(), blockPlacement: "root" },
+    { resolveImage, scan: createScanBudget(), blockPlacement: "root", recipeStepIssues },
     0,
   );
   const document = { type: "doc", content };
+  if (recipeStepIssues !== undefined) {
+    recipeStepIssues.sort((left, right) => left.line - right.line);
+    return { doc: document, recipeStepIssues };
+  }
   if (!documentIsPresent(document)) {
     throw fail(
       CODES.markdownEmpty,

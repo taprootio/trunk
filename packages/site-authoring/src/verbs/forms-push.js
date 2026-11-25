@@ -236,9 +236,17 @@ export async function formsPush(invocation) {
     } catch (caught) {
       // The site checks the recorded version and settings under its own lock,
       // which is what closes the gap between the comparison above and the write.
-      const error = caught instanceof ApiError && (caught.hasField("ExpectedVersion") || caught.hasField("ExpectedSettings"))
-        ? changedOnTheSite(form.key, caught, applied)
-        : caught;
+      let error = caught;
+      if (caught instanceof ApiError && (caught.hasField("ExpectedVersion") || caught.hasField("ExpectedSettings"))) {
+        error = changedOnTheSite(form.key, caught, applied);
+      } else if (caught instanceof ApiError && caught.descriptionFor("Sink") === "newsletter_disabled") {
+        error = new SiteAuthoringError(
+          "forms.newsletter_disabled",
+          `${formFileName(form.key)}: Taproot has disabled newsletter capture. Set sink to 'none' to keep collecting `
+            + "form submissions, or ask a Taproot administrator to turn on Site Forms → Newsletter sink enabled.",
+          { field: `${formFileName(form.key)}:sink`, status: caught.status },
+        );
+      }
       if (error instanceof SiteAuthoringError) {
         const completed = results.filter((item) => item.action !== "unchanged").map((item) => item.key);
         if (applied.settings || applied.definition) completed.push(form.key);

@@ -81,6 +81,7 @@ export const SITE_CHECK_WORDING = Object.freeze({
   "seo.description_missing": () => "has no description; add a short account of what the page offers",
   "seo.description_short": (finding) => `has a description of ${finding.detail} characters; consider adding useful detail (guidance: ${DESCRIPTION_MINIMUM_LENGTH}–${DESCRIPTION_WARN_LENGTH})`,
   "seo.description_long": (finding) => `has a description of ${finding.detail} characters; consider shortening it (guidance: ${DESCRIPTION_MINIMUM_LENGTH}–${DESCRIPTION_WARN_LENGTH})`,
+  "seo.place_review_author_missing": () => "has no credited reviewer; Google review snippets require a reviewer name",
   "seo.description_matches_title": () => "has a description that repeats its title; explain what readers will find",
   "footer.word_breaks": (finding) => footerFindingWords(finding),
   "brand.logo_on_surface": finding => {
@@ -120,6 +121,7 @@ export const SITE_CHECK_REMEDIES = Object.freeze({
   "seo.description_missing": `Add a short description of what the page offers, ${AFTER_PAGE_FIX}.`,
   "seo.description_short": `Add useful detail so the description runs ${DESCRIPTION_MINIMUM_LENGTH}–${DESCRIPTION_WARN_LENGTH} characters, ${AFTER_PAGE_FIX}.`,
   "seo.description_long": `Shorten the description to ${DESCRIPTION_MINIMUM_LENGTH}–${DESCRIPTION_WARN_LENGTH} characters, ${AFTER_PAGE_FIX}.`,
+  "seo.place_review_author_missing": `Assign a reviewer on the page, ${AFTER_PAGE_FIX}.`,
   "seo.description_matches_title": `Rewrite the description to say what readers will find, not repeat the title, ${AFTER_PAGE_FIX}.`,
 });
 
@@ -151,6 +153,9 @@ function footerFindingWords(finding) {
   const widthName = Object.hasOwn(FOOTER_FIT_WIDTH_LABELS, width)
     ? FOOTER_FIT_WIDTH_LABELS[width].toLowerCase()
     : undefined;
+  if (region === "aside-button") {
+    return `the footer button '${finding.subject}' may overflow ${widthName ? `at ${widthName} width` : "at this width"}. Shorten its label or choose a link style`;
+  }
   const advice = FOOTER_REGION_ADVICE[region] ?? "Widen the region or shorten the text";
   return `'${finding.subject}' may break mid-word ${widthName === undefined ? "at this width" : `at ${widthName} width`}. ${advice}`;
 }
@@ -163,6 +168,18 @@ export function describeSiteFinding(finding) {
 
 // Progress names this many; the JSON list is bounded by bytes instead.
 export const MAXIMUM_PROGRESS_LINES = 20;
+const metadataRules = new Set(METADATA_RULE_IDS);
+
+function progressPriority({ rule, severity }) {
+  if (severity === "error") return 0;
+  return metadataRules.has(rule) ? 2 : 1;
+}
+
+/** Keep publish warnings ahead of recurring title and description advice in the capped terminal list. */
+export function siteFindingsForProgress(items) {
+  return items.toSorted((left, right) => progressPriority(left) - progressPriority(right))
+    .slice(0, MAXIMUM_PROGRESS_LINES);
+}
 
 const rulesRunningAt = (point) => SITE_CHECK_RULES.filter((rule) => rule.runsAt.includes(point)).map((rule) => rule.id);
 
@@ -179,6 +196,7 @@ function structureFindingsFor(page) {
   return pageStructureFindings(
     {
       freeForm,
+      reviewAuthorMissing: page.reviewAuthorMissing,
       body: freeForm ? page.document : undefined,
       ...localAuthoringMetadata({
         title: page.title,
@@ -220,8 +238,7 @@ export function evaluateOfflineSiteChecks({
     for (const finding of [...linkFindings, ...structureFindingsFor(page)]) found.push({ page, finding });
   }
   for (const finding of footer.findings) found.push({ finding });
-  // Errors first, then in catalogue order, so the bounded list and the progress lines keep the rules that
-  // matter most when a large site raises a frequent one (a missing description) on every page.
+  // Keep severity and catalogue order in the byte-capped JSON list.
   const catalogueOrder = (ruleId) => SITE_CHECK_RULES.findIndex((rule) => rule.id === ruleId);
   const severityOrder = (finding) => (finding.severity === "error" ? 0 : 1);
   found.sort((left, right) =>
@@ -240,10 +257,11 @@ export function evaluateOfflineSiteChecks({
       subject,
       ...(finding.detail === "" ? {} : { detail: finding.detail }),
     };
-    if (items.length < MAXIMUM_PROGRESS_LINES) {
-      onProgress(`Warning: ${item.file} ${describeSiteFinding({ ...finding, subject })}.`);
-    }
     items.push(item);
+  }
+  for (const item of siteFindingsForProgress(items)) {
+    const words = describeSiteFinding({ ruleId: item.rule, subject: item.subject, detail: item.detail ?? "" });
+    onProgress(`Warning: ${item.file} ${words}.`);
   }
   if (items.length > MAXIMUM_PROGRESS_LINES) {
     onProgress(`Warning: ${items.length - MAXIMUM_PROGRESS_LINES} more site check finding(s); see findings.`);

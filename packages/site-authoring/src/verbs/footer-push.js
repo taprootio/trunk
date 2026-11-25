@@ -1,17 +1,18 @@
-import { PRESENTATION_REVISION, saveSiteFooterSettings, withRefusalGuidance } from "../api.js";
+import { getSettingsGroup, PRESENTATION_REVISION, saveSiteFooterSettings, withRefusalGuidance } from "../api.js";
 import { VERB_FOOTER_PUSH } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { FOOTER_PRESENTATION_FIELDS, projectFooterContent } from "../footer-content.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
 import { computeFooterDraftHash } from "../footer-draft-hash.js";
-import { readFooterBrandInputs } from "../footer-brand-inputs.js";
-import { buildFooterFitInput } from "../footer-fit.js";
+import { readFooterFitInput } from "../footer-brand-inputs.js";
 import { evaluateOfflineSiteChecks } from "../site-check-findings.js";
 import {
   advanceFooterManifest,
+  compareFooterContent,
   FOOTER_SETTINGS_FILE,
   readFooterWorkspaceContext,
   readPresentationBaseline,
+  reportFooterPreview,
 } from "../footer-workspace.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "../settings-catalog.js";
@@ -67,10 +68,11 @@ function translateConcurrency(error) {
 export async function footerPush(invocation) {
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
+  const dryRun = invocation.dryRun === true;
   // One advisory line before this verb does any work, and only when the
   // exchange said the platform is paused. It changes nothing else: the write
   // still runs and its refusal still classifies as platform_paused (TR00692).
-  warnIfExternalWritesPaused(session, VERB_FOOTER_PUSH);
+  if (!dryRun) warnIfExternalWritesPaused(session, VERB_FOOTER_PUSH);
   const context = await readFooterWorkspaceContext(config.workspaceDir, siteId);
   const { document: document_, footerSettings } = validateFooterWorkspaceDocument(
     await readWorkspaceJson(config.workspaceDir, FOOTER_SETTINGS_FILE, WORKSPACE_LIMITS.settingsBytes),
@@ -85,9 +87,29 @@ export async function footerPush(invocation) {
   const footerChecks = evaluateOfflineSiteChecks({
     pagePaths: [],
     footerOnly: true,
-    footerInput: buildFooterFitInput(footerSettings, await readFooterBrandInputs(config.workspaceDir, footerSettings)),
+    footerInput: await readFooterFitInput(config.workspaceDir, footerSettings),
     onProgress,
   });
+
+  if (dryRun) {
+    const response = await withRefusalGuidance(onProgress, VERB_FOOTER_PUSH, () =>
+      getSettingsGroup(client, siteId, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES));
+    const current = response.sitePublishingPreferences?.footerSettings;
+    if (!isPlainObject(current)) {
+      throw new SiteAuthoringError("api.footer_settings_contract", "Taproot returned no draft footer document.", {
+        field: "footerSettings",
+      });
+    }
+    const preview = compareFooterContent(context.footer, projectFooterSettingsForWorkspace(current), footerSettings);
+    reportFooterPreview(preview, onProgress);
+    onProgress("Dry run: nothing was written.");
+    return successResult(VERB_FOOTER_PUSH, siteId, {
+      dryRun: true,
+      footerFile: FOOTER_SETTINGS_FILE,
+      ...preview,
+      ...footerChecks,
+    });
+  }
 
   let response;
   try {
@@ -140,6 +162,9 @@ export async function footerPush(invocation) {
     }
     await advanceFooterManifest(config.workspaceDir, siteId, saved, footerDraftHash, {
       presentationRevision: advances ? response.presentationRevision : undefined,
+      tagDestinations: context.manifest.presentation?.tagDestinations,
+      recipeMetadataDestinations: context.manifest.presentation?.recipeMetadataDestinations,
+      authoredTagSlugs: context.manifest.presentation?.authoredTagSlugs,
     });
   } catch (error) {
     if (error instanceof SiteAuthoringError) throw error.withCompletedWrites(["footerSettings"]);
