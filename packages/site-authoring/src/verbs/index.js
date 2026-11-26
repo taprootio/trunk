@@ -3,6 +3,7 @@ import {
   VERB_APPROVE,
   VERB_AUTHORS_ADD,
   VERB_AUTHORS_LIST,
+  VERB_AUTHORS_SET,
   VERB_DELIVERY_CHECK,
   VERB_DEPLOY,
   VERB_CHANGELOG,
@@ -47,7 +48,7 @@ import {
   VERB_WHOAMI,
 } from "../constants.js";
 import { approve } from "./approve.js";
-import { authorsAdd, authorsList } from "./authors.js";
+import { authorsAdd, authorsList, authorsSet } from "./authors.js";
 import { changelog } from "./changelog.js";
 import { deliveryCheck } from "./delivery-check.js";
 import { deploy } from "./deploy.js";
@@ -137,7 +138,7 @@ import { whoami } from "./whoami.js";
  *   placeId,       // places category clear: [placeId]
  *   pagePaths,     // approve: narrow to these page paths; with none, every
  *                  //   draft the workspace manifest tracks is staged
- *   authorHandle,  // authors add: the handle of the site author to create
+ *   authorHandle,  // authors add / set: the handle of the site author to create or change
  *   deletePagePath, // pages delete: the one tracked page to delete
  *   pageId,        // preview page: the one persisted draft UUID to render
  *   previewIds,    // preview revoke: [page UUID, snapshot UUID]
@@ -175,6 +176,7 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_PAGES_DELETE]: pagesDelete,
   [VERB_AUTHORS_LIST]: authorsList,
   [VERB_AUTHORS_ADD]: authorsAdd,
+  [VERB_AUTHORS_SET]: authorsSet,
   [VERB_NAV_PUSH]: navPush,
   [VERB_PLAN]: plan,
   [VERB_PLACES_SEARCH]: placesSearch,

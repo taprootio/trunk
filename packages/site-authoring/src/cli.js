@@ -23,6 +23,7 @@ import {
   VERB_APPROVE,
   VERB_AUTHORS_ADD,
   VERB_AUTHORS_LIST,
+  VERB_AUTHORS_SET,
   VERB_DELIVERY_CHECK,
   VERB_DEPLOY,
   VERB_STAGING_REVIEW,
@@ -397,10 +398,46 @@ const VERBS = Object.freeze([
     summary: "Create a site author, someone a page can be credited to who has no Taproot account.",
     note: "Give the handle (lowercase letters, digits and single hyphens, at most 64 characters; it never changes) "
       + "and --name, the name readers see on the byline. --email is optional: it is kept private, never published, "
-      + "and lets the person be linked to a Taproot account later. Then credit pages to the author with "
+      + "and lets the person be linked to a Taproot account later. --link-page <site path or resourceId> or "
+      + "--link-url <address> gives the byline a link, one or the other (authors.link_conflict): a page is named by "
+      + "the path .taproot-site-manifest.json records for it ('/' for the home page) and a web address is an "
+      + "absolute http or https address. --image <media path or image id> shows an image from the site's media "
+      + "library beside the byline; a path is resolved through .taproot-site-media.json. A page path or media path "
+      + "the workspace does not record is refused before any request (authors.link_page_unknown, "
+      + "authors.image_unknown); the site refuses an address it cannot link (authors.link_url_invalid) and an id "
+      + "that is not this site's page or image (the same codes). Then credit pages to the author with "
       + "'author: <handle>' in a page's front matter or 'pages meta set <path> --author <handle>'. A handle the site "
       + "already has under another name is refused (authors.handle_taken); under the same name it succeeds with "
-      + "existing: true. authors.json is updated with the new author.",
+      + "existing: true. A link or image is compared only when its option was passed, so repeating a command after "
+      + "someone added a link still succeeds; a passed value that differs is refused with authors.handle_taken and "
+      + "points at 'authors set'. authors.json is updated with the new author.",
+  },
+  {
+    name: VERB_AUTHORS_SET,
+    surface: SURFACE_STANDARD,
+    // A change to the name, link or image of an author on published pages
+    // queues a deployment, so a content-only credential would always be
+    // refused there. One static declaration per verb: an email-only change
+    // asks for both too (TR01401).
+    capabilities: [CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS],
+    tokens: ["authors", "set"],
+    positionals: "authorHandle",
+    authorOptions: true,
+    authorSet: true,
+    summary: "Change a site author's name, private email, byline link or image.",
+    note: "Names one site author by handle and sends only the options given; everything else keeps its stored value. "
+      + "--name changes the name readers see and --email the private address (--no-email removes it). --link-page "
+      + "<site path or resourceId> or --link-url <address> sets the byline link, replacing the other kind; --no-link "
+      + "removes it. --image <media path or image id> sets the image from the site's media library and --no-image "
+      + "removes it. With no option the command is refused (authors.set_empty), as are options that contradict each "
+      + "other (authors.link_conflict for --link-page with --link-url or --no-link with either, "
+      + "authors.image_conflict for --image with --no-image, authors.email_conflict for --email with --no-email), "
+      + "before any request. A page or media path the workspace does not record is authors.link_page_unknown or "
+      + "authors.image_unknown, and the site refuses an unusable address (authors.link_url_invalid) or id the same "
+      + "way. A handle the site does not have is authors.handle_unknown. Changing the name, link or image of an "
+      + "author who appears on published pages queues one production deployment, so the credential needs the "
+      + "deployments capability and the account must be allowed to deploy; otherwise the change is refused with "
+      + "authors.deployment_refused, or while a deployment is running. authors.json is refreshed.",
   },
   {
     name: VERB_PAGES_PUSH,
@@ -434,7 +471,8 @@ const VERBS = Object.freeze([
       + "exits 0. Once images are set, nextStep is approve while any selected page holds a draft and deploy --staging "
       + "otherwise. "
       + "A page is created without an author unless its source names one ('author:' in the front matter, or 'pages "
-      + "meta set --author'); the pages created that way are listed in pages.authorless with how to credit them. "
+      + "meta set --author'); the pages created that way are listed in pages.authorless with how to credit them, except one whose "
+      + "typed source names a displayAuthor (a site author's handle the byline shows instead of the member). "
       + "The homepage is recorded with an empty path, so address it as '/'. "
       + "A selected path resolves to its one authoritative source from metadata alone, and that page is then validated "
       + "exactly as a whole push would validate it — site binding, manifest integrity, live create-or-update "
@@ -1112,8 +1150,10 @@ function verbHelp(verb) {
     ? " <page-path>"
     : verb.positionals === "metaPagePath"
     ? " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>]"
+    : verb.positionals === "authorHandle" && verb.authorSet
+    ? " <handle> [--name <display-name>] [--email <address> | --no-email] [--link-page <path> | --link-url <address> | --no-link] [--image <path> | --no-image]"
     : verb.positionals === "authorHandle"
-    ? " <handle> --name <display-name> [--email <address>]"
+    ? " <handle> --name <display-name> [--email <address>] [--link-page <path> | --link-url <address>] [--image <path>]"
     : verb.positionals === "imageId"
     ? " <image-id>"
     : verb.positionals
@@ -1160,8 +1200,16 @@ function verbHelp(verb) {
   --if-missing           Save only while the stored default is still null; cannot clear.`
     : "";
   const authorOptions = verb.authorOptions
-    ? `\n  --name <text>        The name readers see on the byline (required).
-  --email <address>    A private address, kept to link the person to an account later (optional).`
+    ? `\n  --name <text>        The name readers see on the byline${verb.authorSet ? "" : " (required)"}.
+  --email <address>    A private address, kept to link the person to an account later (optional).
+  --link-page <ref>    Link the byline to a page: its path from the manifest ('/' for home) or its resourceId.
+  --link-url <address> Link the byline to a web address (absolute http or https). Not with --link-page.
+  --image <ref>        Show an image from the media library: its media path or image id.${verb.authorSet
+      ? `
+  --no-email           Remove the private address.
+  --no-link            Remove the byline link.
+  --no-image           Remove the image.`
+      : ""}`
     : "";
   const jsonOption = verb.json && !verb.resolveOptions
     ? "\n  --json           Emit the stable JSON contract (operational output is always JSON)."
@@ -1295,6 +1343,24 @@ function matchVerb(arguments_) {
   }
   return matched;
 }
+
+/** The `authors add` and `authors set` options and the invocation field each fills (TR01401). */
+const AUTHOR_VALUE_OPTIONS = Object.freeze({
+  "--name": "authorName",
+  "--email": "authorEmail",
+  "--link-page": "authorLinkPage",
+  "--link-url": "authorLinkUrl",
+  "--image": "authorImage",
+});
+const AUTHOR_CLEAR_OPTIONS = Object.freeze({
+  "--no-email": "authorNoEmail",
+  "--no-link": "authorNoLink",
+  "--no-image": "authorNoImage",
+});
+const AUTHOR_INVOCATION_FIELDS = Object.freeze([
+  ...Object.values(AUTHOR_VALUE_OPTIONS),
+  ...Object.values(AUTHOR_CLEAR_OPTIONS),
+]);
 
 /** The `link build` options and the invocation field each fills. */
 const LINK_OPTION_FIELDS = Object.freeze({
@@ -1589,7 +1655,7 @@ function parseMetaOption(arguments_, index, option) {
   return candidate;
 }
 
-/** The text after --author, --name (authors add) or --email: one printable value, bounded. */
+/** The text after --author or an `authors add` / `authors set` option: one printable value, bounded. */
 function parseAuthorOption(arguments_, index, option, { allowEmpty = false } = {}) {
   const candidate = arguments_[index + 1];
   if (
@@ -1729,8 +1795,7 @@ function parseArguments(arguments_) {
   let metaTitle;
   let metaDescription;
   let metaAuthor;
-  let authorName;
-  let authorEmail;
+  const authorValues = {};
   const positionals = [];
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
@@ -1902,16 +1967,22 @@ function parseArguments(arguments_) {
       index += 1;
       continue;
     }
-    if (verb.authorOptions && (argument === "--name" || argument === "--email")) {
+    if (verb.authorOptions && Object.hasOwn(AUTHOR_VALUE_OPTIONS, argument)) {
       const value = parseAuthorOption(rest, index, argument);
-      if (argument === "--name") {
-        if (authorName !== undefined) throw usageError("cli.duplicate_option", "--name may be supplied only once.");
-        authorName = value;
-      } else {
-        if (authorEmail !== undefined) throw usageError("cli.duplicate_option", "--email may be supplied only once.");
-        authorEmail = value;
+      const field = AUTHOR_VALUE_OPTIONS[argument];
+      if (authorValues[field] !== undefined) {
+        throw usageError("cli.duplicate_option", `${argument} may be supplied only once.`);
       }
+      authorValues[field] = value;
       index += 1;
+      continue;
+    }
+    if (verb.authorSet && Object.hasOwn(AUTHOR_CLEAR_OPTIONS, argument)) {
+      const field = AUTHOR_CLEAR_OPTIONS[argument];
+      if (authorValues[field] !== undefined) {
+        throw usageError("cli.duplicate_option", `${argument} may be supplied only once.`);
+      }
+      authorValues[field] = true;
       continue;
     }
     if (verb.keyName && argument === "--name") {
@@ -2049,11 +2120,11 @@ function parseArguments(arguments_) {
   if (verb.imageListOptions) imageListOptions(imageValues);
   if (verb.imageDescriptionOptions) imageDescriptionOptions(imageValues);
   if (verb.positionals === "authorHandle" && positionals.length !== 1) {
-    throw usageError("authors.handle_missing", "authors add needs exactly one handle, such as jane-doe.", {
+    throw usageError("authors.handle_missing", `${verb.name} needs exactly one handle, such as jane-doe.`, {
       field: "handle",
     });
   }
-  if (verb.authorOptions && authorName === undefined) {
+  if (verb.authorOptions && !verb.authorSet && authorValues.authorName === undefined) {
     throw usageError("authors.name_missing", "authors add needs --name, the name readers see on the byline.", {
       field: "name",
     });
@@ -2123,8 +2194,7 @@ function parseArguments(arguments_) {
     ...(metaTitle === undefined ? {} : { metaTitle }),
     ...(metaDescription === undefined ? {} : { metaDescription }),
     ...(metaAuthor === undefined ? {} : { metaAuthor }),
-    ...(authorName === undefined ? {} : { authorName }),
-    ...(authorEmail === undefined ? {} : { authorEmail }),
+    ...authorValues,
     positionals: verb.positionals
       ? {
         key: verb.positionals,
@@ -2230,8 +2300,7 @@ export async function runCli({
       ...(parsed.metaTitle === undefined ? {} : { metaTitle: parsed.metaTitle }),
       ...(parsed.metaDescription === undefined ? {} : { metaDescription: parsed.metaDescription }),
       ...(parsed.metaAuthor === undefined ? {} : { metaAuthor: parsed.metaAuthor }),
-      ...(parsed.authorName === undefined ? {} : { authorName: parsed.authorName }),
-      ...(parsed.authorEmail === undefined ? {} : { authorEmail: parsed.authorEmail }),
+      ...Object.fromEntries(AUTHOR_INVOCATION_FIELDS.filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       ...Object.fromEntries(["pageSize", "pageToken", "missingDescription", "imageDescription", "clearDescription", "expectedRevision", "onlyIfMissing"]
         .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       capabilities: parsed.capabilities,

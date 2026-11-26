@@ -1,4 +1,5 @@
 import { FREE_FORM_TEMPLATE_VERSION, TEMPLATE_TYPE_FREE_FORM } from "./api.js";
+import { normalizeAuthorHandle } from "./authors-contract.js";
 import { authoredTagSlug, validateAuthoredTagNames } from "./authored-tag-names.js";
 import { isVideoEmbedId } from "./content/video-embed-url.js";
 import { hasControlCharacter, SiteAuthoringError } from "./errors.js";
@@ -15,7 +16,7 @@ import { recipeStepProblems } from "./recipe-step-contract.js";
  * Free-form keeps its historical shape (the ProseMirror document itself). The
  * other templates use a small wrapper:
  *
- *     { "template": "recipe", "displayDate": "2024-05-01", "coverImageId": "…", "data": { … } }
+ *     { "template": "recipe", "displayDate": "2024-05-01", "displayAuthor": "jane-doe", "showOnProfile": false, "coverImageId": "…", "data": { … } }
  *
  * `pull` writes that wrapper, a Markdown source is converted into it, and
  * `pages push` turns it into the API's `PageTemplate`. Because all three meet
@@ -63,7 +64,7 @@ export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "descrip
  * its bare document, which has nowhere to carry them, so it does not accept
  * them.
  */
-const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "coverImage", "tags"]);
+const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "displayAuthor", "showOnProfile", "coverImage", "tags"]);
 
 /** Front-matter fields only one template accepts. Others are refused for it. */
 const TEMPLATE_FRONT_MATTER_KEYS = Object.freeze({
@@ -379,6 +380,43 @@ export function requireDisplayDate(value, file) {
   return value;
 }
 
+/**
+ * A page's display author (TR01402): a site author's handle, folded, or ""
+ * to clear it. Every handle names an author, including `none`; a member's
+ * email address is not one, because only a site author can be a byline.
+ */
+export function requireDisplayAuthor(value, file) {
+  if (value === "") return value;
+  const handle = normalizeAuthorHandle(value);
+  if (handle === undefined) {
+    throw fail(
+      "pages.display_author_invalid",
+      `'${file}' declares displayAuthor '${typeof value === "string" ? value.slice(0, 80) : ""}', which is not a `
+        + "site author's handle (lowercase letters, digits and single hyphens, such as jane-doe). Use '' to clear it.",
+      file,
+    );
+  }
+  return handle;
+}
+
+/**
+ * Whether the page may appear on its author's Taproot profile (TR01403): the
+ * literal `true` or `false`. A `.pm.json` document holds a JSON boolean; a
+ * Markdown front-matter line holds the text (`fromText`), which an unquoted or
+ * quoted literal both give. Anything else, a JSON string included, is refused
+ * so a typo never leaves a page on a profile its author meant to keep it off.
+ */
+export function requireShowOnProfile(value, file, { fromText = false } = {}) {
+  if (typeof value === "boolean") return value;
+  if (fromText && (value === "true" || value === "false")) return value === "true";
+  throw fail(
+    "pages.show_on_profile_invalid",
+    `'${file}' declares showOnProfile ${typeof value === "string" ? `'${value.slice(0, 80)}'` : "with a value"}, which is `
+      + `not ${fromText ? "true or false" : "a JSON boolean (true or false)"}.`,
+    file,
+  );
+}
+
 // ── Canonical data per template ──────────────────────────────────────────────
 
 const INGREDIENT_KEYS = ["rawText", "quantity", "unit", "name", "parsed"];
@@ -635,10 +673,12 @@ function canonicalSourceData(template, data, file) {
  * The canonical workspace document for a typed page, with keys in one fixed
  * order. The order is part of the byte-stability contract.
  */
-function typedDocument(template, { displayDate, coverImageId, tags, data }) {
+function typedDocument(template, { displayDate, displayAuthor, showOnProfile, coverImageId, tags, data }) {
   return {
     template,
     ...(displayDate === undefined ? {} : { displayDate }),
+    ...(displayAuthor === undefined ? {} : { displayAuthor }),
+    ...(showOnProfile === undefined ? {} : { showOnProfile }),
     ...(coverImageId === undefined ? {} : { coverImageId }),
     ...(tags === undefined ? {} : { tags }),
     data,
@@ -647,7 +687,7 @@ function typedDocument(template, { displayDate, coverImageId, tags, data }) {
 
 /** Validates a parsed `.pm.json` that declares a template, and returns its canonical form. */
 export function typedDocumentFromJson(parsed, file) {
-  requireKeys(parsed, ["template", "displayDate", "coverImageId", "tags", "data"], file, "document");
+  requireKeys(parsed, ["template", "displayDate", "displayAuthor", "showOnProfile", "coverImageId", "tags", "data"], file, "document");
   const template = requireTemplateName(parsed.template, file);
   const tags = Object.hasOwn(parsed, "tags") ? requireSourceTags(template, parsed.tags, file).names : undefined;
   if (template === TEMPLATE_FREE_FORM) {
@@ -658,21 +698,25 @@ export function typedDocumentFromJson(parsed, file) {
       file,
     );
   }
-  if ((template === TEMPLATE_GENERATED || template === TEMPLATE_LEGAL) && (parsed.displayDate !== undefined || parsed.coverImageId !== undefined)) {
+  if ((template === TEMPLATE_GENERATED || template === TEMPLATE_LEGAL) && (parsed.displayDate !== undefined || parsed.displayAuthor !== undefined || parsed.showOnProfile !== undefined || parsed.coverImageId !== undefined)) {
     throw fail(
       "pages.document_shape",
-      `'${file}' is a ${template} page, which has no displayDate or coverImageId of its own: its document is `
+      `'${file}' is a ${template} page, which has no displayDate, displayAuthor, showOnProfile or coverImageId of its own: its document is `
         + "{ template, data }.",
       file,
     );
   }
   const displayDate = parsed.displayDate === undefined ? undefined : requireDisplayDate(parsed.displayDate, file);
+  const displayAuthor = parsed.displayAuthor === undefined ? undefined : requireDisplayAuthor(parsed.displayAuthor, file);
+  const showOnProfile = parsed.showOnProfile === undefined ? undefined : requireShowOnProfile(parsed.showOnProfile, file);
   let coverImageId;
   if (parsed.coverImageId !== undefined) {
     coverImageId = parsed.coverImageId === "" ? "" : requireIdentifier(parsed.coverImageId, file, "coverImageId");
   }
   return typedDocument(template, {
     displayDate,
+    displayAuthor,
+    showOnProfile,
     coverImageId,
     tags,
     data: canonicalSourceData(template, parsed.data, file),
@@ -784,6 +828,11 @@ export function workspaceDocumentFromPage(page, listedTemplateType) {
     displayDate: !generated && typeof page.displayDate === "string" && page.displayDate !== ""
       ? page.displayDate
       : undefined,
+    displayAuthor: !generated && typeof page.displayAuthor === "string" && page.displayAuthor !== ""
+      ? normalizeAuthorHandle(page.displayAuthor)
+      : undefined,
+    // Written only when the page is kept off its author's profile, as the date is written only when there is one.
+    showOnProfile: !generated && page.showOnProfile === false ? false : undefined,
     coverImageId: !generated && typeof page.coverImageId === "string" && page.coverImageId !== ""
       ? page.coverImageId
       : undefined,
@@ -820,6 +869,10 @@ export function sentDisplayDate(wireType) {
   const name = templateNameForWireType(wireType);
   return name !== undefined && name !== TEMPLATE_FREE_FORM && name !== TEMPLATE_GENERATED && name !== TEMPLATE_LEGAL;
 }
+
+/** `displayAuthor` and `showOnProfile` travel with the same four byline templates as `displayDate` (TR01402, TR01403). */
+export const sentDisplayAuthor = sentDisplayDate;
+export const sentShowOnProfile = sentDisplayDate;
 
 // The nodes the API accepts in an album or recipe introduction
 // (`MembershipTermsDocumentRules.AllowedNodeTypes`). A page body accepts
@@ -1019,6 +1072,8 @@ export function wirePageFields(document_) {
   if ([TEMPLATE_FREE_FORM, TEMPLATE_LEGAL].includes(documentTemplate(document_))) return {};
   return definedEntries([
     ["displayDate", document_.displayDate],
+    ["displayAuthor", document_.displayAuthor],
+    ["showOnProfile", document_.showOnProfile],
     ["coverImageId", document_.coverImageId],
   ]);
 }
@@ -1281,6 +1336,10 @@ export async function typedDocumentFromMarkdown({
   if (template === TEMPLATE_LEGAL) throw legalMarkdownFault(file);
   const tags = fields.has("tags") ? parseMarkdownTags(fields.get("tags"), file) : undefined;
   const displayDate = fields.has("displayDate") ? requireDisplayDate(fields.get("displayDate"), file) : undefined;
+  const displayAuthor = fields.has("displayAuthor") ? requireDisplayAuthor(fields.get("displayAuthor"), file) : undefined;
+  const showOnProfile = fields.has("showOnProfile")
+    ? requireShowOnProfile(fields.get("showOnProfile"), file, { fromText: true })
+    : undefined;
   let coverImageId;
   if (fields.has("coverImage")) {
     const reference = fields.get("coverImage");
@@ -1324,7 +1383,7 @@ export async function typedDocumentFromMarkdown({
   return typedDocumentFromJson(
     {
       template,
-      ...definedEntries([["displayDate", displayDate], ["coverImageId", coverImageId], ["tags", tags]]),
+      ...definedEntries([["displayDate", displayDate], ["displayAuthor", displayAuthor], ["showOnProfile", showOnProfile], ["coverImageId", coverImageId], ["tags", tags]]),
       data: withoutUndefined(data),
     },
     file,

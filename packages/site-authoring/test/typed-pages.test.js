@@ -485,6 +485,88 @@ test("a display date must be a real date the API can parse", async (context) => 
   }
 });
 
+test("a display author is a site author's handle: set, cleared or absent, in both source formats", async (context) => {
+  const markdown = (line) => `---\ntitle: T\npath: t\ntemplate: article\n${line}---\n\nx\n`;
+  const set = (await readSource(context, "set.md", markdown("displayAuthor: Jane-Doe\n"))).document;
+  const cleared = (await readSource(context, "cleared.md", markdown('displayAuthor: ""\n'))).document;
+  const absent = (await readSource(context, "absent.md", markdown(""))).document;
+
+  // The handle is folded, an empty value is kept so a push clears, and an absent key stays absent.
+  assert.equal(set.displayAuthor, "jane-doe");
+  assert.deepEqual(wirePageFields(set), { displayAuthor: "jane-doe" });
+  assert.equal(cleared.displayAuthor, "");
+  assert.deepEqual(wirePageFields(cleared), { displayAuthor: "" });
+  assert.equal("displayAuthor" in absent, false);
+  assert.deepEqual(wirePageFields(absent), {});
+  assert.deepEqual(Object.keys(typedDocumentFromJson({ template: "article", displayAuthor: "a", data: absent.data }, "p.pm.json")), [
+    "template",
+    "displayAuthor",
+    "data",
+  ]);
+
+  // Every handle names an author, so `none` survives a pull and the document round trip.
+  const pulled = workspaceDocumentFromPage({ displayAuthor: "none", ...pageEcho(absent) }, "TEMPLATE_TYPE_ARTICLE");
+  assert.equal(pulled.displayAuthor, "none");
+  assert.deepEqual(typedDocumentFromJson(pulled, "p.pm.json"), pulled);
+  assert.equal("displayAuthor" in workspaceDocumentFromPage({ displayAuthor: "", ...pageEcho(absent) }, "TEMPLATE_TYPE_ARTICLE"), false);
+
+  // A member's email address and text that is no handle are refused, in either format.
+  for (const bad of ["owner@example.com", "Not A Handle", "double--hyphen"]) {
+    await assert.rejects(readSource(context, "bad.md", markdown(`displayAuthor: ${bad}\n`)), {
+      code: "pages.display_author_invalid",
+    });
+    assert.throws(() => typedDocumentFromJson({ template: "article", displayAuthor: bad, data: absent.data }, "p.pm.json"), {
+      code: "pages.display_author_invalid",
+    });
+  }
+});
+
+test("showOnProfile is true or false: a Markdown literal or a JSON boolean, and nothing else", async (context) => {
+  const markdown = (line) => `---\ntitle: T\npath: t\ntemplate: article\n${line}---\n\nx\n`;
+  const off = (await readSource(context, "off.md", markdown("showOnProfile: false\n"))).document;
+  const on = (await readSource(context, "on.md", markdown('showOnProfile: "true"\n'))).document;
+  const absent = (await readSource(context, "absent.md", markdown(""))).document;
+
+  assert.equal(off.showOnProfile, false);
+  assert.deepEqual(wirePageFields(off), { showOnProfile: false });
+  assert.equal(on.showOnProfile, true);
+  assert.deepEqual(wirePageFields(on), { showOnProfile: true });
+  assert.equal("showOnProfile" in absent, false);
+  assert.deepEqual(wirePageFields(absent), {});
+  assert.equal(typedDocumentFromJson({ template: "article", showOnProfile: false, data: absent.data }, "p.pm.json").showOnProfile, false);
+
+  for (const bad of ["yes", "False", "1", "null", '""']) {
+    await assert.rejects(readSource(context, "bad.md", markdown(`showOnProfile: ${bad}\n`)), {
+      code: "pages.show_on_profile_invalid",
+    });
+  }
+  // A JSON document holds a boolean, so even the right word as a string is refused.
+  for (const bad of ["false", "true", 0, null]) {
+    assert.throws(() => typedDocumentFromJson({ template: "article", showOnProfile: bad, data: absent.data }, "p.pm.json"), {
+      code: "pages.show_on_profile_invalid",
+    });
+  }
+
+  // A pulled document names the key only when the page is kept off the profile.
+  const pulled = (showOnProfile) =>
+    workspaceDocumentFromPage({ showOnProfile, ...pageEcho(absent) }, "TEMPLATE_TYPE_ARTICLE");
+  assert.equal(pulled(false).showOnProfile, false);
+  assert.equal("showOnProfile" in pulled(true), false);
+  assert.equal("showOnProfile" in pulled(undefined), false);
+  assert.deepEqual(typedDocumentFromJson(pulled(false), "p.pm.json"), pulled(false));
+});
+
+test("the display author is a front-matter key of the four byline templates only", () => {
+  for (const template of ["article", "album", "recipe", "place-review"]) {
+    assert.ok(frontMatterKeysFor(template).includes("displayAuthor"), template);
+    assert.ok(frontMatterKeysFor(template).includes("showOnProfile"), template);
+  }
+  for (const template of ["free-form", "generated", "legal"]) {
+    assert.equal(frontMatterKeysFor(template).includes("displayAuthor"), false, template);
+    assert.equal(frontMatterKeysFor(template).includes("showOnProfile"), false, template);
+  }
+});
+
 test("reports every unsupported Markdown recipe block by section, step and source line", async (context) => {
   const lines = [
     "---",
@@ -979,7 +1061,7 @@ test("legal drafts project defaults and omit assigned metadata, then round-trip 
     assert.throws(() => typedDocumentFromJson({ ...pulled, data: { ...pulled.data, [key]: "1" } }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }
-  for (const key of ["displayDate", "coverImageId"]) {
+  for (const key of ["displayDate", "displayAuthor", "showOnProfile", "coverImageId"]) {
     assert.throws(() => typedDocumentFromJson({ ...pulled, [key]: "" }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }

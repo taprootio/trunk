@@ -67,7 +67,9 @@ import {
   PAGE_TEMPLATES,
   requireTemplateName,
   RETIRED_GENERATED_PAGE_KINDS,
+  sentDisplayAuthor,
   sentDisplayDate,
+  sentShowOnProfile,
   TEMPLATE_FREE_FORM,
   TEMPLATE_GENERATED,
   templateFrontMatterFault,
@@ -118,6 +120,7 @@ import {
   workspacePageSourceBodyHash,
   writeManifest,
   writeWorkspaceJson,
+  mediaReferenceCandidates,
 } from "../workspace.js";
 
 /**
@@ -199,6 +202,7 @@ const RESOLUTION_METADATA_CODES = new Set([
   "pages.front_matter_invalid",
   "pages.front_matter_unknown",
   "pages.front_matter_duplicate",
+  "pages.display_author_invalid",
   "pages.metadata_missing",
   "pages.path_missing",
   "pages.path_unsupported",
@@ -267,6 +271,17 @@ export function parseFrontMatter(source, file) {
         "pages.front_matter_unknown",
         `'${file}' declares unsupported front-matter field '${key}'. `
           + `Supported fields: ${[...FRONT_MATTER_KEYS].join(", ")}.`,
+        key,
+      ));
+      continue;
+    }
+    // A bare `displayAuthor:` reads as empty, and empty clears the pen name. Only a quoted empty value may
+    // do that, so an unfinished line cannot put the member's own byline back on the page (TR01402).
+    if (key === "displayAuthor" && rawValue.trim() === "") {
+      record(documentError(
+        "pages.display_author_invalid",
+        `'${file}' declares displayAuthor with no value. Write displayAuthor: "" to clear the display author, `
+          + "or a site author's handle.",
         key,
       ));
       continue;
@@ -366,21 +381,6 @@ function unwrapProseMirrorDocument(parsed, file) {
     `'${file}' is not a ProseMirror document: expected a top-level object with "type": "doc".`,
     file,
   );
-}
-
-/**
- * The candidate keys a Markdown image reference could match in the media
- * manifest. Authors write `./media/hero.png`, `media/hero.png`, or
- * `/media/hero.png` for the same file, and a resolver that accepted only one
- * spelling would refuse content that is plainly correct.
- */
-function mediaReferenceCandidates(reference) {
-  if (typeof reference !== "string" || reference === "") return [];
-  const withoutQuery = reference.split("#")[0].split("?")[0];
-  const stripped = withoutQuery.replace(/^\.\//u, "").replace(/^\/+/u, "");
-  const candidates = new Set([reference, withoutQuery, stripped]);
-  if (!stripped.includes("/")) candidates.add(`media/${stripped}`);
-  return [...candidates];
 }
 
 function makeResolveImage(mediaManifest, file) {
@@ -679,29 +679,33 @@ export function requireReconciledRevision({ file, pagePath, target, entry, obser
 }
 
 /**
- * The same guard for a typed page's display date, which the revision does not
- * cover. It refuses only when this push would change a date that moved on the
- * site since the workspace last saw it: an unset date is left alone by the
- * update, and a pull that showed the operator a conflict has already handed
- * them the site's version.
+ * The same guard for a typed page's display date, display author and showOnProfile, which the
+ * revision does not cover. It refuses only when this push would change a value
+ * that moved on the site since the workspace last saw it: an unset value is
+ * left alone by the update, and a pull that showed the operator a conflict has
+ * already handed them the site's version. `key` names the value in the
+ * document, the target, the baseline and the observed record, and `label` the
+ * value in the refusal (TR01402).
  */
-function requireReconciledDisplayDate({ file, pagePath, target, entry, document_, observed }) {
-  const sent = documentTemplate(document_) === TEMPLATE_FREE_FORM ? undefined : document_.displayDate;
-  const recorded = entry?.baseline?.displayDate;
-  const live = target.displayDate;
+function requireReconciledPageValue(key, label, { file, pagePath, target, entry, document_, observed }) {
+  const sent = documentTemplate(document_) === TEMPLATE_FREE_FORM ? undefined : document_[key];
+  const recorded = entry?.baseline?.[key];
+  const live = target[key];
   if (sent === undefined || recorded === undefined) return;
-  // A refused pull records the date it showed. Only that date is overridable: a
-  // page whose date moved again since is refused again, like a moved revision.
-  // A record from a pull that named no date still counts as having shown it.
-  if (observed !== undefined && (observed.displayDate === undefined || observed.displayDate === live)) return;
-  if (typeof recorded !== "string" || live === recorded || live === sent) return;
+  // A refused pull records the value it showed. Only that value is overridable: a
+  // page whose value moved again since is refused again, like a moved revision.
+  // A record from a pull that named no value still counts as having shown it.
+  if (observed !== undefined && (observed[key] === undefined || observed[key] === live)) return;
+  if (live === recorded || live === sent) return;
+  // A flag reads as true or false. An empty text value reads as "not set": "none" is a handle a site may use.
+  const shown = (value) => typeof value === "boolean" ? String(value) : value ? `'${value}'` : "not set";
   throw new SiteAuthoringError(
     "pages.push_conflict",
-    `Page '${pagePath || "/"}' has a different display date on the site (${live || "none"}) than the one this `
-      + `workspace last reconciled with (${recorded || "none"}), and '${file}' would replace it with `
-      + `${sent || "none"}. No page was pushed. Run 'taproot-site pull' to adopt the site's date, or delete `
+    `Page '${pagePath || "/"}' has a different ${label} on the site (${shown(live)}) than the one this `
+      + `workspace last reconciled with (${shown(recorded)}), and '${file}' would replace it with `
+      + `${shown(sent)}. No page was pushed. Run 'taproot-site pull' to adopt the site's ${label}, or delete `
       + `'${file}' and pull again.`,
-    { field: file, alternatives: [recorded, live] },
+    { field: file, alternatives: [String(recorded), String(live)] },
   );
 }
 
@@ -814,6 +818,12 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
   }
   if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "tags")) {
     throw documentError("pages.tags_unsupported", `'${file}' declares tags, which the free-form template does not accept.`, "tags");
+  }
+  // Dropping one of these silently would publish the page under the member's own byline (TR01402, TR01403).
+  for (const key of ["displayAuthor", "showOnProfile"]) {
+    if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, key)) {
+      throw documentError("pages.document_shape", `'${file}' declares ${key}, which the free-form template does not accept.`, key);
+    }
   }
   return { document: normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body };
 }
@@ -1073,6 +1083,11 @@ export function liveAuthorsRefresher({ client, workspaceDir, siteId, write, onPr
   };
 }
 
+/** The display author a write left on the page: what the site reports, else what was declared. */
+function displayAuthorAfterWrite(page, summary) {
+  return summary.displayAuthor || page.document.displayAuthor || "";
+}
+
 /**
  * Decides what a page says about its author before anything is sent
  * (TR01196). `declared` is what the source (or, for a `.pm.json` page, its
@@ -1137,6 +1152,30 @@ async function resolvePageAuthor({ file, pagePath, declared, recorded, markdown,
     }
   }
   return { author: reference.value, sendAuthor: true, unverified };
+}
+
+/**
+ * Checks a declared display author against the site's authors (TR01402), as
+ * `resolvePageAuthor` checks a new author: `authors.json` first, then, online,
+ * the site's own list once, refusing only a handle the site really lacks. An
+ * offline run cannot ask, so it flags the handle as unverified. The empty value
+ * clears the display author and a value the site already holds needs no check.
+ */
+async function checkDisplayAuthor({ file, declared, held, knownAuthors, refreshAuthors }) {
+  if (declared === undefined || declared === "" || declared === held) return {};
+  let known = authorKnown(await knownAuthors(), declared);
+  if (known === true) return {};
+  if (refreshAuthors === undefined) return known === false ? { unverified: true } : {};
+  known = authorKnown(await refreshAuthors(), declared);
+  if (known === false) {
+    throw documentError(
+      "pages.display_author_unknown",
+      `'${file}' names displayAuthor '${declared}', who is not one of the site's authors. Run 'taproot-site authors `
+        + "list' to see the handles, or 'taproot-site authors add' to create a site author.",
+      file,
+    );
+  }
+  return {};
 }
 
 /**
@@ -1516,7 +1555,9 @@ export async function planPages({
           if (sourceTemplate === TEMPLATE_LEGAL) legalRevisionGuard = guard;
           else {
             if (tagIntent === undefined) requireReconciledRevision(guard);
-            requireReconciledDisplayDate({ ...guard, document_, observed });
+            requireReconciledPageValue("displayDate", "display date", { ...guard, document_, observed });
+            requireReconciledPageValue("displayAuthor", "display author", { ...guard, document_, observed });
+            requireReconciledPageValue("showOnProfile", "showOnProfile setting", { ...guard, document_, observed });
           }
         }
       }
@@ -1569,6 +1610,15 @@ export async function planPages({
           knownAuthors: getRecordedAuthors,
           refreshAuthors: getLiveAuthors,
         });
+      const displayAuthor = generated
+        ? {}
+        : await checkDisplayAuthor({
+          file,
+          declared: document_.displayAuthor,
+          held: online && target !== undefined ? target.displayAuthor : baseline?.displayAuthor,
+          knownAuthors: getRecordedAuthors,
+          refreshAuthors: getLiveAuthors,
+        });
       contentKey = contentKeyFor(authorship.author);
       // An author the site no longer holds is a change to send, however the
       // source compares with the record.
@@ -1604,8 +1654,15 @@ export async function planPages({
           file,
         );
       }
+      // The byline the page will have after this push (TR01402): the declared
+      // display author, none after an explicit clear, else the site's value.
+      const declaredDisplayAuthor = document_.displayAuthor;
+      const siteDisplayAuthor = (online && target !== undefined ? target.displayAuthor : baseline?.displayAuthor) ?? "";
       const reviewAuthorMissing = documentTemplate(document_) === TEMPLATE_PLACE_REVIEW
         && authorship.author === ""
+        && (declaredDisplayAuthor ?? siteDisplayAuthor) === ""
+        // The site's own flag decides for a page it already has, so a display author cleared by this
+        // push shows its warning on the next run, once the site reports the page without a credit.
         && (online && target !== undefined
           ? target.reviewAuthorMissing === true
           : targetEntry?.pageId === undefined || targetEntry.reviewAuthorMissing === true);
@@ -1623,6 +1680,7 @@ export async function planPages({
         sendAuthor: authorship.sendAuthor,
         reviewAuthorMissing,
         ...(authorship.unverified === true ? { authorUnverified: true } : {}),
+        ...(displayAuthor.unverified === true ? { displayAuthorUnverified: true } : {}),
         document: document_,
         sourceFormat: source.sourceFormat,
         sourceHash: source.sourceHash,
@@ -1940,6 +1998,7 @@ export async function pagesPush(invocation) {
           action: page.action,
           status: summary.status,
           ...(page.author === "" ? {} : { author: page.author }),
+          ...(displayAuthorAfterWrite(page, summary) === "" ? {} : { displayAuthor: displayAuthorAfterWrite(page, summary) }),
         });
         // `entry?.` because a hand-edited manifest can hold a null in the list,
         // and a raw TypeError here would collapse to an opaque `site.failed`
@@ -1992,6 +2051,11 @@ export async function pagesPush(invocation) {
             // Recorded for the pages whose push sends a date, so the next push
             // can tell a date the site changed from one it already holds.
             ...(sentDisplayDate(page.templateType) ? { displayDate: summary.displayDate } : {}),
+            // Recorded from the handle the write's answer returns, so a second
+            // push with no pull between compares with what the site holds now.
+            ...(sentDisplayAuthor(page.templateType) ? { displayAuthor: summary.displayAuthor } : {}),
+            // The value the write's answer returns, in the workspace's sense (TR01403).
+            ...(sentShowOnProfile(page.templateType) ? { showOnProfile: summary.showOnProfile } : {}),
             ...(heldAuthor === "" ? {} : { author: heldAuthor }),
           },
           pendingApproval: true,
@@ -2077,7 +2141,8 @@ export async function pagesPush(invocation) {
 
     // Pages are authorless unless a source names an author, and an owner
     // otherwise finds the missing byline only after publishing (TR01196).
-    const authorless = applied.filter((entry) => entry.action === "created" && entry.author === undefined);
+    const authorless = applied.filter((entry) =>
+      entry.action === "created" && entry.author === undefined && entry.displayAuthor === undefined);
     if (authorless.length > 0) {
       onProgress(
         `${authorless.length} page(s) were created without an author, so they publish with no byline. To credit one, `

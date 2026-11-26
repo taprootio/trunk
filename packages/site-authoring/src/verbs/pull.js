@@ -25,7 +25,12 @@ import {
 } from "../constants.js";
 import { tagDestinationCatalogSlugs } from "../appearance-contract.js";
 import { validateAuthoredTagNames } from "../authored-tag-names.js";
-import { AUTHORS_FILE_NAME, parseAuthorReference, projectAuthorsForWorkspace } from "../authors-contract.js";
+import {
+  AUTHORS_FILE_NAME,
+  normalizeAuthorHandle,
+  parseAuthorReference,
+  projectAuthorsForWorkspace,
+} from "../authors-contract.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry } from "../footer-workspace.js";
 import { describeJsonDifferences, reportableDifferencePaths } from "../json-path-diff.js";
@@ -53,7 +58,9 @@ import {
   isAuthorableTemplateType,
   isGeneratedTemplateType,
   projectAuthoredTagSnapshot,
+  sentDisplayAuthor,
   sentDisplayDate,
+  sentShowOnProfile,
   supportsAuthoredTagWireType,
   TEMPLATE_LEGAL,
   workspaceDocumentFromPage,
@@ -689,6 +696,17 @@ function trackedDisplayDate(page, templateType) {
   return sentDisplayDate(templateType) ? (typeof page.displayDate === "string" ? page.displayDate : "") : undefined;
 }
 
+/** The display author a read reports for a page whose push sends one ("" for none), or `undefined` for other pages. */
+function trackedDisplayAuthor(page, templateType) {
+  if (!sentDisplayAuthor(templateType)) return undefined;
+  return typeof page.displayAuthor === "string" ? normalizeAuthorHandle(page.displayAuthor) ?? "" : "";
+}
+
+/** Whether a read says the page may be on its author's profile, or `undefined` for pages that carry no such setting. */
+function trackedShowOnProfile(page, templateType) {
+  return sentShowOnProfile(templateType) ? page.showOnProfile !== false : undefined;
+}
+
 function notThisSite(message, field) {
   // One code for one situation: "this workspace is not provably this site's."
   // The remedy is the same for every branch below — a fresh directory — and an
@@ -840,6 +858,8 @@ export async function pull(invocation) {
       const sourceBodyHash = supportsAuthoredTagWireType(summary.templateType) ? remoteHash : undefined;
       const revision = normalizePageBodyRevision(page.bodyRevision);
       const displayDate = trackedDisplayDate(page, summary.templateType);
+      const displayAuthor = trackedDisplayAuthor(page, summary.templateType);
+      const showOnProfile = trackedShowOnProfile(page, summary.templateType);
       return {
         source,
         entry: {
@@ -859,6 +879,8 @@ export async function pull(invocation) {
             ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
             ...(revision === undefined ? {} : { revision }),
             ...(displayDate === undefined ? {} : { displayDate }),
+            ...(displayAuthor === undefined ? {} : { displayAuthor }),
+            ...(showOnProfile === undefined ? {} : { showOnProfile }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
             ...(confirmedTags === undefined ? {} : {
               authoredTagRevision: confirmedTags.revision,
@@ -1202,7 +1224,18 @@ export async function pull(invocation) {
       const dateChanged = remoteDisplayDate !== undefined
         && source.baseline?.displayDate !== undefined
         && source.baseline.displayDate !== remoteDisplayDate;
-      const remoteChanged = revisionChanged || dateChanged;
+      // The display author is page content like the date and is compared the
+      // same way (TR01402). A baseline written before it counts as not having
+      // seen the value, so such a workspace pulls without a conflict.
+      const remoteDisplayAuthor = trackedDisplayAuthor(page, summary.templateType);
+      const displayAuthorChanged = remoteDisplayAuthor !== undefined
+        && source.baseline?.displayAuthor !== undefined
+        && source.baseline.displayAuthor !== remoteDisplayAuthor;
+      const remoteShowOnProfile = trackedShowOnProfile(page, summary.templateType);
+      const showOnProfileChanged = remoteShowOnProfile !== undefined
+        && source.baseline?.showOnProfile !== undefined
+        && source.baseline.showOnProfile !== remoteShowOnProfile;
+      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged || showOnProfileChanged;
       // Markdown is one-way, so a Markdown source can never be rewritten from
       // the site's document and is always kept. A ProseMirror source can be
       // refreshed — but only over content the author has not edited since the
@@ -1338,6 +1371,8 @@ export async function pull(invocation) {
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
+            ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
+            ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           }
           : {
@@ -1353,6 +1388,8 @@ export async function pull(invocation) {
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
+            ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
+            ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           },
         // A conflict preserves the site's version whatever kept the source: the
@@ -1383,6 +1420,10 @@ export async function pull(invocation) {
         // the record showed must match too or its differences are stale.
         const alreadyShown = observed !== undefined
           && observed.displayDate === remoteDisplayDate
+          && (remoteDisplayAuthor === undefined || observed.displayAuthor === undefined
+            || observed.displayAuthor === remoteDisplayAuthor)
+          && (remoteShowOnProfile === undefined || observed.showOnProfile === undefined
+            || observed.showOnProfile === remoteShowOnProfile)
           && (revision === undefined
             ? observed.revision === undefined && observed.remoteHash === remoteHash
             : observed.revision === revision);
@@ -1421,6 +1462,8 @@ export async function pull(invocation) {
             observedRevision: revision,
             observedRemoteHash: remoteHash,
             observedDisplayDate: remoteDisplayDate,
+            observedDisplayAuthor: remoteDisplayAuthor,
+            observedShowOnProfile: remoteShowOnProfile,
             observedRevisionFile: internalPageObservedRevisionFile(summary.pageId),
           });
         }
@@ -1488,6 +1531,8 @@ export async function pull(invocation) {
             ? { remoteHash: conflict.observedRemoteHash }
             : { revision: conflict.observedRevision }),
           ...(conflict.observedDisplayDate === undefined ? {} : { displayDate: conflict.observedDisplayDate }),
+          ...(conflict.observedDisplayAuthor === undefined ? {} : { displayAuthor: conflict.observedDisplayAuthor }),
+          ...(conflict.observedShowOnProfile === undefined ? {} : { showOnProfile: conflict.observedShowOnProfile }),
           ...(conflict.differences === undefined ? {} : { differences: conflict.differences }),
         });
       }

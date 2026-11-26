@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { atomicWriteFile } from "./atomic-file.js";
 import { AUTHORED_TAG_SLUG, MAX_AUTHORED_TAG_NAME_SCALARS, MAX_AUTHORED_TAGS } from "./authored-tag-names.js";
-import { parseAuthorReference } from "./authors-contract.js";
+import { normalizeAuthorHandle, parseAuthorReference } from "./authors-contract.js";
 import { LIMITS } from "./constants.js";
 import { hasAsciiControl, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 import { isSystemPageTypeTag } from "./page-type-tags.js";
@@ -264,6 +264,8 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     // The date the refusal showed, for a typed page. A date edit does not move
     // the revision, so the record has to name it to say what was seen.
     displayDate: normalizeBaselineDisplayDate(parsed.displayDate),
+    displayAuthor: normalizeBaselineDisplayAuthor(parsed.displayAuthor),
+    showOnProfile: normalizeBaselineShowOnProfile(parsed.showOnProfile),
     differences: normalizeObservedDifferences(parsed.differences),
   };
 }
@@ -421,6 +423,19 @@ function normalizeBaselineDisplayDate(value) {
   return typeof value === "string" && (value === "" || /^\d{4}-\d{2}-\d{2}$/u.test(value)) ? value : undefined;
 }
 
+// A site author's handle or "" (no display author). Anything else is a damaged
+// baseline member, and a baseline written before TR01402 has none: it counts as
+// not having seen the value.
+function normalizeBaselineDisplayAuthor(value) {
+  return value === "" || (typeof value === "string" && normalizeAuthorHandle(value) === value) ? value : undefined;
+}
+
+// A boolean (TR01403). A baseline written before showOnProfile existed has
+// none: it counts as not having seen the value.
+function normalizeBaselineShowOnProfile(value) {
+  return typeof value === "boolean" ? value : undefined;
+}
+
 /**
  * Whether a manifest entry names a file `walkWorkspaceFiles` could have
  * produced: under `pages/`, bounded, and every segment in the workspace
@@ -492,10 +507,13 @@ export function pageSourceRegistry(manifest) {
     const contentKey = normalizeBaselineHash(declared?.contentKey);
     const revision = normalizePageBodyRevision(declared?.revision);
     const displayDate = normalizeBaselineDisplayDate(declared?.displayDate);
+    const displayAuthor = normalizeBaselineDisplayAuthor(declared?.displayAuthor);
+    const showOnProfile = normalizeBaselineShowOnProfile(declared?.showOnProfile);
     const author = normalizeAuthorValue(declared?.author);
     const tagBaseline = normalizeAuthoredTagBaseline(declared);
     const baseline =
       remoteHash === undefined && sourceHash === undefined && revision === undefined && displayDate === undefined
+        && displayAuthor === undefined && showOnProfile === undefined
         && sourceBodyHash === undefined && contentKey === undefined && author === undefined && tagBaseline === undefined
         ? undefined
         : {
@@ -505,6 +523,8 @@ export function pageSourceRegistry(manifest) {
           ...(contentKey === undefined ? {} : { contentKey }),
           ...(revision === undefined ? {} : { revision }),
           ...(displayDate === undefined ? {} : { displayDate }),
+          ...(displayAuthor === undefined ? {} : { displayAuthor }),
+          ...(showOnProfile === undefined ? {} : { showOnProfile }),
           // The author the site held for the page when this workspace last
           // reconciled with it: what a page's own author reference is
           // compared with before anything is sent (TR01196).
@@ -1457,6 +1477,21 @@ export async function readMediaManifest(workspaceDir, expectedSiteId) {
       MEDIA_MANIFEST_FILE_NAME,
     ),
   };
+}
+
+/**
+ * The candidate keys a Markdown image reference could match in the media
+ * manifest. Authors write `./media/hero.png`, `media/hero.png`, or
+ * `/media/hero.png` for the same file, and a resolver that accepted only one
+ * spelling would refuse content that is plainly correct.
+ */
+export function mediaReferenceCandidates(reference) {
+  if (typeof reference !== "string" || reference === "") return [];
+  const withoutQuery = reference.split("#")[0].split("?")[0];
+  const stripped = withoutQuery.replace(/^\.\//u, "").replace(/^\/+/u, "");
+  const candidates = new Set([reference, withoutQuery, stripped]);
+  if (!stripped.includes("/")) candidates.add(`media/${stripped}`);
+  return [...candidates];
 }
 
 /** The alt text a media record keeps when its file is uploaded again: the author's own, or none. */

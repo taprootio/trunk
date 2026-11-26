@@ -1,4 +1,4 @@
-import { SiteAuthoringError } from "./errors.js";
+import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 
 /**
  * Who a page can be credited to (TR01196).
@@ -20,6 +20,7 @@ export const AUTHORS_FILE_NAME = "authors.json";
 export const AUTHOR_HANDLE_MAXIMUM_LENGTH = 64;
 export const AUTHOR_DISPLAY_NAME_MAXIMUM_LENGTH = 256;
 export const AUTHOR_EMAIL_MAXIMUM_LENGTH = 320;
+export const AUTHOR_LINK_URL_MAXIMUM_LENGTH = 2048;
 
 const HANDLE = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 // Deliberately loose: the site canonicalizes and decides. This only tells an
@@ -92,6 +93,11 @@ export function normalizeAuthorListing(value) {
       handle,
       displayName: boundedText(raw.displayName, AUTHOR_DISPLAY_NAME_MAXIMUM_LENGTH) ?? "",
       hasEmail: raw.hasEmail === true || (typeof raw.email === "string" && raw.email !== ""),
+      ...(isCanonicalUuid(raw.linkPageResourceId) ? { linkPageResourceId: raw.linkPageResourceId } : {}),
+      ...(typeof raw.linkUrl === "string" && raw.linkUrl !== "" && raw.linkUrl.length <= AUTHOR_LINK_URL_MAXIMUM_LENGTH
+        ? { linkUrl: raw.linkUrl }
+        : {}),
+      ...(isCanonicalUuid(raw.imageId) ? { imageId: raw.imageId } : {}),
     });
   }
   const members = [];
@@ -109,12 +115,20 @@ export function normalizeAuthorListing(value) {
 /**
  * The workspace file `pull` and `authors list` write. Site authors carry no
  * address: it is private to the site and nothing local needs it. Members carry
- * theirs, because that is how a page names them.
+ * theirs, because that is how a page names them. A byline link and image are
+ * recorded only for an author who has one (TR01401); the file stays a
+ * read-only projection of the site.
  */
 export function projectAuthorsForWorkspace(siteId, listing) {
   return {
     siteId,
-    authors: listing.authors.map(({ handle, displayName }) => ({ handle, displayName })),
+    authors: listing.authors.map(({ handle, displayName, linkPageResourceId, linkUrl, imageId }) => ({
+      handle,
+      displayName,
+      ...(linkPageResourceId === undefined ? {} : { linkPageResourceId }),
+      ...(linkUrl === undefined ? {} : { linkUrl }),
+      ...(imageId === undefined ? {} : { imageId }),
+    })),
     members: listing.members.map(({ email, displayName }) => ({ email, displayName })),
   };
 }
@@ -167,4 +181,58 @@ export function authorConflictMessage({ shown, file, held, wanted, markdown }) {
       + "else, change it in the app."
     : `${lead}: run 'taproot-site pages meta set ${shown} --author ${held}' to match the site. To credit someone `
       + "else, change it in the app.";
+}
+
+/**
+ * Refuses options that contradict each other, or `authors set` with nothing to
+ * set, before any request (TR01401). They are usage errors, so exit code 2.
+ */
+export function requireConsistentAuthorOptions(options, { set }) {
+  const usage = (code, message) => new SiteAuthoringError(code, message, { exitCode: 2 });
+  const hasLink = options.authorLinkPage !== undefined || options.authorLinkUrl !== undefined;
+  if (options.authorLinkPage !== undefined && options.authorLinkUrl !== undefined) {
+    throw usage("authors.link_conflict", "--link-page and --link-url cannot be used together: a byline links to one place.");
+  }
+  if (options.authorNoLink === true && hasLink) {
+    throw usage("authors.link_conflict", "--no-link cannot be used with --link-page or --link-url.");
+  }
+  if (options.authorNoImage === true && options.authorImage !== undefined) {
+    throw usage("authors.image_conflict", "--no-image cannot be used with --image.");
+  }
+  if (options.authorNoEmail === true && options.authorEmail !== undefined) {
+    throw usage("authors.email_conflict", "--no-email cannot be used with --email.");
+  }
+  if (set && ![
+    options.authorName,
+    options.authorEmail,
+    options.authorLinkPage,
+    options.authorLinkUrl,
+    options.authorImage,
+    options.authorNoLink,
+    options.authorNoImage,
+    options.authorNoEmail,
+  ].some((value) => value !== undefined && value !== false)) {
+    throw usage(
+      "authors.set_empty",
+      "authors set needs something to change: --name, --email, --no-email, --link-page, --link-url, --no-link, "
+        + "--image or --no-image.",
+    );
+  }
+}
+
+/**
+ * Whether a held author already has what an `authors add` repeat asked for. The
+ * name is always compared; a link or image only when its flag was passed, so a
+ * script that re-runs after someone added a link still succeeds. Returns the
+ * names of the values that differ.
+ */
+export function differingAuthorValues(held, wanted) {
+  const differs = [];
+  if (held.displayName !== wanted.displayName) differs.push("name");
+  if (wanted.linkPageResourceId !== undefined && held.linkPageResourceId !== wanted.linkPageResourceId) {
+    differs.push("link");
+  }
+  if (wanted.linkUrl !== undefined && held.linkUrl !== wanted.linkUrl) differs.push("link");
+  if (wanted.imageId !== undefined && held.imageId !== wanted.imageId) differs.push("image");
+  return [...new Set(differs)];
 }

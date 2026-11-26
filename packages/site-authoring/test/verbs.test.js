@@ -64,6 +64,7 @@ import {
   workspaceContentHash,
   workspacePageSourceBodyHash,
   writeWorkspaceFile,
+  writeWorkspaceJson,
 } from "../src/workspace.js";
 import { INSIDE_MONOREPO, MONOREPO_ONLY } from "./monorepo.js";
 
@@ -510,6 +511,7 @@ const PAGES_COLLECTION = /^\/api\/v1\/pages$/u;
 const NAVIGATION = /\/navigation$/u;
 const REDIRECT_MAP = /\/redirects$/u;
 const AUTHORS = /\/authors$/u;
+const AUTHOR_BY_HANDLE = /\/authors\/[^/]+$/u;
 // A deterministic stand-in for the server's map hash. It is 64 lowercase hex
 // characters because that is what the CLI accepts as a revision; its value
 // carries no meaning beyond being stable across a test's read and its push.
@@ -621,6 +623,7 @@ const ROUTE_PERMISSIONS = Object.freeze([
   // permission that creates pages (TR01196).
   { method: "GET", pattern: AUTHORS, permission: "site.pages.create" },
   { method: "POST", pattern: AUTHORS, permission: "site.pages.create" },
+  { method: "PATCH", pattern: AUTHOR_BY_HANDLE, permission: "site.pages.create" },
   { method: "GET", pattern: SETTINGS, permission: "site.theme.manage" },
   { method: "POST", pattern: SETTING, permission: "site.theme.manage" },
   { method: "POST", pattern: FOOTER_SETTINGS, permission: "site.theme.manage" },
@@ -8340,6 +8343,376 @@ test("after a refused pull, a push overrides only the display date that pull sho
   const recovery = api(routes);
   await pagesPush(invoke(workspace, recovery, { verb: "pages push", content: REAL_CONTENT }).invocation);
   assert.equal(recovery.matching("PATCH", PAGE_BY_ID)[0].body.displayDate, "2019-02-03");
+});
+
+// ── Display author (TR01402) ─────────────────────────────────────────────
+
+// JANE is declared further down this file, so the listing spells its own author out.
+const DISPLAY_AUTHORS = {
+  authors: [
+    { handle: "jane-doe", displayName: "Jane Doe", hasEmail: true },
+    { handle: "mary-poe", displayName: "Mary Poe", hasEmail: false },
+  ],
+  members: [],
+};
+
+/** A site holding one article, whose display author the tests move the way the app would. */
+function displayAuthorSite(state) {
+  const summary = (overrides = {}) => pageSummary({
+    pageId: STORY_PAGE_ID,
+    path: "blog/story",
+    title: "Story",
+    templateType: "TEMPLATE_TYPE_ARTICLE",
+    displayAuthor: state.displayAuthor,
+    excludeFromProfile: state.excludeFromProfile,
+    ...overrides,
+  });
+  const store = (body) => {
+    if (body.displayAuthor !== undefined) state.displayAuthor = body.displayAuthor;
+    if (body.excludeFromProfile !== undefined) state.excludeFromProfile = body.excludeFromProfile;
+  };
+  return [
+    authorsRoute(DISPLAY_AUTHORS),
+    {
+      method: "GET",
+      pattern: PAGES_LIST,
+      reply: () => ({ pages: state.created === false ? [] : [summary()], nextPageToken: "" }),
+    },
+    {
+      method: "GET",
+      pattern: PAGE_BY_ID,
+      reply: () => ({
+        pageId: STORY_PAGE_ID,
+        title: "Story",
+        path: "blog/story",
+        bodyRevision: `v2:${"a".repeat(64)}`,
+        displayAuthor: state.displayAuthor,
+        excludeFromProfile: state.excludeFromProfile,
+        template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument("Once.") } },
+      }),
+    },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    {
+      method: "POST",
+      pattern: PAGES_COLLECTION,
+      reply: (call) => {
+        state.created = true;
+        store(call.body);
+        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile });
+      },
+    },
+    {
+      method: "PATCH",
+      pattern: PAGE_BY_ID,
+      reply: (call) => {
+        store(call.body);
+        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile });
+      },
+    },
+  ];
+}
+
+const displayAuthorSource = (line, body = "Once.") =>
+  `---\ntitle: Story\npath: blog/story\ntemplate: article\n${line}---\n\n${body}\n`;
+
+test("a display author set, replaced and cleared by push is recorded from the answer, with no pull between", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/story.md": displayAuthorSource("displayAuthor: jane-doe\n"),
+  });
+  const state = { created: false, displayAuthor: "" };
+  const wire = api(displayAuthorSite(state));
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  const baseline = async () =>
+    (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.displayAuthor;
+  const lastBody = () => wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+
+  const created = await push();
+  assert.equal(wire.matching("POST", PAGES_COLLECTION)[0].body.displayAuthor, "jane-doe");
+  assert.equal(await baseline(), "jane-doe");
+  // A page credited only through its display author is not reported as authorless.
+  assert.equal(created.pages.authorless, undefined);
+
+  // Replaced: the guard compares the site's value with the one the write recorded.
+  await writeWorkspaceFile(workspace.workspaceDir, "pages/story.md", Buffer.from(displayAuthorSource("displayAuthor: mary-poe\n")));
+  await push();
+  assert.equal(lastBody().displayAuthor, "mary-poe");
+  assert.equal(await baseline(), "mary-poe");
+
+  // An absent key leaves the site's value alone, and an empty one clears it.
+  await writeWorkspaceFile(workspace.workspaceDir, "pages/story.md", Buffer.from(displayAuthorSource("", "Twice.")));
+  await push();
+  assert.equal("displayAuthor" in lastBody(), false);
+  assert.equal(state.displayAuthor, "mary-poe");
+  await writeWorkspaceFile(workspace.workspaceDir, "pages/story.md", Buffer.from(displayAuthorSource('displayAuthor: ""\n', "Twice.")));
+  await push();
+  assert.equal(lastBody().displayAuthor, "");
+  assert.equal(await baseline(), "");
+});
+
+test("a display author changed on the site is not overwritten by a stale local copy", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { displayAuthor: "jane-doe" };
+  const routes = displayAuthorSite(state);
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  const { file, baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(baseline.displayAuthor, "jane-doe");
+
+  // Someone changes only the display author in the app, and the author edits the body.
+  state.displayAuthor = "mary-poe";
+  const document_ = await readWorkspaceJson(workspace, file);
+  document_.data.body.content[0].content[0].text = "Twice.";
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(`${JSON.stringify(document_)}\n`));
+  const pushWire = api(routes);
+  await assert.rejects(
+    pagesPush(invoke(workspace, pushWire, { verb: "pages push", content: REAL_CONTENT }).invocation),
+    (error) => error?.code === "pages.push_conflict" && error.alternatives.join() === "jane-doe,mary-poe",
+  );
+  assert.equal(pushWire.matching("PATCH", PAGE_BY_ID).length, 0);
+  await assert.rejects(pull(invoke(workspace, api(routes), { verb: "pull" }).invocation), {
+    code: "pages.pull_conflict",
+  });
+
+  // Taking the site's version refreshes the document and leaves nothing to send.
+  await rm(workspacePath(workspace, file));
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  assert.equal((await readWorkspaceJson(workspace, file)).displayAuthor, "mary-poe");
+  const idle = api(routes);
+  await pagesPush(invoke(workspace, idle, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  assert.equal(idle.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("pull refreshes an unedited document and keeps a Markdown source when the display author moved", async (site) => {
+  const state = { displayAuthor: "jane-doe" };
+  const routes = displayAuthorSite(state);
+
+  const json = await fixture(site, {});
+  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
+  const { file } = (await readWorkspaceJson(json, ".taproot-site-manifest.json")).pages[0];
+  state.displayAuthor = "mary-poe";
+  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
+  assert.equal((await readWorkspaceJson(json, file)).displayAuthor, "mary-poe");
+
+  // A baseline written before displayAuthor existed has not seen the value: no conflict.
+  const manifest = await readWorkspaceJson(json, ".taproot-site-manifest.json");
+  delete manifest.pages[0].baseline.displayAuthor;
+  await writeWorkspaceJson(json.workspaceDir, ".taproot-site-manifest.json", manifest);
+  state.displayAuthor = "jane-doe";
+  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
+  assert.equal((await readWorkspaceJson(json, file)).displayAuthor, "jane-doe");
+  assert.equal(
+    (await readWorkspaceJson(json, ".taproot-site-manifest.json")).pages[0].baseline.displayAuthor,
+    "jane-doe",
+  );
+
+  // Markdown is never rewritten from the site, so a moved value is a conflict to settle.
+  const markdownSite = { created: false, displayAuthor: "" };
+  const markdownRoutes = displayAuthorSite(markdownSite);
+  const markdown = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/story.md": displayAuthorSource("displayAuthor: jane-doe\n"),
+  });
+  await pagesPush(invoke(markdown, api(markdownRoutes), { verb: "pages push", content: REAL_CONTENT }).invocation);
+  markdownSite.displayAuthor = "mary-poe";
+  await assert.rejects(pull(invoke(markdown, api(markdownRoutes), { verb: "pull" }).invocation), {
+    code: "pages.pull_conflict",
+  });
+});
+
+test("an unknown display author is refused after one refresh, and offline validate only warns", async (site) => {
+  const state = { created: false, displayAuthor: "" };
+  const source = displayAuthorSource("displayAuthor: jane-doe\n");
+  const authorsFile = { siteId: SITE_ID, authors: [{ handle: "mary-poe", displayName: "Mary Poe" }], members: [] };
+  const codesOf = (error) => [error?.code, ...(error?.problems ?? []).map((problem) => problem.code)];
+
+  // Offline: authors.json lacks the handle, which may only be newer than the file.
+  const offline = await fixture(site, wholeWorkspace({ uploaded: true, files: { "authors.json": authorsFile, "pages/story.md": source } }));
+  const checked = await runSite(offline, ["validate"], []);
+  assert.equal(checked.exitCode, 0, checked.stderr);
+  assert.deepEqual(checked.result.authorWarnings.items.map(({ code, file }) => [code, file]), [
+    ["pages.display_author_unverified", "pages/story.md"],
+  ]);
+
+  // Online: the site's own list is asked once and a handle it lacks is refused before any write.
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "authors.json": authorsFile,
+    "pages/story.md": source,
+  });
+  const wire = api(displayAuthorSite(state).map((route) =>
+    route.pattern === AUTHORS ? authorsRoute({ authors: [], members: [] }) : route));
+  const refused = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation)
+    .then(() => undefined, (error) => error);
+  assert.ok(codesOf(refused).includes("pages.display_author_unknown"), codesOf(refused).join());
+  assert.equal(wire.matching("GET", AUTHORS).length, 1);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+
+  // The server's own refusal of a handle that raced the list gets the same code.
+  const racing = api(displayAuthorSite(state).map((route) =>
+    route.method === "POST" && route.pattern === PAGES_COLLECTION
+      ? { ...route, reply: () => jsonResponse(violation("DisplayAuthorUnknown"), 400) }
+      : route));
+  await assert.rejects(
+    pagesPush(invoke(workspace, racing, { verb: "pages push", content: REAL_CONTENT }).invocation),
+    { code: "pages.display_author_unknown" },
+  );
+});
+
+test("a place review with a display author raises no missing-reviewer warning offline", async (site) => {
+  const fresh = TYPED_SOURCES["pages/cafe.md"];
+  const files = wholeWorkspace({ uploaded: true, files: {
+    "pages/cafe.md": fresh,
+    "pages/pen-name.md": fresh.replace("reviews/cafe", "reviews/pen-name").replace("title: Cafe", "title: Cafe\ndisplayAuthor: jane-doe"),
+    "pages/tracked.md": fresh.replace("reviews/cafe", "reviews/tracked").replace("title: Cafe", "title: Cafe\ndisplayAuthor: jane-doe"),
+    "pages/cleared.md": fresh.replace("reviews/cafe", "reviews/cleared").replace("title: Cafe", 'title: Cafe\ndisplayAuthor: ""'),
+  } });
+  const templateType = "TEMPLATE_TYPE_PLACE_REVIEW";
+  files[".taproot-site-manifest.json"].pages.push(
+    { pageId: STORY_PAGE_ID, file: "pages/tracked.md", title: "Tracked", path: "reviews/tracked", templateType,
+      workspaceMode: "editable", reviewAuthorMissing: true },
+    // The site credits this review through its display author, which the edit is clearing. Offline the
+    // manifest's flag stands; the next online run sees who the page credits and warns.
+    { pageId: NEW_PAGE_ID, file: "pages/cleared.md", title: "Cleared", path: "reviews/cleared", templateType,
+      workspaceMode: "editable", reviewAuthorMissing: false, baseline: { displayAuthor: "jane-doe" } },
+  );
+  const workspace = await fixture(site, files);
+  const result = await runSite(workspace, ["validate"], []);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const findings = result.result.findings.items.filter((finding) => finding.rule === "seo.place_review_author_missing");
+
+  assert.deepEqual(findings.map(({ file }) => file), ["pages/cafe.md"]);
+});
+
+// ── showOnProfile (TR01403) ──────────────────────────────────────────────
+
+const profileSource = (line, body = "Once.") =>
+  `---\ntitle: Story\npath: blog/story\ntemplate: article\n${line}---\n\n${body}\n`;
+
+test("showOnProfile reaches the wire as excludeFromProfile, with no tags, and the baseline follows the answer", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/story.md": profileSource("showOnProfile: false\n"),
+  });
+  const state = { created: false };
+  const wire = api(displayAuthorSite(state));
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  const baseline = async () =>
+    (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.showOnProfile;
+  const lastBody = () => wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  const write = (text) => writeWorkspaceFile(workspace.workspaceDir, "pages/story.md", Buffer.from(text));
+
+  await push();
+  const created = wire.matching("POST", PAGES_COLLECTION)[0].body;
+  assert.equal(created.excludeFromProfile, true);
+  assert.equal("showOnProfile" in created, false, "the workspace's key never reaches the wire");
+  assert.equal(await baseline(), false);
+
+  // An explicit true over an excluded page sends false.
+  await write(profileSource("showOnProfile: true\n"));
+  await push();
+  assert.equal(lastBody().excludeFromProfile, false);
+  assert.equal(await baseline(), true);
+
+  // An absent key leaves the site's setting alone.
+  state.excludeFromProfile = true;
+  await write(profileSource("", "Twice."));
+  await push();
+  assert.equal("excludeFromProfile" in lastBody(), false);
+  assert.equal(state.excludeFromProfile, true);
+});
+
+test("a showOnProfile value that is not true or false is refused before anything is sent", async (site) => {
+  for (const bad of ["yes", "False", "0", '""']) {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([]),
+      "pages/story.md": profileSource(`showOnProfile: ${bad}\n`),
+    });
+    const wire = api(displayAuthorSite({ created: false }));
+    const refused = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation)
+      .then(() => undefined, (error) => error);
+    const codes = [refused?.code, ...(refused?.problems ?? []).map((problem) => problem.code)];
+    assert.ok(codes.includes("pages.show_on_profile_invalid"), `${bad}: ${codes.join()}`);
+    assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0, bad);
+  }
+});
+
+test("a bare displayAuthor line is refused, so an unfinished field cannot clear a pen name", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/story.md": profileSource("displayAuthor:\n"),
+  });
+  const wire = api(displayAuthorSite({ created: false }));
+  const refused = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation)
+    .then(() => undefined, (error) => error);
+  const codes = [refused?.code, ...(refused?.problems ?? []).map((problem) => problem.code)];
+  assert.ok(codes.includes("pages.display_author_invalid"), codes.join());
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+});
+
+test("showOnProfile changed on the site is not overwritten, and pull adopts it", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { excludeFromProfile: true };
+  const routes = displayAuthorSite(state);
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  const { file, baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(baseline.showOnProfile, false);
+  assert.equal((await readWorkspaceJson(workspace, file)).showOnProfile, false);
+
+  // Someone turns the profile listing back on in the app, and the author edits the body.
+  state.excludeFromProfile = false;
+  const document_ = await readWorkspaceJson(workspace, file);
+  document_.data.body.content[0].content[0].text = "Twice.";
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(`${JSON.stringify(document_)}\n`));
+  const pushWire = api(routes);
+  await assert.rejects(
+    pagesPush(invoke(workspace, pushWire, { verb: "pages push", content: REAL_CONTENT }).invocation),
+    (error) => error?.code === "pages.push_conflict" && error.alternatives.join() === "false,true",
+  );
+  assert.equal(pushWire.matching("PATCH", PAGE_BY_ID).length, 0);
+  await assert.rejects(pull(invoke(workspace, api(routes), { verb: "pull" }).invocation), {
+    code: "pages.pull_conflict",
+  });
+
+  // Taking the site's version drops the key from the document: a pulled document names it only when false.
+  await rm(workspacePath(workspace, file));
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  assert.equal("showOnProfile" in await readWorkspaceJson(workspace, file), false);
+  assert.equal((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.showOnProfile, true);
+  const idle = api(routes);
+  await pagesPush(invoke(workspace, idle, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  assert.equal(idle.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("pull refreshes an unedited document and keeps a Markdown source when showOnProfile moved", async (site) => {
+  const state = { excludeFromProfile: false };
+  const routes = displayAuthorSite(state);
+  const json = await fixture(site, {});
+  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
+  const { file } = (await readWorkspaceJson(json, ".taproot-site-manifest.json")).pages[0];
+  state.excludeFromProfile = true;
+  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
+  assert.equal((await readWorkspaceJson(json, file)).showOnProfile, false);
+
+  // A baseline written before showOnProfile existed has not seen the value: no conflict.
+  const manifest = await readWorkspaceJson(json, ".taproot-site-manifest.json");
+  delete manifest.pages[0].baseline.showOnProfile;
+  await writeWorkspaceJson(json.workspaceDir, ".taproot-site-manifest.json", manifest);
+  state.excludeFromProfile = false;
+  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
+  assert.equal("showOnProfile" in await readWorkspaceJson(json, file), false);
+
+  const markdownSite = { created: false };
+  const markdownRoutes = displayAuthorSite(markdownSite);
+  const markdown = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/story.md": profileSource("showOnProfile: false\n"),
+  });
+  await pagesPush(invoke(markdown, api(markdownRoutes), { verb: "pages push", content: REAL_CONTENT }).invocation);
+  markdownSite.excludeFromProfile = false;
+  await assert.rejects(pull(invoke(markdown, api(markdownRoutes), { verb: "pull" }).invocation), {
+    code: "pages.pull_conflict",
+  });
 });
 
 test("a node the API refuses in an album introduction stops the whole push before any send", async (site) => {
@@ -18585,6 +18958,21 @@ test("a free-form JSON body wrapper cannot silently drop tags", async (site) => 
   assert.deepEqual(writes(wire), []);
 });
 
+// A dropped displayAuthor would publish the page under the member's own byline (TR01402).
+for (const [key, value] of [["displayAuthor", "jane-doe"], ["showOnProfile", false]]) {
+  test(`a free-form JSON body wrapper cannot silently drop ${key}`, async (site) => {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([{ ...HOME_ENTRY, workspaceMode: "editable" }]),
+      "pages/index.pm.json": { body: paragraphDocument("Welcome home."), [key]: value },
+    });
+    const wire = api(siteRoutes());
+    const result = await cliRun(workspace, ["pages", "push"], wire);
+    assert.equal(result.result.error?.code, "pages.document_shape", result.stderr);
+    assert.equal(result.result.error.field, key);
+    assert.deepEqual(writes(wire), []);
+  });
+}
+
 test("plan marks the step a problem blocks, and apply refuses that plan without writing", async (site) => {
   const workspace = await fixture(site, wholeWorkspace({
     navItems: [{ id: navId(1), kind: "NAV_ITEM_KIND_PAGE", title: "Story", resourceId: resourceIdFor(STORY_PAGE_ID) }],
@@ -20220,9 +20608,231 @@ test("authors add succeeds again for the same author and refuses a different nam
   assert.equal(unexplained.result.error.code, "authors.handle_taken");
 });
 
-test("authors verbs ask for the content capability only", () => {
+test("authors list and add ask for the content capability; set also asks for deployments", () => {
   assert.deepEqual(VERB_CAPABILITIES["authors list"], [CAPABILITY_CONTENT]);
   assert.deepEqual(VERB_CAPABILITIES["authors add"], [CAPABILITY_CONTENT]);
+  // A byline change on a published author queues a deployment (TR01401).
+  assert.deepEqual(VERB_CAPABILITIES["authors set"], [CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS]);
+});
+
+// ── Site author byline link and image (TR01401) ──────────────────────────
+
+const ABOUT_RESOURCE_ID = resourceIdFor(ABOUT_PAGE_ID);
+const OTHER_RESOURCE_ID = resourceIdFor(STORY_PAGE_ID);
+const BYLINE_WORKSPACE = {
+  ".taproot-site-manifest.json": manifestFixture([
+    { pageId: ABOUT_PAGE_ID, resourceId: ABOUT_RESOURCE_ID, path: "about", title: "About" },
+    { pageId: HOME_PAGE_ID, resourceId: resourceIdFor(HOME_PAGE_ID), path: "", title: "Home" },
+  ]),
+  ".taproot-site-media.json": {
+    mediaManifestVersion: 2,
+    siteId: SITE_ID,
+    media: { "media/jane.jpg": { imageId: IMAGE_ID } },
+  },
+};
+
+/** A site that stores what a create or update sends, the way the real one does. */
+function authorsSite(initial = []) {
+  const listing = { authors: [...initial], members: [OWNER_MEMBER] };
+  return {
+    listing,
+    routes: [
+      authorsRoute(listing),
+      {
+        method: "POST",
+        pattern: AUTHORS,
+        reply: (call) => {
+          const { email, ...rest } = call.body;
+          listing.authors.push({ ...rest, hasEmail: email !== undefined });
+          return listing.authors.at(-1);
+        },
+      },
+      {
+        method: "PATCH",
+        pattern: AUTHOR_BY_HANDLE,
+        reply: (call) => {
+          const handle = decodeURIComponent(call.pathname.split("/").at(-1));
+          const held = listing.authors.find((author) => author.handle === handle);
+          if (held === undefined) return jsonResponse({ code: 5, message: "Site author not found." }, 404);
+          for (const key of ["displayName", "linkPageResourceId", "linkUrl", "imageId"]) {
+            if (call.body[key] === undefined) continue;
+            if (call.body[key] === "") delete held[key];
+            else held[key] = call.body[key];
+          }
+          if (call.body.email !== undefined) held.hasEmail = call.body.email !== "";
+          return held;
+        },
+      },
+    ],
+  };
+}
+
+test("authors add sends the link page, link url and image, resolving a path through the manifests", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const byPath = authorsSite();
+  const byAddress = authorsSite();
+
+  const page = await cliRun(
+    workspace,
+    ["authors", "add", "jane-doe", "--name", "Jane Doe", "--link-page", "/about", "--image", "media/jane.jpg"],
+    api(byPath.routes),
+  );
+  const address = await cliRun(
+    workspace,
+    // Padded on purpose: the site stores the address trimmed, so it is sent that way.
+    ["authors", "add", "jane-doe", "--name", "Jane Doe", "--link-url", " https://example.com/jane ", "--image", IMAGE_ID],
+    api(byAddress.routes),
+  );
+
+  assert.equal(page.exitCode, 0, page.stderr);
+  assert.equal(address.exitCode, 0, address.stderr);
+  assert.deepEqual(byPath.listing.authors[0], {
+    handle: "jane-doe",
+    displayName: "Jane Doe",
+    hasEmail: false,
+    linkPageResourceId: ABOUT_RESOURCE_ID,
+    imageId: IMAGE_ID,
+  });
+  assert.deepEqual(byAddress.listing.authors[0], {
+    handle: "jane-doe",
+    displayName: "Jane Doe",
+    hasEmail: false,
+    linkUrl: "https://example.com/jane",
+    imageId: IMAGE_ID,
+  });
+  assert.equal(page.result.author.linkPageResourceId, ABOUT_RESOURCE_ID);
+  assert.equal(page.result.author.imageId, IMAGE_ID);
+  // authors.json is a read-only projection of what the site holds.
+  const file = await readWorkspaceJson(workspace, "authors.json");
+  assert.deepEqual(file.authors, [
+    { handle: "jane-doe", displayName: "Jane Doe", linkUrl: "https://example.com/jane", imageId: IMAGE_ID },
+  ]);
+});
+
+test("authors set sends only what was passed and clears with the no flags", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const held = authorsSite([{
+    handle: "jane-doe",
+    displayName: "Jane Doe",
+    hasEmail: true,
+    linkUrl: "https://example.com/jane",
+    imageId: IMAGE_ID,
+  }]);
+  const wire = api(held.routes);
+  const set = (...args) => cliRun(workspace, ["authors", "set", "jane-doe", ...args], wire);
+  const lastBody = () => wire.matching("PATCH", AUTHOR_BY_HANDLE).at(-1).body;
+
+  // Each option type, one at a time: the rest stays out of the request.
+  assert.equal((await set("--link-page", "about")).exitCode, 0);
+  assert.deepEqual(lastBody(), { linkPageResourceId: ABOUT_RESOURCE_ID });
+  assert.equal((await set("--link-page", OTHER_RESOURCE_ID)).exitCode, 0);
+  assert.deepEqual(lastBody(), { linkPageResourceId: OTHER_RESOURCE_ID });
+  assert.equal((await set("--link-url", "https://example.com/next")).exitCode, 0);
+  assert.deepEqual(lastBody(), { linkUrl: "https://example.com/next" });
+  assert.equal((await set("--name", " Jane Q. Doe ", "--email", "Jane@Example.COM")).exitCode, 0);
+  assert.deepEqual(lastBody(), { displayName: "Jane Q. Doe", email: "jane@example.com" });
+  assert.equal((await set("--image", "./media/jane.jpg")).exitCode, 0);
+  assert.deepEqual(lastBody(), { imageId: IMAGE_ID });
+
+  // Clearing sends an explicit empty value for each cleared field.
+  const cleared = await set("--no-link", "--no-image", "--no-email");
+  assert.equal(cleared.exitCode, 0, cleared.stderr);
+  assert.deepEqual(lastBody(), { linkPageResourceId: "", linkUrl: "", imageId: "", email: "" });
+  assert.deepEqual(cleared.result.author, { handle: "jane-doe", displayName: "Jane Q. Doe", hasEmail: false });
+  assert.deepEqual((await readWorkspaceJson(workspace, "authors.json")).authors, [
+    { handle: "jane-doe", displayName: "Jane Q. Doe" },
+  ]);
+});
+
+test("authors add on an existing handle compares the name and only the byline options passed", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const taken = (author) => {
+    const held = authorsSite([author]);
+    return api([
+      ...held.routes.filter((route) => route.method !== "POST"),
+      {
+        method: "POST",
+        pattern: AUTHORS,
+        reply: () => jsonResponse(violation("HandleTaken", "A site author with that handle already exists."), 400),
+      },
+    ]);
+  };
+  const jane = { ...JANE, linkPageResourceId: ABOUT_RESOURCE_ID, imageId: IMAGE_ID };
+  const add = (...args) => cliRun(workspace, ["authors", "add", "jane-doe", "--name", "Jane Doe", ...args], taken(jane));
+
+  // A repeat that passes no byline option leaves the held link and image alone.
+  const bare = await add();
+  assert.equal(bare.exitCode, 0, bare.stderr);
+  assert.equal(bare.result.existing, true);
+  // Matching values pass, whether the page was named by path or by id.
+  assert.equal((await add("--link-page", "about", "--image", "media/jane.jpg")).result.existing, true);
+  assert.equal((await add("--link-page", ABOUT_RESOURCE_ID)).result.existing, true);
+
+  // A passed value that differs is refused and points at authors set.
+  for (const args of [
+    ["--link-page", OTHER_RESOURCE_ID],
+    ["--link-url", "https://example.com/jane"],
+    ["--image", "66666666-6666-4666-8666-666666666666"],
+  ]) {
+    const refused = await add(...args);
+    assert.equal(refused.exitCode, 1, args.join(" "));
+    assert.equal(refused.result.error.code, "authors.handle_taken");
+    assert.match(refused.stderr, /authors set jane-doe/u);
+  }
+});
+
+test("authors set refuses contradicting or empty options before any request, and an unknown path", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const wire = api(authorsSite().routes);
+  for (const [args, code] of [
+    [["authors", "set", "jane-doe"], "authors.set_empty"],
+    [["authors", "set", "jane-doe", "--link-page", "about", "--link-url", "https://example.com"], "authors.link_conflict"],
+    [["authors", "set", "jane-doe", "--no-link", "--link-url", "https://example.com"], "authors.link_conflict"],
+    [["authors", "set", "jane-doe", "--no-link", "--link-page", "about"], "authors.link_conflict"],
+    [["authors", "add", "jane-doe", "--name", "J", "--link-page", "about", "--link-url", "https://example.com"], "authors.link_conflict"],
+    [["authors", "set", "jane-doe", "--no-image", "--image", "media/jane.jpg"], "authors.image_conflict"],
+    [["authors", "set", "jane-doe", "--no-email", "--email", "j@example.com"], "authors.email_conflict"],
+    [["authors", "set", "jane-doe", "--link-page", "no-such-page"], "authors.link_page_unknown"],
+    [["authors", "set", "jane-doe", "--link-url", "  "], "authors.link_url_invalid"],
+    [["authors", "add", "jane-doe", "--name", "J", "--image", "media/missing.jpg"], "authors.image_unknown"],
+    [["authors", "set", "Not A Handle", "--name", "J"], "authors.handle_invalid"],
+  ]) {
+    const run = await cliRun(workspace, args, wire);
+    assert.equal(run.exitCode, 2, `${args.join(" ")}: ${run.stderr}`);
+    assert.equal(run.result.error.code, code, args.join(" "));
+  }
+  assert.deepEqual(wire.calls, []);
+});
+
+test("authors set and add map the site's refusals and an unknown handle to stable codes", async (site) => {
+  const workspace = await fixture(site);
+  const refusing = (method, pattern, field) =>
+    api([{ method, pattern, reply: () => jsonResponse(violation(field), 400) }]);
+  for (const [field, code] of [
+    ["Link", "authors.link_conflict"],
+    ["LinkUrl", "authors.link_url_invalid"],
+    ["LinkPageResourceId", "authors.link_page_unknown"],
+    ["ImageId", "authors.image_unknown"],
+    ["Deployment", "authors.deployment_refused"],
+  ]) {
+    const set = await cliRun(
+      workspace,
+      ["authors", "set", "jane-doe", "--name", "Jane"],
+      refusing("PATCH", AUTHOR_BY_HANDLE, field),
+    );
+    assert.equal(set.exitCode, 1, field);
+    assert.equal(set.result.error.code, code, field);
+    const add = await cliRun(
+      workspace,
+      ["authors", "add", "jane-doe", "--name", "Jane", "--link-url", "https://example.com"],
+      refusing("POST", AUTHORS, field),
+    );
+    assert.equal(add.result.error.code, code, field);
+  }
+
+  const unknown = await cliRun(workspace, ["authors", "set", "nobody", "--name", "Nobody"], api(authorsSite().routes));
+  assert.equal(unknown.exitCode, 1);
+  assert.equal(unknown.result.error.code, "authors.handle_unknown");
 });
 
 test("an author round trip: authors add, author: front matter, push sends it, pull records it", async (site) => {

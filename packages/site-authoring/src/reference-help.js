@@ -99,7 +99,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 79;
+export const REFERENCE_VERSION = 80;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -1761,15 +1761,32 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "matter for any template or use pages meta set <path> --author for .pm.json. Use a site author's handle "
         + "(jane-doe) or the email of a member who can create pages. authors list refreshes authors.json. "
         + "authors add <handle> --name <name> [--email <address>] creates a site author with a private email, "
-        + "a byline and structured data. Site authors have no Taproot account, profile link or follow button. "
-        + "Reusing a handle and name returns existing: true. A different name triggers authors.handle_taken. "
+        + "a byline and structured data. Site authors have no Taproot account or follow button. "
+        + "A site author's byline can link to a page on the site (--link-page <path or resourceId>) or a web address "
+        + "(--link-url <address>), never both (authors.link_conflict), and show an image from the media library "
+        + "(--image <media path or image id>). authors set <handle> changes the name, email, link or image, sending "
+        + "only what is passed; --no-link, --no-image and --no-email clear. It asks for the deployments capability "
+        + "because changing the byline of an author on published pages queues a deployment (authors.deployment_refused "
+        + "when that is not allowed). authors.json records each author's link and image. "
+        + "Reusing a handle and name returns existing: true; a link or image is compared only when its option is "
+        + "passed. A difference triggers authors.handle_taken and points at authors set. "
         + "Only the CLI assigns authors, and only to authorless pages. Repeating the assigned author is a no-op. "
         + "A different author triggers pages.author_conflict. Restore the site's author in front matter or with "
         + "pages meta set <path> --author. Use --author \"\" to clear an unsent assignment. "
         + "Offline validate and pages meta set warn pages.author_unverified on authors.json misses. pages push "
         + "and plan check the live list once on a miss. Unknown or ineligible authors trigger pages.author_unknown. "
-        + "Text that is neither a handle nor an address triggers pages.author_invalid.",
-      authorshipErrors: Object.freeze(["pages.author_invalid", "pages.author_unknown", "pages.author_conflict"]),
+        + "Text that is neither a handle nor an address triggers pages.author_invalid. "
+        // Kept to one sentence: every page type's help carries this rule, and the free-form help is near its
+        // output bound. The typed page's field help holds the detail (TR01402).
+        + "displayAuthor on a typed page names a site author for the byline instead of the member; that page "
+        + "type's field help has the rules.",
+      authorshipErrors: Object.freeze([
+        "pages.author_invalid",
+        "pages.author_unknown",
+        "pages.author_conflict",
+        "pages.display_author_invalid",
+        "pages.display_author_unknown",
+      ]),
       conflictDetail:
         "error.differences is absent when the workspace has no baseline document to compare. An empty list means "
         + "only title, path, description, cover image or display date changed. Otherwise it lists changed JSON body paths. "

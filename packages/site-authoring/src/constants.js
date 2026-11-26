@@ -87,6 +87,7 @@ export const VERB_PAGES_META_SET = "pages meta set";
 export const VERB_PAGES_DELETE = "pages delete";
 export const VERB_AUTHORS_LIST = "authors list";
 export const VERB_AUTHORS_ADD = "authors add";
+export const VERB_AUTHORS_SET = "authors set";
 export const VERB_NAV_PUSH = "nav push";
 export const VERB_REDIRECTS_CHECK = "redirects check";
 export const VERB_REDIRECTS_PULL = "redirects pull";

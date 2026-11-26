@@ -502,9 +502,9 @@ that would be replaced by a new remote page.
 Pages are not only free-form. A source chooses its template with `template:` in
 its front matter — `article`, `recipe`, `album` or `place-review`; free-form is
 the default — and `pull` writes the other four as a `.pm.json` wrapper
-(`{ "template", "displayDate", "coverImageId", "data" }`) that `pages push`
+(`{ "template", "displayDate", "displayAuthor", "showOnProfile", "coverImageId", "data" }`) that `pages push`
 sends back unchanged. Typed pages also carry `displayDate` (so an import keeps
-its original publication date) and `coverImage`, which the site requires to be an
+its original publication date), `displayAuthor` and `showOnProfile` (below) and `coverImage`, which the site requires to be an
 image the page itself uses (place it in the body too; `pages.cover_image_unused`). A page's template is fixed when
 it is created: a source for another template is refused with
 `pages.template_immutable`. `taproot-site help page <type>` gives each
@@ -597,18 +597,46 @@ kinds of person, named by one string:
 - a **site author without a Taproot account** — one of an imported blog's
   authors, say — named by handle (`jane-doe`: lowercase letters, digits and
   single hyphens, at most 64 characters, fixed when the author is created). A
-  site author's name appears on the byline and in the page's structured data;
-  there is no profile link or follow button, because there is no account;
+  site author's name appears on the byline and in the page's structured data.
+  The byline can link to a page on the site or to a web address and can show an
+  image from the media library; there is no follow button, because there is no
+  account;
 - a **site member who can create pages**, named by email address.
 
 `authors list` prints both and rewrites `authors.json` (`pull` writes it too).
 `authors add jane-doe --name "Jane Doe" [--email jane@example.com]` creates a
 site author; `--email` is kept private (never published, never listed) so the
-person can be linked to a Taproot account later. Adding a handle the site
-already has under the same name succeeds and reports `existing: true`, so a
-script can repeat itself; a different name for a taken handle is refused
-(`authors.handle_taken`), naming the one the site has. `authors.json` holds the
-members' email addresses, so keep it out of a public repository.
+person can be linked to a Taproot account later. `--link-page <path>` links the
+byline to a page on the site, named by the path `pull` recorded in
+`.taproot-site-manifest.json` (`/` for the home page) or by its `resourceId`;
+`--link-url <address>` links it to an absolute `http` or `https` address. A
+byline links to one place, so passing both is refused (`authors.link_conflict`).
+`--image <media path or image id>` shows an image from the site's media library
+beside the byline; a path is resolved through `.taproot-site-media.json`, as a
+`coverImage` is. A page or media path the workspace does not record is refused
+before any request (`authors.link_page_unknown`, `authors.image_unknown`).
+
+`authors set <handle>` changes an author's `--name`, `--email`, link or image
+and sends only the options passed, so everything else keeps its stored value.
+`--no-link`, `--no-image` and `--no-email` remove the link, the image and the
+private address. With no option it is refused (`authors.set_empty`), as are
+options that contradict each other (`authors.link_conflict`,
+`authors.image_conflict`, `authors.email_conflict`), and a handle the site does
+not have is `authors.handle_unknown`. Changing the name, link or image of an
+author who appears on published pages queues one production deployment, so the
+verb asks a signed-in credential for the deployments capability as well as
+content, and a caller who may not deploy is refused
+(`authors.deployment_refused`), as is a change while a deployment is running.
+
+Adding a handle the site already has under the same name succeeds and reports
+`existing: true`, so a script can repeat itself. The name is always compared; a
+link or image is compared only when its option was passed, so repeating an
+import script after someone added a link still succeeds. A name, link or image
+that differs is refused (`authors.handle_taken`) and points at `authors set`.
+`authors.json` holds the members' email addresses, so keep it out of a public
+repository; it also records each site author's `linkPageResourceId`, `linkUrl`
+and `imageId` when they have one, and is a read-only copy of the site that
+`pull` and the `authors` verbs refresh.
 
 A page names its author with `author: jane-doe` in its front matter (any
 template), or, for a `.pm.json` page, `pages meta set <path> --author jane-doe`.
@@ -622,6 +650,45 @@ lacks. `pages push` and `plan` settle it online: on a miss they read the site's
 current list once (`pages push` rewrites `authors.json` with it) and refuse
 (`pages.author_unknown`) only a name the site really lacks. A member who cannot
 create pages is `pages.author_unknown` as well, with the same wording.
+
+`displayAuthor` is a typed page's byline under a pen name: article,
+album, recipe and place-review pages take `displayAuthor: jane-doe` in front
+matter or `"displayAuthor": "jane-doe"` in the `.pm.json` document, naming a
+site author by handle (`none` is a handle like any other; a member's email
+address is refused with `pages.display_author_invalid`). The published byline
+then shows that author, with their link and image, and carries no trace of the
+member who wrote the page, who also loses the page from their Taproot profile.
+Unlike `author` it can be set, replaced and cleared at any time: an empty value
+(`displayAuthor: ""`) clears it and an absent key leaves the site's value alone.
+A bare `displayAuthor:` line is refused (`pages.display_author_invalid`), so an
+unfinished line cannot clear a pen name.
+Set it before the page is first published when it must be kept apart from the
+member, because a page already published under the member's name was public
+with it. A handle missing from `authors.json` is only warned about offline
+(`pages.display_author_unverified`); `pages push` and `plan` check the site's
+list once and refuse an unknown handle (`pages.display_author_unknown`). Like
+`displayDate` it is not covered by the body revision: `pull` refreshes an
+unedited `.pm.json` document with the site's value and keeps a Markdown source,
+and a push that would overwrite a display author that changed on the site since
+the last pull is refused with `pages.push_conflict`. A place review with a
+display author raises no missing-reviewer warning, and a page credited only
+through `displayAuthor` is not listed in `pages.authorless`.
+
+`showOnProfile` (article, album, recipe and place-review pages) says whether
+the page may appear on its author's Taproot profile. It matters only for a
+page a profile can list: one written by a member, with no display author. Such
+a page is on the profile when new, unless the source says `showOnProfile: false`,
+which keeps the page off the profile while it keeps its byline and its profile link; `showOnProfile: true` over a page the
+site excludes puts it back. Only the words `true` and `false` are accepted in
+front matter and a JSON boolean in a `.pm.json` document; anything else,
+including a quoted JSON string, is refused by `validate` and `pages push`
+(`pages.show_on_profile_invalid`). The profile changes after the page is
+published and its release goes live, not when the page is saved. To keep a page
+apart from the member entirely, give it a `displayAuthor`. Like `displayDate`
+it is left alone when the key is absent, a pulled `.pm.json` document carries
+it only when it is `false`, `pull` refreshes an unedited document and keeps a
+Markdown source, and a push that would overwrite a value that changed on the
+site since the last pull is refused with `pages.push_conflict`.
 
 The CLI only fills a page that has no author: a page that already has a
 different one is refused (`pages.author_conflict`), by the CLI from what the
@@ -1128,8 +1195,8 @@ once).
   1000, here and by Taproot.
 - Generated pages (the published archive, the map, folders) pull as update-only sources
   whose custom title, breadcrumb, description and introduction you can edit.
-- Pages are authorless by default. `authors list`, `authors add` and
-  `authors.json` name a member who can create pages or a site author without a
+- Pages are authorless by default. `authors list`, `authors add`, `authors set`
+  and `authors.json` name a member who can create pages or a site author without a
   Taproot account; `author:` front matter or `pages meta set --author` credits
   one on a page that has none, and an author is never replaced from the CLI.
 - `redirects check` and `deploy --staging` report `routeCheck`, `redirects` and

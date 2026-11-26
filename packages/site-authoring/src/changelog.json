@@ -1,6 +1,23 @@
 {
   "entries": [
     {
+      "version": "0.56.0",
+      "note": "Give a site author a byline link and an image, and change an author with authors set.",
+      "behavior": [
+        "authors add takes --link-page (a page path from the manifest, or a resourceId), --link-url and --image (a media path or an image id). A byline links to one place, so --link-page and --link-url together are refused (authors.link_conflict).",
+        "authors set <handle> changes the name, email, link or image and sends only what was passed. --no-link, --no-image and --no-email clear. It needs the deployments capability too, because changing the byline of an author on published pages queues a deployment.",
+        "Repeating authors add for an existing handle succeeds when the name matches and any link or image option passed matches; options not passed are not compared. A difference is authors.handle_taken and points at authors set.",
+        "New refusal codes: authors.link_url_invalid, authors.link_page_unknown, authors.image_unknown, authors.deployment_refused, authors.handle_unknown, authors.image_conflict, authors.email_conflict and authors.set_empty.",
+        "authors.json records linkPageResourceId, linkUrl and imageId for each author that has one.",
+        "Typed pages (article, album, recipe, place review) take displayAuthor, a site author's handle that replaces the member on the byline and keeps the page off the member's profile. A quoted empty value (displayAuthor: \"\") clears it, a bare displayAuthor: line is refused (pages.display_author_invalid), and an absent key leaves the site's alone.",
+        "Pull refreshes an unedited .pm.json document with the site's display author, and a push that would overwrite one that changed on the site is refused with pages.push_conflict until a pull has shown it.",
+        "New codes: pages.display_author_invalid, pages.display_author_unknown and the warning pages.display_author_unverified. A place review with a display author raises no missing-reviewer warning, and a page credited only through displayAuthor is not in pages.authorless.",
+        "Typed pages take showOnProfile: false to keep a page off its author's Taproot profile (it keeps its byline and profile link), and true to put it back. Only the words true and false are accepted in front matter and a JSON boolean in .pm.json; anything else is pages.show_on_profile_invalid. The profile changes after the page is published and its release goes live. An absent key leaves the site's setting alone, and pull and push treat it like displayDate.",
+        "The help reference version is 80."
+      ],
+      "help": ["page"]
+    },
+    {
       "version": "0.55.0",
       "note": "Style linked tag badges by state and choose what the recipe card tag bar displays.",
       "behavior": [

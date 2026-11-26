@@ -57,28 +57,30 @@ export function descriptionWarnings(pages, onProgress) {
 }
 
 export const PAGE_AUTHOR_UNVERIFIED = "pages.author_unverified";
+export const PAGE_DISPLAY_AUTHOR_UNVERIFIED = "pages.display_author_unverified";
 
 /**
  * Warnings for authors an offline run could not confirm (TR01196). The only
  * evidence offline is `authors.json`, which is as old as the last `pull` or
  * `authors list`, so a name missing from it may simply be newer; it is flagged
- * rather than refused, and an online run settles it against the site.
+ * rather than refused, and an online run settles it against the site. A display
+ * author's handle (TR01402) is held to the same evidence and has its own code.
  */
 export function authorWarnings(pages, onProgress) {
   const items = [];
   for (const page of pages ?? []) {
-    if (page.authorUnverified !== true) continue;
-    const item = {
-      code: PAGE_AUTHOR_UNVERIFIED,
-      file: page.file,
-      path: displayPagePath(page.pagePath ?? page.path),
-      author: page.author,
-    };
-    onProgress(
-      `Warning: ${item.file} names author '${item.author}', who is not in authors.json; it may have been added `
-        + "since. 'taproot-site authors list' refreshes it, and 'pages push' checks the name against the site.",
-    );
-    items.push(item);
+    for (const [flag, code, label, name] of [
+      [page.authorUnverified, PAGE_AUTHOR_UNVERIFIED, "author", page.author],
+      [page.displayAuthorUnverified, PAGE_DISPLAY_AUTHOR_UNVERIFIED, "displayAuthor", page.document?.displayAuthor],
+    ]) {
+      if (flag !== true) continue;
+      const item = { code, file: page.file, path: displayPagePath(page.pagePath ?? page.path), author: name };
+      onProgress(
+        `Warning: ${item.file} names ${label} '${item.author}', who is not in authors.json; it may have been added `
+          + "since. 'taproot-site authors list' refreshes it, and 'pages push' checks the name against the site.",
+      );
+      items.push(item);
+    }
   }
   const reported = boundedByBytes(items, 8 * 1024);
   return items.length === 0

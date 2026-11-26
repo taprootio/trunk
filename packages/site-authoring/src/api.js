@@ -31,7 +31,7 @@ import {
 import { KEY_PREFIX } from "./credentials.js";
 import { CAPABILITY_LEGAL_DRAFTS, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
 import { isCanonicalUuid, normalizePreviewDiagnostic, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
-import { normalizeAuthorListing, parseAuthorReference } from "./authors-contract.js";
+import { normalizeAuthorHandle, normalizeAuthorListing, parseAuthorReference } from "./authors-contract.js";
 import { docsPublicationModeFromWire, siteKindFromWire, surfaceFromWire } from "./surface.js";
 import {
   DEFAULT_REDIRECT_STATUS,
@@ -536,6 +536,19 @@ export function isGonePage(summary) {
   return summary.status === PAGE_STATUS_DELETED || summary.removalStaged === true;
 }
 
+/**
+ * The one inbound conversion of the wire's `excludeFromProfile` (absent means
+ * false) to the workspace's positive `showOnProfile` (TR01403). Pull, the push
+ * baseline and the push guard all compare in this sense.
+ */
+export function showOnProfileOf(wire) {
+  return wire?.excludeFromProfile !== true;
+}
+
+function displayAuthorOf(summary) {
+  return typeof summary.displayAuthor === "string" ? normalizeAuthorHandle(summary.displayAuthor) ?? "" : "";
+}
+
 export function normalizePageSummary(value) {
   const summary = requireObject(value, "api.page_contract", "page summary");
   const hasAuthor = typeof summary.authorDisplayName === "string" && summary.authorDisplayName.trim() !== "";
@@ -563,6 +576,13 @@ export function normalizePageSummary(value) {
     // The page's calendar date, empty when it has none. It is not part of
     // `bodyRevision`, so a typed page's push guard compares it separately.
     displayDate: typeof summary.displayDate === "string" ? summary.displayDate : "",
+    // The site author the byline shows instead of the member who wrote the page
+    // (TR01402): a folded handle, empty for none. Like the date it is not part
+    // of `bodyRevision`. Only a site-authoring credential sees it, and an older
+    // Taproot sends none.
+    displayAuthor: displayAuthorOf(summary),
+    // Whether the page may appear on its author's Taproot profile (TR01403).
+    showOnProfile: showOnProfileOf(summary),
     // The name the page's author goes by in a write: a site author's handle or
     // a member's email address, folded. Empty for a page with no author, for a
     // former member's page, and against a Taproot that predates authors
@@ -572,7 +592,8 @@ export function normalizePageSummary(value) {
     // say: it is also empty for an author this credential may not name.
     hasAuthor,
     ...(summary.templateType === "TEMPLATE_TYPE_PLACE_REVIEW" ? {
-      reviewAuthorMissing: !hasAuthor && summary.memberAccess !== "PAGE_MEMBER_ACCESS_MEMBER_ONLY",
+      reviewAuthorMissing: !hasAuthor && displayAuthorOf(summary) === ""
+        && summary.memberAccess !== "PAGE_MEMBER_ACCESS_MEMBER_ONLY",
     } : {}),
   };
 }
@@ -682,7 +703,17 @@ function requireAuthoredTagNames(tags) {
   return result.names;
 }
 
-function pageMutationBody(body, updating) {
+/**
+ * The one outbound conversion: the workspace's `showOnProfile` leaves as the
+ * wire's `excludeFromProfile`, and only when the document stated it (TR01403).
+ */
+function withWireProfileFlag(body) {
+  const { showOnProfile, ...rest } = body;
+  return showOnProfile === undefined ? rest : { ...rest, excludeFromProfile: !showOnProfile };
+}
+
+function pageMutationBody(source, updating) {
+  const body = withWireProfileFlag(source);
   if (body.authoredTags === undefined) return body;
   const wrapper = body.authoredTags;
   if (wrapper === null || typeof wrapper !== "object" || Array.isArray(wrapper)) {
@@ -727,11 +758,12 @@ function normalizePageMutation(value, tagged) {
  * says one exists, otherwise the version the summary reports.
  */
 export async function getPage(client, pageId, status) {
-  return requireObject(
+  const page = requireObject(
     await client.request(`v1/pages/${encodeURIComponent(pageId)}${query([["status", status]])}`),
     "api.page_contract",
     "page",
   );
+  return { ...page, showOnProfile: showOnProfileOf(page) };
 }
 
 export async function createPage(client, body) {
@@ -761,8 +793,8 @@ export async function updatePage(client, pageId, body) {
 }
 
 /**
- * Gives the site's two author refusals the stable codes the CLI documents
- * (TR01196). The site answers an unknown name and one that cannot be named with
+ * Gives the site's author refusals, and the display author's (TR01402), the
+ * stable codes the CLI documents (TR01196). The site answers an unknown name and one that cannot be named with
  * the same field and wording on purpose; this keeps them one code too.
  */
 export function translateAuthorRefusal(error, file) {
@@ -770,6 +802,7 @@ export function translateAuthorRefusal(error, file) {
   for (const [field, code, fallback] of [
     ["AuthorUnknown", "pages.author_unknown", "No site author or member who can create pages has that name."],
     ["AuthorConflict", "pages.author_conflict", "The page already has a different author, which is never replaced."],
+    ["DisplayAuthorUnknown", "pages.display_author_unknown", "That handle is not a site author of this site."],
   ]) {
     if (error.hasField(field)) {
       const detail = sanitizeDiagnostic(error.descriptionFor(field) ?? fallback, fallback);
@@ -795,17 +828,12 @@ export async function listSiteAuthors(client, siteId) {
   );
 }
 
-/** Creates a site author. The site folds the handle and the address. */
-export async function createSiteAuthor(client, siteId, { handle, displayName, email }) {
-  const created = requireObject(
-    await client.request(sitePath(siteId, "authors"), {
-      method: "POST",
-      body: { handle, displayName, ...(email === undefined ? {} : { email }) },
-    }),
-    "api.authors_contract",
-    "site author",
-  );
-  const listing = normalizeAuthorListing({ authors: [created], members: [] });
+/** Reads one author the site returned, refusing a response this CLI cannot use. */
+function readSiteAuthor(value) {
+  const listing = normalizeAuthorListing({
+    authors: [requireObject(value, "api.authors_contract", "site author")],
+    members: [],
+  });
   if (listing.authors.length !== 1) {
     throw new SiteAuthoringError(
       "api.authors_contract",
@@ -814,6 +842,44 @@ export async function createSiteAuthor(client, siteId, { handle, displayName, em
     );
   }
   return listing.authors[0];
+}
+
+/**
+ * Creates a site author. The site folds the handle and the address. The byline
+ * link (one of linkPageResourceId or linkUrl) and the image are sent only when
+ * given (TR01401).
+ */
+export async function createSiteAuthor(
+  client,
+  siteId,
+  { handle, displayName, email, linkPageResourceId, linkUrl, imageId },
+) {
+  return readSiteAuthor(
+    await client.request(sitePath(siteId, "authors"), {
+      method: "POST",
+      body: {
+        handle,
+        displayName,
+        ...(email === undefined ? {} : { email }),
+        ...(linkPageResourceId === undefined ? {} : { linkPageResourceId }),
+        ...(linkUrl === undefined ? {} : { linkUrl }),
+        ...(imageId === undefined ? {} : { imageId }),
+      },
+    }),
+  );
+}
+
+/**
+ * Changes a site author. `changes` holds only what the caller wants changed: a
+ * field left out keeps its stored value and an empty string clears it.
+ */
+export async function updateSiteAuthor(client, siteId, handle, changes) {
+  return readSiteAuthor(
+    await client.request(sitePath(siteId, `authors/${encodeURIComponent(handle)}`), {
+      method: "PATCH",
+      body: changes,
+    }),
+  );
 }
 
 export async function publishDrafts(client, pageIds) {

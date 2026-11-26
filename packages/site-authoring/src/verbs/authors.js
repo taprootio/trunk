@@ -1,17 +1,27 @@
-import { createSiteAuthor, listSiteAuthors, withRefusalGuidance } from "../api.js";
+import { createSiteAuthor, listSiteAuthors, updateSiteAuthor, withRefusalGuidance } from "../api.js";
 import {
   AUTHOR_DISPLAY_NAME_MAXIMUM_LENGTH,
   AUTHOR_HANDLE_MAXIMUM_LENGTH,
   AUTHORS_FILE_NAME,
+  differingAuthorValues,
   normalizeAuthorEmail,
   normalizeAuthorHandle,
   projectAuthorsForWorkspace,
+  requireConsistentAuthorOptions,
 } from "../authors-contract.js";
-import { VERB_AUTHORS_ADD, VERB_AUTHORS_LIST } from "../constants.js";
-import { sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
-import { boundedList, openSession, successResult } from "../session.js";
+import { VERB_AUTHORS_ADD, VERB_AUTHORS_LIST, VERB_AUTHORS_SET } from "../constants.js";
+import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
+import { boundedList, openSession, resolveSiteSession, successResult } from "../session.js";
+import { trimSocialLinkInput } from "../social-link-url.js";
 import { ApiError } from "../transport.js";
-import { ensureWorkspaceRoot, writeWorkspaceJson } from "../workspace.js";
+import {
+  ensureWorkspaceRoot,
+  mediaReferenceCandidates,
+  normalizePagePath,
+  readManifest,
+  readMediaManifest,
+  writeWorkspaceJson,
+} from "../workspace.js";
 
 const MAXIMUM_REPORTED = 200;
 
@@ -57,21 +67,9 @@ export async function authorsList(invocation) {
   });
 }
 
-/**
- * `authors add` — creates a site author, someone a page can be credited to who
- * has no Taproot account, such as one of an imported blog's authors.
- */
-export async function authorsAdd(invocation) {
-  const handle = normalizeAuthorHandle(invocation.authorHandle);
-  if (handle === undefined) {
-    throw new SiteAuthoringError(
-      "authors.handle_invalid",
-      `'${String(invocation.authorHandle ?? "").slice(0, 80)}' is not a handle. Use lowercase letters and digits `
-        + `with single hyphens between them, at most ${AUTHOR_HANDLE_MAXIMUM_LENGTH} characters, such as jane-doe.`,
-      { field: "handle", exitCode: 2 },
-    );
-  }
-  const displayName = typeof invocation.authorName === "string" ? invocation.authorName.trim() : "";
+/** The name readers see, trimmed, or a usage refusal. */
+function requireDisplayName(value) {
+  const displayName = typeof value === "string" ? value.trim() : "";
   if (displayName === "" || [...displayName].length > AUTHOR_DISPLAY_NAME_MAXIMUM_LENGTH) {
     throw new SiteAuthoringError(
       "authors.name_invalid",
@@ -79,36 +77,144 @@ export async function authorsAdd(invocation) {
       { field: "name", exitCode: 2 },
     );
   }
-  let email;
-  if (invocation.authorEmail !== undefined) {
-    email = normalizeAuthorEmail(invocation.authorEmail);
-    if (email === undefined) {
-      throw new SiteAuthoringError("authors.email_invalid", "--email must be an email address.", {
-        field: "email",
-        exitCode: 2,
-      });
-    }
-  }
+  return displayName;
+}
 
-  const { client, config, siteId, onProgress } = await openSession(invocation);
+function requireHandle(value) {
+  const handle = normalizeAuthorHandle(value);
+  if (handle === undefined) {
+    throw new SiteAuthoringError(
+      "authors.handle_invalid",
+      `'${String(value ?? "").slice(0, 80)}' is not a handle. Use lowercase letters and digits `
+        + `with single hyphens between them, at most ${AUTHOR_HANDLE_MAXIMUM_LENGTH} characters, such as jane-doe.`,
+      { field: "handle", exitCode: 2 },
+    );
+  }
+  return handle;
+}
+
+function requireEmail(value) {
+  const email = normalizeAuthorEmail(value);
+  if (email === undefined) {
+    throw new SiteAuthoringError("authors.email_invalid", "--email must be an email address.", {
+      field: "email",
+      exitCode: 2,
+    });
+  }
+  return email;
+}
+
+/**
+ * The byline link and image the options name, as the ids and address the site
+ * takes. A page or image given by path is looked up in the workspace's
+ * manifests, so a path the workspace does not know is refused before any
+ * request (TR01401). An id is passed on, and the site decides whether it is
+ * this site's.
+ */
+async function resolveBylineOptions(invocation, config, siteId) {
+  const resolved = {};
+  if (invocation.authorLinkUrl !== undefined) {
+    // The site stores the address trimmed, so it is sent and compared that way. A blank one names no
+    // address, and sending it would read as clearing the link.
+    const linkUrl = trimSocialLinkInput(invocation.authorLinkUrl);
+    if (linkUrl === "") {
+      throw new SiteAuthoringError(
+        "authors.link_url_invalid",
+        "--link-url needs an absolute http or https address. Use --no-link to remove the link.",
+        { field: "link-url", exitCode: 2 },
+      );
+    }
+    resolved.linkUrl = linkUrl;
+  }
+  if (invocation.authorLinkPage !== undefined) {
+    resolved.linkPageResourceId = await resolvePageResourceId(config, siteId, invocation.authorLinkPage);
+  }
+  if (invocation.authorImage !== undefined) {
+    resolved.imageId = await resolveImageId(config, siteId, invocation.authorImage);
+  }
+  return resolved;
+}
+
+async function resolvePageResourceId(config, siteId, reference) {
+  if (isCanonicalUuid(reference)) return reference;
+  const wanted = normalizePagePath(reference);
+  const manifest = await readManifest(config.workspaceDir, siteId, { required: false });
+  const entry = wanted === undefined
+    ? undefined
+    : manifest?.pages.find((page) => page !== null && normalizePagePath(page.path) === wanted);
+  if (typeof entry?.resourceId !== "string" || !isCanonicalUuid(entry.resourceId)) {
+    throw new SiteAuthoringError(
+      "authors.link_page_unknown",
+      `--link-page '${reference.slice(0, 80)}' is not a page the workspace's manifest records. Give the page's `
+        + "path as 'pull' recorded it ('/' for the home page), or its resourceId.",
+      { field: "link-page", exitCode: 2 },
+    );
+  }
+  return entry.resourceId;
+}
+
+async function resolveImageId(config, siteId, reference) {
+  if (isCanonicalUuid(reference)) return reference;
+  const { media } = await readMediaManifest(config.workspaceDir, siteId);
+  for (const candidate of mediaReferenceCandidates(reference)) {
+    const imageId = media[candidate]?.imageId;
+    if (isCanonicalUuid(imageId)) return imageId;
+  }
+  throw new SiteAuthoringError(
+    "authors.image_unknown",
+    `--image '${reference.slice(0, 80)}' is not an image the workspace's media manifest records. Run 'media upload' `
+      + "for the file first, or give the image's id.",
+    { field: "image", exitCode: 2 },
+  );
+}
+
+/** How an author reads in a result and a progress line: only what it has. */
+function authorResult(author) {
+  const { handle, displayName, hasEmail, linkPageResourceId, linkUrl, imageId } = author;
+  return {
+    handle,
+    displayName,
+    hasEmail,
+    ...(linkPageResourceId === undefined ? {} : { linkPageResourceId }),
+    ...(linkUrl === undefined ? {} : { linkUrl }),
+    ...(imageId === undefined ? {} : { imageId }),
+  };
+}
+
+/**
+ * `authors add` — creates a site author, someone a page can be credited to who
+ * has no Taproot account, such as one of an imported blog's authors. The
+ * author may carry a byline link and an image (TR01401).
+ */
+export async function authorsAdd(invocation) {
+  const handle = requireHandle(invocation.authorHandle);
+  const displayName = requireDisplayName(invocation.authorName);
+  const email = invocation.authorEmail === undefined ? undefined : requireEmail(invocation.authorEmail);
+  requireConsistentAuthorOptions(invocation, { set: false });
+
+  const session = await resolveSiteSession(invocation);
+  const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
+  const { client, config, siteId, onProgress } = await session.open();
   // A handle that is already taken by the same person is a repeat of this
   // command, not a mistake: a script that adds its authors again succeeds.
   let existing = false;
   let known;
   const created = await withRefusalGuidance(onProgress, "authors add", async () => {
     try {
-      return await createSiteAuthor(client, siteId, { handle, displayName, email });
+      return await createSiteAuthor(client, siteId, { handle, displayName, email, ...byline });
     } catch (error) {
       const refusal = translateAuthorsRefusal(error, handle);
       if (refusal?.code !== "authors.handle_taken") throw refusal;
       known = await listSiteAuthors(client, siteId);
       const held = known.authors.find((author) => author.handle === handle);
       if (held === undefined) throw refusal;
-      if (held.displayName !== displayName) {
+      const differs = differingAuthorValues(held, { displayName, ...byline });
+      if (differs.length > 0) {
         throw new SiteAuthoringError(
           "authors.handle_taken",
-          `A site author with the handle '${handle}' already exists, named '${held.displayName}', not `
-            + `'${displayName}'. Use another handle, or the existing author.`,
+          `A site author with the handle '${handle}' already exists and differs in its ${differs.join(" and ")}: `
+            + `it is named '${held.displayName}'. Use another handle, the existing author, or `
+            + `'authors set ${handle}' to change it.`,
           { field: "handle" },
         );
       }
@@ -133,11 +239,65 @@ export async function authorsAdd(invocation) {
     onProgress(`The author was created, but ${AUTHORS_FILE_NAME} could not be refreshed: run 'authors list'.`);
   }
   return successResult(VERB_AUTHORS_ADD, siteId, {
-    author: { handle: created.handle, displayName: created.displayName, hasEmail: created.hasEmail },
+    author: authorResult(created),
     existing,
     ...(refreshed ? { authorsFile: AUTHORS_FILE_NAME } : {}),
     nextStep: `Credit pages with 'author: ${created.handle}' in a page's front matter or `
       + `'pages meta set <path> --author ${created.handle}', then 'pages push'.`,
+  });
+}
+
+/**
+ * `authors set` — changes a site author's name, private email, byline link or
+ * image. Only what was passed is sent, so the rest keeps its stored value.
+ * A change to the byline of an author on published pages queues a deployment
+ * (TR01401).
+ */
+export async function authorsSet(invocation) {
+  const handle = requireHandle(invocation.authorHandle);
+  requireConsistentAuthorOptions(invocation, { set: true });
+  const displayName = invocation.authorName === undefined ? undefined : requireDisplayName(invocation.authorName);
+  const email = invocation.authorEmail === undefined ? undefined : requireEmail(invocation.authorEmail);
+
+  const session = await resolveSiteSession(invocation);
+  const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
+  const { client, config, siteId, onProgress } = await session.open();
+  const changes = {
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(email === undefined ? {} : { email }),
+    ...(invocation.authorNoEmail ? { email: "" } : {}),
+    ...byline,
+    ...(invocation.authorNoLink ? { linkPageResourceId: "", linkUrl: "" } : {}),
+    ...(invocation.authorNoImage ? { imageId: "" } : {}),
+  };
+  const author = await withRefusalGuidance(onProgress, "authors set", async () => {
+    try {
+      return await updateSiteAuthor(client, siteId, handle, changes);
+    } catch (error) {
+      if (error instanceof ApiError && error.httpStatus === 404) {
+        throw new SiteAuthoringError(
+          "authors.handle_unknown",
+          `This site has no site author with the handle '${handle}'. Run 'authors list' to see the handles, or `
+            + "'authors add' to create one.",
+          { field: "handle" },
+        );
+      }
+      throw translateAuthorsRefusal(error, handle);
+    }
+  });
+  onProgress(`Changed site author '${author.handle}' (${author.displayName}).`);
+
+  let refreshed = false;
+  try {
+    await writeAuthorsFile(config, siteId, await listSiteAuthors(client, siteId));
+    refreshed = true;
+  } catch (error) {
+    if (!(error instanceof SiteAuthoringError)) throw error;
+    onProgress(`The author was changed, but ${AUTHORS_FILE_NAME} could not be refreshed: run 'authors list'.`);
+  }
+  return successResult(VERB_AUTHORS_SET, siteId, {
+    author: authorResult(author),
+    ...(refreshed ? { authorsFile: AUTHORS_FILE_NAME } : {}),
   });
 }
 
@@ -146,7 +306,7 @@ async function writeAuthorsFile(config, siteId, listing) {
   await writeWorkspaceJson(config.workspaceDir, AUTHORS_FILE_NAME, projectAuthorsForWorkspace(siteId, listing));
 }
 
-/** Gives the site's refusals of a new author the stable codes the CLI documents. */
+/** Gives the site's refusals of a new or changed author the stable codes the CLI documents. */
 function translateAuthorsRefusal(error, handle) {
   if (!(error instanceof ApiError)) return error;
   for (const [field, code, fallback] of [
@@ -154,6 +314,11 @@ function translateAuthorsRefusal(error, handle) {
     ["Handle", "authors.handle_invalid", `'${handle}' cannot be used as a handle.`],
     ["DisplayName", "authors.name_invalid", "The name was refused."],
     ["Email", "authors.email_invalid", "The email address was refused."],
+    ["Link", "authors.link_conflict", "Give a page or a web address for the byline link, not both."],
+    ["LinkUrl", "authors.link_url_invalid", "The byline link must be an absolute http or https address."],
+    ["LinkPageResourceId", "authors.link_page_unknown", "The byline link is not a page on this site."],
+    ["ImageId", "authors.image_unknown", "The image is not in this site's media library."],
+    ["Deployment", "authors.deployment_refused", "The change could not queue the deployment it needs."],
   ]) {
     if (error.hasField(field)) {
       return new SiteAuthoringError(
