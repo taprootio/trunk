@@ -1,7 +1,7 @@
 // Generated from shared/site-health-image-checks.ts by scripts/sync-field-validation.mjs. Do not edit.
 /**
  * Site Health's `a11y.image_default_missing` rule (TR01364): an image the site owns, that some page places, and
- * whose default description is undefined.
+ * whose default description is undefined. A page that places an image only as a section decoration does not count.
  *
  * The generator runs this over a frozen deployment and the site-authoring CLI runs it over what a workspace
  * places, so the rule has one owner. Both sides pass pages with an opaque `key` (the generator uses the page id,
@@ -19,7 +19,10 @@ export function evaluateImageDefaultMissing(input) {
     const usedBy = new Map();
     for (const page of input.pages) {
         const reference = { key: page.key, path: page.path, title: page.title };
+        const decorative = new Set(page.decorationOnlyImageIds);
         for (const imageId of new Set(page.imageIds)) {
+            if (decorative.has(imageId))
+                continue;
             const usages = usedBy.get(imageId);
             if (usages === undefined)
                 usedBy.set(imageId, [reference]);

@@ -534,11 +534,17 @@ test("exposes help and version at the binary and verb levels", async (testContex
     assert.match(verbStdout.read(), /directory 0700 and file 0600/u);
     assert.match(verbStdout.read(), /never displayed, logged, or placed in the JSON\s+result/u);
     assert.match(verbStdout.read(), /--quiet is rejected for this verb/u);
+    assert.match(verbStdout.read(), /display\s+prefix\s+is\s+tr_live_\s+for\s+production\s+Taproot\s+and\s+tr_test_\s+for\s+any\s+other\s+Taproot/u);
     // The Options block must not advertise the option the note rejects: a
     // list entry and a contradiction two paragraphs apart is worse than
     // either alone.
     assert.doesNotMatch(verbStdout.read(), /--quiet\s+Suppress/u);
     assert.doesNotMatch(verbStdout.read(), /read only from/u);
+  });
+  await testContext.test("whoami help names the key prefixes", async () => {
+    const verbStdout = sink();
+    assert.equal(await runCli({ arguments_: ["whoami", "--help"], stdout: verbStdout, stderr: sink() }), 0);
+    assert.match(verbStdout.read(), /display\s+prefix\s+is\s+tr_live_\s+for\s+production\s+Taproot\s+and\s+tr_test_\s+for\s+any\s+other\s+Taproot/u);
   });
   await testContext.test("logout help contract", async () => {
     const verbStdout = sink();
@@ -648,8 +654,7 @@ test("serves page and component reference help without configuration, credential
         "Semantic tables:",
         "Table: Drop-in rates",
         "content.markdown_table_alignment",
-        "Section photo background (closed object):",
-        "Scrim opacity mapping:",
+        "help sections",
         "Inline facts:",
         "```inline-facts",
         "tel: remains a native link",
@@ -660,6 +665,26 @@ test("serves page and component reference help without configuration, credential
         "A free-form page renders no automatic heading",
         "open the Markdown with '# Page title'",
         "renders as an h2, like the other top-level sections",
+      ],
+    },
+    {
+      arguments_: ["help", "import"],
+      match: /./u,
+      contains: [
+        "an ordinary .pm.json document finding puts its source path in a file-qualified field",
+        "a refusal that merges several files also adds file",
+      ],
+    },
+    {
+      // TR01420: the section reference moved here from the free-form topic.
+      arguments_: ["help", "sections"],
+      match: /^Top-level section container:/u,
+      contains: [
+        "Section attributes:",
+        "Section photo background (closed object):",
+        "Scrim opacity mapping:",
+        "Section decoration (closed object):",
+        "Root defaults and placement:",
       ],
     },
     {
@@ -678,6 +703,7 @@ test("serves page and component reference help without configuration, credential
         "Linking Taproot: Where a privacy policy or other legal page names Taproot",
         "Approval and deletion are refused by the CLI",
         "no automatic heading",
+        "keptPendingPages",
       ],
     },
     {
@@ -820,6 +846,9 @@ test("serves page and component reference help without configuration, credential
         "footer.concurrent_modification",
         "theme.unpushed_footer_content",
         "featureImage",
+        "The footer base paints the context's layer2",
+        "Heading marks (the --esp-heading-N-mark-* properties) do not reach footer headings",
+        "--esp-footer-heading-background to fill behind them",
       ],
     },
     {
@@ -871,11 +900,127 @@ test("serves page and component reference help without configuration, credential
   }
 });
 
+test("the help index lists sections and the section reference stays out of free-form help (TR01420)", async () => {
+  const run = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return JSON.parse(stdout.read());
+  };
+  const index = await run("help", "--json");
+  assert.ok(index.topics.some((topic) => topic.name === "sections" && topic.usage === "taproot-site help sections"));
+  const freeForm = await run("help", "page", "free-form", "--json");
+  assert.match(freeForm.page.sectionsPointer, /taproot-site help sections/u);
+  assert.equal(Object.hasOwn(freeForm.page, "sections"), false);
+  const sections = await run("help", "sections", "--json");
+  assert.ok(sections.sections.node.attrs.some((attr) => attr.name === "background"));
+  assert.ok(sections.sections.placementMatrix.length > 0);
+});
+
+test("free-form and sections help JSON stay within the output limit with headroom for growth (TR01420)", async () => {
+  const size = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return Buffer.byteLength(stdout.read(), "utf8");
+  };
+  assert.ok(await size("help", "page", "free-form", "--json") <= LIMITS.githubOutputBytes - 6 * 1024);
+  assert.ok(await size("help", "sections", "--json") <= LIMITS.githubOutputBytes);
+});
+
+test("deploy help defines the four page counts it reports (TR01420)", async () => {
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["deploy", "--help"], environment: {}, stdout, stderr: sink() }), 0);
+  const text = stdout.read();
+  for (const field of [
+    "deployment.pageCount",
+    "deployment.pagesGenerated",
+    "selection.stagedPageCount",
+    "readiness.pageEstimate.plannedPageCount",
+  ]) {
+    assert.ok(text.includes(field), field);
+  }
+  assert.match(text, /null is not 0/u);
+});
+
+test("help states the facts that were trimmed for size, each in its own topic (TR01420)", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read();
+  };
+  const flat = (text) => text.replace(/\s+/gu, " ");
+  assert.match(flat(await output("pull", "--help")), /you can ignore that folder in version control/u);
+  assert.match(flat(await output("pull", "--help")), /never saved \(no pageId\).+keptPendingPages/u);
+  assert.match(flat(await output("authors", "add", "--help")), /Site authors have no Taproot account or follow button/u);
+  assert.match(flat(await output("pages", "push", "--help")), /Repeating the author a page already has sends no author update/u);
+  assert.match(flat(await output("help", "page", "place-review")), /category override affects the release alone/u);
+  assert.match(flat(await output("help", "pages")), /Two sources for one path are refused \(pages\.path_conflict\)/u);
+  assert.doesNotMatch(flat(await output("help", "page", "free-form")), /Two sources for one path are refused/u);
+  const useHelp = flat(await output("use", "--help"));
+  assert.match(useHelp, /found in this or a parent directory, keeping its workspaceDir.+only when none is found/u);
+  assert.match(useHelp, /leading --config <path>.+rewrites that file, keeping its workspaceDir.+must already exist.+config\.not_found/u);
+  assert.match(useHelp, /more than one taproot-site\.json.+config\.ambiguous.+--config <path> chooses the intended one/u);
+  assert.match(
+    flat(await output("help", "page", "free-form")),
+    /In Markdown, end a line with a backslash or two spaces for a hard break\./u,
+  );
+  const json = JSON.parse(await output("help", "page", "free-form", "--json"));
+  assert.match(json.page.document.hardBreak, /backslash or two spaces/u);
+});
+
+test("validate and import help say which problems stop a file and how the problem list is bounded (TR01427)", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read().replace(/\s+/gu, " ");
+  };
+  for (const text of [await output("validate", "--help"), await output("help", "import")]) {
+    assert.match(text, /every section decoration, background and section-owned image problem in a free-form Markdown page/u);
+    assert.match(text, /a decoration or background problem in a typed page such as an article/u);
+    assert.match(text, /problemCount and problemsTruncated/u);
+    assert.match(text, /line/u);
+    assert.match(text, /recipe steps report all of theirs/u);
+  }
+  assert.match(await output("validate", "--help"), /pages\/post\.pm\.json:data\.body/u);
+});
+
+test("help theme introduces usedBy, usedIn and contextUsageSkipped together with their bounds (TR01426)", async () => {
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["help", "theme", "--json"], environment: {}, stdout, stderr: sink() }), 0);
+  const notes = JSON.parse(stdout.read()).reference.workflow;
+  const note = notes.find((entry) => entry.includes("usedBy"));
+  assert.ok(note !== undefined);
+  for (const name of ["usedIn", "contextUsageSkipped", "at most 20", "kind", "position", "Not counted"]) assert.ok(note.includes(name), name);
+});
+
+test("help says what delivery, deploy, validate, components and use report and write (TR01428)", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read().replace(/\s+/gu, " ");
+  };
+  const delivery = await output("help", "delivery");
+  assert.match(delivery, /verdictCovers and uncheckedRoutes are in every delivery report.+a total of 0 does not show that the other deployed pages were covered.+routes\.truncated/u);
+  const deploy = await output("deploy", "--help");
+  assert.match(deploy, /on a Standard site it leaves out the home page, the 404 page and generated pages\. deployment\.pagesGenerated is the pages this deployment rendered/u);
+  assert.doesNotMatch(deploy, /pagesGenerated is the number of pages the release serves/u);
+  const validate = await output("validate", "--help");
+  assert.match(validate, /cannot see an integration placement's rendered h1.+seo\.h1_missing.+Adopted fragments/u);
+  const freeForm = await output("help", "page", "free-form");
+  assert.match(freeForm, /level-1 heading \('#' in Markdown\) becomes the page's h1 when no earlier content has claimed it/u);
+  assert.match(freeForm, /cannot see an integration placement's rendered h1.+seo\.h1_missing.+check the published page/u);
+  assert.match(await output("help", "import"), /a level-1 heading becomes the h1 when no earlier content has claimed it/u);
+  const noAttribute = /writes no attribute in the delivered HTML, so the HTML shows a style only when it differs from the default/gu;
+  // The hero's primary and secondary action styles and the call to action's button style each say it once.
+  assert.equal((await output("help", "component", "hero-section", "--json")).match(noAttribute)?.length, 2);
+  assert.equal((await output("help", "component", "cta", "--json")).match(noAttribute)?.length, 1);
+});
+
 test("emits versioned machine-readable reference topics", async (context) => {
   const cases = [
     { arguments_: ["help", "--json"], topic: "topics", field: "topics" },
     { arguments_: ["help", "pages", "--json"], topic: "page-types", field: "pageTypes" },
     { arguments_: ["help", "page", "free-form", "--json"], topic: "page", field: "page" },
+    { arguments_: ["help", "sections", "--json"], topic: "sections", field: "sections" },
     { arguments_: ["help", "components", "--json"], topic: "component-types", field: "components" },
     { arguments_: ["help", "component", "image-banner", "--json"], topic: "component", field: "component" },
     { arguments_: ["help", "designs", "--json"], topic: "design-types", field: "designs" },
@@ -1002,6 +1147,7 @@ test("appearance help explains measured contrast, missing evidence and report-na
   assert.match(contract, /Text needs 4\.5:1\. Icons and focus indicators need 3:1/u);
   assert.match(contract, /background artwork and states outside the audited interactions/u);
   assert.match(contract, /a staged edit to a live page or a truncated inventory can leave its production path unknown/iu);
+  assert.match(contract, /Approved pages count as links.*skippedNavigationLinks.*draft_page, missing_page or unknown_path/u);
   assert.match(contract, /Settings-only Docs validation lacks the navigation and page inventory/u);
   assert.match(contract, /Navigation contrast was not checked because navigation information was unavailable/u);
   assert.match(contract, /only validate lists theme\.chrome_report_name in siteChecks\.skipped/u);
@@ -1022,6 +1168,7 @@ test("reference help reports stable usage errors with valid alternatives", async
       alternatives: [
         "pages",
         "page",
+        "sections",
         "components",
         "component",
         "designs",

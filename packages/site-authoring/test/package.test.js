@@ -52,7 +52,7 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   assert.deepEqual(packageJson.scripts, { test: "node --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
-  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.5.0", mediabunny: "1.61.1" });
+  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.8.0", mediabunny: "1.61.1" });
   assert.equal(packageJson.devDependencies, undefined);
   // The public release identity (TR00635). The Trunk stager refuses a package
   // without public access, provenance, and the public repository pointer, and
@@ -135,6 +135,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/capabilities.js",
     "src/changelog.js",
     "src/changelog.json",
+    "src/chrome-additions.js",
     "src/chrome-features.js",
     "src/chrome-input.js",
     "src/chrome-output.js",
@@ -154,6 +155,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // Markdown converter, and the byte-parity copy of the canonical renderer.
     "src/content-inset.js",
     "src/content/blockquote-metadata.js",
+    "src/content/button-styles.js",
     "src/content/component-urls.js",
     "src/content/components.js",
     "src/content/external-link.js",
@@ -211,6 +213,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // The heading outline the generator publishes with, and the page-structure checks that replay it (TR00947).
     "src/heading-outline.js",
     "src/image-description-contract.js",
+    "src/image-description-write.js",
     "src/image-metadata.js",
     "src/index.js",
     "src/json-guard.js",
@@ -257,6 +260,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/social-platforms.json",
     "src/staging-check.js",
     "src/staging-served.js",
+    "src/status-warning-paints.js",
     "src/styling-fixed-values.js",
     "src/surface.js",
     "src/tag-destination-warnings.js",
@@ -318,6 +322,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // re-encoding, before `media upload` sends it (TR01110).
     "src/video-prepare.js",
     "src/workspace-check.js",
+    "src/workspace-context-usage.js",
     "src/workspace-ledger.js",
     "src/workspace.js",
     // Settings and appearance help report the seeded default theme (TR01399).

@@ -1,6 +1,7 @@
-import { getSiteImageDescription, listSiteImageDescriptions, updateSiteImageDescription, withRefusalGuidance } from "../api.js";
+import { getSiteImageDescription, listSiteImageDescriptions, withRefusalGuidance } from "../api.js";
 import { VERB_MEDIA_IMAGES_DESCRIBE, VERB_MEDIA_IMAGES_GET, VERB_MEDIA_IMAGES_LIST } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
+import { imageDescriptionExistsError, writeImageDescription } from "../image-description-write.js";
 import { imageDescriptionOptions, imageListOptions, requireImageId } from "../image-description-contract.js";
 import { serializeResult } from "../output.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
@@ -47,8 +48,7 @@ export function translateImageDescriptionRefusal(error) {
       { field: "expectedRevision", status: error.status });
   }
   if (error instanceof ApiError && error.hasField("OnlyIfMissing")) {
-    return new SiteAuthoringError("media.image_description_exists", "This image already has a default description; nothing changed.",
-      { field: "onlyIfMissing", status: error.status });
+    return imageDescriptionExistsError(error.status);
   }
   if (error instanceof ApiError && error.hasField("DefaultDescription")) {
     return new SiteAuthoringError("media.image_description_invalid",
@@ -66,7 +66,7 @@ export async function mediaImagesDescribe(invocation) {
   const { client, siteId, onProgress } = session;
   const image = await withRefusalGuidance(onProgress, VERB_MEDIA_IMAGES_DESCRIBE, async () => {
     try {
-      return await updateSiteImageDescription(client, siteId, imageId, body);
+      return await writeImageDescription(client, siteId, imageId, body);
     } catch (error) {
       throw translateImageDescriptionRefusal(error);
     }

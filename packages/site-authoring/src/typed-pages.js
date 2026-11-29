@@ -1230,14 +1230,14 @@ async function parseRecipeBody(markdown, { file, convert, convertStep, firstLine
   }
   refuseRecipeStepProblems(problems);
   return {
-    introductionBody: lead.trim() === "" ? undefined : await convert(lead),
+    introductionBody: lead.trim() === "" ? undefined : await convert(lead, firstLine),
     ingredientGroups,
     instructionSections,
   };
 }
 
-async function parseAlbumBody(markdown, { file, convert, resolveImage }) {
-  const { lead, sections } = splitSections(markdown);
+async function parseAlbumBody(markdown, { file, convert, resolveImage, firstLine }) {
+  const { lead, sections } = splitSections(markdown, firstLine);
   requireSectionTitles(sections, [ALBUM_IMAGES_HEADING], file, TEMPLATE_ALBUM);
   const images = [];
   for (const line of sections[0].lines) {
@@ -1257,7 +1257,7 @@ async function parseAlbumBody(markdown, { file, convert, resolveImage }) {
   if (images.length === 0) {
     throw fail("pages.album_images_missing", `'${file}' is an album whose Images section lists no images.`, file);
   }
-  return { introductionBody: lead.trim() === "" ? undefined : await convert(lead), images };
+  return { introductionBody: lead.trim() === "" ? undefined : await convert(lead, firstLine), images };
 }
 
 function parseCount(fields, key, file, maximum) {
@@ -1347,7 +1347,7 @@ export async function typedDocumentFromMarkdown({
   }
   let data;
   if (template === TEMPLATE_ARTICLE) {
-    data = { body: await convert(markdown), place: fields.get("place") };
+    data = { body: await convert(markdown, firstLine), place: fields.get("place") };
   } else if (template === TEMPLATE_PLACE_REVIEW) {
     const placeId = fields.get("placeId");
     const rating = fields.get("rating");
@@ -1359,10 +1359,10 @@ export async function typedDocumentFromMarkdown({
         file,
       );
     }
-    data = { placeId, rating, body: await convert(markdown) };
+    data = { placeId, rating, body: await convert(markdown, firstLine) };
   } else if (template === TEMPLATE_ALBUM) {
     data = {
-      ...(await parseAlbumBody(markdown, { file, convert, resolveImage })),
+      ...(await parseAlbumBody(markdown, { file, convert, resolveImage, firstLine })),
       seamless: parseFlag(fields, "seamless", file),
       borderWidth: parseCount(fields, "borderWidth", file, ALBUM_MAXIMUM_BORDER_WIDTH),
       place: fields.get("place"),

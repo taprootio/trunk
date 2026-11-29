@@ -1154,6 +1154,18 @@ export async function workspaceDirectoryExists(workspaceDir, relativePath) {
 }
 
 /**
+ * The manifest's retired generated sources by file: the entries a push and the context-usage reader both set aside.
+ * An entry needs a string `file` and `path`, so one predicate decides what is retired everywhere.
+ */
+export function retiredSourcesByFile(manifest) {
+  return new Map(
+    (Array.isArray(manifest?.retiredGeneratedSources) ? manifest.retiredGeneratedSources : [])
+      .filter((entry) => typeof entry?.file === "string" && typeof entry?.path === "string")
+      .map((entry) => [entry.file, entry]),
+  );
+}
+
+/**
  * Collects the workspace files a push verb should consider, in a stable sorted
  * order so two runs of the same workspace produce the same request sequence.
  *

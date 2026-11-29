@@ -64,13 +64,101 @@ export function bannerOpensPage(state, data) {
 }
 /**
  * The level of the heading a hero or CTA component fixes on the page, or
- * undefined when the component carries none. A hero title is always an h1;
- * a CTA heading is an h2.
+ * undefined when the component carries none (a blank title or heading renders
+ * no element and claims nothing). A CTA heading is an h2. A hero title is the
+ * page's h1 unless an earlier element already claimed it, then an h2 (TR01424);
+ * with no outline to ask, it is the h1.
  */
-export function componentFixedHeadingLevel(type, data) {
-    if (type === "hero-section" && data.title)
-        return 1;
-    if (type === "cta" && data.heading)
+export function componentFixedHeadingLevel(type, data, state) {
+    if (type === "hero-section" && nonBlank(data.title))
+        return state?.titleClaimed ? 2 : 1;
+    if (type === "cta" && nonBlank(data.heading))
         return 2;
     return undefined;
+}
+function nonBlank(value) {
+    return typeof value === "string" && value.trim() !== "";
+}
+// Elements whose content is text, not markup, so a tag inside is not a real tag.
+const RAW_TEXT = new Set([
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "noscript",
+    "iframe",
+    "xmp",
+    "noembed",
+    "noframes",
+    "plaintext",
+]);
+/**
+ * Whether markup holds a real `<h1>` opening tag. The scan is quote-aware, so
+ * `<h1>` inside an attribute value (a `title="<h1>"`), a comment or a script is
+ * not one (TR01424). The publisher and the page-structure checks both use it to
+ * decide whether an adopted fragment claims the page title.
+ */
+export function htmlOpensH1(html) {
+    let cursor = 0;
+    // A declarative shadow template's content is not light DOM, so an h1 in it
+    // does not claim the page title. Templates nest, so count them.
+    let templateDepth = 0;
+    while (cursor < html.length) {
+        const open = html.indexOf("<", cursor);
+        if (open < 0)
+            return false;
+        if (html.startsWith("<!--", open)) {
+            const end = html.indexOf("-->", open + 4);
+            if (end < 0)
+                return false;
+            cursor = end + 3;
+            continue;
+        }
+        const closing = html[open + 1] === "/";
+        const nameStart = open + (closing ? 2 : 1);
+        // A tag name ends at whitespace, "/", ">" or the end of the input, so
+        // `<h1_x>` and `<h1:x>` are other elements, not an h1.
+        const name = /^[a-z][^\s/>]*/iu.exec(html.slice(nameStart, nameStart + 64))?.[0]?.toLowerCase();
+        if (!name) {
+            cursor = open + 1;
+            continue;
+        }
+        // Find the tag's end outside quoted attribute values.
+        let end = nameStart + name.length;
+        let quote = "";
+        for (; end < html.length; end++) {
+            const character = html[end];
+            if (quote) {
+                if (character === quote)
+                    quote = "";
+            }
+            else if (character === "\"" || character === "'")
+                quote = character;
+            else if (character === ">")
+                break;
+        }
+        cursor = end + 1;
+        if (closing) {
+            if (name === "template" && templateDepth > 0)
+                templateDepth--;
+            continue;
+        }
+        if (name === "h1" && templateDepth === 0)
+            return true;
+        if (name === "template")
+            templateDepth++;
+        else if (RAW_TEXT.has(name)) {
+            const close = endTagIndex(html, name, cursor);
+            if (close < 0)
+                return false;
+            cursor = close;
+        }
+    }
+    return false;
+}
+/** The index of the next `</name` at or after `from`, matched case-insensitively, or -1. */
+function endTagIndex(html, name, from) {
+    const pattern = new RegExp(`</${name}`, "giu");
+    pattern.lastIndex = from;
+    return pattern.exec(html)?.index ?? -1;
 }

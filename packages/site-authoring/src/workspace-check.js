@@ -7,7 +7,7 @@ import { FORMS_DIRECTORY } from "./forms-contract.js";
 import { readWorkspaceForms } from "./forms-workspace.js";
 import { describeSiteFinding } from "./site-check-findings.js";
 import { unknownFormKeyFindings } from "./site-checks.js";
-import { CHECK_AREA, collectProblems, problemsOf } from "./problems.js";
+import { CHECK_AREA, appendAll, collectProblems, problemsOf } from "./problems.js";
 import { normalizeRedirectPath, REDIRECTS_FILE_NAME, validateRedirectsDocument } from "./redirects-contract.js";
 import { boundedByBytes } from "./session.js";
 import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
@@ -146,7 +146,7 @@ export async function checkWorkspace({
           : sharedThemeContextNames(presentation.style.lightTheme, presentation.style.darkTheme),
       onProgress,
     }));
-  if (pages !== undefined) problems.push(...pages.problems);
+  if (pages !== undefined) appendAll(problems, pages.problems);
   const listingTagProblems = pages === undefined ? [] : latestPostsTagProblems(pages.planned, manifest);
   const latestPostsWarnings = { count: listingTagProblems.length, ...boundedByBytes(listingTagProblems, 8 * 1024) };
   for (const { message } of latestPostsWarnings.items) onProgress("Warning: " + message);
@@ -178,7 +178,7 @@ export async function checkWorkspace({
     const known = new Set(forms.map((form) => form.key));
     for (const page of pages.planned) {
       for (const finding of unknownFormKeyFindings(placedFormKeys(page.document), known)) {
-        problems.push(...problemsOf(
+        appendAll(problems, problemsOf(
           new SiteAuthoringError(
             "pages.form_unknown",
             `'${page.file}' ${describeSiteFinding(finding)}.`,
@@ -242,7 +242,7 @@ async function checkRedirects(workspaceDir, siteId, manifest, sources) {
   for (const entry of redirects.entries) {
     const key = entry.path.toLowerCase();
     if (!pagePaths.has(key)) continue;
-    problems.push(...problemsOf(new SiteAuthoringError(
+    appendAll(problems, problemsOf(new SiteAuthoringError(
       "redirects.path_occupied",
       `Redirect source '${entry.path}' is a page in this workspace, so it cannot also be a redirect source.`,
       { field: `entries[${authoredIndexByPath.get(key) ?? 0}].path` },

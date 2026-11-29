@@ -89,6 +89,54 @@ test("decoration normalization leaves a decoration with neither size at the widt
   assert.equal(Object.hasOwn(decoration, "blockSizePercent"), false);
 });
 
+test("decoration normalization fills no size for a tile and keeps repeat", () => {
+  const result = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat: "repeat" });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.decoration.repeat, "repeat");
+  assert.equal(Object.hasOwn(result.decoration, "inlineSizePercent"), false);
+  assert.equal(Object.hasOwn(result.decoration, "blockSizePercent"), false);
+  assert.equal(result.decoration.anchor, "center");
+});
+
+test("decoration normalization leaves repeat absent unless an author sets it", () => {
+  assert.equal(Object.hasOwn(normalizeFreeFormSectionDecoration({ image: processedImage() }).decoration, "repeat"), false);
+  // A one-axis tile keeps its keyword and takes a size like any decoration (TR01421).
+  for (const [repeat, size] of [["repeat-x", { blockSizePercent: 115 }], ["repeat-y", { inlineSizePercent: 40 }]]) {
+    const axis = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat, ...size });
+    assert.deepEqual(axis.errors, []);
+    assert.equal(axis.decoration.repeat, repeat);
+  }
+  // The earlier boolean is replaced by keywords, and the refusal names them.
+  for (const repeat of [true, false]) {
+    const refused = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat });
+    assert.deepEqual(refused.errors.map((error) => error.path), ["/attrs/decoration/repeat"]);
+    assert.match(refused.errors[0].message, /"repeat", "repeat-x", "repeat-y"/u);
+  }
+});
+
+test("decoration normalization refuses an authored size beside repeat, naming each size", () => {
+  for (const size of [{ inlineSizePercent: 40 }, { blockSizePercent: 115 }]) {
+    const [name] = Object.keys(size);
+    const result = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat: "repeat", ...size });
+
+    assert.equal(result.decoration, undefined);
+    assert.deepEqual(result.errors.map((error) => [error.code, error.path]), [
+      ["content.attr_invalid", `/attrs/decoration/${name}`],
+    ]);
+  }
+  const both = normalizeFreeFormSectionDecoration({
+    image: processedImage(),
+    repeat: "repeat",
+    inlineSizePercent: 40,
+    blockSizePercent: 115,
+  });
+  assert.deepEqual(both.errors.map((error) => error.path), [
+    "/attrs/decoration/inlineSizePercent",
+    "/attrs/decoration/blockSizePercent",
+  ]);
+});
+
 test("decoration normalization reports one conflict when both sizes are set", () => {
   const result = normalizeFreeFormSectionDecoration({
     image: processedImage(),
@@ -343,6 +391,7 @@ test("decoration validation reports closed-shape, range, type, and delivery fail
       "content.attr_invalid",
       "/attrs/decoration/blockSizePercent",
     ],
+    ["keyword repeat", { image: processedImage(), repeat: "yes" }, "content.attr_invalid", "/attrs/decoration/repeat"],
     ["finite opacity", { image: processedImage(), opacity: Number.NaN }, "content.attr_invalid", "/attrs/decoration/opacity"],
     ["semantic tint", { image: processedImage(), tint: "--esp-color-link" }, "content.attr_invalid", "/attrs/decoration/tint"],
   ];
@@ -465,4 +514,21 @@ test("section and surface context names share the cross-runtime declaration vect
       assert.deepEqual(sharedThemeContextNames(theme, theme), expected);
     });
   }
+});
+
+test("a call to action's context is checked like a section's (TR01413)", () => {
+  const cta = (context) => ({
+    type: "componentBlock",
+    attrs: { componentType: "cta", componentData: JSON.stringify({ heading: "Go", context }) },
+  });
+  const document = { type: "doc", content: [cta("promo"), cta("lightOnly")] };
+
+  assert.equal(hasNamedFreeFormSectionContext({ type: "doc", content: [cta(undefined)] }), false);
+  assert.equal(hasNamedFreeFormSectionContext(document), true);
+  const { errors } = validateFreeFormSectionContexts(document, ["promo"]);
+  assert.deepEqual(errors.map((error) => [error.code, error.path]), [[
+    "content.section_context_unknown",
+    "/content/1/attrs/componentData",
+  ]]);
+  assert.match(errors[0].message, /'lightOnly'/u);
 });

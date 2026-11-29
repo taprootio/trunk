@@ -17,8 +17,13 @@
  * - the `Guid.TryParse` X format (`{0x...}`), and the numeric entities .NET also decodes with a sign or
  *   whitespace (`&#+34;`, `&# 34;`).
  *
- * It is dependency-free so the published site-authoring package can carry a compiled copy. Only the CLI uses it,
- * so `node scripts/sync-field-validation.mjs` writes just that copy; edit only this file and re-run it.
+ * It also reports which ids are placed only as a section decoration (`decorationOnlyImageIds`): C#'s `Extract` returns ids only, so the roles are a
+ * TypeScript-only reading of the same walk, and an image placed only as a section decoration needs no description
+ * (TR01421).
+ *
+ * It is dependency-free so the published site-authoring package can carry a compiled copy. The generator's Site
+ * Health and the CLI use it, so `node scripts/sync-field-validation.mjs` writes both copies; edit only this file
+ * and re-run it.
  */
 /** Matches the depth the link extractors use, so a hostile body cannot overflow the stack. */
 const MAXIMUM_DEPTH = 256;
@@ -83,16 +88,21 @@ function isDictionary(value) {
 function own(dictionary, key) {
     return Object.hasOwn(dictionary, key) ? dictionary[key] : undefined;
 }
-function addGuid(ids, value) {
+function addGuid(placements, value, role = "content") {
     const guid = parseGuid(value);
-    if (guid !== undefined)
-        ids.add(guid);
+    if (guid === undefined)
+        return;
+    const roles = placements.get(guid);
+    if (roles === undefined)
+        placements.set(guid, new Set([role]));
+    else
+        roles.add(role);
 }
 /** The id in `parent[property].imageId`, when `parent[property]` is an object. */
-function addProcessedImage(ids, parent, property) {
+function addProcessedImage(placements, parent, property, role = "content") {
     const image = own(parent, property);
     if (isDictionary(image) && typeof own(image, "imageId") === "string")
-        addGuid(ids, own(image, "imageId"));
+        addGuid(placements, own(image, "imageId"), role);
 }
 /** The nodes of one body that name an image: what `AddImageIdsFromProseMirrorJson` reads at each node. */
 function addNodeImages(ids, node) {
@@ -103,7 +113,7 @@ function addNodeImages(ids, node) {
     if (type === "section") {
         const decoration = own(attributes, "decoration");
         if (isDictionary(decoration))
-            addProcessedImage(ids, decoration, "image");
+            addProcessedImage(ids, decoration, "image", "decoration");
         const background = own(attributes, "background");
         if (isDictionary(background)) {
             addProcessedImage(ids, background, "image");
@@ -214,14 +224,9 @@ function templateBodies(templateType, data) {
             return [];
     }
 }
-/**
- * The image ids a page places, as a sorted, de-duplicated array of lowercase hyphenated GUIDs. `templateType` is a
- * workspace template name (`free-form`, `article`, `recipe`, `album`, `place-review`, `legal` or `generated`); any
- * other value, including `integration-managed`, returns an empty list. `data` is the wire form's data member (the
- * `[dataKey]` member of `wireTemplate(document)`), never the wrapper. The caller adds the cover image separately.
- */
-export function placedImageIds(templateType, data) {
-    const ids = new Set();
+/** Every placement of a page, by lowercase id, each with the roles it plays. */
+function readPlacements(templateType, data) {
+    const ids = new Map();
     try {
         if (isDictionary(data)) {
             for (const body of templateBodies(templateType, data))
@@ -239,5 +244,25 @@ export function placedImageIds(templateType, data) {
     catch {
         // Never throw: an unreadable shape returns what the walk had reached.
     }
-    return [...ids].sort();
+    return ids;
+}
+/**
+ * The image ids a page places, as a sorted, de-duplicated array of lowercase hyphenated GUIDs. `templateType` is a
+ * workspace template name (`free-form`, `article`, `recipe`, `album`, `place-review`, `legal` or `generated`); any
+ * other value, including `integration-managed`, returns an empty list. `data` is the wire form's data member (the
+ * `[dataKey]` member of `wireTemplate(document)`), never the wrapper. The caller adds the cover image separately.
+ */
+export function placedImageIds(templateType, data) {
+    return [...readPlacements(templateType, data).keys()].sort();
+}
+/**
+ * The ids `placedImageIds` returns that a page places only as a section decoration. An id also placed as content
+ * on the same page is not listed. The caller still has to remove an id the page also uses outside its body (the
+ * cover, an integration), which this walk cannot see.
+ */
+export function decorationOnlyImageIds(templateType, data) {
+    return [...readPlacements(templateType, data)]
+        .filter(([, roles]) => !roles.has("content"))
+        .map(([imageId]) => imageId)
+        .sort();
 }

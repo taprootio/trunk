@@ -323,6 +323,15 @@
             "minimum": 10,
             "maximum": 200
           },
+          "repeat": {
+            "type": "enum",
+            "required": false,
+            "values": [
+              "repeat",
+              "repeat-x",
+              "repeat-y"
+            ]
+          },
           "opacity": {
             "type": "number",
             "required": false,

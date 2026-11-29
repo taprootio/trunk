@@ -197,9 +197,9 @@ does not have), a severity, the file, and the value found (and a `detail` for
 some); a warning never refuses. For a free-form page the rules also read its headings,
 images and links the way the publisher does: `seo.h1_missing` when no `#` heading,
 banner title or hero title is the page's `<h1>`; `seo.h1_demoted` when a `#` heading
-publishes as an `<h2>` because the banner's overlay text, a hero title or an earlier
-`#` heading already is the `<h1>` (`detail` says which); `seo.h1_multiple` for a hero
-title after the `<h1>`; `seo.heading_renumbered` and `seo.heading_before_title` for
+or a hero title publishes as an `<h2>` because the banner's overlay text, a hero title
+or an earlier `#` heading already is the `<h1>` (`detail` says which);
+`seo.heading_renumbered` and `seo.heading_before_title` for
 headings published at another level; and `a11y.link_text_empty`. Image-default
 completeness (`a11y.image_default_missing`) needs the site's own image records,
 so plain `validate` lists it in `siteChecks.skipped`, with `siteChecks.imageCheckReason`
@@ -479,7 +479,7 @@ Markdown subset with `title`, `path`, and `description` front matter, or
 `pages/<name>.pm.json` as a ProseMirror document — and pull never writes a
 generated `.pm.json` beside a tracked `.md`. For a page tracked as Markdown
 the site's own document is kept as internal state under
-`.taproot-site-state/`, which is never a page source and never pushed. A tracked
+`.taproot-site-state/`, which is never a page source and never pushed; leave it out of version control. A tracked
 Markdown page conflicts, with a `pages.pull_conflict` refusal before anything under
 `pages/` changes and both recovery paths named, when the site moved: its stored-state
 revision moved, or its display date moved for a page type that has one. A `.pm.json`
@@ -493,10 +493,12 @@ a category override does not move it. The `Differs at:` paths of a refusal expla
 and never decide it (an empty list can mean a change to the title, path, description,
 cover image or display date).
 Pull before creating a new JSON source. Once a new page is declared with a
-file, title or path but has no server page ID, save it with `pages push` before
-pulling again, or back up both the source and its manifest entry and move them
-out of the workspace. Pull refuses these pending entries rather than dropping
-their metadata. It also refuses an untracked legal or unreadable JSON source
+file, title or path but has no server page ID, pull keeps such a pending entry and its file as they are and
+lists it as `keptPendingPages`; save it with `pages push` (a legal page needs
+`taproot-site login --legal-drafts`, then `taproot-site --legal-drafts pages push`).
+Pull refuses instead, changing nothing, when the file is missing or is not a
+page source, a page on the site holds the same path, another page's tracked
+source is the same file, or the page list was truncated. It also refuses an untracked legal or unreadable JSON source
 that would be replaced by a new remote page.
 
 Pages are not only free-form. A source chooses its template with `template:` in
@@ -1337,9 +1339,9 @@ exits 0 whenever it reads the report, whatever the findings.
   a `fix` for the rule. `imageFindings` are one for each image with no default
   description: `imageId`, `name`, up to ten `affectedPages` (with
   `affectedPageCount` for the total), and a `fix`.
-- An image `fix` is the exact command, with the description revision read from
-  the site and the alt text the workspace's own pages place:
-  `taproot-site media images describe <id> --description='<alt>' --expected-revision <n> --if-missing`.
+- An image `fix` is the exact command, carrying the alt text the workspace's own
+  pages place; the CLI reads the description revision itself when it runs:
+  `taproot-site media images describe <id> --description='<alt>' --if-missing`.
   The text is single-quoted for a POSIX shell. When no placement gives a usable
   description (none, over 1000 characters, or with control characters), the
   finding says `needsDescription: true` and its `fix` is a sentence; write the

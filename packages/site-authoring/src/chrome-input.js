@@ -1,11 +1,18 @@
-import { NAV_ITEM_KIND_EXTERNAL_URL, NAV_ITEM_KIND_PAGE, PAGE_STATUS_PUBLISHED } from "./api.js";
+import {
+  NAV_ITEM_KIND_EXTERNAL_URL,
+  NAV_ITEM_KIND_GROUP_HEADER,
+  NAV_ITEM_KIND_PAGE,
+  PAGE_STATUS_APPROVED,
+  PAGE_STATUS_PUBLISHED,
+} from "./api.js";
 import { resolveBrandColors, resolveBrandColorSourceFields, resolveBrandColorToken, resolveFooterBrandColors } from "./brand-color.js";
 import { chromeFeatures } from "./chrome-features.js";
-import { isCanonicalUuid } from "./errors.js";
+import { isCanonicalUuid, sanitizeDiagnostic } from "./errors.js";
 import { validateFooterDocument } from "./footer-contract.js";
 import { resolveFooterLogoPairs } from "./footer-branding.js";
 import { resolveHeaderLogoPairs } from "./header-presentation.js";
 import { logoInputsFromSettings } from "./logo-inputs.js";
+import { resolveNavigationItems } from "./site-navigation-groups.js";
 import { sharedDeclaredThemeContextNames } from "./theme-contexts.js";
 import { validateNavigationWorkspaceDocument } from "./verbs/nav-push.js";
 import { NAVIGATION_FILE_NAME, normalizePagePath, readWorkspaceJson, WORKSPACE_LIMITS } from "./workspace.js";
@@ -13,8 +20,20 @@ import { NAVIGATION_FILE_NAME, normalizePagePath, readWorkspaceJson, WORKSPACE_L
 export const CHROME_NAVIGATION_UNAVAILABLE_MESSAGE =
   "Navigation contrast was not checked because navigation information was unavailable.";
 
+// Staging links approved pages as well as published ones, so the check does too.
 export const CHROME_OFFLINE_PAGE_LIMITATION =
-  "navigation or footer page-link contrast for destinations without a published path in the workspace inventory";
+  "navigation or footer page-link contrast for destinations the page inventory cannot resolve to a path "
+  + "(approved and published pages count as links; draft pages are reported in skippedNavigationLinks)";
+
+export const SKIPPED_LINK_REASONS = Object.freeze(["draft_page", "missing_page", "unknown_path"]);
+const MAXIMUM_SKIPPED_ITEMS = 50;
+const MAXIMUM_SKIPPED_LABEL = 80;
+const LINKED_PAGE_STATUSES = new Set([PAGE_STATUS_PUBLISHED, PAGE_STATUS_APPROVED]);
+const NAVIGATION_KINDS = {
+  page: NAV_ITEM_KIND_PAGE,
+  externalUrl: NAV_ITEM_KIND_EXTERNAL_URL,
+  groupHeader: NAV_ITEM_KIND_GROUP_HEADER,
+};
 
 export const CHROME_REPORT_NAME_RULE = "theme.chrome_report_name";
 
@@ -30,40 +49,127 @@ function isSettingsOnly(resources) {
 /** Take optional workspace evidence while the caller still owns its read snapshot. */
 export async function captureChromeResources(resources) {
   if (resources.workspaceDir === undefined || isSettingsOnly(resources) || Object.hasOwn(resources, "navigation")) return resources;
-  const { manifest, siteId, workspaceDir, knownPageResourceIds } = resources;
+  const { siteId, workspaceDir } = resources;
   try {
     const parsed = await readWorkspaceJson(workspaceDir, NAVIGATION_FILE_NAME, WORKSPACE_LIMITS.navigationBytes);
-    const knownPages = manifest === undefined ? undefined : {
-      pageIds: new Set(manifest.pages.map((page) => page?.pageId).filter(isCanonicalUuid)),
-      resourceIds: knownPageResourceIds,
-    };
-    const navigation = validateNavigationWorkspaceDocument(parsed, siteId, knownPages);
+    // Shape only: a page target the manifest lacks is reported as a skipped link, not as missing navigation.
+    const navigation = validateNavigationWorkspaceDocument(parsed, siteId);
     return { ...resources, navigation };
   } catch {
     return { ...resources, navigation: undefined };
   }
 }
 
-function workspacePublishedPagePaths(manifest) {
-  const paths = new Map();
-  for (const page of manifest?.pages ?? []) {
-    if (page?.status !== PAGE_STATUS_PUBLISHED || !isCanonicalUuid(page.resourceId)) continue;
+/**
+ * The entries a published site links: a canonical page and resource id and a linked status. `path` is the
+ * normalized path without slashes ("" for the home page). Chrome checks and delivery routes both read this list
+ * (TR01420), so a never-saved entry is neither a link target nor a route to fetch.
+ */
+export function linkedPageEntries(pages) {
+  const linked = [];
+  for (const page of pages ?? []) {
+    if (!isCanonicalUuid(page?.resourceId) || !isCanonicalUuid(page?.pageId) || !LINKED_PAGE_STATUSES.has(page.status)) continue;
     const path = normalizePagePath(page.path);
-    if (path !== undefined) paths.set(page.resourceId, `/${path}`);
+    if (path !== undefined) linked.push({ resourceId: page.resourceId, path, templateType: page.templateType });
   }
-  return paths;
+  return linked;
 }
 
-function resolveNavigation(items, pagePaths) {
-  return items?.map((item) => ({
-    ...item,
-    url: item.kind === NAV_ITEM_KIND_PAGE
-      ? (pagePaths === undefined ? "/" : pagePaths.get(item.resourceId) ?? "")
-      : item.kind === NAV_ITEM_KIND_EXTERNAL_URL
-      ? item.externalUrl
-      : "",
-    children: resolveNavigation(item.children, pagePaths) ?? [],
-  }));
+/**
+ * Saved entries a published site does not link: a canonical page and resource id, but a status other than published
+ * or approved (a draft or other unapproved page). Entries with no saved page id are not pages yet and are left out.
+ */
+export function unlinkedSavedPageEntries(pages) {
+  const unlinked = [];
+  for (const page of pages ?? []) {
+    if (!isCanonicalUuid(page?.resourceId) || !isCanonicalUuid(page?.pageId) || LINKED_PAGE_STATUSES.has(page.status)) continue;
+    const path = normalizePagePath(page.path);
+    if (path !== undefined) unlinked.push({ path: sanitizeDiagnostic(path === "" ? "/" : `/${path}/`, "(unprintable path)"), status: page.status });
+  }
+  return unlinked;
+}
+
+/**
+ * What the pages known to the caller can link to. `pages` are manifest entries or site summaries;
+ * `complete` says no page is missing from the list. `knownPaths` covers every entry, drafts included,
+ * so a skipped link can say where its page lives.
+ */
+export function pageLinkInventory(pages, complete) {
+  const statuses = new Map();
+  const knownPaths = new Map();
+  for (const page of pages ?? []) {
+    if (!isCanonicalUuid(page?.resourceId)) continue;
+    const path = normalizePagePath(page.path);
+    if (path !== undefined) knownPaths.set(page.resourceId, `/${path}`);
+    // A pending entry that kept a resourceId after losing its pageId is not a page the site has.
+    if (isCanonicalUuid(page.pageId)) statuses.set(page.resourceId, page.status);
+  }
+  const paths = new Map(linkedPageEntries(pages).map(({ resourceId, path }) => [resourceId, `/${path}`]));
+  return { paths, statuses, knownPaths, complete };
+}
+
+function skippedReason(inventory, resourceId) {
+  const status = inventory.statuses.get(resourceId);
+  const [draft, missing, unknown] = SKIPPED_LINK_REASONS;
+  if (status === undefined) return inventory.complete ? missing : unknown;
+  return LINKED_PAGE_STATUSES.has(status) ? unknown : draft;
+}
+
+function* navigationPageItems(items) {
+  for (const item of items ?? []) {
+    if (item.kind === NAV_ITEM_KIND_PAGE) yield { label: item.title, resourceId: item.resourceId, url: item.url };
+    yield* navigationPageItems(item.children);
+  }
+}
+
+function* footerPageTargets(node) {
+  if (node === null || typeof node !== "object") return;
+  if (typeof node.pageResourceId === "string") yield { label: node.label, resourceId: node.pageResourceId };
+  for (const value of Object.values(node)) yield* footerPageTargets(value);
+}
+
+/** A path safe to print and to put in a result: control and bidirectional characters removed, null when none is left. */
+function sanitizedPath(path) {
+  return typeof path === "string" ? sanitizeDiagnostic(path, "") || null : null;
+}
+
+/** The page links the check could not resolve, with the full count and a bounded list. */
+function skippedLinks(inventory, navItems, footerSettings) {
+  const skipped = [];
+  const note = ({ label, resourceId }, location) => skipped.push({
+    label: [...sanitizeDiagnostic(String(label || ""), "(unlabeled link)")].slice(0, MAXIMUM_SKIPPED_LABEL).join(""),
+    reason: skippedReason(inventory, resourceId),
+    location,
+    resourceId: isCanonicalUuid(resourceId) ? resourceId : null,
+    path: sanitizedPath(inventory.knownPaths.get(resourceId)),
+  });
+  for (const item of navigationPageItems(navItems)) if (item.url === "") note(item, "header");
+  if (footerSettings?.enabled === true) {
+    for (const target of footerPageTargets(footerSettings)) {
+      if (!inventory.paths.has(target.resourceId)) note({ ...target, label: target.label || "footer link" }, "footer");
+    }
+  }
+  return {
+    count: skipped.length,
+    items: skipped.slice(0, MAXIMUM_SKIPPED_ITEMS),
+    ...(skipped.length > MAXIMUM_SKIPPED_ITEMS ? { truncated: true } : {}),
+  };
+}
+
+/** Text for the verbs that print a chrome report; empty when nothing was skipped. */
+export function describeSkippedLinks(skipped) {
+  if (skipped === undefined || skipped.count === 0) return "";
+  const shown = skipped.items.map(({ label, reason, location, path }) =>
+    `${label} (${reason}, ${location}${path === null || path === undefined ? "" : `, ${sanitizeDiagnostic(String(path), "(unprintable path)")}`})`).join(", ");
+  return `${skipped.count} navigation or footer page link(s) were not measured: ${shown}${skipped.truncated ? ", and more" : ""}.`;
+}
+
+function pageInventoryFor(resources) {
+  if (resources.source === "site") {
+    // An unavailable listing is an incomplete inventory: page targets are unknown, not assumed linked.
+    return pageLinkInventory(resources.pageInventory?.pages, resources.pageInventory !== undefined && resources.pageInventory.truncated !== true);
+  }
+  return pageLinkInventory(resources.manifest?.pages, resources.manifest !== undefined && resources.manifest.pagesTruncated !== true);
 }
 
 function resolveLogoPairs(style, header, footer, media, delivery) {
@@ -95,7 +201,6 @@ function checkedFooterSettings(publishing, resources) {
   if (publishing?.footerSettings === undefined) return undefined;
   try {
     return validateFooterDocument(publishing.footerSettings, {
-      knownPageResourceIds: resources.knownPageResourceIds,
       knownImageIds: resources.knownImageIds,
     });
   } catch {
@@ -112,10 +217,10 @@ export function buildChromeInput({ appearance, resources, nameReportEnabled }) {
   const footer = checkedFooterSettings(publishing, resources);
   const footerSettings = footer === undefined ? undefined : { ...footer, ...footerPresentation };
   const settingsOnly = isSettingsOnly(resources);
-  const footerPagePaths = settingsOnly ? new Map()
-    : resources.source === "site" ? undefined
-    : workspacePublishedPagePaths(resources.manifest);
-  const navItems = settingsOnly ? undefined : resolveNavigation(resources.navigation?.navItems, footerPagePaths);
+  const inventory = settingsOnly ? undefined : pageInventoryFor(resources);
+  const footerPagePaths = settingsOnly ? new Map() : inventory?.paths;
+  const navItems = settingsOnly || resources.navigation === undefined ? undefined
+    : resolveNavigationItems(resources.navigation.navItems, footerPagePaths, NAVIGATION_KINDS);
   const logoPairs = resolveLogoPairs(style, header, footerSettings, resources.mediaManifest?.media, resources.presentation);
   const headerBrandColors = resolveBrandColors(header, resolveBrandColorToken);
   const features = chromeFeatures({
@@ -127,6 +232,7 @@ export function buildChromeInput({ appearance, resources, nameReportEnabled }) {
     searchEnabled: publishing?.allowSearch === true,
     hasIconSprite: true,
     nameReportEnabled: footerSettings === undefined ? undefined : nameReportEnabled,
+    themes: { light: style?.lightTheme, dark: style?.darkTheme },
   });
   const contexts = new Set(sharedDeclaredThemeContextNames(style?.lightTheme, style?.darkTheme));
   const surfaces = [
@@ -143,5 +249,6 @@ export function buildChromeInput({ appearance, resources, nameReportEnabled }) {
     brandColorSourceFields: resolveBrandColorSourceFields(header),
     badgeSettings: settingsOnly ? undefined : resources.badgeSettings ?? publishing,
     navigationUnavailable: navItems === undefined,
+    skippedNavigationLinks: inventory === undefined || settingsOnly ? undefined : skippedLinks(inventory, navItems, footerSettings),
   };
 }

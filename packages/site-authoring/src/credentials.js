@@ -51,7 +51,8 @@ import { isWellFormedCredential, MAXIMUM_TOKEN_LENGTH } from "./transport.js";
  * a progress line, or a result.
  */
 
-// The display prefix the API mints (`tr_live_` + eight characters + "..."). A
+// The display prefix the API mints: `tr_live_` in production or `tr_test_` in
+// any other environment (TR01422), then eight characters and "...". A
 // display value, never a secret, but still bounded and printable. Exported so
 // the wire layer accepts exactly what this store will keep: a prefix accepted
 // on claim but refused on save would turn a successful mint into an orphaned

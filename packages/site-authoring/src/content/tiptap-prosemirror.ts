@@ -1167,6 +1167,7 @@ type NormalizedSectionDecoration = {
   inlineOffsetPercent: number;
   blockOffsetPercent: number;
   size: string;
+  repeat: string | undefined;
   opacity: number;
   tintToken: string;
 };
@@ -1179,6 +1180,8 @@ function normalizedSectionDecorationStyle(value: unknown): string[] | undefined 
     `--esp-section-decoration-color: var(${decoration.tintToken})`,
     `--esp-section-decoration-position: ${sectionDecorationPosition(decoration)}`,
     `--esp-section-decoration-size: ${decoration.size}`,
+    // Espalier's default is no-repeat, so only a tiling decoration emits the hook (TR01416, TR01421).
+    ...(decoration.repeat ? [`--esp-section-decoration-repeat: ${decoration.repeat}`] : []),
     `--esp-section-decoration-opacity: ${decoration.opacity}`,
   ];
 }
@@ -1186,7 +1189,7 @@ function normalizedSectionDecorationStyle(value: unknown): string[] | undefined 
 /**
  * Re-check the document boundary before emitting inline CSS. Authoring and
  * readiness validation report the actionable diagnostic; the renderer's safe
- * failure is to omit all five hooks rather than partially paint an invalid or
+ * failure is to omit every hook rather than partially paint an invalid or
  * attacker-controlled decoration.
  */
 function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration | undefined {
@@ -1203,6 +1206,15 @@ function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration
   // TR01329: width and height sizes are exclusive. Read the raw keys, because
   // the width default is filled in below.
   if (value.inlineSizePercent !== undefined && value.blockSizePercent !== undefined) return undefined;
+  // TR01416: a `repeat` tile keeps the image's natural size, so a size beside it is a conflict. A one-axis tile
+  // (`repeat-x`, `repeat-y`) takes a size like any decoration (TR01421).
+  if (
+    value.repeat !== undefined
+    && (typeof value.repeat !== "string" || !(fields.repeat.values as readonly string[]).includes(value.repeat))
+  ) return undefined;
+  const repeatKeyword = value.repeat as string | undefined;
+  const repeat = repeatKeyword === "repeat";
+  if (repeat && (value.inlineSizePercent !== undefined || value.blockSizePercent !== undefined)) return undefined;
   const blockSizePercent = value.blockSizePercent;
   const inlineSizePercent = value.inlineSizePercent ?? fields.inlineSizePercent.default;
   const opacity = value.opacity ?? fields.opacity.default;
@@ -1214,15 +1226,18 @@ function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration
   if (!isBoundedNumber(blockOffsetPercent, fields.blockOffsetPercent.minimum, fields.blockOffsetPercent.maximum)) {
     return undefined;
   }
-  if (blockSizePercent !== undefined) {
-    if (
-      !isBoundedNumber(blockSizePercent, fields.blockSizePercent.minimum, fields.blockSizePercent.maximum)
-      || !Number.isInteger(blockSizePercent)
+  // A tile has no size to check: it paints at the image's natural size.
+  if (!repeat) {
+    if (blockSizePercent !== undefined) {
+      if (
+        !isBoundedNumber(blockSizePercent, fields.blockSizePercent.minimum, fields.blockSizePercent.maximum)
+        || !Number.isInteger(blockSizePercent)
+      ) return undefined;
+    } else if (
+      !isBoundedNumber(inlineSizePercent, fields.inlineSizePercent.minimum, fields.inlineSizePercent.maximum)
+      || !Number.isInteger(inlineSizePercent)
     ) return undefined;
-  } else if (
-    !isBoundedNumber(inlineSizePercent, fields.inlineSizePercent.minimum, fields.inlineSizePercent.maximum)
-    || !Number.isInteger(inlineSizePercent)
-  ) return undefined;
+  }
   if (!isBoundedNumber(opacity, fields.opacity.minimum, fields.opacity.maximum)) return undefined;
   if (typeof tint !== "string" || !fields.tint.values.includes(tint as never)) return undefined;
   const tintToken = fields.tint.tokenByValue[tint as keyof typeof fields.tint.tokenByValue];
@@ -1233,7 +1248,8 @@ function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration
     anchor,
     inlineOffsetPercent,
     blockOffsetPercent,
-    size: blockSizePercent !== undefined ? `auto ${blockSizePercent}%` : `${inlineSizePercent}% auto`,
+    size: repeat ? "auto" : blockSizePercent !== undefined ? `auto ${blockSizePercent}%` : `${inlineSizePercent}% auto`,
+    repeat: repeatKeyword,
     opacity,
     tintToken,
   };

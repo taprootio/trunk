@@ -534,7 +534,8 @@ export function abbreviateThemeContext(context, maximumLength, position) {
 }
 
 function componentPropertyReflowWarnings(lightTheme, darkTheme) {
-  const properties = getSettableComponentProperties().filter(({ syntax }) => syntax !== "color");
+  // Espalier marks a property paintOnly when its value cannot move layout, so a scheme difference there is harmless.
+  const properties = getSettableComponentProperties().filter(({ syntax, paintOnly }) => syntax !== "color" && paintOnly !== true);
   const contexts = sharedDeclaredThemeContextNames(lightTheme, darkTheme);
   const prefix = "theme.component_property_scheme_differs: ";
   const warnings = [];
@@ -547,7 +548,7 @@ function componentPropertyReflowWarnings(lightTheme, darkTheme) {
       if (lightComparable === darkComparable) continue;
       const lightValue = displayComponentProperty(light, lightComparable, property.unit);
       const darkValue = displayComponentProperty(dark, darkComparable, property.unit);
-      const details = ` ${property.name} is ${lightValue} in light and ${darkValue} in dark.`;
+      const details = ` ${property.name} can move layout and is ${lightValue} in light and ${darkValue} in dark.`;
       const nameBudget = Math.min(LIMITS.diagnosticScalars, MAXIMUM_THEME_WARNING_SCALARS)
         - prefix.length - "contexts.".length - details.length;
       const surface = context === null ? "root" : `contexts.${abbreviateThemeContext(context, nameBudget, position)}`;
@@ -575,7 +576,9 @@ function boundedThemeWarnings(allWarnings) {
 
 export function validateAndEncodeThemePair(lightTheme, darkTheme) {
   const { light, dark, warnings, inert } = checkThemePair(lightTheme, darkTheme);
-  return { light, dark, ...boundedThemeWarnings([...warnings, ...inert]) };
+  const all = [...warnings, ...inert];
+  // The complete list, for callers that must select before the publication cap.
+  return Object.defineProperty({ light, dark, ...boundedThemeWarnings(all) }, "completeWarnings", { value: all });
 }
 
 /**
@@ -611,6 +614,61 @@ export function withChromeWarnings(themes, chromeWarnings) {
   return Object.defineProperty({ ...themes, ...bounded }, "warningGroups", { value: themes.warningGroups });
 }
 
+const THEME_REFUSED = "theme.validation_failed";
+
+function ordinaryRefusalField(message) {
+  return /^\s*(?:light|dark):\s*Every entry in ([A-Za-z0-9_.-]+)/u.exec(message)?.[1]
+    ?? /^\s*(?:light|dark):\s*([A-Za-z0-9_.-]+)/u.exec(message)?.[1]
+    ?? (/^\s*contexts\b/u.test(message) ? "contexts" : undefined);
+}
+
+function componentRefusal(finding, espalierMessage) {
+  const { scheme, context, property, code } = finding;
+  const field = [`${scheme}Theme`];
+  if (context !== null) field.push("contexts", context);
+  field.push("componentProperties");
+  if (property !== null) field.push(property);
+  // Espalier suggests the nearest settable name even for unrelated inputs.
+  const unknownProperty = code === "unknown" && property !== null;
+  const nearest = unknownProperty
+    ? closeFieldMatch(property.slice("--esp-".length), getSettableComponentProperties().map(({ name }) =>
+      name.slice("--esp-".length)))
+    : undefined;
+  const fullName = nearest === undefined ? undefined : "--esp-" + nearest;
+  const message = unknownProperty
+    ? `Unknown component property '${property}'.${unknownFieldHint(fullName)}`
+    : `Espalier rejected the theme: ${espalierMessage}`;
+  return { field: field.join("."), message, alternatives: fullName === undefined ? undefined : [fullName] };
+}
+
+/**
+ * One refusal naming every problem, ordinary errors first. The top-level field and message are the first
+ * problem's; the rest ride in `error.problems` (TR01419).
+ */
+function refuseTheme(errors, findings) {
+  const ordinaryCount = Math.max(0, errors.length - findings.length);
+  const problems = [
+    ...errors.slice(0, ordinaryCount).map((message) => ({
+      code: THEME_REFUSED,
+      field: ordinaryRefusalField(message),
+      message: `Espalier rejected the theme: ${message}`,
+    })),
+    ...findings.map((finding, index) => ({
+      code: THEME_REFUSED,
+      ...componentRefusal(finding, errors[ordinaryCount + index] ?? "The theme pair is invalid."),
+    })),
+  ];
+  if (problems.length === 0) {
+    problems.push({ code: THEME_REFUSED, message: "Espalier rejected the theme: The theme pair is invalid." });
+  }
+  const [first] = problems;
+  const error = new SiteAuthoringError(THEME_REFUSED, first.message, {
+    field: first.field,
+    alternatives: first.alternatives,
+  });
+  throw error.withProblems(problems);
+}
+
 function checkThemePair(lightTheme, darkTheme) {
   requireCompleteTheme(lightTheme, "light");
   requireCompleteTheme(darkTheme, "dark");
@@ -631,44 +689,18 @@ function checkThemePair(lightTheme, darkTheme) {
   }
 
   const result = validateThemePair(light, dark);
-  // Espalier appends one error per component finding after its ordinary errors.
-  const findings = result.valid ? [] : validateComponentProperties(light, dark);
-  const componentFinding = findings.length === result.errors.length ? findings[0] : undefined;
-  const first = result.errors[0] ?? "The theme pair is invalid.";
-  if (!result.valid && componentFinding === undefined) {
-    const field = /^\s*(?:light|dark):\s*Every entry in ([A-Za-z0-9_.-]+)/u.exec(first)?.[1]
-      ?? /^\s*(?:light|dark):\s*([A-Za-z0-9_.-]+)/u.exec(first)?.[1]
-      ?? (/^\s*contexts\b/u.test(first) ? "contexts" : undefined);
-    throw new SiteAuthoringError(
-      "theme.validation_failed",
-      `Espalier rejected the theme: ${first}`,
-      { field },
-    );
+  if (!result.valid) {
+    // Espalier appends one error per component finding after its ordinary errors (TR01419).
+    const findings = validateComponentProperties(light, dark);
+    // An external stylesheet is refused before a theme whose only errors are component findings.
+    if (findings.length >= result.errors.length) {
+      refuseAgentStylesheets(lightTheme, "light");
+      refuseAgentStylesheets(darkTheme, "dark");
+    }
+    refuseTheme(result.errors, findings);
   }
   refuseAgentStylesheets(lightTheme, "light");
   refuseAgentStylesheets(darkTheme, "dark");
-  if (componentFinding !== undefined) {
-    const { scheme, context, property, code } = componentFinding;
-    const field = [`${scheme}Theme`];
-    if (context !== null) field.push("contexts", context);
-    field.push("componentProperties");
-    if (property !== null) field.push(property);
-    // Espalier suggests the nearest settable name even for unrelated inputs.
-    const unknownProperty = code === "unknown" && property !== null;
-    const nearest = unknownProperty
-      ? closeFieldMatch(property.slice("--esp-".length), getSettableComponentProperties().map(({ name }) =>
-        name.slice("--esp-".length)))
-      : undefined;
-    const fullName = nearest === undefined ? undefined : "--esp-" + nearest;
-    const message = unknownProperty
-      ? `Unknown component property '${property}'.${unknownFieldHint(fullName)}`
-      : `Espalier rejected the theme: ${first}`;
-    throw new SiteAuthoringError(
-      "theme.validation_failed",
-      message,
-      { field: field.join("."), alternatives: fullName === undefined ? undefined : [fullName] },
-    );
-  }
   return {
     light,
     dark,

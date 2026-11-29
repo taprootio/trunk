@@ -43,7 +43,7 @@ import { outcomeUnknown, SiteAuthoringError } from "../errors.js";
 import { DESCRIPTION_MAXIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, descriptionWarnings } from "../page-metadata.js";
 import { stableJson } from "../footer-draft-hash.js";
 import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
-import { CHECK_AREA, collectProblems, planStale, problemsOf, refuseProblems } from "../problems.js";
+import { CHECK_AREA, appendAll, attachProblemsFile, collectProblems, planStale, problemsOf, refuseProblems, withFullProblems } from "../problems.js";
 import { RUNTIME_MIRROR_PATH_REASON, isRuntimeMirrorPath } from "../reserved-paths.js";
 import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { SETTINGS_TYPE_TAPROOT_STYLES } from "../settings-catalog.js";
@@ -121,6 +121,7 @@ import {
   writeManifest,
   writeWorkspaceJson,
   mediaReferenceCandidates,
+  retiredSourcesByFile,
 } from "../workspace.js";
 
 /**
@@ -502,7 +503,7 @@ function peekJsonTemplate(text) {
  * site deletes such a page on its next synchronization, but until then it is still listed,
  * so a pulled source of that kind is judged here, before its document is read.
  */
-function isRetiredGeneratedSource(source) {
+export function isRetiredGeneratedSource(source) {
   if (source.template !== TEMPLATE_GENERATED || typeof source.text !== "string") return false;
   try {
     return RETIRED_GENERATED_PAGE_KINDS.includes(JSON.parse(source.text)?.data?.kind);
@@ -784,26 +785,33 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
   const { file } = source;
   if (source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
     const resolveImage = makeResolveImage(mediaManifest, file);
-    const convert = async (markdown) => {
-      const converted = await content.markdownToProseMirror(markdown, { resolveImage });
+    // Only a free-form page collects every section decoration and background problem (TR01427).
+    const recoverSectionProblems = source.template === TEMPLATE_FREE_FORM;
+    const convert = async (markdown, firstLine = source.markdownFirstLine) => {
+      const converted = await content.markdownToProseMirror(markdown, { resolveImage, firstLine, recoverSectionProblems });
       return unwrapProseMirrorDocument(
         converted === null || typeof converted !== "object" ? undefined : converted.doc,
         file,
       );
     };
-    const document = source.template === TEMPLATE_FREE_FORM
-      ? await convert(source.markdown)
-      : await typedDocumentFromMarkdown({
-        template: source.template,
-        fields: source.fields,
-        markdown: source.markdown,
-        file,
-        convert,
-        convertStep: (markdown, firstLine) => content.markdownToProseMirror(markdown, { resolveImage, recipeStep: true, firstLine }),
-        firstLine: source.markdownFirstLine,
-        resolveImage,
-      });
-    return { document };
+    try {
+      const document = source.template === TEMPLATE_FREE_FORM
+        ? await convert(source.markdown)
+        : await typedDocumentFromMarkdown({
+          template: source.template,
+          fields: source.fields,
+          markdown: source.markdown,
+          file,
+          convert,
+          convertStep: (markdown, firstLine) => content.markdownToProseMirror(markdown, { resolveImage, recipeStep: true, firstLine }),
+          firstLine: source.markdownFirstLine,
+          resolveImage,
+        });
+      return { document };
+    } catch (error) {
+      // A lone refusal is rethrown as raised, so the file is attached to its problems here.
+      throw attachProblemsFile(error, file);
+    }
   }
   let parsed;
   try {
@@ -936,7 +944,7 @@ export async function placedVideoProblems(client, siteId, planned) {
   const problems = [];
   for (const [videoId, file] of placements) {
     if (knownIds.has(videoId)) continue;
-    problems.push(...problemsOf(
+    appendAll(problems, problemsOf(
       library.truncated
         ? documentError(
           "pages.video_library_unverifiable",
@@ -985,7 +993,7 @@ export async function placedFormProblems(client, siteId, planned, readLocalFormK
       localFormKeys = await readLocalFormKeys();
       localRead = true;
     }
-    problems.push(...problemsOf(
+    appendAll(problems, problemsOf(
       index.archivedKeys.has(key)
         ? documentError(
           "pages.form_archived",
@@ -1264,11 +1272,7 @@ export async function planPages({
   // Sources of generated pages the site has since retired, which pull keeps
   // apart from the live pages (TR01195). Never sent; reported, not refused,
   // unless a push names that path.
-  const retiredByFile = new Map(
-    (Array.isArray(manifest.retiredGeneratedSources) ? manifest.retiredGeneratedSources : [])
-      .filter((entry) => typeof entry?.file === "string" && typeof entry?.path === "string")
-      .map((entry) => [entry.file, entry]),
-  );
+  const retiredByFile = retiredSourcesByFile(manifest);
   for (const file of files) {
     const manifestEntry = manifestByFile.get(file);
     const retired = manifestEntry === undefined ? retiredByFile.get(file) : undefined;
@@ -1297,7 +1301,7 @@ export async function planPages({
         // reports it; a targeted one refuses only if the selection touches a
         // path it might be.
         if (targeted) claimants.push(source);
-        else problems.push(...problemsOf(source.fault ?? missingPathError(file), { ...area, file }));
+        else appendAll(problems, problemsOf(source.fault ?? missingPathError(file), { ...area, file }));
         continue;
       }
       sources.push(source);
@@ -1313,7 +1317,7 @@ export async function planPages({
         continue;
       }
       if (targeted) throw error;
-      problems.push(...problemsOf(error, { ...area, file }));
+      appendAll(problems, problemsOf(error, { ...area, file }));
     }
   }
 
@@ -1332,7 +1336,7 @@ export async function planPages({
     }
     if (!targeted || requestedPaths.has(source.pagePath)) {
       conflicted.add(source.pagePath);
-      problems.push(...problemsOf(
+      appendAll(problems, problemsOf(
         documentError(
           "pages.path_conflict",
           `'${source.file}' and '${existing.file}' both claim page path '${source.pagePath}'.`,
@@ -1699,7 +1703,9 @@ export async function planPages({
     });
   }
 
-  return { targeted, sources, selected, planned, unresolved, staleGenerated, problems };
+  // Both claimants of a contested path, so a caller can say neither was counted (the problem names only the later one).
+  const conflictedFiles = sources.filter((source) => conflicted.has(source.pagePath)).map((source) => source.file);
+  return { targeted, sources, selected, planned, unresolved, staleGenerated, problems, conflictedFiles };
 }
 
 function missingPathError(file) {
@@ -1875,15 +1881,15 @@ export async function pagesPush(invocation) {
     });
     const { planned, targeted, unresolved, staleGenerated } = plan;
     await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
-    plan.problems.push(...latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
+    appendAll(plan.problems, latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
     // A page that places a video names it by id, and only the library knows
     // whether that id is one of this site's videos. Asked once for the whole
     // push, before anything is written, so a page cannot be sent that
     // publishing would then refuse.
-    plan.problems.push(...await placedVideoProblems(client, siteId, planned));
+    appendAll(plan.problems, await placedVideoProblems(client, siteId, planned));
     // Likewise a form: pages store its id, which only the site's own forms can supply.
     const placedForms = await placedFormProblems(client, siteId, planned, () => workspaceFormKeys(config.workspaceDir));
-    plan.problems.push(...placedForms.problems);
+    appendAll(plan.problems, placedForms.problems);
 
     // Under apply, the workspace read ledger has already held every source and
     // manifest to the plan. What it cannot see is the site: every page the plan
@@ -1896,7 +1902,7 @@ export async function pagesPush(invocation) {
       for (const [file, expected] of invocation.plannedPages) {
         const page = byFile.get(file);
         if (page === undefined || stableJson(plannedPageWriteIdentity(page)) !== expected) {
-          throw planStale(`'${file}'`, file).withProblems(plan.problems);
+          throw withFullProblems(planStale(`'${file}'`, file), plan.problems);
         }
       }
       const unplanned = planned.find((page) => !page.unchanged && !invocation.plannedPages.has(page.file));

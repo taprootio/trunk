@@ -1,6 +1,6 @@
 {
   "name": "@taprootio/site-authoring",
-  "version": "0.56.0",
+  "version": "0.59.0",
   "description": "Taproot site authoring CLI: sign in once in the browser, then pull, validate, push, preview, approve, and deploy a site from the terminal",
   "type": "module",
   "license": "ISC",
@@ -29,7 +29,7 @@
     "test/fixtures/default-site-theme.json"
   ],
   "dependencies": {
-    "@taprootio/espalier": "7.5.0",
+    "@taprootio/espalier": "7.8.0",
     "mediabunny": "1.61.1"
   },
   "scripts": {

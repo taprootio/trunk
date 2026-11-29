@@ -165,6 +165,7 @@ const COMPLETE = {
     items: [{ image: IMAGE, url: "/classes" }, { image: IMAGE, url: "" }],
     height: "large",
     align: "center",
+    mediaBorderWidth: "4px",
   },
   "product-grid": {
     items: [{
@@ -223,6 +224,19 @@ test("rejects one wrong value in every registry shape", async (testContext) => {
       assert.deepEqual(errors.map((error) => error.code), ["content.component_data"]);
       assert.deepEqual(errors.map((error) => error.path), [path]);
     });
+  }
+});
+
+test("card grids and image rows take a valid mediaBorderWidth and refuse an invalid one (TR01421)", () => {
+  for (const type of ["card-grid", "image-row"]) {
+    for (const mediaBorderWidth of ["4px", "0.25rem", "0"]) {
+      assert.deepEqual(validate(type, { ...COMPLETE[type], mediaBorderWidth }), [], `${type} ${mediaBorderWidth}`);
+    }
+    // A percentage is no border width, bare or inside calc().
+    for (const mediaBorderWidth of ["thick", "50%", "calc(2px + 1%)"]) {
+      const errors = validate(type, { ...COMPLETE[type], mediaBorderWidth });
+      assert.deepEqual(errors.map((error) => error.code), ["content.component_data"], `${type} ${mediaBorderWidth}`);
+    }
   }
 });
 
@@ -1075,4 +1089,22 @@ test("Product Grid image descriptions keep alt optional in every mode", () => {
       assert.deepEqual(validate("product-grid", { items: [{ title: "A photograph", image: { ...IMAGE, descriptionMode, alt } }] }), []);
     }
   }
+});
+
+test("a call to action takes a context name and a media border; a hero takes the border (TR01413)", () => {
+  const issues = (type, data) => validateComponentBlock(type, JSON.stringify(data), "/attrs").map((e) => e.path);
+
+  assert.deepEqual(issues("cta", { heading: "Go", context: "promo", mediaBorderWidth: "0" }), []);
+  assert.deepEqual(issues("cta", { context: "not valid!" }), ["/attrs/componentData/context"]);
+  assert.deepEqual(issues("cta", { context: "" }), ["/attrs/componentData/context"]);
+  assert.deepEqual(issues("cta", { mediaBorderWidth: "red" }), ["/attrs/componentData/mediaBorderWidth"]);
+  const hero = { title: "Hi", primaryAction: { label: "Go", url: "/" } };
+  assert.deepEqual(issues("hero-section", { ...hero, mediaBorderWidth: "4px" }), []);
+  assert.deepEqual(issues("hero-section", { ...hero, mediaBorderWidth: "red" }), ["/attrs/componentData/mediaBorderWidth"]);
+});
+
+test("a card grid accepts the press interaction (TR01414)", () => {
+  const issues = (data) => validateComponentBlock("card-grid", JSON.stringify(data), "/attrs").map((e) => e.path);
+  assert.deepEqual(issues({ interaction: "press" }), []);
+  assert.deepEqual(issues({ interaction: "sink" }), ["/attrs/componentData/interaction"]);
 });

@@ -1117,3 +1117,63 @@ test("unsupported and malformed tag lists report the source field", async (conte
     field: "tags[1]",
   });
 });
+
+// TR01427: typed pages report file lines, and keep first-error behavior for section decorations.
+
+const FRONT = (template, extra = "") => `---\ntitle: Page\npath: page\ntemplate: ${template}\n${extra}---\n`;
+const BAD_LINK = 'A line of text\nwith a [bad link](/x "titled") here.\n';
+const BAD_SECTION = ':::section {"decoration":{"image":"media/one.jpg","repeat":true}}\nBody\n:::\n';
+
+test("a typed body or lead names the file line of its problem and the file", async (context) => {
+  const cases = [
+    ["article.md", FRONT("article") + "\nIntro.\n\n" + BAD_LINK, 10],
+    ["review.md", FRONT("place-review", `placeId: ${PLACE_ID}\nrating: recommend\n`) + "\nIntro.\n\n" + BAD_LINK, 12],
+    ["recipe.md", FRONT("recipe") + "\nLead.\n\n" + BAD_LINK + "\n## Ingredients\n\n- beans\n\n## Instructions\n\n1. Cook.\n", 10],
+    ["album.md", FRONT("album") + "\nLead.\n\n" + BAD_LINK + "\n## Images\n\n![One](media/one.jpg)\n", 10],
+  ];
+  for (const [name, text, line] of cases) {
+    await assert.rejects(readSource(context, name, text), error => {
+      assert.equal(error.problems.length, 1, name);
+      assert.deepEqual(
+        [error.problems[0].file, error.problems[0].line, error.problems[0].code],
+        [`pages/${name}`, line, "content.markdown_link"],
+        name,
+      );
+      assert.match(error.message, new RegExp(`\\(line ${line}\\)$`, "u"));
+      return true;
+    });
+  }
+});
+
+test("a recipe step names its file line and an article stops at its first bad section decoration", async (context) => {
+  const recipe = FRONT("recipe") + "\n## Ingredients\n\n- beans\n\n## Instructions\n\n1. Cook.\n\n   > A note.\n";
+  await assert.rejects(readSource(context, "step.md", recipe), error => {
+    assert.deepEqual(error.problems.map(({ file, line }) => [file, line]), [["pages/step.md", 15]]);
+    return true;
+  });
+  await assert.rejects(readSource(context, "post.md", FRONT("article") + "\n" + BAD_SECTION + BAD_SECTION), error => {
+    assert.equal(error.problems.length, 1);
+    assert.equal(error.problems[0].line, 7);
+    return true;
+  });
+});
+
+test("problems with no meaningful source line stay without one", async (context) => {
+  const unlocated = [
+    ["control.md", FRONT("article") + "\nBad \u0001 text.\n"],
+    ["album.md", FRONT("album") + "\n## Images\n\nnot an image row\n"],
+    ["recipe.md", FRONT("recipe") + "\n## Ingredients\n\nnot a bullet row\n\n## Instructions\n\n1. Cook.\n"],
+  ];
+  for (const [name, text] of unlocated) {
+    await assert.rejects(readSource(context, name, text), error => {
+      assert.ok(error instanceof Error && error.code, name);
+      assert.ok((error.problems ?? []).every(problem => problem.line === undefined), name);
+      return true;
+    });
+  }
+  // A malformed front-matter entry is refused before conversion.
+  await assert.rejects(readSource(context, "front.md", "---\ntitle: Page\nnot a pair\n---\n\nBody.\n"), error => {
+    assert.equal(error.problems?.find(problem => problem.line !== undefined), undefined);
+    return true;
+  });
+});

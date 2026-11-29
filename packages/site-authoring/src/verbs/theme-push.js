@@ -11,8 +11,20 @@ import {
   tagDestinationCatalogSlugs,
   footerPresentationOverlay,
 } from "../appearance-contract.js";
-import { captureChromeResources, selectNameReportEligibility } from "../chrome-input.js";
+import { captureChromeResources, describeSkippedLinks, selectNameReportEligibility } from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
+import { fitChromeAdditions } from "../chrome-additions.js";
+import { readWorkspaceContextUsage } from "../workspace-context-usage.js";
+import {
+  contextScopedNames,
+  hasContextScopedStatusWarning,
+  notCountedLine,
+  statusPaintFields,
+  statusPaintLines,
+  statusWarningPaints,
+  usageUnavailableLine,
+} from "../status-warning-paints.js";
+import { sharedThemeContextNames } from "../content/free-form-sections.js";
 import { REFUSAL_UNCLASSIFIED, VERB_THEME_PUSH } from "../constants.js";
 import { MISSING_SETTING_MESSAGE, SiteAuthoringError } from "../errors.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
@@ -429,8 +441,11 @@ export async function comparePresentation(client, siteId, validated, manifest) {
   };
 }
 
-function reportPushWarnings(themes, onProgress) {
-  for (const warning of themes.warnings) onProgress(`Espalier warning: ${warning}`);
+function reportPushWarnings(themes, onProgress, paints = statusWarningPaints(themes.warnings)) {
+  for (const warning of themes.warnings) {
+    onProgress(`Espalier warning: ${warning}`);
+    for (const line of statusPaintLines(paints, warning)) onProgress(line);
+  }
   if (themes.warningsTruncated) {
     const hidden = themes.warningCount - themes.warnings.length;
     onProgress(
@@ -444,15 +459,25 @@ function reportPushWarnings(themes, onProgress) {
   };
 }
 
-async function completePushWarnings(appearance, resources, evidence, onProgress, chromeDependencies) {
+async function completePushWarnings(appearance, resources, evidence, onProgress, chromeDependencies, usageRead) {
   const { themes } = appearance;
-  const { warnings } = await completeChromeReport({
+  const { warnings, skippedNavigationLinks } = await completeChromeReport({
     themes,
     appearance,
     resources,
     nameReportEnabled: selectNameReportEligibility(evidence),
   }, chromeDependencies);
-  return reportPushWarnings(withChromeWarnings(themes, warnings), onProgress);
+  const bounded = withChromeWarnings(themes, warnings);
+  const paints = statusWarningPaints(bounded.warnings, { usage: usageRead?.usage });
+  const reported = reportPushWarnings(bounded, onProgress, paints);
+  for (const line of [...notCountedLine(usageRead?.skipped), ...usageUnavailableLine(usageRead?.unavailable)]) onProgress(line);
+  if (skippedNavigationLinks?.count > 0) onProgress(describeSkippedLinks(skippedNavigationLinks));
+  return {
+    warnings: reported,
+    ...statusPaintFields(bounded.warnings, paints),
+    ...(usageRead?.skipped === undefined ? {} : { contextUsageSkipped: usageRead.skipped }),
+    ...(skippedNavigationLinks?.count > 0 ? { skippedNavigationLinks } : {}),
+  };
 }
 
 async function saveComparedPresentation(session, comparison) {
@@ -570,7 +595,8 @@ export async function themePush(invocation, chromeDependencies) {
   // saved. Context-only differences are theme push's own to write.
   if (!dryRun) requireFooterContentPushed(appearanceContext.footer, publishing.footerSettings);
   const proposedFooter = dryRun && hasFooterContentEdits(appearanceContext.footer, publishing.footerSettings)
-    ? validateFooterDocument(publishing.footerSettings, appearanceContext)
+    // Shape and images only: the chrome inventory classifies page targets, and footer push checks membership.
+    ? validateFooterDocument(publishing.footerSettings, { knownImageIds: appearanceContext.knownImageIds })
     : undefined;
   const baseline = readPresentationBaseline(appearanceContext.manifest);
   if (!dryRun && baseline === undefined) {
@@ -582,6 +608,7 @@ export async function themePush(invocation, chromeDependencies) {
   onProgress(`Validated the complete light/dark theme pair and ${scalarOperations.length} appearance settings.`);
   let comparison;
   let resources;
+  let usageRead;
   let saved;
   try {
     // Both modes check the complete proposed context state against the site.
@@ -604,6 +631,21 @@ export async function themePush(invocation, chromeDependencies) {
     // Keep the optional snapshot on this side of the save. Report completion
     // never reads settings or manifests after the response has arrived.
     resources = await captureChromeResources({ ...appearanceContext, siteId, workspaceDir: config.workspaceDir });
+    // Read before the save so the evidence is the workspace the author pushed.
+    // Optional evidence: a failed read leaves usage unknown and never blocks the save.
+    // Reading converts every page, so skip it unless a warning names a context the usage could annotate.
+    if (hasContextScopedStatusWarning(validated.themes.warnings)) usageRead = await readWorkspaceContextUsage({
+      workspaceDir: config.workspaceDir,
+      siteId,
+      // The candidate theme's full shared list, so a page naming a context only the candidate defines still counts.
+      themeContexts: sharedThemeContextNames(validated.style.lightTheme, validated.style.darkTheme),
+      manifest: appearanceContext.manifest,
+      mediaManifest: resources.mediaManifest,
+      header: validated.header,
+      footerSettings: validated.publishing?.footerSettings,
+      content: invocation.content,
+      contexts: contextScopedNames(validated.themes.warnings),
+    }).catch(() => undefined);
     if (!dryRun) saved = await saveComparedPresentation(session, comparison);
   } catch (error) {
     reportPushWarnings(validated.themes, onProgress);
@@ -618,7 +660,7 @@ export async function themePush(invocation, chromeDependencies) {
     const footerContent = proposedFooter === undefined
       ? undefined
       : compareFooterContent(appearanceContext.footer, comparison.currentFooter, proposedFooter);
-    const warnings = await completePushWarnings(
+    const pushWarnings = await completePushWarnings(
       validated,
       {
         ...resources,
@@ -629,6 +671,7 @@ export async function themePush(invocation, chromeDependencies) {
       { current, manifest },
       onProgress,
       chromeDependencies,
+      usageRead,
     );
     for (const entry of differences) {
       if (entry.paths.length === 0 && entry.truncated !== true) continue;
@@ -656,7 +699,7 @@ export async function themePush(invocation, chromeDependencies) {
       );
     }
     onProgress("Dry run: nothing was written.");
-    return successResult(VERB_THEME_PUSH, siteId, {
+    return fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
       dryRun: true,
       revision: {
         ...(baseline === undefined ? {} : { baseline: baseline.revision }),
@@ -673,8 +716,8 @@ export async function themePush(invocation, chromeDependencies) {
       differences,
       ...(footerContent === undefined ? {} : { footerContent }),
       ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
-      warnings,
-    });
+      ...pushWarnings,
+    }));
   }
 
   const { presentation, applied } = saved;
@@ -682,7 +725,7 @@ export async function themePush(invocation, chromeDependencies) {
     reportPushWarnings(validated.themes, onProgress);
     throw error;
   });
-  const warnings = await completePushWarnings(
+  const pushWarnings = await completePushWarnings(
     {
       ...validated,
       footerPresentation: { context: projectedFooter.context, logoVariant: projectedFooter.logoVariant },
@@ -691,6 +734,7 @@ export async function themePush(invocation, chromeDependencies) {
     { saved, current, manifest },
     onProgress,
     chromeDependencies,
+    usageRead,
   );
   onProgress(
     applied
@@ -704,10 +748,10 @@ export async function themePush(invocation, chromeDependencies) {
     ...scalarOperations.map((operation) => `${operation.settingsType}.${operation.setting}`),
     ...THEME_SETTINGS.map((setting) => `${SETTINGS_TYPE_TAPROOT_STYLES}.${setting}`),
   ];
-  return successResult(VERB_THEME_PUSH, siteId, {
+  return fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
     applied,
     revision: presentation.revision,
     written: boundedList(written, 100),
-    warnings,
-  });
+    ...pushWarnings,
+  }));
 }

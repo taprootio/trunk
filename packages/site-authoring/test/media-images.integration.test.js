@@ -230,3 +230,49 @@ test("preview URLs appear only on stdout, while GitHub output retains image meta
   assert.ok(workflow.includes(FIRST_ID));
   assert.ok(workflow.includes("descriptionRevision"));
 });
+
+const describeIfMissing = (id, text) => ["media", "images", "describe", id, "--description", text, "--if-missing"];
+
+test("real HTTP --if-missing alone reads the current revision, and refuses existing text before any write", async (context) => {
+  const { state, run } = await fixture(context);
+  state.images.get(FIRST_ID).revision = "3";
+  const saved = await run(describeIfMissing(FIRST_ID, "A bird"));
+  assert.equal(saved.exit, 0, saved.stderr);
+  assert.deepEqual(state.calls.map(({ method }) => method), ["GET", "PATCH"]);
+  assert.equal(state.calls[1].body.expectedRevision, "3");
+  assert.equal(saved.result.image.descriptionRevision, "4");
+
+  state.calls.length = 0;
+  const populated = await run(describeIfMissing(EXISTING_ID, "Do not replace"));
+  assert.equal(populated.exit, 1);
+  assert.equal(populated.result.error.code, "media.image_description_exists");
+  assert.deepEqual(state.calls.map(({ method }) => method), ["GET"]);
+  assert.equal(state.images.get(EXISTING_ID).description, "Existing description");
+});
+
+test("real HTTP --if-missing writes at the revision of a cleared description, not at 0", async (context) => {
+  const { state, run } = await fixture(context);
+  assert.equal((await run(describe(FIRST_ID, "First", "0"))).exit, 0);
+  assert.equal((await run(["media", "images", "describe", FIRST_ID, "--clear", "--expected-revision", "1"])).exit, 0);
+  state.calls.length = 0;
+  const again = await run(describeIfMissing(FIRST_ID, "Second"));
+  assert.equal(again.exit, 0, again.stderr);
+  assert.equal(state.calls[1].body.expectedRevision, "2");
+});
+
+test("real HTTP --if-missing alone still loses a race between its read and its write", async (context) => {
+  const { state, run } = await fixture(context);
+  state.beforePatch = (image) => { image.description = "Manual edit"; image.revision = "1"; };
+  const racing = await run(describeIfMissing(FIRST_ID, "Generated proposal"));
+  assert.equal(racing.exit, 1);
+  assert.equal(racing.result.error.code, "media.image_description_conflict");
+  assert.equal(state.images.get(FIRST_ID).description, "Manual edit");
+});
+
+test("without --if-missing a missing revision is still refused before any request", async (context) => {
+  const { state, run } = await fixture(context);
+  const refused = await run(["media", "images", "describe", FIRST_ID, "--description", "A bird"]);
+  assert.equal(refused.exit, 2);
+  assert.equal(refused.result.error.code, "media.image_revision_required");
+  assert.equal(state.calls.length, 0);
+});

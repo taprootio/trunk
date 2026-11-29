@@ -1,4 +1,5 @@
 import { SiteAuthoringError } from "../errors.js";
+import { problemsOf } from "../problems.js";
 import { isRecipeStepLinkHref, recipeStepUnsupportedContentMessage } from "../recipe-step-contract.js";
 import { readBlockquoteMetadata, validateBlockquoteMetadata } from "./blockquote-metadata.js";
 import {
@@ -97,7 +98,11 @@ function fail(code, construct, message, line, cause) {
     line === undefined ? message : `${message} (line ${line})`,
     { field: construct, cause },
   );
-  if (line !== undefined) Object.defineProperty(error, "markdownLine", { value: line });
+  if (line !== undefined) {
+    Object.defineProperty(error, "markdownLine", { value: line });
+    // A lone refusal serializes only its own list, so the line must ride in it (TR01427).
+    error.withProblems([{ code: error.code, field: error.field, line, message: error.message }]);
+  }
   return error;
 }
 
@@ -156,7 +161,7 @@ function rejectFrontMatter(lines) {
         "front matter",
         "The Markdown source still carries a front-matter block. Strip it before converting: the page envelope "
           + "belongs to 'pages push', not to the body.",
-        1,
+        lines[0].number,
       );
     }
     if (text !== "" && !/^[A-Za-z_][A-Za-z0-9_-]*:/u.test(text)) return;
@@ -791,38 +796,52 @@ async function sectionHeaderAttrs(text, line, markdownContext) {
     }
   }
 
+  const recover = markdownContext.sectionProblems;
+  const failedImages = new Set();
   for (const [owner, field] of [["decoration", "image"], ["background", "image"], ["background", "portraitImage"]]) {
     if (isPlainObject(parsed[owner]) && Object.hasOwn(parsed[owner], field)) {
-      parsed[owner] = {
-        ...parsed[owner],
-        [field]: await authoredImageField(
-          parsed[owner][field],
-          `/${owner}/${field}`,
-          markdownContext,
-          line,
-          "section header",
-        ),
-      };
+      try {
+        parsed[owner] = {
+          ...parsed[owner],
+          [field]: await authoredImageField(
+            parsed[owner][field],
+            `/${owner}/${field}`,
+            markdownContext,
+            line,
+            "section header",
+          ),
+        };
+      } catch (error) {
+        if (recover === undefined || !(error instanceof SiteAuthoringError)) throw error;
+        const { [field]: _dropped, ...rest } = parsed[owner];
+        parsed[owner] = rest;
+        failedImages.add(`${owner}.${field}`);
+        recover.push({ ...error.problems[0], field: `${owner}.${field}` });
+      }
     }
   }
+
+  // A recovered image failure already reported the missing image, so the normalizer's own complaint is a duplicate.
+  const recordFindings = (owner, errors) => {
+    for (const finding of errors) {
+      if (failedImages.has(`${owner}.image`) && finding.path === `/attrs/${owner}/image`) continue;
+      const refusal = fail(finding.code, finding.path, finding.message, line.number);
+      if (recover === undefined) throw refusal;
+      recover.push(refusal.problems[0]);
+    }
+  };
 
   const normalizedDecoration = normalizeFreeFormSectionDecoration(
     parsed.decoration,
     "/attrs/decoration",
   );
-  if (normalizedDecoration.errors.length > 0) {
-    const [first] = normalizedDecoration.errors;
-    throw fail(first.code, first.path, first.message, line.number);
-  }
+  recordFindings("decoration", normalizedDecoration.errors);
 
   const normalizedBackground = normalizeFreeFormSectionBackground(
     parsed.background,
     "/attrs/background",
   );
-  if (normalizedBackground.errors.length > 0) {
-    const [first] = normalizedBackground.errors;
-    throw fail(first.code, first.path, first.message, line.number);
-  }
+  recordFindings("background", normalizedBackground.errors);
 
   return {
     ...(typeof context === "string" ? { context } : {}),
@@ -1369,11 +1388,8 @@ async function consumeParagraph(lines, start, context) {
   }
 
   const line = lines[start];
-  const inlineSource = context.recipeStepIssues === undefined ? undefined : {
-    lineStarts: [],
-    offset: 0,
-    issues: context.recipeStepIssues,
-  };
+  // The line map is kept in every mode; only recipe steps also collect issues (`issues` is set).
+  const inlineSource = { lineStarts: [], offset: 0, issues: context.recipeStepIssues };
   const joined = joinParagraphLines(collected, inlineSource?.lineStarts);
   const standalone = STANDALONE_IMAGE_RE.exec(joined);
   if (standalone) {
@@ -1577,8 +1593,13 @@ function sliceInlineSource(source, start) {
   return source === undefined ? undefined : { ...source, offset: source.offset + start };
 }
 
+/** Only recipe steps collect inline issues; any other source carries just the line map. */
+function isRecipeStepSource(source) {
+  return source?.issues !== undefined;
+}
+
 function reportInlineIssue(error, source) {
-  if (source === undefined) throw error;
+  if (!isRecipeStepSource(source)) throw error;
   source.issues.push({
     line: error.markdownLine,
     message: error.message.replace(/ \(line \d+\)$/u, ""),
@@ -1683,9 +1704,9 @@ function parseInline(text, scan, lineNumber, marks, source) {
       reportInlineIssue(fail(
         CODES.markdownImage,
         "inline image",
-        source === undefined
-          ? "An image must stand alone in its own block; the document model has no inline image."
-          : recipeStepUnsupportedContentMessage("inlineImage"),
+        isRecipeStepSource(source)
+          ? recipeStepUnsupportedContentMessage("inlineImage")
+          : "An image must stand alone in its own block; the document model has no inline image.",
         sourceLine,
       ), source);
       index = inlineImageEnd(text, index, scan, sourceLine);
@@ -1793,17 +1814,17 @@ function parseLink(text, index, scan, lineNumber, marks, source) {
   const destinationEnd = findDestinationEnd(text, textEnd + 2, scan, line);
   if (destinationEnd < 0) return undefined;
   const destination = text.slice(textEnd + 2, destinationEnd).trim();
-  const isAllowedDestination = source === undefined ? isSafeUrl : isRecipeStepLinkHref;
-  const before = source?.issues.length;
+  const isAllowedDestination = isRecipeStepSource(source) ? isRecipeStepLinkHref : isSafeUrl;
+  const before = source?.issues?.length;
   let refusal;
   if (marks.some((mark) => mark.type === "link")) {
     refusal = "Links cannot be nested.";
   } else if (destination.startsWith("<")) {
     refusal = "Pointy-bracket link destinations are outside the supported subset; write the URL directly.";
   } else if (/\s/u.test(destination)) {
-    refusal = source === undefined
-      ? "Link titles are outside the supported subset; the document model has nowhere to put one."
-      : "Use a plain link destination and put the title in attribute braces.";
+    refusal = isRecipeStepSource(source)
+      ? "Use a plain link destination and put the title in attribute braces."
+      : "Link titles are outside the supported subset; the document model has nowhere to put one.";
   } else if (destination === "" || !isAllowedDestination(destination)) {
     refusal = "A link destination must be a safe HTTP(S), mailto, tel, non-protocol-relative root, fragment, query, or relative URL without backslashes or ASCII controls; the renderer drops an unsafe link and publishes only its text.";
   }
@@ -1814,10 +1835,28 @@ function parseLink(text, index, scan, lineNumber, marks, source) {
   const inner = text.slice(index + 1, textEnd);
   const innerMarks = refusal === undefined ? [...marks, { type: "link", attrs }] : marks;
   const nodes = parseInline(inner, scan, lineNumber, innerMarks, sliceInlineSource(source, index + 1));
-  if (nodes.length === 0 && before === source?.issues.length) {
+  if (nodes.length === 0 && before === source?.issues?.length) {
     reportInlineIssue(fail(CODES.markdownLink, "link", "A link must have text.", line), source);
   }
   return { nodes, end: options ? options.end : destinationEnd + 1 };
+}
+
+/** Where the first attribute that is not a double-quoted name="value" pair starts in the braces, else the brace. */
+function malformedAttributeOffset(rest, recipeStep) {
+  const close = rest.indexOf("}");
+  if (close === -1) return 0;
+  const body = rest.slice(1, close);
+  const well = recipeStep ? /\s*[A-Za-z][\w-]*="[^"\\{}]*"/yu : /\s*(?:rel|target)="[^"\\{}]*"/yu;
+  let at = 0;
+  for (;;) {
+    well.lastIndex = at;
+    const found = well.exec(body);
+    if (!found) break;
+    at = well.lastIndex;
+  }
+  const rest2 = body.slice(at);
+  const lead = rest2.length - rest2.trimStart().length;
+  return rest2.trim() === "" ? 0 : 1 + at + lead;
 }
 
 /**
@@ -1827,7 +1866,7 @@ function parseLink(text, index, scan, lineNumber, marks, source) {
  * formed; any other brace after a link stays literal text.
  */
 function parseLinkAttributes(text, from, lineNumber, source) {
-  const recipeStep = source !== undefined;
+  const recipeStep = isRecipeStepSource(source);
   const rest = text.slice(from);
   const prefix = recipeStep ? /^\{\s*[A-Za-z][\w-]*\s*=/u : /^\{\s*(?:rel|target)\s*=/u;
   if (!prefix.test(rest)) return undefined;
@@ -1835,13 +1874,13 @@ function parseLinkAttributes(text, from, lineNumber, source) {
     : /^\{((?:\s*(?:rel|target)="[^"\\{}]*")+)\s*\}/u;
   const match = attributes.exec(rest);
   const pairs = match ? [...match[1].matchAll(/([A-Za-z][\w-]*)="([^"]*)"/gu)] : [];
-  if (!match || (!recipeStep && new Set(pairs.map(pair => pair[1])).size !== pairs.length)) {
+  if (!match) {
     reportInlineIssue(fail(
       CODES.markdownLink,
       "link attributes",
       'Write a link\'s attributes right after it as {rel="nofollow" target="_blank"}: each at most once, '
         + "double-quoted. Escape a literal brace as \\{.",
-      inlineSourceLine(source, from, lineNumber),
+      inlineSourceLine(source, from + malformedAttributeOffset(rest, recipeStep), lineNumber),
     ), source);
     return { attrs: {}, end: from + Math.max(0, rest.indexOf("}")) + 1 };
   }
@@ -2044,6 +2083,40 @@ export function assertConvertedDocument(document) {
 }
 
 /**
+ * One refusal for the recovered section problems and, when one stopped the conversion, that last error. The
+ * top-level code, field and message are the first recovered problem's own (TR01427).
+ */
+function sectionProblemsError(recovered, stopping) {
+  const [first] = recovered;
+  return new SiteAuthoringError(first.code, first.message, { field: first.field })
+    .withProblems([...recovered, ...stopping]);
+}
+
+/**
+ * The checks every parsed document passes, in order; the first failure is returned, not thrown, so the
+ * recovery path and the normal path share one list (TR01427). A recipe step skips them: it is a fragment.
+ */
+function firstPostParseFailure(document) {
+  if (!documentIsPresent(document)) {
+    return fail(
+      CODES.markdownEmpty,
+      "document",
+      "The Markdown source produced an empty page body. A page needs text, an image, a component block, or inline facts.",
+    );
+  }
+  const columns = validateColumnsBody(document);
+  if (columns.errors.length > 0) {
+    return fail(CODES.markdownColumns, columns.errors[0].path, "The columns layout has invalid nesting or exceeds its structural limits.");
+  }
+  try {
+    assertConvertedDocument(document);
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
+
+/**
  * Converts a Markdown document into a ProseMirror page body.
  *
  * `resolveImage(reference)` is called once per image with the raw reference
@@ -2073,29 +2146,33 @@ export async function markdownToProseMirror(markdown, options = {}) {
   }
 
   const recipeStepIssues = options.recipeStep === true ? [] : undefined;
-  const lines = toLines(markdown, recipeStepIssues === undefined ? 1 : options.firstLine);
+  // A page file's body starts below its front matter, so errors name the file's own lines (TR01427).
+  const lines = toLines(markdown, options.firstLine ?? 1);
   if (recipeStepIssues === undefined) rejectFrontMatter(lines);
-  const content = await parseBlocks(
-    lines,
-    { resolveImage, scan: createScanBudget(), blockPlacement: "root", recipeStepIssues },
-    0,
-  );
+  const sectionProblems = options.recoverSectionProblems === true && recipeStepIssues === undefined ? [] : undefined;
+  let content;
+  try {
+    content = await parseBlocks(
+      lines,
+      { resolveImage, scan: createScanBudget(), blockPlacement: "root", recipeStepIssues, sectionProblems },
+      0,
+    );
+  } catch (error) {
+    if (sectionProblems?.length > 0 && error instanceof SiteAuthoringError) {
+      throw sectionProblemsError(sectionProblems, problemsOf(error));
+    }
+    throw error;
+  }
   const document = { type: "doc", content };
+  const failure = recipeStepIssues === undefined ? firstPostParseFailure(document) : undefined;
+  if (sectionProblems?.length > 0) {
+    // The recovered sections still get every normal check, so one run reports all of it.
+    throw sectionProblemsError(sectionProblems, failure === undefined ? [] : problemsOf(failure));
+  }
   if (recipeStepIssues !== undefined) {
     recipeStepIssues.sort((left, right) => left.line - right.line);
     return { doc: document, recipeStepIssues };
   }
-  if (!documentIsPresent(document)) {
-    throw fail(
-      CODES.markdownEmpty,
-      "document",
-      "The Markdown source produced an empty page body. A page needs text, an image, a component block, or inline facts.",
-    );
-  }
-  const columns = validateColumnsBody(document);
-  if (columns.errors.length > 0) {
-    throw fail(CODES.markdownColumns, columns.errors[0].path, "The columns layout has invalid nesting or exceeds its structural limits.");
-  }
-  assertConvertedDocument(document);
+  if (failure !== undefined) throw failure;
   return { doc: normalizeColumnsBody(document).body };
 }

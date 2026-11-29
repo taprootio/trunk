@@ -164,9 +164,11 @@ export const HEADING_FLOW_NEIGHBORS = [
     { surface: "both", selector: "esp-columns[data-taproot-columns]", edge: "self-contained" },
     { surface: "both", selector: "esp-section[data-taproot-section], taproot-integration-placement[data-placement-id]", edge: "excluded" },
     { surface: "both", selector: "esp-image[data-tiptap-image]:not([banner])", edge: "self-contained" },
-    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-component]:not([data-heading-flow-ready]):not(:empty)", edge: "barrier" },
+    // Before the element upgrades its text and links are light DOM but hidden, and only its media shows; the
+    // element then reports whether it shows anything (TR01424).
     { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-ready]", edge: "self-contained" },
-    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-component]:not([data-heading-flow-ready]):empty", edge: "excluded" },
+    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-component]:not(:defined)", edge: "barrier" },
+    { surface: "both", selector: ":is(taproot-hero, taproot-cta)[data-heading-flow-component]:defined:not([data-heading-flow-ready])", edge: "excluded" },
     { surface: "both", selector: "taproot-feature-grid:not(:empty), taproot-card-grid:not(:empty), taproot-product-grid:not(:empty), taproot-testimonial:not(:empty)", edge: "barrier" },
     { surface: "published", selector: "taproot-latest-posts:not(:empty)", edge: "barrier" },
     { surface: "preview", selector: '[data-heading-flow-neighbor="latest-posts"]:not(:empty)', edge: "barrier" },

@@ -136,9 +136,31 @@ test("the evaluation reports each undescribed image once, ordered by image id, w
   assert.deepEqual(heron.affectedPages.map((entry) => entry.file), ["pages/a.md", "pages/b.md"]);
   // The first alt in page order is the suggestion, and the fix is the exact command.
   assert.equal(heron.suggestedDescription, "Heron");
-  assert.equal(heron.fix, `taproot-site media images describe ${uuid(2)} --description='Heron' --expected-revision 4 --if-missing`);
+  assert.equal(heron.fix, `taproot-site media images describe ${uuid(2)} --description='Heron' --if-missing`);
   assert.equal(lines.length, 2);
   assert.ok(lines.every((line) => line.startsWith("Warning: image ") && line.includes("Fix:")));
+});
+
+test("a decoration-only image raises no finding, and an image that is also content, a cover or on another page still does (TR01421)", () => {
+  const decoration = (imageId, ...content) => ({
+    type: "section", attrs: { decoration: { image: { imageId } } }, content: [paragraph("Band"), ...content],
+  });
+  const pages = placedImageIdsForPages([
+    // 1 is decoration only; 2 is also content; 3 is also the cover; 4 is a decoration here and content on b.
+    page("pages/a.pm.json", {
+      template: "free-form",
+      data: freeForm(decoration(uuid(1)), decoration(uuid(2), image(uuid(2), "Heron")), decoration(uuid(3)), decoration(uuid(4))),
+      coverImageId: uuid(3).toUpperCase(),
+    }),
+    page("pages/b.md", freeForm(image(uuid(4), "Fox"))),
+  ]);
+  assert.deepEqual(pages[0].decorationOnlyImageIds, [uuid(1), uuid(4)]);
+  const block = evaluateImagePrecheck(stateOf([[uuid(1)], [uuid(2)], [uuid(3)], [uuid(4)]]), pages);
+  assert.deepEqual(block.imageFindings.items.map((finding) => finding.imageId), [uuid(2), uuid(3), uuid(4)]);
+  assert.deepEqual(
+    block.imageFindings.items.find((finding) => finding.imageId === uuid(4)).affectedPages.map((entry) => entry.file),
+    ["pages/b.md"],
+  );
 });
 
 test("a described image is no finding, and a default of an empty string counts as described only through the read", () => {

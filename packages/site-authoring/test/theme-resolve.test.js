@@ -12,6 +12,7 @@ import { BADGE_FOCUS_RING, getSettableComponentProperties, supportsBadgeFocusRin
 import { LIMITS, SURFACE_DOCS_PRESENTATION, SURFACE_STANDARD } from "../src/constants.js";
 import { footerImageIds } from "../src/footer-contract.js";
 import { withinByteBudget } from "../src/problems.js";
+import { TEXT_USED_IN } from "../src/status-warning-paints.js";
 import { formatThemeResolve, loadThemeEngines, resolveThemePair } from "../src/theme-resolve.js";
 import { decodeTokenPaint } from "../src/token-reach.js";
 import { themeResolve } from "../src/verbs/theme-resolve.js";
@@ -99,6 +100,7 @@ async function chromeWorkspace(site, { header = {}, publishing = {}, footer = {}
     headerSettings: headerDocument.settings,
     sitePublishingPreferences: publishingDocument.settings,
     navItems: navigation.navItems,
+    pages: manifest.pages,
   };
 }
 
@@ -1084,7 +1086,7 @@ test("resolves the released disclosure, hover bar, and context-specific button s
   assert.ok(restDisclosure.ratio > 3);
   const hoverBar = painted.find(({ element }) => element === "nav-hover-indicator");
   assert.deepEqual(hoverBar, {
-    element: "nav-hover-indicator", foreground: "headingsHover", background: "layer2", state: "hover", kind: "graphic",
+    element: "nav-hover-indicator", foreground: "nav-hover-indicator-ink", background: "layer2", state: "hover", kind: "graphic",
     ratio: 12.45, required: 3,
   });
   assert.ok(painted.some(({ element }) => element.startsWith("burger")));
@@ -1150,9 +1152,205 @@ test("resolve keeps the base report when optional appearance or the chrome fit i
   assert.match(formatThemeResolve(unavailable.json), /measured pairs/u);
 });
 
+test("resolve reports the page links it could not measure, in JSON and in text", async (context) => {
+  const site = await workspace(context);
+  const { navItems } = await chromeWorkspace(site);
+  const manifestPath = path.join(site.root, "site", ".taproot-site-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const target = navItems.find((item) => item.kind === "NAV_ITEM_KIND_PAGE");
+  manifest.pages.find((page) => page.resourceId === target.resourceId).status = "PAGE_STATUS_DRAFT";
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const result = await resolveJson(site);
+  assert.equal(result.exitCode, 0, result.stderr);
+  // The default theme's surfaces fill the output bound. Surfaces are chosen first with no row reserve, so the
+  // dark "subtle" surface that a 2 KiB reserve used to omit is shown and the rows are dropped, count kept.
+  assert.ok(result.json.skippedNavigationLinks.count >= 1);
+  assert.equal(result.json.skippedNavigationLinks.truncated, true);
+  assert.equal(result.json.omittedSurfaces, undefined);
+  assert.ok(surfaceFor(result.json, "dark", "subtle"));
+  assert.match(formatThemeResolve(result.json), /page link\(s\) were not measured/u);
+  const narrowed = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(narrowed.exitCode, 0, narrowed.stderr);
+  assert.ok(narrowed.json.skippedNavigationLinks.items.some(({ reason }) => reason === "draft_page"));
+
+  manifest.pages.find((page) => page.resourceId === target.resourceId).status = "PAGE_STATUS_APPROVED";
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const approved = await resolveJson(site);
+  assert.equal(approved.json.skippedNavigationLinks, undefined);
+});
+
+test("resolve bounds a long skipped-link list within its report (TR01420)", async (context) => {
+  const site = await workspace(context);
+  const { navItems } = await chromeWorkspace(site);
+  const manifestPath = path.join(site.root, "site", ".taproot-site-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const target = navItems.find((item) => item.kind === "NAV_ITEM_KIND_PAGE");
+  const draft = manifest.pages.find((page) => page.resourceId === target.resourceId);
+  draft.status = "PAGE_STATUS_DRAFT";
+  draft.path = Array.from({ length: 8 }, (_, index) => `segment-${index}-${"x".repeat(20)}`).join("/");
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const navPath = path.join(site.root, "site", "nav.json");
+  const navigation = JSON.parse(await readFile(navPath, "utf8"));
+  const copies = Array.from({ length: 50 }, (_, index) => ({ ...target, id: `eeeeeeee-0000-4000-8000-${String(index).padStart(12, "0")}`, children: [] }));
+  navigation.navItems = copies;
+  await writeFile(navPath, JSON.stringify(navigation));
+  const result = await resolveJson(site);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const skipped = result.json.skippedNavigationLinks;
+  assert.ok(skipped.count >= 50);
+  assert.equal(skipped.truncated, true);
+  assert.ok(skipped.items.length > 0 && skipped.items.length < 50);
+  assert.ok(Buffer.byteLength(JSON.stringify(skipped), "utf8") <= 8 * 1024);
+});
+
+test("resolve publishes a paints record and text line for a status-color warning", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.intents = { danger: "oklch(0.6 0.2 25)", warning: "oklch(0.6 0.2 32)" };
+  });
+  const result = await resolveJson(site);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const { statusWarningPaints } = result.json;
+  assert.deepEqual(statusWarningPaints.map(({ family }) => family), ["danger", "warning"]);
+  assert.ok(statusWarningPaints.every(({ paints }) => Array.isArray(paints)));
+  assert.match(formatThemeResolve(result.json), /Status color warnings[\s\S]*Paints \(danger\)/u);
+});
+
+/** A workspace whose default theme collides with a gold action in two contexts, so each raises a context warning. */
+async function collidingContextWorkspace(context) {
+  const defaults = JSON.parse(await readFile(new URL("./fixtures/default-site-theme.json", import.meta.url), "utf8"));
+  const colliding = (base) => ({
+    ...structuredClone(base),
+    semanticMappings: {},
+    anchors: { brand: "#b83280", gold: "#e8a800" },
+    roles: {
+      canvas: "primary",
+      ink: { color: "primary", heading: "anchor:brand" },
+      accent: { color: "anchor:brand", text: "anchor:brand" },
+      action: { color: "anchor:brand", ink: "primary" },
+      structure: "primary",
+    },
+    contexts: Object.fromEntries(["highlight", "riso-pink"].map((name) =>
+      [name, { canvas: "anchor:brand", ink: "primary", action: "anchor:gold" }])),
+  });
+  return await workspace(context, (settings) => {
+    settings.lightTheme = colliding(defaults.light.theme);
+    settings.darkTheme = colliding(defaults.dark.theme);
+  });
+}
+
+/** Gives the chrome workspace's home page a manifest file, plus any further page sources and manifest rows. */
+async function addPageSources(site, files, manifestPages = []) {
+  const manifestPath = path.join(site.root, "site", ".taproot-site-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  Object.assign(manifest.pages[0], { file: "pages/index.pm.json", sourceFormat: "prosemirror" });
+  manifest.pages.push(...manifestPages);
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await mkdir(path.join(site.root, "site", "pages"), { recursive: true });
+  for (const [name, contents] of Object.entries(files)) {
+    await writeFile(path.join(site.root, "site", "pages", name), typeof contents === "string" ? contents : JSON.stringify(contents));
+  }
+}
+
+const sectionNamed = (context) => ({
+  type: "section",
+  attrs: context === undefined ? {} : { context },
+  content: [{ type: "paragraph", content: [{ type: "text", text: "Hi" }] }],
+});
+
+test("resolve says what uses a context-scoped warning only when the workspace has pages (TR01419)", async (context) => {
+  const site = await collidingContextWorkspace(context);
+  const withoutPages = await resolveJson(site);
+  assert.equal(withoutPages.exitCode, 0, withoutPages.stderr);
+  assert.ok(withoutPages.json.statusWarningPaints.length > 0);
+  assert.ok(withoutPages.json.statusWarningPaints.every((record) => record.usedBy === undefined));
+
+  await chromeWorkspace(site);
+  await addPageSources(site, { "index.pm.json": { type: "doc", content: [sectionNamed("highlight"), sectionNamed("highlight")] } });
+
+  const used = await resolveJson(site);
+  assert.equal(used.exitCode, 0, used.stderr);
+  const records = used.json.statusWarningPaints;
+  assert.equal(records.find(({ warning }) => warning.includes("contexts.highlight: ")).usedBy.sections, 2);
+  const unused = records.find(({ warning }) => warning.includes("contexts.riso-pink: "));
+  assert.equal(unused.usedBy, null);
+  assert.equal(unused.usedByNote, "no use found in this workspace");
+  assert.match(formatThemeResolve(used.json), /Used by: 2 section/u);
+});
+
+test("resolve lists the pages and positions behind each count and the pages it could not count (TR01426)", async (context) => {
+  const site = await collidingContextWorkspace(context);
+  await chromeWorkspace(site);
+  const badDecoration = { type: "doc", content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }] };
+  await addPageSources(
+    site,
+    {
+      "about.md": '---\ntitle: About\npath: about\n---\n\n:::section {"context":"highlight"}\nHi\n:::\n',
+      "bad.pm.json": badDecoration,
+      "index.pm.json": { type: "doc", content: [sectionNamed(), sectionNamed("highlight")] },
+    },
+    [{ file: "pages/bad.pm.json", title: "Bad", path: "bad", workspaceMode: "editable" }],
+  );
+
+  // One context's report leaves room for the new fields; a whole-theme report can fill its bound first.
+  const selection = ["--scheme", "light", "--context", "highlight"];
+  const result = await resolveJson(site, selection);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const { json } = result;
+  const highlight = json.statusWarningPaints.find(({ warning }) => warning.includes("contexts.highlight: "));
+  assert.deepEqual(highlight.usedIn, {
+    items: [
+      { file: "pages/about.md", kind: "section", position: 1 },
+      { file: "pages/index.pm.json", kind: "section", position: 2 },
+    ],
+    total: 2,
+    truncated: false,
+  });
+  assert.deepEqual(json.contextUsageSkipped, {
+    items: [{ file: "pages/bad.pm.json", code: "content.attr_invalid" }],
+    total: 1,
+    truncated: false,
+  });
+  const text = formatThemeResolve(json);
+  assert.match(text, /Used by: 2 section\(s\): pages\/about\.md section 1, pages\/index\.pm\.json section 2/u);
+  assert.match(text, /Not counted: 1 page source\(s\) skipped: pages\/bad\.pm\.json \(content\.attr_invalid\)/u);
+
+  // The new fields take nothing from the surfaces or the token paints: the same workspace without pages is identical there.
+  await rm(path.join(site.root, "site", "pages"), { recursive: true });
+  const bare = await resolveJson(site, selection);
+  for (const field of ["schemes", "tokens", "paintCatalog", "omittedTokens", "omittedSurfaces", "chrome", "flags"]) {
+    assert.deepEqual(json[field], bare.json[field], field);
+  }
+  assert.ok(Buffer.byteLength(result.stdout, "utf8") <= LIMITS.githubOutputBytes);
+});
+
+test("a whole-theme report that fills its bound loses nothing to the usage fields and still reports the skipped total (TR01426)", async (context) => {
+  const site = await collidingContextWorkspace(context);
+  await chromeWorkspace(site);
+  const bad = { type: "doc", content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }] };
+  await addPageSources(
+    site,
+    { "bad.pm.json": bad, "index.pm.json": { type: "doc", content: [sectionNamed("highlight")] } },
+    [{ file: "pages/bad.pm.json", title: "Bad", path: "bad", workspaceMode: "editable" }],
+  );
+  const full = await resolveJson(site);
+  // The default text view names the pages even when the JSON had to shed the lists to fit.
+  const shown = await run(site, ["theme", "resolve"]);
+  assert.match(shown.stdout, /Used by: .*pages\/index\.pm\.json section 1/u);
+  await rm(path.join(site.root, "site", "pages"), { recursive: true });
+  const bare = await resolveJson(site);
+  assert.ok(Buffer.byteLength(full.stdout, "utf8") <= LIMITS.githubOutputBytes);
+  for (const field of ["schemes", "tokens", "paintCatalog", "omittedTokens", "omittedSurfaces", "chrome", "flags"]) {
+    assert.deepEqual(full.json[field], bare.json[field], field);
+  }
+  // Either the JSON holds the skipped report, or it was cut for room and the progress text says so.
+  const reported = full.json.contextUsageSkipped;
+  assert.ok(reported !== undefined || /Not counted: 1 page source\(s\) skipped: pages\/bad\.pm\.json/u.test(full.stderr), full.stderr);
+});
+
 const LIVE_NAVIGATION_REVISION = "e".repeat(64);
 const liveCases = [
   { name: "current content capability", surface: SURFACE_STANDARD, capabilities: [CAPABILITY_CONTENT], get: true, nav: true },
+  { name: "a draft page whose path the site listing supplies", surface: SURFACE_STANDARD, capabilities: [CAPABILITY_CONTENT], get: true, nav: true, draft: true },
   { name: "design-only capability", surface: SURFACE_STANDARD, capabilities: [CAPABILITY_DESIGN] },
   { name: "Docs surface", surface: SURFACE_DOCS_PRESENTATION, capabilities: [CAPABILITY_CONTENT] },
   { name: "unknown direct-key grant", surface: SURFACE_STANDARD },
@@ -1166,7 +1364,11 @@ for (const scenario of liveCases) {
     const site = await workspace(context, ({ lightTheme }) => {
       lightTheme.tones["ember-deep"] = 0.6;
     });
-    const { headerSettings, sitePublishingPreferences, navItems } = await chromeWorkspace(site);
+    const { headerSettings, sitePublishingPreferences, navItems, pages } = await chromeWorkspace(site);
+    // TR01420: a draft's path comes from the live listing, since there is no manifest in site mode.
+    const draftTarget = scenario.draft ? navItems.find((item) => item.kind === "NAV_ITEM_KIND_PAGE") : undefined;
+    const draftPage = draftTarget && pages.find((page) => page.resourceId === draftTarget.resourceId);
+    if (draftPage) draftPage.status = "PAGE_STATUS_DRAFT";
     await rm(path.join(site.root, "site"), { recursive: true });
     await rm(path.join(site.root, "taproot-site.json"));
     const presentation = {
@@ -1190,6 +1392,7 @@ for (const scenario of liveCases) {
         async request(resource) {
           reads.push(resource);
           if (resource.endsWith("/presentation")) return presentation;
+          if (resource.includes("/by_site/")) return { pages };
           if (scenario.failure) throw new Error("optional read failed");
           return {
             revision: LIVE_NAVIGATION_REVISION,
@@ -1208,7 +1411,10 @@ for (const scenario of liveCases) {
     assert.equal(result.json.source, "site");
     assert.deepEqual(reads, [
       `v1/sites/${site.siteId}/presentation`,
-      ...(scenario.get ? [`v1/sites/${site.siteId}/navigation?environment=SITE_ENVIRONMENT_DRAFT`] : []),
+      ...(scenario.get ? [
+        `v1/sites/${site.siteId}/navigation?environment=SITE_ENVIRONMENT_DRAFT`,
+        `v1/pages/by_site/${site.siteId}?pageSize=100`,
+      ] : []),
     ]);
     assert.equal(result.json.chromeNavigationUnavailable, scenario.nav || scenario.empty ? undefined : true);
     const button = chromePairs(result.json, "light", "header").filter(({ element }) => element === "nav-button");
@@ -1220,6 +1426,10 @@ for (const scenario of liveCases) {
       assert.ok(hover.ratio < hover.required);
       assert.ok(result.json.flags.items.some(({ element, state, scheme }) =>
         element === "nav-button" && state === "hover" && scheme === "light"));
+    }
+    if (draftPage) {
+      const item = result.json.skippedNavigationLinks.items.find(({ resourceId }) => resourceId === draftPage.resourceId);
+      assert.deepEqual([item.reason, item.location, item.path], ["draft_page", "header", `/${draftPage.path}`]);
     }
     if (!scenario.nav && !scenario.empty) assert.match(formatThemeResolve(result.json), /Navigation contrast was not checked/u);
   });
@@ -1257,4 +1467,119 @@ test("the verb asks for what theme push reads and nothing else, and is listed in
   const walkthrough = sink();
   assert.equal(await runCli({ arguments_: ["help", "walkthrough", "--json"], stdout: walkthrough, stderr: sink() }), 0);
   assert.ok(walkthrough.read().includes("theme resolve"));
+});
+
+// Espalier 7.7.0 measures a solid outline instead of the glow ring once a theme sets this color.
+const FOCUS_COLOR = "--esp-button-focus-color";
+const FOOTER_HEADING_FILL = "--esp-footer-heading-background";
+
+function buttonFocusPairs(json, scheme, role = "footer") {
+  return chromePairs(json, scheme, role).filter(({ kind, state, element }) =>
+    kind === "ring" && state.includes("focus") && element === "footer-action-button");
+}
+
+test("a themed button focus color replaces the glow ring with the outline pair", async (context) => {
+  const plain = await workspace(context);
+  await chromeWorkspace(plain, { footer: { context: "raised", asideCtaStyle: "button" } });
+  const glow = await resolveJson(plain);
+  const glowPairs = buttonFocusPairs(glow.json, "light");
+  assert.ok(glowPairs.length > 0, "the default theme keeps the glow ring");
+
+  const themed = await workspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.contexts.raised.componentProperties = { [FOCUS_COLOR]: "--esp-color-text" };
+    }
+  });
+  await chromeWorkspace(themed, { footer: { context: "raised", asideCtaStyle: "button" } });
+  const outline = await resolveJson(themed);
+  assert.equal(outline.exitCode, 0, outline.stderr);
+  const outlinePairs = buttonFocusPairs(outline.json, "light");
+  assert.ok(outlinePairs.length > 0, "the outline is measured");
+  assert.notDeepEqual(outlinePairs.map(({ foreground }) => foreground), glowPairs.map(({ foreground }) => foreground));
+  assert.ok(!outlinePairs.some(({ foreground }) => foreground === "button-focus-shadow"), "no glow pair remains");
+  assert.ok(glowPairs.every(({ foreground }) => foreground === "button-focus-shadow"));
+});
+
+test("a footer heading fill set in the footer context is measured on its fill", async (context) => {
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.contexts.raised.componentProperties = { [FOOTER_HEADING_FILL]: "--esp-color-layer-3" };
+    }
+  });
+  await chromeWorkspace(site, { footer: { context: "raised" } });
+  const { exitCode, json, stderr } = await resolveJson(site);
+  assert.equal(exitCode, 0, stderr);
+  const elements = chromePairs(json, "light", "footer").map(({ element }) => element);
+  assert.ok(elements.includes("footer-heading-fill"));
+  assert.ok(!elements.includes("footer-heading"));
+
+  const plain = await workspace(context);
+  await chromeWorkspace(plain, { footer: { context: "raised" } });
+  const unset = chromePairs((await resolveJson(plain)).json, "light", "footer").map(({ element }) => element);
+  assert.ok(unset.includes("footer-heading"));
+  assert.ok(!unset.includes("footer-heading-fill"));
+});
+
+test("the text view puts back the usedIn lists the JSON result shed (TR01426)", async (context) => {
+  const site = await collidingContextWorkspace(context);
+  await chromeWorkspace(site);
+  await addPageSources(site, { "index.pm.json": { type: "doc", content: [sectionNamed("highlight")] } }, []);
+  const { json } = await resolveJson(site, ["--scheme", "light", "--context", "highlight"]);
+  const lists = new Map();
+  const shed = json.statusWarningPaints.map(({ usedIn, ...record }) => {
+    if (usedIn !== undefined) lists.set(record.warning, usedIn);
+    return record;
+  });
+  assert.ok(lists.size > 0);
+  const result = { ...json, statusWarningPaints: shed };
+  assert.doesNotMatch(formatThemeResolve(result), /pages\/index\.pm\.json/u);
+  Object.defineProperty(result, TEXT_USED_IN, { value: lists });
+  assert.match(formatThemeResolve(result), /Used by: .*pages\/index\.pm\.json section 1/u);
+  assert.equal(JSON.stringify(result).includes("pages/index.pm.json"), false);
+});
+
+// Espalier 7.8.0 makes the footer heading color settable. The pair is measured with the theme's ink, so an ink equal
+// to its backdrop reads 1.00:1 and a fallback to the fitted ink would not.
+const FOOTER_HEADING_COLOR = "--esp-footer-heading-color";
+
+test("a footer heading color is measured over the heading fill, else over the footer surface (TR01425)", async (context) => {
+  const measure = async (properties) => {
+    const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+      for (const theme of [lightTheme, darkTheme]) theme.componentProperties = properties;
+    });
+    await chromeWorkspace(site, { footer: {} });
+    const { exitCode, json, stderr } = await resolveJson(site);
+    assert.equal(exitCode, 0, stderr);
+    const pairs = chromePairs(json, "light", "footer").filter(({ element }) => element.startsWith("footer-heading"));
+    const warnings = json.flags.items.filter(({ element, scheme }) => element.startsWith("footer-heading") && scheme === "light");
+    return { pairs, warnings };
+  };
+
+  const onSurface = await measure({ [FOOTER_HEADING_COLOR]: "--esp-color-layer-2" });
+  assert.deepEqual(onSurface.pairs.map(({ element, background, ratio, required }) => [element, background, ratio, required]),
+    [["footer-heading", "layer2", 1, 4.5]]);
+  assert.deepEqual(onSurface.warnings.map(({ element, background, ratio, required }) => [element, background, ratio, required]),
+    [["footer-heading", "layer2", 1, 4.5]]);
+
+  const onFill = await measure({ [FOOTER_HEADING_COLOR]: "--esp-color-layer-3", [FOOTER_HEADING_FILL]: "--esp-color-layer-3" });
+  assert.deepEqual(onFill.pairs.map(({ element, background, ratio, required }) => [element, background, ratio, required]),
+    [["footer-heading-fill", "footer-heading-fill", 1, 4.5]]);
+  assert.deepEqual(onFill.warnings.map(({ element, ratio }) => [element, ratio]), [["footer-heading-fill", 1]]);
+
+  // The fill and the footer surface differ, so each ink fails only against the backdrop it is measured on, and
+  // each measures differently from the fitted ink the report would fall back to without the heading color.
+  const inkOfSurface = await measure({ [FOOTER_HEADING_COLOR]: "--esp-color-layer-2", [FOOTER_HEADING_FILL]: "--esp-color-layer-3" });
+  const fittedOnFill = await measure({ [FOOTER_HEADING_FILL]: "--esp-color-layer-3" });
+  assert.equal(inkOfSurface.pairs[0].element, "footer-heading-fill");
+  assert.notEqual(inkOfSurface.pairs[0].ratio, 1);
+  assert.notEqual(inkOfSurface.pairs[0].ratio, fittedOnFill.pairs[0].ratio);
+  const inkOfFill = await measure({ [FOOTER_HEADING_COLOR]: "--esp-color-layer-3" });
+  const defaultInk = await measure({});
+  assert.equal(inkOfFill.pairs[0].element, "footer-heading");
+  assert.notEqual(inkOfFill.pairs[0].ratio, 1);
+  assert.notEqual(inkOfFill.pairs[0].ratio, defaultInk.pairs[0].ratio);
+
+  const readable = await measure({ [FOOTER_HEADING_COLOR]: "--esp-color-text" });
+  assert.ok(readable.pairs[0].ratio >= readable.pairs[0].required);
+  assert.deepEqual(readable.warnings, []);
 });

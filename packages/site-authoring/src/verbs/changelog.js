@@ -7,6 +7,19 @@ import { compareCliVersions } from "../cli-release.js";
 import { CLI_UPGRADE_COMMAND, CLI_VERSION, VERB_CHANGELOG } from "../constants.js";
 import { successResult } from "../session.js";
 
+// The whole record outgrew the 64 KiB result bound in 0.57.0, so --since keeps
+// the newest releases that fit this share of it and says which were left out.
+const ENTRIES_BYTE_BUDGET = 56 * 1024;
+
+function newestThatFit(entries) {
+  let bytes = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    bytes += Buffer.byteLength(JSON.stringify(entries[index]), "utf8");
+    if (bytes > ENTRIES_BYTE_BUDGET) return entries.slice(0, index);
+  }
+  return entries;
+}
+
 /**
  * `changelog [--since <version>]` — what changed in each release, offline.
  *
@@ -21,9 +34,11 @@ export async function changelog(invocation) {
   const onProgress = invocation.onProgress ?? (() => {});
   const since = invocation.since;
   const installed = changelogEntryFor(CLI_VERSION);
-  const entries = since === undefined
+  const recorded = since === undefined
     ? installed === undefined ? [] : [installed]
     : changelogEntriesSince(since);
+  const entries = newestThatFit(recorded);
+  const omitted = recorded.slice(entries.length);
   const earliest = earliestRecordedVersion();
   const startsBeforeRecord = since !== undefined && earliest !== undefined && compareCliVersions(since, earliest) < 0;
 
@@ -37,6 +52,12 @@ export async function changelog(invocation) {
   }
   if (startsBeforeRecord) {
     notes.push(`The record starts at ${earliest}; changes before it are not listed.`);
+  }
+  if (omitted.length > 0) {
+    notes.push(
+      `Releases ${omitted.at(-1).version} to ${omitted[0].version} are left out to keep the result within its size `
+        + "limit. They are in the installed package's src/changelog.json.",
+    );
   }
 
   for (const entry of entries) {
@@ -56,7 +77,7 @@ export async function changelog(invocation) {
       behavior: [...entry.behavior],
       help: [...entry.help],
     })),
-    complete: !startsBeforeRecord,
+    complete: !startsBeforeRecord && omitted.length === 0,
     ...(notes.length === 0 ? {} : { notes }),
   });
 }

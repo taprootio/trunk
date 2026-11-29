@@ -11,6 +11,7 @@ import {
 import { computeThemeProperties } from "@taprootio/espalier/shared/theme-properties";
 
 import { loadEspalierShared } from "./espalier-shared.js";
+import { authoredMappingTokens } from "./theme-validation.js";
 import { SiteAuthoringError } from "./errors.js";
 
 /**
@@ -64,22 +65,113 @@ function lintTokenKeys(suite, root) {
 // Status colors
 // ---------------------------------------------------------------------------
 
+// Espalier 7.7.0 drops its "via intents" clause from a context collision that involves the action
+// color, so the clause is optional and only a context-action collision may go without it.
 const STATUS_COLLISION =
-  /^(light|dark): (?:contexts\.[^:]+: )?Status colors "([a-z]+)" and "([a-z]+)" .*retune (?:one of them|both|"([a-z]+)") via intents/u;
-const HUE_SHIFTS = [8, -8, 16, -16, 24, -24, 36, -36, 48, -48, 64, -64];
-const LIGHTNESS_SHIFTS = [0.04, -0.04, 0.08, -0.08, 0.12, -0.12];
+  /^(light|dark): (?:contexts\.([^:]+): )?Status colors "([a-z]+)" and "([a-z]+)" (?:.*retune (?:one of them|both|"([a-z]+)") via intents)?/u;
+// When two statuses collide, the first family listed that can move moves, so danger moves last.
+const STATUS_FAMILY_ORDER = ["info", "success", "warning", "danger"];
+// A status keeps its hue family: red, orange, gold, green and blue stay recognizable inside this bound.
+const MAXIMUM_STATUS_HUE_SHIFT = 16;
+const STATUS_HUE_SHIFTS = [0, 4, -4, 8, -8, 12, -12, MAXIMUM_STATUS_HUE_SHIFT, -MAXIMUM_STATUS_HUE_SHIFT];
+const STATUS_CHROMA_SHIFTS = [0, 0.03, -0.03, 0.06, -0.06];
+const STATUS_LIGHTNESS_SHIFTS = [0, 0.06, -0.06];
+// Espalier's INTENT_DISTANCE_THRESHOLD: statuses closer than this, as rendered, collide.
+const STATUS_DISTANCE_THRESHOLD = 0.045;
 
 /**
- * An `intents` color for one of the two families a collision names, nearest
- * first by ΔE-OK from the family's current color: hue moves before lightness,
- * since the audit re-renders status colors at the action's lightness. Values
- * already proposed for other families in this scheme are applied with it, so
- * taking every proposal together cannot recreate a collision.
+ * What the audit sees of one status base color: re-rendered at the action
+ * stop's lightness and clamped to the action chroma band.
  */
-function proposeStatusIntent(warning, themes, baseline, accepted, engine, budget) {
+function renderedStatus(engine, base, stop, band) {
+  return engine.gamutMapToSRGB(engine.deriveSemantic(base, stop, band.min, band.max));
+}
+
+/** The status families and action source the audit compares, resolved the way it resolves them. */
+async function statusRendering(theme, scheme, context, engine) {
+  const [core, variants] = await Promise.all([loadEspalierShared("theme-core.js"), loadEspalierShared("variant-engine.js")]);
+  const merged = mergeTheme(DEFAULTS[scheme], theme);
+  const effective = context === undefined ? merged : core.resolveContextTheme(merged, context) ?? merged;
+  const seed = engine.parseCssColor(effective.seedColor);
+  if (seed === null || seed === undefined) return undefined;
+  const bases = variants.computeVariants(seed, effective);
+  const mapping = effective.semanticMappings.actionBackground;
+  const action = variants.resolveMappingSource(mapping.source, bases, effective.anchors);
+  const stop = core.resolveLightnessReference(effective.lightness, effective.tones, mapping.lightness);
+  const band = effective.chroma.actionBackground;
+  const base = (name) => (name === "action" ? action : bases[name]);
+  return { base, render: (color) => renderedStatus(engine, color, stop, band) };
+}
+
+/**
+ * Where the action color of a context's surface is set, in Espalier's precedence: the context's own
+ * actionBackground pin, then an explicit root pin the context inherits, then the context's action role.
+ */
+function contextActionSource(theme, scheme, context) {
+  const surface = theme.contexts?.[context];
+  const root = `${scheme}Theme`;
+  if (surface?.semanticMappings?.actionBackground !== undefined) {
+    return `${root}.contexts.${context}.semanticMappings.actionBackground`;
+  }
+  const rootPinned = authoredMappingTokens(theme).has("actionBackground");
+  if (rootPinned) return `${root}.semanticMappings.actionBackground (the context inherits this pin)`;
+  if (surface?.action !== undefined) return `${root}.contexts.${context}.action`;
+  return `${root}.roles.action (the context inherits it)`;
+}
+
+/**
+ * Candidates for one family: hue within the family's bound, chroma and
+ * lightness shifts, each rendered the way the audit renders it. A candidate
+ * that renders like one already listed, or like the current color, is dropped.
+ * Nearest first by rendered ΔE-OK from the current color.
+ */
+function statusCandidates(engine, rendering, family, counterpart) {
+  const base = rendering.base(family);
+  if (base === null || base === undefined) return [];
+  const current = rendering.render(base);
+  const against = counterpart === undefined ? undefined : rendering.render(counterpart);
+  const seen = new Set([engine.serializeOklch(current)]);
+  const candidates = [];
+  for (const hue of STATUS_HUE_SHIFTS) {
+    for (const chroma of STATUS_CHROMA_SHIFTS) {
+      for (const lightness of STATUS_LIGHTNESS_SHIFTS) {
+        const color = engine.gamutMapToSRGB({
+          l: Math.min(0.95, Math.max(0.05, base.l + lightness)),
+          c: Math.max(0, base.c + chroma),
+          h: (base.h + hue + 360) % 360,
+        });
+        const shown = rendering.render(color);
+        const key = engine.serializeOklch(shown);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        // A color that renders within the threshold of its counterpart cannot clear the warning.
+        if (against !== undefined && engine.deltaEOK(shown, against) < STATUS_DISTANCE_THRESHOLD) continue;
+        candidates.push({ family, color, distance: engine.deltaEOK(current, shown) });
+      }
+    }
+  }
+  return candidates.sort((left, right) => left.distance - right.distance);
+}
+
+/**
+ * An `intents` color for one of the families a collision names. Each family
+ * keeps its hue within MAXIMUM_STATUS_HUE_SHIFT and moves the least that the
+ * audit's own rendering lets clear the collision; danger moves only when no
+ * other family can. Values already proposed for other families in this scheme
+ * are applied with it, so taking every proposal together cannot recreate a
+ * collision. A collision with a context's action color gets advice, never a
+ * root change, because intents are set once per scheme.
+ */
+async function proposeStatusIntent(warning, themes, baseline, accepted, engine, budget) {
   const match = STATUS_COLLISION.exec(warning);
   if (match === null) return undefined;
-  const [, scheme, first, second, named] = match;
+  const [matched, scheme, context, first, second, named] = match;
+  const contextAction = context !== undefined && (first === "action" || second === "action");
+  if (!contextAction && !matched.includes("via intents")) return undefined;
+  if (contextAction) {
+    return `Intents do not set this surface: its action color does. Retune ${contextActionSource(themes[scheme], scheme, context)}, `
+      + "or leave the warning if this context renders no status UI.";
+  }
   const theme = { ...themes[scheme], intents: { ...themes[scheme].intents, ...accepted[scheme] } };
   const statusBefore = new Set(baseline.filter((entry) => entry.includes("Status colors")));
   // The values already proposed may clear this collision on their own; a
@@ -90,50 +182,45 @@ function proposeStatusIntent(warning, themes, baseline, accepted, engine, budget
     const result = validateThemePair(...encodePair(...withScheme(themes, scheme, theme)));
     if (result.valid && !result.warnings.includes(warning)) return "Cleared by the intents proposed above.";
   }
-  const merged = mergeTheme(DEFAULTS[scheme], theme);
-  const properties = computeThemeProperties(merged, scheme);
-  const candidates = [];
-  const families = (named === undefined ? [second, first] : [named]).filter((family) => !(family in accepted[scheme]));
+  const rendering = await statusRendering(theme, scheme, context, engine);
+  if (rendering === undefined) return undefined;
+  const pair = [first, second];
+  const movable = (named === undefined ? pair : [named]).filter((family) => !(family in accepted[scheme]));
+  const families = [...movable].sort((left, right) => STATUS_FAMILY_ORDER.indexOf(left) - STATUS_FAMILY_ORDER.indexOf(right));
+  if (families.length === 0) return undefined;
+  const perFamily = Math.max(1, Math.floor(MAXIMUM_CANDIDATES / families.length));
+  const proposedFamilies = Object.keys(accepted[scheme]);
+  let exhausted = false;
   for (const family of families) {
-    const current = merged.intents?.[family] ?? properties[`--esp-color-${family}`];
-    const base = typeof current === "string" ? engine.parseCssColor(current) : null;
-    if (base === null || base === undefined) continue;
-    const shifts = [
-      ...HUE_SHIFTS.map((hue) => [0, hue]),
-      ...LIGHTNESS_SHIFTS.flatMap((lightness) => [0, ...HUE_SHIFTS].map((hue) => [lightness, hue])),
-    ];
-    for (const [lightnessShift, hueShift] of shifts) {
-      const color = engine.gamutMapToSRGB({
-        l: Math.min(0.95, Math.max(0.05, base.l + lightnessShift)),
-        c: base.c,
-        h: (base.h + hueShift + 360) % 360,
-      });
-      candidates.push({ family, color, hueOnly: lightnessShift === 0, distance: engine.deltaEOK(base, color) });
+    const counterpart = rendering.base(pair.find((name) => name !== family) ?? "");
+    for (const { color } of statusCandidates(engine, rendering, family, counterpart).slice(0, perFamily)) {
+      if (budget.remaining <= 0) {
+        exhausted = true;
+        break;
+      }
+      budget.remaining -= 1;
+      const value = engine.serializeOklch(color);
+      const patched = { ...theme, intents: { ...theme.intents, [family]: value } };
+      const result = validateThemePair(...encodePair(...withScheme(themes, scheme, patched)));
+      if (!result.valid || result.warnings.includes(warning)) continue;
+      if (result.warnings.some((entry) => entry.includes("Status colors") && !statusBefore.has(entry))) continue;
+      // Nor may it collide with a family already given a proposal, even where
+      // that collision was there before.
+      if (
+        result.warnings.some((entry) =>
+          entry.startsWith(`${scheme}: `) && entry.includes("Status colors") && entry.includes(`"${family}"`)
+          && proposedFamilies.some((other) => entry.includes(`"${other}"`))
+        )
+      ) continue;
+      const together = proposedFamilies.length > 0 ? ", with the intents proposed above" : "";
+      const everyZone = context === undefined ? "" : " An intents change applies to every zone, not only this context.";
+      accepted[scheme][family] = value;
+      return `Nearest passing value: ${scheme}Theme.intents.${family} = "${value}"${together}.${everyZone}`;
     }
   }
-  candidates.sort((left, right) => Number(right.hueOnly) - Number(left.hueOnly) || left.distance - right.distance);
-  for (const { family, color } of candidates.slice(0, MAXIMUM_CANDIDATES)) {
-    if (budget.remaining <= 0) return undefined;
-    budget.remaining -= 1;
-    const value = engine.serializeOklch(color);
-    const patched = { ...theme, intents: { ...theme.intents, [family]: value } };
-    const result = validateThemePair(...encodePair(...withScheme(themes, scheme, patched)));
-    if (!result.valid || result.warnings.includes(warning)) continue;
-    if (result.warnings.some((entry) => entry.includes("Status colors") && !statusBefore.has(entry))) continue;
-    // Nor may it collide with a family already given a proposal, even where
-    // that collision was there before.
-    const proposedFamilies = Object.keys(accepted[scheme]);
-    if (
-      result.warnings.some((entry) =>
-        entry.startsWith(`${scheme}: `) && entry.includes("Status colors") && entry.includes(`"${family}"`)
-        && proposedFamilies.some((other) => entry.includes(`"${other}"`))
-      )
-    ) continue;
-    const together = Object.keys(accepted[scheme]).length > 0 ? ", with the intents proposed above" : "";
-    accepted[scheme][family] = value;
-    return `Nearest passing value: ${scheme}Theme.intents.${family} = "${value}"${together}.`;
-  }
-  return undefined;
+  if (exhausted) return undefined;
+  return `No intents change keeps ${families.join(" or ")} within ${MAXIMUM_STATUS_HUE_SHIFT}° of its hue and clears this. `
+    + "Move the action lightness stop, widen the actionBackground chroma band, or retune the other family.";
 }
 
 // ---------------------------------------------------------------------------
@@ -270,15 +357,16 @@ export async function proposePassingValues({ lightTheme, darkTheme, warnings, li
     for (const key of proposal.clearedKeys) clearedByProposals.add(key);
   }
   const accepted = { light: {}, dark: {} };
-  const proposedWarnings = warnings.map((warning) => {
+  const proposedWarnings = [];
+  for (const warning of warnings) {
     let proposal;
     try {
-      proposal = proposeStatusIntent(warning, themes, warnings, accepted, engine, budget);
+      proposal = await proposeStatusIntent(warning, themes, warnings, accepted, engine, budget);
     } catch {
       proposal = undefined;
     }
-    return proposal === undefined ? warning : `${warning} ${proposal}`;
-  });
+    proposedWarnings.push(proposal === undefined ? warning : `${warning} ${proposal}`);
+  }
   return {
     warnings: proposedWarnings,
     lints: lints.map((item) => (proposals.has(item) ? `${item.text} ${proposals.get(item)}` : item.text)),

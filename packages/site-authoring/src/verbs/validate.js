@@ -2,8 +2,26 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { NAVIGATION_MAXIMUM_DEPTH, withRefusalGuidance } from "../api.js";
-import { CHROME_OFFLINE_PAGE_LIMITATION, CHROME_REPORT_NAME_RULE, selectNameReportEligibility } from "../chrome-input.js";
+import {
+  CHROME_OFFLINE_PAGE_LIMITATION,
+  CHROME_REPORT_NAME_RULE,
+  describeSkippedLinks,
+  selectNameReportEligibility,
+} from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
+import { addUsageFields, fitChromeAdditions } from "../chrome-additions.js";
+import { buildContextUsage } from "../workspace-context-usage.js";
+import {
+  contextScopedNames,
+  hasContextScopedStatusWarning,
+  notCountedLine,
+  statusPaintFields,
+  statusPaintLines,
+  statusWarningPaints,
+  usageUnavailableLine,
+  usedInOf,
+  withoutUsedIn,
+} from "../status-warning-paints.js";
 import { loadSiteConfig } from "../config.js";
 import { SURFACE_DOCS_PRESENTATION, VERB_VALIDATE } from "../constants.js";
 import { freeFormRootPresentation } from "../content/free-form-sections.js";
@@ -24,7 +42,7 @@ import { footerFitInputFromSettings } from "../footer-brand-inputs.js";
 import { appearanceManifestEntry, footerManifestEntry } from "../footer-workspace.js";
 import { FORMS_DIRECTORY } from "../forms-contract.js";
 import { authorWarnings, descriptionWarnings } from "../page-metadata.js";
-import { CHECK_AREA, collectProblems, refuseProblems } from "../problems.js";
+import { CHECK_AREA, appendAll, collectProblems, omittedFileCodes, refuseProblems } from "../problems.js";
 import { isRedirectMapRevision, REDIRECT_KIND_GONE, REDIRECTS_FILE_NAME } from "../redirects-contract.js";
 import { boundedList, openSession, successResult } from "../session.js";
 import {
@@ -636,13 +654,20 @@ function requireFixtureRecordsMatch(manifest, checked) {
   }
 }
 
-function reportThemeWarnings(presentation, onProgress) {
+function reportThemeWarnings(presentation, paints, onProgress) {
   if (presentation === undefined) return;
-  for (const warning of presentation.themes.warnings) onProgress(`Espalier warning: ${warning}`);
+  for (const warning of presentation.themes.warnings) {
+    onProgress(`Espalier warning: ${warning}`);
+    for (const line of statusPaintLines(paints, warning)) onProgress(line);
+  }
   if (presentation.themes.warningsTruncated) {
     const hidden = presentation.themes.warningCount - presentation.themes.warnings.length;
     onProgress(`${hidden} more Espalier warning(s) not shown; resolve the ones above and run validate again to see them.`);
   }
+}
+
+function withStatusPaints(warnings, records) {
+  return records === undefined ? {} : statusPaintFields(warnings, records);
 }
 
 /** The part of a success result both kinds of workspace share. */
@@ -675,6 +700,8 @@ function validatedSummary(checked, pages) {
       count: presentation.themes.warningCount,
       ...(presentation.themes.warningsTruncated ? { truncated: true } : {}),
     },
+    ...withStatusPaints(presentation.themes.warnings, withoutUsedIn(checked.statusWarningPaints)),
+    ...(checked.skippedNavigationLinks === undefined ? {} : { skippedNavigationLinks: checked.skippedNavigationLinks }),
   };
 }
 
@@ -732,10 +759,10 @@ async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, i
   });
 }
 
-async function completeValidationWarnings(checked, resources, options, onProgress) {
+async function completeValidationWarnings(checked, resources, options, onProgress, problems) {
   if (options.reportChrome && resources.valid) {
     const appearance = checked.presentation;
-    const { warnings } = await completeChromeReport({
+    const { warnings, skippedNavigationLinks } = await completeChromeReport({
       themes: appearance.themes,
       appearance,
       resources: {
@@ -748,8 +775,62 @@ async function completeValidationWarnings(checked, resources, options, onProgres
       nameReportEnabled: options.nameReportEnabled,
     }, { loadFit: options.loadChromeFit });
     appearance.themes = withChromeWarnings(appearance.themes, warnings);
+    if (skippedNavigationLinks?.count > 0) {
+      checked.skippedNavigationLinks = skippedNavigationLinks;
+      onProgress(describeSkippedLinks(skippedNavigationLinks));
+    }
   }
-  reportThemeWarnings(checked.presentation, onProgress);
+  // The page reads and checks above stay unconditional; only the usage collection and its reporting wait for a
+  // warning that names a context.
+  const contextUsage = checked.settingsOnly || checked.presentation === undefined
+      || !hasContextScopedStatusWarning(checked.presentation.themes.warnings)
+    ? undefined
+    : pageContextUsage(checked, problems);
+  checked.contextUsage = contextUsage;
+  checked.statusWarningPaints = checked.presentation === undefined
+    ? []
+    : statusWarningPaints(checked.presentation.themes.warnings, { usage: contextUsage?.usage });
+  reportThemeWarnings(checked.presentation, checked.statusWarningPaints, onProgress);
+  for (const line of [...notCountedLine(contextUsage?.skipped), ...usageUnavailableLine(contextUsage?.unavailable)]) {
+    onProgress(line);
+  }
+}
+
+/**
+ * The context usage `validate` reports, from the documents it already converted. A planned page counts only when no
+ * pages-area problem names it, because a page can pass planning and still be refused later (an unknown form, a
+ * fixture binding). Every file with such a problem is listed with its first problem code, and a contested page path
+ * lists both claimants as `pages.path_conflict`, which takes precedence.
+ */
+export function pageContextUsage(checked, problems) {
+  const pageProblems = problems.filter((problem) => problem.area === CHECK_AREA.pages && problem.file !== undefined);
+  const codes = new Map();
+  for (const problem of pageProblems) if (!codes.has(problem.file)) codes.set(problem.file, problem.code);
+  for (const problem of pageProblems) if (problem.code === "pages.path_conflict") codes.set(problem.file, problem.code);
+  // A file whose every problem fell past the problem cap has no row left, but it is still refused.
+  for (const dropped of omittedFileCodes(problems)) {
+    if (dropped.area === CHECK_AREA.pages && !codes.has(dropped.file)) codes.set(dropped.file, dropped.code);
+  }
+  for (const file of checked.pages?.conflictedFiles ?? []) codes.set(file, "pages.path_conflict");
+  // A walk that failed leaves no planning result, and its problem names no file.
+  const walkFailure = checked.pages === undefined
+    ? problems.find((problem) => problem.area === CHECK_AREA.pages && problem.file === undefined)
+    : undefined;
+  return buildContextUsage({
+    header: checked.presentation.header,
+    footerSettings: checked.footer?.footerSettings,
+    contexts: contextScopedNames(checked.presentation.themes.warnings),
+    pages: (checked.pages?.planned ?? []).filter((page) => !codes.has(page.file)),
+    skipped: [...codes].map(([file, code]) => ({ file, code })),
+    ...(walkFailure === undefined ? {} : {
+      unavailable: { code: walkFailure.code, ...(walkFailure.field === undefined ? {} : { field: walkFailure.field }) },
+    }),
+  });
+}
+
+/** The context-usage fields, added to a finished result from the bytes it has left. */
+function withContextUsage(result, checked) {
+  return addUsageFields(result, { usedIn: usedInOf(checked.statusWarningPaints), skipped: checked.contextUsage?.skipped });
 }
 
 /**
@@ -867,7 +948,7 @@ export async function validateFixture(invocation = {}, {
     content: invocation.content,
     onProgress,
   });
-  problems.push(...checked.problems);
+  appendAll(problems, checked.problems);
 
   const manifestByFile = new Map(manifest.pages.map((entry) => [entry.file, entry]));
   const validatedPages = [];
@@ -886,7 +967,7 @@ export async function validateFixture(invocation = {}, {
     if (checked.forms !== undefined) requireFixtureFormsBound(manifest.forms, checked.forms);
   });
   const options = { ...reporting, nameReportEnabled: selectNameReportEligibility({ manifest }) };
-  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: problems.length === 0 }, options, onProgress);
+  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: problems.length === 0 }, options, onProgress, problems);
   refuseProblems(problems, "validate found problems in the fixture");
 
   const hints = pageHints(checked, onProgress);
@@ -899,7 +980,7 @@ export async function validateFixture(invocation = {}, {
   onProgress(
     `Validated ${validatedPages.length} page(s), ${checked.navigation.items} navigation item(s), two themes, appearance, and footer without credentials or mutation.`,
   );
-  return successResult(VERB_VALIDATE, manifest.siteId, {
+  return withContextUsage(fitChromeAdditions(successResult(VERB_VALIDATE, manifest.siteId, {
     offline: true,
     fixture: {
       contractVersion: FIXTURE_CONTRACT_VERSION,
@@ -928,7 +1009,7 @@ export async function validateFixture(invocation = {}, {
       "preview or published rendering",
     ],
     nextStep: "Run a real pull and authorized preview before approval or deployment.",
-  });
+  })), checked);
 }
 
 /**
@@ -949,7 +1030,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     onProgress,
   });
   const options = { ...reporting, nameReportEnabled: selectNameReportEligibility({ manifest }) };
-  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: checked.problems.length === 0 }, options, onProgress);
+  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: checked.problems.length === 0 }, options, onProgress, checked.problems);
   refuseProblems(checked.problems, "validate found problems in the workspace");
 
   // Only --site reads the site; without it the image rule is skipped with the reason (TR01371).
@@ -991,7 +1072,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
           ? "footer without credentials or mutation; the workspace places no images, so the site was not read."
           : "footer without credentials or mutation."),
   );
-  const base = successResult(VERB_VALIDATE, siteId, {
+  const base = fitChromeAdditions(successResult(VERB_VALIDATE, siteId, {
     offline: !readSite,
     workspace: { manifest: MANIFEST_FILE_NAME, settingsOnly: checked.settingsOnly },
     ...validatedSummary(checked, pages),
@@ -1020,12 +1101,12 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
       "preview or published rendering",
     ],
     nextStep: "Run 'taproot-site plan' to check the workspace against the live site and see the ordered apply.",
-  });
-  if (site.block === undefined) return base;
+  }));
+  if (site.block === undefined) return withContextUsage(base, checked);
   const fitted = fitPrecheckToBudget(
     base,
     { imageFindings: site.block.imageFindings, notInSiteLibrary: site.block.notInSiteLibrary },
     ["notInSiteLibrary", "imageFindings"],
   );
-  return { ...base, ...fitted };
+  return withContextUsage({ ...base, ...fitted }, checked);
 }

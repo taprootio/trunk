@@ -64,9 +64,7 @@ export const SITE_CHECK_WORDING = Object.freeze({
   "seo.h1_missing": () =>
     "has no h1: no level 1 heading, banner title or hero title opens the page, so search engines find no page title",
   "seo.h1_demoted": (finding) =>
-    `has the level 1 heading '${finding.subject}', which publishes as an h2 because ${H1_CLAIMANT[finding.detail] ?? "another element"} is already the page's h1`,
-  "seo.h1_multiple": (finding) =>
-    `has the hero title '${finding.subject}', which is a second h1 because ${H1_CLAIMANT[finding.detail] ?? "another element"} is already the page's h1`,
+    `has the title '${finding.subject}', which publishes as an h2 because ${H1_CLAIMANT[finding.detail] ?? "another element"} is already the page's h1`,
   "seo.heading_renumbered": (finding) => {
     const [authored, published] = finding.detail.split(">");
     return `has the heading '${finding.subject}' written as an h${authored}, which publishes as an h${published} so no level is skipped`;
@@ -140,6 +138,7 @@ const H1_CLAIMANT = Object.freeze({
   heading: "the first level 1 heading",
   banner: "the banner at the top",
   hero: "the hero title",
+  fragment: "the integration's own heading",
 });
 
 const FOOTER_REGION_ADVICE = Object.freeze({

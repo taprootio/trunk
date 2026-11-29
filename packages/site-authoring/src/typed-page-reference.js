@@ -109,7 +109,8 @@ const FIELD_HELP = Object.freeze({
       "The Taproot place being reviewed. The site fills in its name, address and coordinates from this record. Find "
       + "it with 'places search <name and city>' and 'places select <googlePlaceId> <sessionToken>'. The site publishes the "
       + "place's category in the byline; change it for this site with "
-      + "'places category set <placeId> <category>'.",
+      + "'places category set <placeId> <category>'. A category override affects the release alone, never the "
+      + "page's stored revision.",
   },
   place: {
     type: "UUID",
@@ -418,7 +419,7 @@ function legalReference() {
       templateType: "TEMPLATE_TYPE_LEGAL",
       sourceRule:
         "Pull writes a .pm.json source containing template legal and data with documentKey, documentRole, summaryOfChanges, material and body. "
-        + "Edit that source to change the draft; Markdown is not supported. To create one, add a .pm.json source and a manifest pages entry with file, title and path, without a pageId. Version, effectiveDate and supersedesVersion are assigned by Taproot and must not be authored.",
+        + "Edit that source to change the draft; Markdown is not supported. To create one, add a .pm.json source and a manifest pages entry with file, title and path, without a pageId. A pull keeps that never-saved entry and its file (keptPendingPages in the result) unless a page on the site already holds its path, then it refuses; save it with 'login --legal-drafts' and '--legal-drafts pages push'. Version, effectiveDate and supersedesVersion are assigned by Taproot and must not be authored.",
     }),
     fields: Object.freeze([
       Object.freeze({ name: "title", description: "The page title. It prints as the page's h1, so the body should not open with its own title." }),

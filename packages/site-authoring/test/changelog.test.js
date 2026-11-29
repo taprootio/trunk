@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -20,10 +23,16 @@ function sink() {
   return { write: (chunk) => void (text += chunk), read: () => text };
 }
 
+// An empty config home, so a real credential store's recorded release can never make these checks fail.
+const configHome = mkdtempSync(join(tmpdir(), "taproot-site-changelog-"));
+test.after(() => rmSync(configHome, { recursive: true, force: true }));
+
 async function run(arguments_) {
   const stdout = sink();
   const stderr = sink();
-  const exitCode = await runCli({ arguments_, environment: {}, cwd: "/workspace", stdout, stderr });
+  const exitCode = await runCli({
+    arguments_, environment: { XDG_CONFIG_HOME: configHome, HOME: configHome }, cwd: "/workspace", stdout, stderr,
+  });
   return { exitCode, result: JSON.parse(stdout.read()), stderr: stderr.read() };
 }
 
@@ -75,15 +84,24 @@ test("changelog prints the installed release by default, offline, and stays out 
 });
 
 test("changelog --since lists every release after it, newest first, and says when the record starts later", async () => {
-  const since = await run(["changelog", "--since", "0.18.0"]);
+  const since = await run(["changelog", "--since", "0.50.0"]);
   assert.equal(since.exitCode, 0);
   assert.deepEqual(
     since.result.entries.map((entry) => entry.version),
-    changelogEntriesSince("0.18.0").map((entry) => entry.version),
+    changelogEntriesSince("0.50.0").map((entry) => entry.version),
   );
-  assert.ok(since.result.entries.some((entry) => entry.version === "0.19.0"));
-  assert.equal(since.result.since, "0.18.0");
+  assert.ok(since.result.entries.some((entry) => entry.version === "0.51.0"));
+  assert.equal(since.result.since, "0.50.0");
   assert.equal(since.result.complete, true);
+
+  // The whole record no longer fits one result: the newest releases come first and the rest are named.
+  const all = await run(["changelog", "--since", "0.18.0"]);
+  assert.equal(all.exitCode, 0);
+  const listed = all.result.entries.map((entry) => entry.version);
+  assert.deepEqual(listed, changelogEntriesSince("0.18.0").slice(0, listed.length).map((entry) => entry.version));
+  assert.ok(listed.length < changelogEntriesSince("0.18.0").length);
+  assert.equal(all.result.complete, false);
+  assert.match(all.result.notes.join(" "), /left out to keep the result within its size limit/u);
 
   const early = await run(["changelog", "--since", "0.1.0"]);
   assert.equal(early.result.complete, false);
@@ -137,4 +155,37 @@ test("an outdated-CLI refusal carries latestVersion and the changelog command, f
   const other = failureResult(new ApiError(503, { code: 14, details: [{ fieldViolations: [{ field: "SiteAuthoringRollout" }] }] }));
   assert.equal(other.error.latestVersion, undefined);
   assert.equal(other.error.changelogCommand, undefined);
+});
+
+test("changelog --since 0.57.0 lists the 0.59.0 and 0.58.0 trial releases (TR01423, TR01429)", async () => {
+  const { exitCode, result } = await run(["changelog", "--since", "0.57.0"]);
+  assert.equal(exitCode, 0);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.59.0", "0.58.0"]);
+  assert.deepEqual(
+    new Set(result.entries[1].help),
+    new Set(["sections", "pages", "page", "components", "component", "theme", "tokens", "appearance", "footer", "fonts", "delivery"]),
+  );
+});
+
+test("changelog --since 0.58.0 is the whole record of the 0.58.0 trial's follow-ups (TR01429)", async () => {
+  const { exitCode, result } = await run(["changelog", "--since", "0.58.0"]);
+  assert.equal(exitCode, 0);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.59.0"]);
+  const [entry] = result.entries;
+  // Every topic a change touched is listed, so a bare changelog is enough to find the help.
+  assert.deepEqual(new Set(entry.help), new Set(["theme", "footer", "delivery", "page", "component", "import"]));
+  const text = entry.behavior.join("\n");
+  for (const expected of [
+    /--esp-button-outline-background/u, /--esp-footer-heading-color/u, /--esp-blockquote-font-family/u,
+    /help page free-form, help component hero-section and help component cta/u,
+    /npm install -g @taprootio\/site-authoring@latest/u, /Declined/u,
+  ]) assert.match(text, expected);
+  assert.ok(entry.behavior.includes("The help reference version is 83."));
+  // The runnable help commands the entry names resolve.
+  for (const arguments_ of [
+    ...entry.help.filter((topic) => topic !== "page" && topic !== "component").map((topic) => ["help", topic]),
+    ["help", "page", "free-form"], ["help", "component", "hero-section"], ["help", "component", "cta"],
+  ]) assert.equal((await run([...arguments_, "--json"])).exitCode, 0, arguments_.join(" "));
 });

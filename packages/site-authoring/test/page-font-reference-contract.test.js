@@ -141,6 +141,10 @@ test("both font help shapes show only the requested upright and weight axes", as
     assertFixedValues(text, fonts.fixedValues, ["fonts.requestedAxes"]);
     assert.match(text, /only ital \(at 0, the upright face\) and wght \(at the font field's configured weight\)/u);
     assert.match(text, /never requests opsz, SOFT or WONK/u);
+    // Espalier 7.7.0 adds the body family's bold face to every publish (TR01421).
+    assert.match(text, /bold\s+companion\s+for\s+the\s+body\s+family\s+when\s+the\s+family\s+has\s+a\s+heavier\s+upright\s+face/u);
+    assert.match(text, /ABeeZee,\s+still\s+renders\s+synthesized\s+bold/u);
+    assert.match(text, /adds\s+no\s+preload\s+of\s+its\s+own/u);
   }
 });
 

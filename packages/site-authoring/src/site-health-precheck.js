@@ -1,4 +1,5 @@
-import { listSiteImagesByIds, updateSiteImageDescription } from "./api.js";
+import { listSiteImagesByIds } from "./api.js";
+import { writeImageDescription } from "./image-description-write.js";
 import {
   LIMITS,
   REFUSAL_CAPABILITY_MISSING,
@@ -8,7 +9,7 @@ import {
   REFUSAL_THROTTLED,
 } from "./constants.js";
 import { outcomeUnknown, SiteAuthoringError } from "./errors.js";
-import { placedImageIds } from "./placed-image-ids.js";
+import { decorationOnlyImageIds, placedImageIds } from "./placed-image-ids.js";
 import { boundedByBytes } from "./session.js";
 import {
   IMAGE_CHECK_READ_FAILED,
@@ -51,16 +52,32 @@ const REASONS = Object.freeze({
 export function placedImageIdsForPages(pages) {
   return pages.map((page) => {
     let imageIds = [];
+    let decorationOnly = [];
     try {
       const template = documentTemplate(page.document);
-      imageIds = [...placedImageIds(template, wireTemplate(page.document)[PAGE_TEMPLATES[template].dataKey])];
+      const data = wireTemplate(page.document)[PAGE_TEMPLATES[template].dataKey];
+      imageIds = [...placedImageIds(template, data)];
+      decorationOnly = decorationOnlyImageIds(template, data);
       // The cover is a field beside the body, so the walk does not see it; the freezer adds it the same way.
+      // An image that is also the cover is placed as content, so it still needs a description.
       const cover = page.document.coverImageId;
-      if (typeof cover === "string" && cover !== "") imageIds.push(cover.toLowerCase());
+      if (typeof cover === "string" && cover !== "") {
+        const coverId = cover.toLowerCase();
+        imageIds.push(coverId);
+        decorationOnly = decorationOnly.filter((imageId) => imageId !== coverId);
+      }
     } catch {
       imageIds = [];
+      decorationOnly = [];
     }
-    return { key: page.file, path: displayPagePath(page.pagePath), title: page.title, imageIds, document: page.document };
+    return {
+      key: page.file,
+      path: displayPagePath(page.pagePath),
+      title: page.title,
+      imageIds,
+      decorationOnlyImageIds: decorationOnly,
+      document: page.document,
+    };
   });
 }
 
@@ -288,7 +305,7 @@ export async function describeMissingImages({ client, siteId, state, plan }) {
       continue;
     }
     try {
-      const written = await updateSiteImageDescription(client, siteId, item.imageId, {
+      const written = await writeImageDescription(client, siteId, item.imageId, {
         defaultDescription: item.description,
         expectedRevision: item.expectedRevision,
         onlyIfMissing: true,

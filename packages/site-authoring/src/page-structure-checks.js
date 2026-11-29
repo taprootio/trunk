@@ -20,10 +20,9 @@
  * can carry copies. `node scripts/sync-field-validation.mjs` writes them; edit
  * only this file and re-run it.
  */
-import { bannerOpensPage, componentFixedHeadingLevel, createHeadingOutlineState, nextHeadingLevel, recordFixedHeading, } from "./heading-outline.js";
+import { bannerOpensPage, componentFixedHeadingLevel, createHeadingOutlineState, htmlOpensH1, nextHeadingLevel, recordFixedHeading, } from "./heading-outline.js";
 export const RULE_H1_MISSING = "seo.h1_missing";
 export const RULE_H1_DEMOTED = "seo.h1_demoted";
-export const RULE_H1_MULTIPLE = "seo.h1_multiple";
 export const RULE_HEADING_RENUMBERED = "seo.heading_renumbered";
 export const RULE_HEADING_BEFORE_TITLE = "seo.heading_before_title";
 // Image completeness is assessed from frozen library defaults during deployment.
@@ -41,7 +40,6 @@ export const RULE_SOCIAL_IMAGE_FALLBACK = "seo.social_image_fallback";
 const RULE_ORDER = [
     RULE_H1_MISSING,
     RULE_H1_DEMOTED,
-    RULE_H1_MULTIPLE,
     RULE_HEADING_RENUMBERED,
     RULE_HEADING_BEFORE_TITLE,
     RULE_LINK_TEXT_EMPTY,
@@ -136,13 +134,10 @@ function walkBody(body) {
     const findings = [];
     // Findings about headings wait for the whole walk: whether the page has an h1 is known only at the end.
     const headings = [];
-    const extraTitles = [];
     const outline = createHeadingOutlineState({ titleOpen: true });
     let claimant;
     let imageCount = 0;
     let hasContent = false;
-    // Adopted integration markup is opaque here; it may hold the page's own h1.
-    let opaqueH1 = false;
     const seeContent = () => {
         hasContent = true;
         outline.titleOpen = false;
@@ -201,7 +196,7 @@ function walkBody(body) {
                 const data = componentData(node);
                 // The banner decides whether it is the title before the page counts it as content.
                 const opensPage = type === "image-banner" && bannerOpensPage(outline, data);
-                const fixedLevel = componentFixedHeadingLevel(type, data);
+                const fixedLevel = componentFixedHeadingLevel(type, data, outline);
                 if (type === "image-banner" && imageSource(data.image)) {
                     imageCount++;
                 }
@@ -213,13 +208,14 @@ function walkBody(body) {
                     recordFixedHeading(outline, 1);
                     claimant = { kind: "banner", text: clip(String(data.overlayText)) };
                 }
-                else if (fixedLevel === 1) {
+                else if (type === "hero-section" && fixedLevel !== undefined) {
+                    // A hero title is the page's h1 unless something already claimed it, then an h2 (TR01424).
                     const text = clip(String(data.title));
-                    if (outline.titleClaimed)
-                        extraTitles.push({ path, text });
-                    else
+                    if (fixedLevel === 1)
                         claimant = { kind: "hero", text };
-                    recordFixedHeading(outline, 1);
+                    else
+                        headings.push({ path, text, authored: 1, level: 2, role: "demoted" });
+                    recordFixedHeading(outline, fixedLevel);
                 }
                 else if (fixedLevel !== undefined) {
                     recordFixedHeading(outline, fixedLevel);
@@ -240,12 +236,14 @@ function walkBody(body) {
                 return;
             case "integrationFragment": {
                 // The publisher treats an adopted fragment with markup as content before a banner, and its bytes may
-                // carry the page's own `<h1>`, which this walk cannot see.
+                // carry the page's own `<h1>`, which then claims the title (TR01424).
                 const html = node.attrs?.html;
                 if (nonBlank(html)) {
                     seeContent();
-                    if (/<h1[\s>]/iu.test(html))
-                        opaqueH1 = true;
+                    if (htmlOpensH1(html)) {
+                        claimant ??= { kind: "fragment", text: "" };
+                        outline.titleClaimed = true;
+                    }
                 }
                 return;
             }
@@ -264,7 +262,7 @@ function walkBody(body) {
         children(body).forEach((child, index) => visit(child, [index], 1));
     if (claimant === undefined) {
         // A page with nothing on it has nothing to title yet.
-        if (hasContent && !opaqueH1) {
+        if (hasContent) {
             findings.unshift({ ruleId: RULE_H1_MISSING, severity: "warning", subject: "", detail: "" });
         }
     }
@@ -302,15 +300,6 @@ function walkBody(body) {
                     path: heading.path,
                 });
             }
-        }
-        for (const title of extraTitles) {
-            findings.push({
-                ruleId: RULE_H1_MULTIPLE,
-                severity: "warning",
-                subject: title.text,
-                detail: kind,
-                path: title.path,
-            });
         }
     }
     return { findings, imageCount, hasContent };

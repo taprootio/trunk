@@ -117,15 +117,25 @@ test("appearance and settings help show the same before and after defaults in te
 test("footer help describes the installed component properties and aside CTA styles", async () => {
   const reference = await help("footer", true);
   const output = await help("footer");
-  const properties = reference.componentProperties.map(({ name }) => name).sort();
-  assert.deepEqual(properties, [
-    "--esp-footer-heading-size",
-    "--esp-footer-link-decoration",
-    "--esp-footer-link-underline-offset",
-    "--esp-footer-link-underline-thickness",
-  ]);
+  const properties = reference.componentProperties.map(({ name }) => name);
   const manifest = JSON.parse(readFileSync(new URL(import.meta.resolve("@taprootio/espalier/espalier.token-manifest.json")), "utf8"));
-  assert.deepEqual(reference.componentProperties, manifest.tokens.filter(({ name }) => properties.includes(name)));
+  // The list is the manifest's settable esp-footer entries, so a new footer property needs no CLI edit.
+  assert.deepEqual(
+    reference.componentProperties,
+    manifest.tokens.filter(({ component, settable }) => component === "esp-footer" && settable === true),
+  );
+  for (
+    const name of [
+      "--esp-footer-heading-size",
+      "--esp-footer-link-decoration",
+      "--esp-footer-link-underline-offset",
+      "--esp-footer-link-underline-thickness",
+      "--esp-footer-link-hover-bg",
+      "--esp-footer-brand-hover-background",
+    ]
+  ) {
+    assert.ok(properties.includes(name), name);
+  }
   for (const property of properties) assert.ok(output.includes(property), property);
   assert.deepEqual(reference.linkDefaults.brand.offset, { rest: "auto", hover: "0.18em" });
   assert.equal(reference.linkDefaults.asideCta.decoration.hover, "underline");
@@ -136,6 +146,13 @@ test("footer help describes the installed component properties and aside CTA sty
   assert.equal(cta.default, "link");
   assert.match(cta.renders, /aside region/u);
   assert.match(output, /normal footer heading size/u);
+  const hoverGrow = reference.messages.find((message) => message.name === "FooterSettings").fields
+    .find((field) => field.name === "brandHoverGrow");
+  assert.equal(hoverGrow.type, "boolean");
+  assert.equal(hoverGrow.default, false);
+  assert.match(hoverGrow.renders, /hover/u);
+  assert.match(reference.usage, /footer push/u);
+  assert.ok(output.includes("brandHoverGrow"));
 });
 
 test("header logo caps and height factors agree with installed Espalier", () => {

@@ -9,6 +9,10 @@ import { loadEspalierShared } from "../src/espalier-shared.js";
 import { CHROME_BYTE_BUDGET } from "../src/verbs/theme-resolve.js";
 
 const SCHEMES = ["light", "dark"];
+// Taproot's footer action styles never render an outline button, so no chrome selection reaches these rows.
+const UNREACHABLE_FLAGS = ["footerActionOutline"];
+// The themed paint flags come from the theme's own properties, so the budget runs once with them and once without.
+const THEMED = { componentProperties: { "--esp-button-focus-color": "--esp-color-text", "--esp-footer-heading-background": "--esp-color-layer-3" } };
 
 test("indexes only selected paint identities and retains order, requirements and the raw AA outcome", () => {
   const text = { element: "brand-text", foreground: "headings", background: "layer2", state: "rest", kind: "text" };
@@ -97,8 +101,9 @@ test("bounds every reachable selection of the released and Taproot paint catalog
         const footerBrand = resolveFooterBrandColors(headerBrand);
         const colors = { header: headerBrand, footer: footerBrand };
         const hasConfiguredBrand = Object.values(headerColors).some(Boolean);
-        for (const brand of ["text", "light-only", "dark-only"]) {
+        for (const [brand, themed] of ["text", "light-only", "dark-only"].flatMap(name => [[name, false], [name, true]])) {
           const features = chromeFeatures({
+            themes: themed ? { light: THEMED, dark: THEMED } : undefined,
             headerSettings: {
               navDrawerStyle, navMenuDisplay: "auto", headerLayout: "standard", headerPosition: "fixed",
               headerHeightMultiplier: "3.0", headerMinHeightMultiplier: "1.0", brandText: "Budget witness", showThemeToggle: true,
@@ -148,7 +153,8 @@ test("bounds every reachable selection of the released and Taproot paint catalog
       for (const entry of entries) {
         const unreachable = entry.navigation?.icon === true
           || (entry.navigation?.kind === "group" && entry.navigation.canBeCurrent === true)
-          || entry.flags.includes("footerActionIcon");
+          || entry.flags.includes("footerActionIcon")
+          || entry.flags.some((flag) => UNREACHABLE_FLAGS.includes(flag));
         const covered = maximalFacts[role].some((facts) => enabledPaintEntries(role, facts, { [role]: [entry] }).length > 0);
         assert.equal(covered, !unreachable, `${entry.element}/${entry.state} gates: ${entry.flags.join(", ")}`);
       }
@@ -159,4 +165,46 @@ test("bounds every reachable selection of the released and Taproot paint catalog
   // This covers both the card indexes and the individual field indexes in catalog pair tuples.
   const reserve = Math.ceil((maxBytes + 1) * 1.25 / 1024) * 1024;
   assert.equal(reserve, CHROME_BYTE_BUDGET, `${maxBytes} chrome bytes before margin and the outer JSON separator`);
+});
+
+test("theme paint flags follow the property in the surface's own context and scheme", () => {
+  const flagsOf = (features, role, scheme) => features[role][scheme].flags;
+  const features = chromeFeatures({
+    headerSettings: { context: "raised" },
+    footerSettings: { ...MAXIMAL_FOOTER, context: "inverted" },
+    themes: {
+      light: {
+        contexts: {
+          raised: { componentProperties: { "--esp-button-focus-color": "--esp-color-text" } },
+          inverted: { componentProperties: { "--esp-footer-heading-background": "--esp-color-layer-3" } },
+        },
+      },
+      dark: { componentProperties: { "--esp-button-focus-color": "--esp-color-text" } },
+    },
+  });
+  assert.ok(flagsOf(features, "header", "light").includes("buttonFocusOutline"));
+  assert.ok(!flagsOf(features, "footer", "light").includes("buttonFocusOutline"));
+  const footer = flagsOf(features, "footer", "light");
+  assert.ok(footer.includes("footerHeadingFill") && !footer.includes("footerHeadings"));
+  assert.ok(flagsOf(features, "header", "dark").includes("buttonFocusOutline"));
+  assert.ok(flagsOf(features, "footer", "dark").includes("footerHeadings"));
+  assert.ok(!flagsOf(features, "footer", "dark").includes("footerHeadingFill"));
+});
+
+test("theme paint flags accept the { source, lightness } object form and refuse an empty source", () => {
+  const object = { source: "--esp-color-text", lightness: 10 };
+  const on = chromeFeatures({
+    headerSettings: {},
+    footerSettings: { ...MAXIMAL_FOOTER },
+    themes: { light: { componentProperties: { "--esp-button-focus-color": object, "--esp-footer-heading-background": object } } },
+  });
+  assert.ok(on.header.light.flags.includes("buttonFocusOutline"));
+  assert.ok(on.footer.light.flags.includes("footerHeadingFill"));
+  const off = chromeFeatures({
+    headerSettings: {},
+    footerSettings: { ...MAXIMAL_FOOTER },
+    themes: { light: { componentProperties: { "--esp-button-focus-color": { source: "" }, "--esp-footer-heading-background": 3 } } },
+  });
+  assert.ok(!off.header.light.flags.includes("buttonFocusOutline"));
+  assert.ok(!off.footer.light.flags.includes("footerHeadingFill"));
 });

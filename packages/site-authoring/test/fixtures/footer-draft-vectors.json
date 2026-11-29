@@ -1,5 +1,5 @@
 {
-  "version": "footer-draft-v9",
+  "version": "footer-draft-v10",
   "vectors": [
     {
       "name": "default",
@@ -35,7 +35,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "215aea2fe93617251767add73c8cd9adb34d6bc1dec92eb68b3e24d3b6b89347"
+      "expected": "2e22a4e20d0eebea984cd2826d690bae25872189997a71e14d66842da8225b6a"
     },
     {
       "name": "social",
@@ -84,7 +84,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "f6335b25a059041c6470646e68be165b8c2f09dde2db04c1995c8b0f76b90c5d"
+      "expected": "193d6e6d93579871c31063eb29149dac9d5840da7ebd6df11c3df580eea051b0"
     },
     {
       "name": "spanLegacy",
@@ -126,7 +126,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "b62ccb72056dea90566e02999146b8cad821dc5426f920c1a09c419142b45de7"
+      "expected": "606c77614f8338cc9f501cf905b46bbe8422c5dbd223a9d2129c2531e8599a74"
     },
     {
       "name": "customLogo",
@@ -164,7 +164,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "994a03dfdcbf09f1620bc5354d281c9aea3ca424283687711729cb839b379aa4"
+      "expected": "d05c99e3b249511b3d2c4a8095ae92dfab4ca1a9cd243f078d524bd59589f293"
     },
     {
       "name": "allAxes",
@@ -288,7 +288,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "ca641c7d2979fd34ed080fb8c90b9f04705985021beceb4677eded976a72309f"
+      "expected": "5e479389afa566b8589e08c298315d5548af32414b616b1c975325ff66fb44ac"
     },
     {
       "name": "stackedOnly",
@@ -362,7 +362,7 @@
           "additionalTopPaddingRem": 0
         }
       },
-      "expected": "4a14402c9bb68be8ac8f94513440cc17dad449e3d18046123023f4af9cb24f2d"
+      "expected": "5007cacb929030e727ff845a2671dd84c7cbd4d374165a2d9ed0885ff1a38615"
     },
     {
       "name": "emptyCtaStyle",
@@ -399,7 +399,7 @@
         },
         "asideCtaStyle": ""
       },
-      "expected": "215aea2fe93617251767add73c8cd9adb34d6bc1dec92eb68b3e24d3b6b89347"
+      "expected": "2e22a4e20d0eebea984cd2826d690bae25872189997a71e14d66842da8225b6a"
     },
     {
       "name": "explicitLinkCtaStyle",
@@ -436,7 +436,7 @@
         },
         "asideCtaStyle": "link"
       },
-      "expected": "215aea2fe93617251767add73c8cd9adb34d6bc1dec92eb68b3e24d3b6b89347"
+      "expected": "2e22a4e20d0eebea984cd2826d690bae25872189997a71e14d66842da8225b6a"
     },
     {
       "name": "buttonCtaStyle",
@@ -473,7 +473,7 @@
         },
         "asideCtaStyle": "button"
       },
-      "expected": "e1333a629c05cd59f0c94ca51497356e8091c5a7d1ce03cf8f586d0ca6816107"
+      "expected": "d1a909ee5071d2bffbf88c936f4cdebc11ec751b1bb5fea112fc90cdf6458122"
     },
     {
       "name": "buttonWithCta",
@@ -515,7 +515,81 @@
           "externalUrl": "https://example.com/about"
         }
       },
-      "expected": "adeadd6572a176b559a7d383b3c8fe0eea517c15d36fa018b72f24135de472f5"
+      "expected": "89984487a0959da757a1f11f26a48c0fbbe849f53f4ba6e090fa2abf61d6e07f"
+    },
+    {
+      "name": "explicitHoverGrowOff",
+      "settings": {
+        "enabled": false,
+        "showBrand": true,
+        "showBrandText": true,
+        "brandSpan": 1,
+        "asideSpan": 1,
+        "brandSize": "standard",
+        "logoScale": "1.0",
+        "logoBox": "fixed",
+        "linkColumns": [],
+        "asideHeadingContent": {
+          "paragraphs": []
+        },
+        "asideBodyContent": {
+          "paragraphs": []
+        },
+        "bottomContent": {
+          "paragraphs": []
+        },
+        "bottomLinks": [],
+        "socialLinks": [],
+        "light": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "dark": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "brandHoverGrow": false
+      },
+      "expected": "2e22a4e20d0eebea984cd2826d690bae25872189997a71e14d66842da8225b6a"
+    },
+    {
+      "name": "hoverGrowOn",
+      "settings": {
+        "enabled": false,
+        "showBrand": true,
+        "showBrandText": true,
+        "brandSpan": 1,
+        "asideSpan": 1,
+        "brandSize": "standard",
+        "logoScale": "1.0",
+        "logoBox": "fixed",
+        "linkColumns": [],
+        "asideHeadingContent": {
+          "paragraphs": []
+        },
+        "asideBodyContent": {
+          "paragraphs": []
+        },
+        "bottomContent": {
+          "paragraphs": []
+        },
+        "bottomLinks": [],
+        "socialLinks": [],
+        "light": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "dark": {
+          "backgroundImageOpacity": 1,
+          "backgroundRepeatHeightPx": 160,
+          "additionalTopPaddingRem": 0
+        },
+        "brandHoverGrow": true
+      },
+      "expected": "fe1fa1daacf22e83c0001f614e33c7dee983ff61ac72da607d86a8b7695fda61"
     }
   ]
 }

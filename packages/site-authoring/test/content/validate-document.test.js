@@ -380,6 +380,34 @@ test("validates decoration through the section's nested processed-image contract
     tint: "accent",
   };
   assertValid(doc({ type: "section", attrs: { decoration: valid }, content: [paragraph("Decorated")] }));
+  const { inlineSizePercent, ...unsized } = valid;
+  assertValid(doc({
+    type: "section",
+    attrs: { decoration: { ...unsized, repeat: "repeat" } },
+    content: [paragraph("Tiled")],
+  }));
+  // A one-axis tile takes a size, and the boolean it replaced is refused.
+  assertValid(doc({
+    type: "section",
+    attrs: { decoration: { ...valid, repeat: "repeat-x" } },
+    content: [paragraph("Tiled across")],
+  }));
+  for (const repeat of [true, false]) {
+    const refused = assertRejects(
+      doc({ type: "section", attrs: { decoration: { ...valid, repeat } }, content: [paragraph("Boolean")] }),
+      "content.attr_invalid",
+    );
+    assert.ok(pathsOf(refused).includes("/content/0/attrs/decoration/repeat"));
+  }
+  const sized = assertRejects(
+    doc({
+      type: "section",
+      attrs: { decoration: { ...unsized, repeat: "repeat", inlineSizePercent } },
+      content: [paragraph("Tiled and sized")],
+    }),
+    "content.attr_invalid",
+  );
+  assert.ok(pathsOf(sized).includes("/content/0/attrs/decoration/inlineSizePercent"));
 
   const result = assertRejects(
     doc({

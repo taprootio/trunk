@@ -17,8 +17,8 @@ function variantWeight(variant) {
   return variant === "regular" || variant === "italic" ? 400 : Number.parseInt(variant, 10);
 }
 
-// Only upright weights: a publish loads one upright face per font field, and
-// the browser slants it for italics.
+// Only upright weights: a publish loads one upright face per font field (and the body family's bold
+// face), and the browser slants them for italics.
 const FAMILIES = Object.freeze(definitions.map((definition) => Object.freeze({
   family: definition.family,
   category: definition.category,
@@ -39,15 +39,18 @@ const DETAILS = Object.freeze([
   + "takes the default: 400 for body and monospace, 700 for headings, brand and menu (brand also inherits the "
   + "headings family). So when a family lacks the default weight for its field, set that field's weight.",
   "A publish loads one upright face per font field and serves it from the site itself; visitors never contact a "
-  + "font service. Italic text is the browser slanting that face. A family with no weights offers only italics and "
-  + "cannot be used.",
+  + "font service. It also declares a bold companion for the body family when the family has a heavier upright face "
+  + "(700 for a 400 body when the family has 700; otherwise the heavier face the browser would pick, such as 800 for Coda); a family with only a regular face, such as ABeeZee, still renders synthesized bold. "
+  + "That face adds no preload of its own, though headings or another font field that selects the same face "
+  + "can still preload it. Italic text is the browser slanting "
+  + "these faces. A family with no weights offers only italics and cannot be used.",
 ]);
 
 const FIXED_VALUES = Object.freeze([Object.freeze({
   name: "fonts.requestedAxes",
   value: "ital,wght@0,<weight>",
-  where: "Publish requests only ital (at 0, the upright face) and wght (at the font field's configured weight). "
-    + "Publish never requests opsz, SOFT or WONK.",
+  where: "Publish requests only ital (at 0, the upright face) and wght (at the font field's configured weight), "
+    + "and the same two axes for the body family's bold companion face, where the family has one. Publish never requests opsz, SOFT or WONK.",
   source: "Taproot publish font requests",
 })]);
 

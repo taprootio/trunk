@@ -620,6 +620,15 @@ function budgeted(observed, sampledRoutes, selected) {
 }
 
 /**
+ * The routes a check fetches: the home page first, once, then the authored routes, cut to the limit. The verb's
+ * progress count and the check both use this, so the count printed is the count checked (TR01428).
+ */
+export function selectDeliveryRoutes(routes) {
+  const selected = [...new Set(["/", ...routes.filter((path) => typeof path === "string" && path.startsWith("/"))])];
+  return { selected, sampled: selected.slice(0, DELIVERY_LIMITS.routes) };
+}
+
+/**
  * Verify a completed deployment's public delivery.
  *
  * @param options.fetch The transport's fetch; bounded per request by `timeoutSignal`.
@@ -653,8 +662,7 @@ export async function checkDelivery({
     allowedOrigins: new Set([new URL(origin).origin]),
     sleep: sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
   };
-  const selected = [...new Set(["/", ...routes.filter((path) => typeof path === "string" && path.startsWith("/"))])];
-  const sampledRoutes = selected.slice(0, DELIVERY_LIMITS.routes);
+  const { selected, sampled: sampledRoutes } = selectDeliveryRoutes(routes);
 
   let observed = await observe(context, origin, sampledRoutes);
   // One bounded re-observation of everything, for edge propagation: it waits

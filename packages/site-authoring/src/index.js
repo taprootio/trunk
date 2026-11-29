@@ -3,6 +3,7 @@ export { SiteAuthoringError } from "./errors.js";
 export {
   getComponentReference,
   getPageTypeReference,
+  getSectionsReference,
   listComponentTypeReferences,
   listPageTypeReferences,
   PAGE_TYPES,

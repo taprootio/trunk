@@ -470,8 +470,11 @@ export function normalizeFreeFormSectionDecoration(
     validateImageDescription(image, imagePath, "Section decoration image", report);
   }
 
+  // TR01416: a `repeat` tile paints at the image's natural size, so an authored size beside it is refused. A
+  // one-axis tile (`repeat-x`, `repeat-y`) takes a size (TR01421).
+  const tiling = value.repeat === "repeat";
   // TR01329: width and height sizes are exclusive, so one conflict replaces both range checks.
-  const sizeConflict = Object.hasOwn(value, "inlineSizePercent") && Object.hasOwn(value, "blockSizePercent");
+  const sizeConflict = !tiling && Object.hasOwn(value, "inlineSizePercent") && Object.hasOwn(value, "blockSizePercent");
   if (sizeConflict) {
     report(
       `${path}/blockSizePercent`,
@@ -480,11 +483,26 @@ export function normalizeFreeFormSectionDecoration(
     );
   }
 
+  if (tiling) {
+    for (const name of ["inlineSizePercent", "blockSizePercent"]) {
+      if (!Object.hasOwn(value, name)) continue;
+      report(
+        `${path}/${name}`,
+        CODES.attrInvalid,
+        `Section decoration ${name} cannot be combined with repeat "repeat". A repeating decoration tiles at the image's natural size, so leave the size out.`,
+      );
+    }
+  }
+
   for (const [name, definition] of Object.entries(fields)) {
     if (name === "image" || !Object.hasOwn(value, name)) continue;
-    if (sizeConflict && (name === "inlineSizePercent" || name === "blockSizePercent")) continue;
+    if ((sizeConflict || tiling) && (name === "inlineSizePercent" || name === "blockSizePercent")) continue;
     const fieldPath = `${path}/${name}`;
     const entry = value[name];
+    if (definition.type === "boolean") {
+      if (typeof entry !== "boolean") report(fieldPath, CODES.attrInvalid, `Section decoration ${name} must be true or false.`);
+      continue;
+    }
     if (definition.type === "enum") {
       if (typeof entry !== "string" || !definition.values.includes(entry)) {
         report(
@@ -527,8 +545,9 @@ export function normalizeFreeFormSectionDecoration(
   const normalized = { image: Object.freeze(normalizedImage) };
   for (const [name, definition] of Object.entries(fields)) {
     if (name === "image") continue;
-    // A field with no default stays absent. The width default applies only without a height size.
-    const fallback = name === "inlineSizePercent" && Object.hasOwn(value, "blockSizePercent")
+    // A field with no default stays absent. The width default applies only without a height size
+    // or a tile (TR01416).
+    const fallback = name === "inlineSizePercent" && (Object.hasOwn(value, "blockSizePercent") || tiling)
       ? undefined
       : definition.default;
     const resolved = value[name] ?? fallback;
@@ -557,19 +576,38 @@ export function freeFormRootPresentation(node, source = FREE_FORM_SECTION_REGIST
   return Object.hasOwn(source.rootNodes, node.type) ? source.rootNodes[node.type] : undefined;
 }
 
+/**
+ * The theme context a node names: a section's `context` attribute, or a call
+ * to action's `context` field inside its `componentData` JSON string (TR01413).
+ * Returns the field's location relative to the node, or undefined.
+ */
+export function namedContext(node, source = FREE_FORM_SECTION_REGISTRY) {
+  if (!isPlainObject(node) || !isPlainObject(node.attrs)) return undefined;
+  if (node.type === source.section.nodeType) {
+    return typeof node.attrs.context === "string"
+      ? { context: node.attrs.context, field: "/attrs/context" }
+      : undefined;
+  }
+  if (node.type !== "componentBlock" || node.attrs.componentType !== "cta") return undefined;
+  if (typeof node.attrs.componentData !== "string") return undefined;
+  let data;
+  try {
+    data = JSON.parse(node.attrs.componentData);
+  } catch {
+    return undefined;
+  }
+  return isPlainObject(data) && typeof data.context === "string"
+    ? { context: data.context, field: "/attrs/componentData" }
+    : undefined;
+}
+
 /** Whether a structurally validated document needs staged theme settings. */
 export function hasNamedFreeFormSectionContext(document, source = FREE_FORM_SECTION_REGISTRY) {
   let found = false;
-  const sectionType = source.section.nodeType;
 
   function visit(node) {
     if (found || !isPlainObject(node)) return;
-    if (
-      node.type === sectionType
-      && isPlainObject(node.attrs)
-      && typeof node.attrs.context === "string"
-      && node.attrs.context !== ""
-    ) {
+    if (namedContext(node, source)?.context) {
       found = true;
       return;
     }
@@ -598,18 +636,19 @@ export function validateFreeFormSectionContexts(
     ? `Declared alternatives: ${alternatives.join(", ")}.`
     : "The staged light and dark themes declare no shared context alternatives.";
   const errors = [];
-  const sectionType = source.section.nodeType;
 
   function visit(node, path) {
     if (errors.length >= CONTENT_LIMITS.documentErrors) return false;
     if (!isPlainObject(node)) return true;
-    if (node.type === sectionType && isPlainObject(node.attrs) && typeof node.attrs.context === "string") {
-      const context = node.attrs.context;
+    const named = namedContext(node, source);
+    if (named) {
+      const { context } = named;
       if (!allowed.has(context)) {
+        const owner = node.type === source.section.nodeType ? "Section" : "Call to action";
         errors.push(contentError(
-          `${path}/attrs/context`,
+          `${path}${named.field}`,
           CODES.sectionContextUnknown,
-          `Section context '${context}' is not declared by both staged themes. ${suffix}`,
+          `${owner} context '${context}' is not declared by both staged themes. ${suffix}`,
         ));
         if (errors.length >= CONTENT_LIMITS.documentErrors) return false;
       }

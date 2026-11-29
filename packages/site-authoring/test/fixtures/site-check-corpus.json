@@ -1318,6 +1318,10 @@
       "rendered": {
         "headings": [
           [
+            "Big idea",
+            1
+          ],
+          [
             "My page",
             2
           ]
@@ -1325,7 +1329,7 @@
       }
     },
     {
-      "name": "a hero title after the h1 is a second h1",
+      "name": "a hero title after the h1 is demoted to an h2",
       "input": {
         "freeForm": true,
         "body": {
@@ -1355,7 +1359,7 @@
       },
       "expected": [
         {
-          "ruleId": "seo.h1_multiple",
+          "ruleId": "seo.h1_demoted",
           "subject": "Big idea",
           "detail": "heading"
         }
@@ -1365,9 +1369,110 @@
           [
             "Title",
             1
+          ],
+          [
+            "Big idea",
+            2
           ]
         ]
       }
+    },
+    {
+      "name": "a hero after an adopted fragment's h1 is demoted",
+      "input": {
+        "freeForm": true,
+        "body": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "integrationFragment",
+              "attrs": {
+                "html": "<h1>Integration title</h1>"
+              }
+            },
+            {
+              "type": "componentBlock",
+              "attrs": {
+                "componentType": "hero-section",
+                "componentData": "{\"title\":\"Big idea\"}"
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "ruleId": "seo.h1_demoted",
+          "subject": "Big idea",
+          "detail": "fragment"
+        }
+      ]
+    },
+    {
+      "name": "a level 1 heading after an adopted fragment's h1 is demoted",
+      "input": {
+        "freeForm": true,
+        "body": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "integrationFragment",
+              "attrs": {
+                "html": "<section><h1 class=\"x\">Integration title</h1></section>"
+              }
+            },
+            {
+              "type": "heading",
+              "attrs": {
+                "level": 1
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "My page"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "ruleId": "seo.h1_demoted",
+          "subject": "My page",
+          "detail": "fragment"
+        }
+      ]
+    },
+    {
+      "name": "an h1 written inside an adopted fragment's attribute does not claim the title",
+      "input": {
+        "freeForm": true,
+        "body": {
+          "type": "doc",
+          "content": [
+            {
+              "type": "integrationFragment",
+              "attrs": {
+                "html": "<p title=\"<h1>not a heading</h1>\">Intro</p>"
+              }
+            },
+            {
+              "type": "heading",
+              "attrs": {
+                "level": 1
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Real title"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": []
     },
     {
       "name": "headings inside a section are read in document order",
@@ -1481,6 +1586,10 @@
           [
             "Title",
             1
+          ],
+          [
+            "Join us",
+            2
           ],
           [
             "Fine print",

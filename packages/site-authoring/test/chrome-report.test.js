@@ -92,8 +92,8 @@ test("uses bound published page paths for navigation and footer links", async ()
     { kind: "NAV_ITEM_KIND_PAGE", resourceId: OTHER_LOGO_ID, children: [] },
   ];
   inputs.resources.manifest = { pages: [
-    { resourceId: FOOTER_LOGO_ID, path: "", status: "PAGE_STATUS_PUBLISHED" },
-    { resourceId: OTHER_LOGO_ID, path: "guide", status: "PAGE_STATUS_DRAFT" },
+    { pageId: FOOTER_LOGO_ID, resourceId: FOOTER_LOGO_ID, path: "", status: "PAGE_STATUS_PUBLISHED" },
+    { pageId: OTHER_LOGO_ID, resourceId: OTHER_LOGO_ID, path: "guide", status: "PAGE_STATUS_DRAFT" },
   ] };
   const feature = (resources, role) => buildChromeInput({ ...inputs, resources })
     .paintSurfaces.find((surface) => surface.role === role).features.light;
@@ -157,7 +157,7 @@ test("uses the raw threshold decision and produces one structured flag and bound
   });
 });
 
-test("the released header focus-ring report names the 1.01:1 pair's paints in menu and header order", async () => {
+test("the header focus ring is not measured against the hover bar it only touches (TR01411)", async () => {
   const inputs = await reportInputs();
   const { lightTheme, darkTheme } = inputs.appearance.style;
   lightTheme.tones = { ...lightTheme.tones, "link-test": 0.3, "hover-test": 0.304 };
@@ -167,23 +167,19 @@ test("the released header focus-ring report names the 1.01:1 pair's paints in me
   inputs.themes = validateAndEncodeThemePair(lightTheme, darkTheme);
   inputs.resources.navigation.navItems = [{ kind: "NAV_ITEM_KIND_PAGE", resourceId: FOOTER_LOGO_ID, children: [] }];
   inputs.resources.manifest = {
-    pages: [{ resourceId: FOOTER_LOGO_ID, path: "guide", status: "PAGE_STATUS_PUBLISHED" }],
+    pages: [{ pageId: FOOTER_LOGO_ID, resourceId: FOOTER_LOGO_ID, path: "guide", status: "PAGE_STATUS_PUBLISHED" }],
   };
 
   const result = await completeChromeReport(inputs);
   assert.equal(result.unavailable, false);
-  const flag = result.flags.find(({ role, scheme, state, token, background }) =>
-    role === "header" && scheme === "light" && state === "hover-focus" && token === "link" && background === "headingsHover"
+  // A link and a hover bar one tone apart used to fail at 1.01:1; the ring sits on the item, not the bar.
+  assert.equal(
+    result.flags.some(({ role, state, kind, background }) =>
+      role === "header" && state === "hover-focus" && kind === "ring" && background === "headingsHover"
+    ),
+    false,
   );
-  assert.ok(flag);
-  assert.equal(flag.ratio, 1.01);
-  assert.equal(flag.kind, "ring");
-  const paint = "link (current page active ink, group toggle focus visible outline color, a focus visible outline color, host active ink) "
-    + "over headingsHover (nav hover indicator, vertical menu hover text, brand hover)";
-  assert.equal(flag.message, `header ${flag.element}/hover-focus paints ${paint} at 1.01:1. It needs 3.00:1. See taproot-site theme resolve.`);
-  assert.ok(result.warnings.includes(
-    `chrome: theme.contrast_text_below_aa; lightTheme; light header ${flag.element}/hover-focus; 1.01:1 < 3.00:1. ${paint}. See taproot-site theme resolve.`,
-  ));
+  assert.ok(!result.warnings.some((warning) => warning.includes("hover-focus") && warning.includes("over headingsHover")));
 });
 
 test("a bad report input gives the same advisory result as a failed measurement", async () => {
@@ -205,4 +201,117 @@ test("a bad report input gives the same advisory result as a failed measurement"
     assert.deepEqual(result.warnings, [CHROME_UNAVAILABLE_MESSAGE]);
   }
   assert.equal(loadsForBrokenInput, 0);
+});
+
+const PAGE_IDS = {
+  approved: "aaaaaaaa-0000-4000-8000-000000000001",
+  draft: "aaaaaaaa-0000-4000-8000-000000000002",
+  missing: "aaaaaaaa-0000-4000-8000-000000000003",
+  pathless: "aaaaaaaa-0000-4000-8000-000000000004",
+};
+
+function pageLinkInputs({ complete = true } = {}) {
+  const navItem = (key, title) => ({
+    id: `bbbbbbbb-0000-4000-8000-00000000000${key}`,
+    kind: "NAV_ITEM_KIND_PAGE",
+    title,
+    resourceId: PAGE_IDS[title],
+    children: [],
+  });
+  return {
+    manifest: {
+      pagesTruncated: !complete,
+      pages: [
+        { pageId: PAGE_IDS.approved, resourceId: PAGE_IDS.approved, path: "approved", status: "PAGE_STATUS_APPROVED" },
+        { pageId: PAGE_IDS.draft, resourceId: PAGE_IDS.draft, path: "draft", status: "PAGE_STATUS_DRAFT" },
+        { pageId: PAGE_IDS.pathless, resourceId: PAGE_IDS.pathless, path: "a/../b", status: "PAGE_STATUS_PUBLISHED" },
+      ],
+    },
+    navigation: { navItems: ["approved", "draft", "missing", "pathless"].map((title, index) => navItem(index + 1, title)) },
+  };
+}
+
+test("page links resolve as staging renders them and skipped links say why", async () => {
+  const inputs = await reportInputs();
+  const input = buildChromeInput({ ...inputs, resources: { ...inputs.resources, ...pageLinkInputs() } });
+  assert.deepEqual(input.skippedNavigationLinks, {
+    count: 3,
+    items: [
+      { label: "draft", reason: "draft_page", location: "header", resourceId: PAGE_IDS.draft, path: "/draft" },
+      { label: "missing", reason: "missing_page", location: "header", resourceId: PAGE_IDS.missing, path: null },
+      { label: "pathless", reason: "unknown_path", location: "header", resourceId: PAGE_IDS.pathless, path: null },
+    ],
+  });
+  const incomplete = pageLinkInputs({ complete: false });
+  const partial = buildChromeInput({ ...inputs, resources: { ...inputs.resources, ...incomplete } });
+  assert.deepEqual(partial.skippedNavigationLinks.items.map(({ reason }) => reason), ["draft_page", "unknown_path", "unknown_path"]);
+  const header = input.paintSurfaces.find(({ role }) => role === "header");
+  const anchors = header.features.light.navigation.map(({ anchor }) => anchor);
+  assert.deepEqual(anchors, [true, false, false, false]);
+});
+
+test("a footer page link to a draft page is skipped and a long list is bounded", async () => {
+  const inputs = await reportInputs({}, {
+    enabled: true,
+    bottomLinks: [{ id: "cccccccc-0000-4000-8000-000000000001", label: "Drafty", pageResourceId: PAGE_IDS.draft }],
+  });
+  const { manifest } = pageLinkInputs();
+  const input = buildChromeInput({ ...inputs, resources: { ...inputs.resources, manifest, navigation: { navItems: [] } } });
+  assert.deepEqual(input.skippedNavigationLinks, {
+    count: 1,
+    items: [{ label: "Drafty", reason: "draft_page", location: "footer", resourceId: PAGE_IDS.draft, path: "/draft" }],
+  });
+
+  // TR01420: the header and footer copies of one draft page differ by location and both name its path.
+  const navItems = [{ id: "bbbbbbbb-0000-4000-8000-000000000008", kind: "NAV_ITEM_KIND_PAGE", title: "Drafty", resourceId: PAGE_IDS.draft, children: [] }];
+  const both = buildChromeInput({ ...inputs, resources: { ...inputs.resources, manifest, navigation: { navItems } } });
+  assert.deepEqual(both.skippedNavigationLinks.items.map(({ location, path }) => [location, path]), [["header", "/draft"], ["footer", "/draft"]]);
+
+  const many = Array.from({ length: 60 }, (_, index) => ({
+    id: `dddddddd-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    kind: "NAV_ITEM_KIND_PAGE",
+    title: `Draft ${index}`,
+    resourceId: PAGE_IDS.draft,
+    children: [],
+  }));
+  const bounded = buildChromeInput({ ...inputs, resources: { ...inputs.resources, manifest, navigation: { navItems: many } } });
+  assert.equal(bounded.skippedNavigationLinks.count, 61);
+  assert.equal(bounded.skippedNavigationLinks.items.length, 50);
+  assert.equal(bounded.skippedNavigationLinks.truncated, true);
+});
+
+test("settings-only reports have nothing skipped", async () => {
+  const inputs = await reportInputs();
+  const input = buildChromeInput({ ...inputs, resources: { ...inputs.resources, settingsOnly: true } });
+  assert.equal(input.skippedNavigationLinks, undefined);
+});
+
+test("an unavailable live page listing makes page targets unknown instead of linked", async () => {
+  const inputs = await reportInputs();
+  const { navigation } = pageLinkInputs();
+  const input = buildChromeInput({ ...inputs, resources: { ...inputs.resources, source: "site", navigation } });
+  assert.deepEqual(input.skippedNavigationLinks.items.map(({ reason }) => reason), Array(4).fill("unknown_path"));
+  const header = input.paintSurfaces.find(({ role }) => role === "header");
+  assert.deepEqual(header.features.light.navigation.map(({ anchor }) => anchor), [false, false, false, false]);
+});
+
+test("a footer link to an absent page is reported and does not discard the footer", async () => {
+  const inputs = await reportInputs();
+  inputs.resources = { manifest: pageLinkInputs().manifest, navigation: { navItems: [] } };
+  inputs.appearance.publishing = { footerSettings: {
+    enabled: true,
+    bottomLinks: [{ id: "cccccccc-0000-4000-8000-000000000001", label: "Gone", pageResourceId: PAGE_IDS.missing }],
+  } };
+  const input = buildChromeInput(inputs);
+  assert.deepEqual(input.skippedNavigationLinks.items, [
+    { label: "Gone", reason: "missing_page", location: "footer", resourceId: PAGE_IDS.missing, path: null },
+  ]);
+});
+
+test("skipped link labels are sanitized before they are reported", async () => {
+  const inputs = await reportInputs();
+  const { manifest } = pageLinkInputs();
+  const navItems = [{ id: "bbbbbbbb-0000-4000-8000-000000000009", kind: "NAV_ITEM_KIND_PAGE", title: "Dra\u001b[31mft", resourceId: PAGE_IDS.draft, children: [] }];
+  const input = buildChromeInput({ ...inputs, resources: { ...inputs.resources, manifest, navigation: { navItems } } });
+  assert.ok(!input.skippedNavigationLinks.items[0].label.includes("\u001b"));
 });

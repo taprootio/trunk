@@ -7,6 +7,7 @@ import test from "node:test";
 import { CLI_VERSION, LIMITS } from "../src/constants.js";
 import { SiteAuthoringError } from "../src/errors.js";
 import { failureResult, humanFailure, serializeResult, writeGithubActionsOutput } from "../src/output.js";
+import { attachProblemsFile } from "../src/problems.js";
 import { ApiError } from "../src/transport.js";
 
 const RESERVED_ERROR_KEYS = [
@@ -176,4 +177,26 @@ test("names the failure on one bounded stderr line", () => {
   const line = humanFailure(new SiteAuthoringError("config.workspace_dir", "bad workspace", { field: "workspaceDir" }));
   assert.equal(line, "taproot-site failed [config.workspace_dir] field=workspaceDir: bad workspace");
   assert.doesNotMatch(line, /[\r\n]/u);
+});
+
+test("attaching a page's file keeps the pre-truncation problem count and leaves named files alone", () => {
+  const problems = Array.from({ length: 5_003 }, (_, index) => ({ code: "content.attr_invalid", line: index + 1, message: "bad" }));
+  problems[1] = { ...problems[1], file: "pages/other.md" };
+  const error = new SiteAuthoringError("content.attr_invalid", "bad").withProblems(problems);
+  assert.equal(error.problems.length, 5_000);
+  assert.equal(error.problemCount, 5_003);
+  assert.equal(attachProblemsFile(error, "pages/post.md"), error);
+  assert.equal(error.problemCount, 5_003);
+  assert.deepEqual([error.problems[0].file, error.problems[1].file], ["pages/post.md", "pages/other.md"]);
+  const lone = new SiteAuthoringError("x.y", "no list");
+  assert.equal(attachProblemsFile(lone, "pages/post.md").problems, undefined);
+});
+
+test("stderr lists a lone problem that has a source line, so it names the file", () => {
+  const located = new SiteAuthoringError("content.markdown_link", "bad link (line 12)")
+    .withProblems([{ code: "content.markdown_link", file: "pages/post.md", field: "link", line: 12, message: "bad link (line 12)" }]);
+  assert.match(humanFailure(located), /pages\/post\.md link \[content\.markdown_link\]: bad link \(line 12\)/u);
+  assert.equal(failureResult(located).error.problems[0].line, 12);
+  const unlocated = new SiteAuthoringError("pages.x", "bad").withProblems([{ code: "pages.x", message: "bad" }]);
+  assert.doesNotMatch(humanFailure(unlocated), /\n/u);
 });

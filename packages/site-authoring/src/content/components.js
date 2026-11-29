@@ -21,6 +21,12 @@ import {
   isUuid,
   pointerSegment,
 } from "./vocabulary.js";
+import {
+  BUTTON_STYLE_DESCRIPTIONS,
+  CTA_BUTTON_STYLE_DEFAULT,
+  HERO_PRIMARY_ACTION_STYLE_DEFAULT,
+  HERO_SECONDARY_ACTION_STYLE_DEFAULT,
+} from "./button-styles.js";
 import { normalizeCssLengthOverride } from "./media-presentation.js";
 import { isVideoEmbedId, parseVideoEmbedUrl, VIDEO_EMBED_REFUSAL } from "./video-embed-url.js";
 import {
@@ -92,10 +98,18 @@ const safeUrl = (options = {}) =>
   Object.freeze({ kind: "safe-url", ...(options.https ? { required: true, allowEmpty: false } : {}), ...options });
 /** A CSS length the published renderer accepts as a per-block override; `allowNone` adds `none` (a max height). */
 const cssLength = (options = {}) => Object.freeze({ kind: "css-length", ...options });
+// A border width: CSS takes no percentage there.
+const borderLength = (options = {}) => cssLength({ ...options, percent: false });
 const textureName = () => Object.freeze({ kind: "texture-name", maximumLength: 64 });
 const withOmission = (spec, whenOmitted) => Object.freeze({ ...spec, whenOmitted: Object.freeze(whenOmitted) });
 /** The same spec with a description `help component` prints beside its constraints. */
 const described = (spec, description) => Object.freeze({ ...spec, description });
+/**
+ * An enum whose values each carry a sentence; `help component` prints one per
+ * value beside the constraints (TR01414). `descriptions` maps every value.
+ */
+const describedEnum = (descriptions) =>
+  Object.freeze({ ...enumOf(...Object.keys(descriptions)), valueDescriptions: Object.freeze({ ...descriptions }) });
 
 /**
  * `ComponentImageData`. `src` and `urls` are the only required-by-key fields
@@ -148,19 +162,40 @@ const HERO_ACTION = shape({
   url: safeUrl({ required: true, allowEmpty: false }),
 });
 
+/** Help for a hero or call-to-action image frame; the same override the image and video blocks take. */
+const MEDIA_BORDER_HELP =
+  "Leave mediaBorderWidth out to follow the site's image border; set it (such as 4px, or 0 for no border) to frame this image differently. It has the same meaning as borderWidth on an image block.";
+
+/** The button look's values with the one an absent option renders marked as the default. */
+const buttonStyleValues = (defaultStyle) =>
+  describedEnum(Object.fromEntries(Object.entries(BUTTON_STYLE_DESCRIPTIONS).map(([style, description]) =>
+    [style, style === defaultStyle ? `${description} This is the default, and it writes no attribute in the delivered HTML, so the HTML shows a style only when it differs from the default.` : description]
+  )));
+
 /** The pre-adoption `HeroSectionData` replacement. */
 const HERO_SECTION = Object.freeze({
   overline: str(),
   title: str({ required: true, nonWhitespace: true }),
-  titleSize: enumOf("normal", "display"),
+  titleSize: describedEnum({
+    normal: "The heading size (the theme's huge type step).",
+    compact: "A smaller title (the theme's large type step), so the next section can sit nearer the fold.",
+    display: "The theme's display type recipe, a larger title.",
+  }),
   lead: str(),
+  leadSize: describedEnum({
+    normal: "The theme's lead size (its medium type step).",
+    compact: "Body-sized lead copy (the theme's normal type step).",
+  }),
   primaryAction: Object.freeze({ ...HERO_ACTION, required: true }),
+  primaryActionStyle: buttonStyleValues(HERO_PRIMARY_ACTION_STYLE_DEFAULT),
   secondaryAction: Object.freeze({ ...HERO_ACTION, nullable: true }),
+  secondaryActionStyle: buttonStyleValues(HERO_SECONDARY_ACTION_STYLE_DEFAULT),
   alignment: enumOf("start", "center"),
   media: image(),
   mediaArrangement: enumOf("split", "stacked"),
   mediaPosition: enumOf("before", "after"),
   mediaWidth: enumOf("narrow", "equal", "wide"),
+  mediaBorderWidth: borderLength({ description: MEDIA_BORDER_HELP }),
 });
 
 /**
@@ -179,11 +214,19 @@ const HERO_SECTION = Object.freeze({
  * current value, which is also what the editor does on its next save.
  */
 const CTA = Object.freeze({
+  context: str({
+    maximumLength: registry.section.attrs.context.maximumLength,
+    pattern: new RegExp(registry.section.attrs.context.pattern, "u"),
+    patternDescription: "a theme context name: a letter, then letters, digits, hyphens or underscores, at most 64 characters",
+    description:
+      "A theme context declared by both the light and dark themes. It gives the panel that context's background and border, with its text and button colors; run 'theme resolve' to see the context's colors. Omit it to leave the panel unfilled.",
+  }),
   heading: str(),
   description: str(),
   buttonText: str(),
   buttonUrl: safeUrl(),
   variant: enumOf("primary", "danger"),
+  buttonStyle: buttonStyleValues(CTA_BUTTON_STYLE_DEFAULT),
   borderWidth: num({
     integer: true,
     minimum: 0,
@@ -191,6 +234,7 @@ const CTA = Object.freeze({
   }),
   imagePosition: enumOf("top", "left", "right"),
   mediaImage: image(),
+  mediaBorderWidth: borderLength({ description: MEDIA_BORDER_HELP }),
 });
 
 /** `FeatureGridData`. */
@@ -298,7 +342,7 @@ const IMAGE_ROW_HEIGHT_SIZES = Object.entries(IMAGE_ROW_HEIGHTS)
   .map(([name, rem]) => `${name} ${rem} (${Number.parseFloat(rem) * 16}px)`)
   .join(", ");
 const IMAGE_ROW_HEIGHT_HELP =
-  `Each image's height: ${IMAGE_ROW_HEIGHT_SIZES} at a 16px root; width follows each image's own shape, never cropped or framed.`;
+  `Each image's height: ${IMAGE_ROW_HEIGHT_SIZES} at a 16px root; width follows each image's own shape, never cropped.`;
 
 /** The registry owns the card image spacings too; each side takes the same four names (TR01326). */
 const CARD_IMAGE_SPACINGS = registry.components["card-grid"].imageSpacings;
@@ -307,6 +351,13 @@ const CARD_IMAGE_SPACING_VALUES =
   `none (0), small (${CARD_IMAGE_SPACINGS.small}), medium (${CARD_IMAGE_SPACINGS.medium}) or text (the same padding as around the card's text)`;
 const CARD_IMAGE_SPACING_SIDE_HELP = (side, defaults) =>
   `Space on the ${side} of each card image: ${CARD_IMAGE_SPACING_VALUES}. Left out, it is ${defaults}.`;
+
+/**
+ * Help for the frame on card-grid and image-row images (TR01421). Unlike a hero or call-to-action
+ * image, leaving it out does not follow the site's image border.
+ */
+const MEDIA_FRAME_HELP = (subject) =>
+  `Frames ${subject}: a CSS width such as 4px or 0.25rem, drawn in the theme's border color; 0 means no frame. Leave it out to keep the images unframed (unlike hero and call-to-action images, which follow the site's image border when it is left out).`;
 
 /** `CardGridData`. `cropState` is the one genuinely optional field in types.ts. */
 const CARD_GRID = Object.freeze({
@@ -326,7 +377,7 @@ const CARD_GRID = Object.freeze({
   imageFit: withOmission(
     described(
       enumOf("cover", "contain"),
-      "cover fills the card and crops each image to imageAspect; contain shows the whole image at imageHeight, never cropped or framed, and needs each image's width and height.",
+      "cover fills the card and crops each image to imageAspect; contain shows the whole image at imageHeight, never cropped, and needs each image's width and height.",
     ),
     { kind: "value", value: "cover" },
   ),
@@ -353,12 +404,19 @@ const CARD_GRID = Object.freeze({
     }),
     "Space around each card image; name only the sides to change, and a side left out keeps its default for the fit. With imageFit contain, start moves an image aligned to start and end moves one aligned to end; otherwise they only limit how wide the image can be.",
   ),
-  interaction: enumOf("none", "lift", "zoom", "caption-reveal"),
+  interaction: describedEnum({
+    none: "No hover effect.",
+    lift: "On hover or focus a card rises and casts a shadow (none on editorial cards).",
+    zoom: "On hover a card's image scales up inside its frame; has no effect on a whole image (imageFit contain).",
+    "caption-reveal": "Each card's description is hidden until hover or keyboard focus; it always shows on touch screens, with reduced motion and on cards without a link. The title is always shown.",
+    press: "A card rests on a shadow, moves toward it on hover and presses flat when pressed. It reads as a press when theme shadow levels 1 and 2 are hard offsets; see 'help theme'.",
+  }),
   borderWidth: num({
     integer: true,
     minimum: 0,
-    description: "Pixel border around each card; the grid itself is never framed. 0 boxes nothing.",
+    description: "Pixel border around each card; the grid itself is never framed. 0 boxes nothing. mediaBorderWidth frames the card images instead.",
   }),
+  mediaBorderWidth: borderLength({ description: MEDIA_FRAME_HELP("each card image") }),
 });
 
 /** `ImageBannerData`. */
@@ -520,6 +578,7 @@ const IMAGE_ROW = Object.freeze({
     "Where the images sit when they do not fill the row: start is the left edge and end the right edge in a "
       + "left-to-right page.",
   ),
+  mediaBorderWidth: borderLength({ description: MEDIA_FRAME_HELP("every image in the row") }),
 });
 
 /**
@@ -630,6 +689,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       title: "Welcome",
       titleSize: "normal",
       lead: "",
+      leadSize: "normal",
       primaryAction: { label: "Learn more", url: "/" },
       secondaryAction: null,
       alignment: "start",
@@ -641,15 +701,18 @@ const COMPONENT_DEFINITIONS = Object.freeze({
     [
       "Use a descriptive alt value on every meaningful image; use an empty alt value only for decorative imagery.",
       "Action labels should describe their destination or action instead of using generic text such as 'Click here'.",
-      "The hero title is the page's h1; do not add a second h1 around it.",
+      "The secondary action is an outline button by default. It casts the theme's button shadow only when the theme sets --esp-button-outline-background in componentProperties; with the solid style it keeps the theme shadow.",
+      "The hero title is the page's h1 when nothing earlier is, and an h2 after an earlier h1; do not add an h1 around it.",
     ],
     {
       overline: "Riverbend Hot Yoga · Elm Harbor",
       title: "Come as you are. Leave feeling stronger.",
       titleSize: "display",
       lead: "Hot yoga, barre, and wellness practices for every body.",
+      leadSize: "normal",
       primaryAction: { label: "View class schedule", url: "/classes" },
       secondaryAction: { label: "Meet the studio", url: "/about" },
+      secondaryActionStyle: "text",
       alignment: "start",
       media: {
         imageId: "3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607",
@@ -850,6 +913,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       imageAspect: "landscape",
       interaction: "lift",
       borderWidth: 1,
+      mediaBorderWidth: "4px",
     },
   ),
   "image-banner": component(
@@ -969,12 +1033,12 @@ const COMPONENT_DEFINITIONS = Object.freeze({
   "image-row": component(
     IMAGE_ROW,
     "Image Row",
-    "A wrapping row of pictures at one height, each with alt text and an optional link, never cropped or framed.",
+    "A wrapping row of pictures at one height, each with alt text and an optional link, never cropped and unframed unless mediaBorderWidth is set.",
     { height: "medium", align: "start" },
     [
       "Every image needs alt text unless its descriptionMode is inherit, in which case the inherited description must resolve to non-blank text before deployment. A row of pictures carries no other text. For a linked image the alt is the link's name, so name the destination or action, such as \"Download on the App Store\"; for an unlinked image, describe the picture.",
       "In Markdown the alt comes from the media manifest entry the image path names; a blank alt is refused.",
-      "Each image keeps its own shape at the chosen height and is never cropped or framed; an image wider than the row shrinks to fit. Width and height are required so the row can size the image; media upload records them.",
+      "Each image keeps its own shape at the chosen height and is never cropped; it is unframed unless you set mediaBorderWidth, which frames every image in the row. An image wider than the row shrinks to fit. Width and height are required so the row can size the image; media upload records them.",
       "A link to another site opens in a new tab with nothing to set. The site's own addresses, relative paths, mailto: and tel: links open in the same tab.",
     ],
     {
@@ -1004,6 +1068,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       ],
       height: "small",
       align: "start",
+      mediaBorderWidth: "2px",
     },
   ),
   "product-grid": component(
@@ -1146,7 +1211,7 @@ function referenceSchema(spec) {
         } explicit HTTP(S), mailto, or tel URL; a root-relative path that does not begin with //; a fragment; a query; or a relative URL. Backslashes and ASCII control characters are rejected. Contact URLs require a non-empty body and refuse tel:// and mailto:// authority forms. A web address on another site opens in a new tab with nothing to set; the site's own addresses, relative paths, fragments, queries, mailto and tel links do not.`,
       };
     case "css-length":
-      return { type: "string", description: `Must be ${describe(spec)}.` };
+      return { type: "string", description: `Must be ${describe(spec)}.${spec.description ? ` ${spec.description}` : ""}` };
     case "texture-name":
       return {
         type: "string",
@@ -1168,6 +1233,7 @@ function referenceSchema(spec) {
       return {
         type: "string",
         enum: [...spec.values],
+        ...(spec.valueDescriptions ? { valueDescriptions: { ...spec.valueDescriptions } } : {}),
         ...(spec.description ? { description: spec.description } : {}),
       };
     case "number": {
@@ -1323,7 +1389,7 @@ function validateValue(spec, value, path, errors) {
       return;
     case "css-length":
       // The renderer drops a value outside this grammar silently, so it is refused here instead.
-      if (normalizeCssLengthOverride(value, { allowNone: spec.allowNone === true }) === null) fail(describe(spec));
+      if (normalizeCssLengthOverride(value, { allowNone: spec.allowNone === true, percent: spec.percent !== false }) === null) fail(describe(spec));
       return;
     case "texture-name":
       if (

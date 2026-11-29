@@ -99,7 +99,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 80;
+export const REFERENCE_VERSION = 83;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -407,6 +407,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "Describe one page type.",
   }),
   Object.freeze({
+    name: "sections",
+    usage: `${CLI_BINARY_NAME} help sections`,
+    summary: "Describe free-form sections: fields, photo backgrounds, decorations, contexts, and where each block may sit.",
+  }),
+  Object.freeze({
     name: "components",
     usage: `${CLI_BINARY_NAME} help components`,
     summary: "List free-form components.",
@@ -534,7 +539,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "part of wp:post_date). Categories beyond the first, and all tags, have no Taproot equivalent (tags are "
       + "generated per page type): list them. The featured image becomes coverImage on typed pages, and the same image must also appear in the page's own content (put it at the top of the body), or the site refuses the cover; a free-form page "
       + "has none, so list it.",
-      "Content. Convert the HTML to the Markdown subset. Keep body headings from h2 to h4 (deeper levels are refused, so make h5 and h6 an h4). The h1 depends on the template: an article or place review prints its title as the h1, so its body starts at h2 (a recipe and an album print their titles too; their fixed level-2 headings are set out below); a free-form page prints no title, so open its Markdown with a '# ' line holding the page title (the first level-1 heading becomes the h1; see help page free-form). Decode HTML entities (&amp;, &#8217;) in titles, excerpts, menu labels and term names; WordPress stores them encoded. An image "
+      "Content. Convert the HTML to the Markdown subset. Keep body headings from h2 to h4 (deeper levels are refused, so make h5 and h6 an h4). The h1 depends on the template: an article or place review prints its title as the h1, so its body starts at h2 (a recipe and an album print their titles too; their fixed level-2 headings are set out below); a free-form page prints no title, so open its Markdown with a '# ' line holding the page title (a level-1 heading becomes the h1 when no earlier content has claimed it; see help page free-form). Decode HTML entities (&amp;, &#8217;) in titles, excerpts, menu labels and term names; WordPress stores them encoded. An image "
       + "must stand alone in its own block, so split paragraphs around images and lift images out of links; a link "
       + "to the full-size file is dropped, so list it. Tables need a header row and 2 to 12 columns, else write "
       + "a list and report it. Remove Gutenberg block comments and the more-tag marker. In a recipe, times and servings "
@@ -550,7 +555,14 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "files a run). It records every file in .taproot-site-media.json and reports counts and a bounded item list; "
       + "a run that stopped partway is safe to repeat, because identical files deduplicate.",
       "Check before sending. 'validate' (no credential, no request, unless --site) checks every page source, media reference and "
-      + "setting in the workspace at once and lists every problem in error.problems with its file, code and field. "
+      + "setting in the workspace at once and lists the refusing validators' findings in error.problems with their code and an optional field (most name a file too; an ordinary .pm.json document finding "
+      + "puts its source path in a file-qualified field, as pages/post.pm.json:data.body, and a refusal that merges several files also adds file, "
+      + "while a .pm.json recipe step finding carries file and a document-relative field), "
+      + "and a line field for a Markdown page when the problem has a source line: every problem in a .pm.json page, "
+      + "and every section decoration, background and section-owned image problem in a free-form Markdown page. Any other "
+      + "Markdown problem, or a decoration or background problem in a typed page such as an article, stops that file at "
+      + "its first; recipe steps report all of theirs. The JSON keeps the problems that fit its size budget (problemCount "
+      + "and problemsTruncated say what was cut; at most 5,000 are kept), and stderr lists the kept ones. "
       + "'validate --site' also reads the site's image records and reports each placed image with no default description "
       + "in imageFindings, with the 'media images describe' command to fix it. "
       + "'pages push --dry-run' then checks the pages against the live site — paths taken, templates, revisions, "
@@ -579,7 +591,17 @@ const WORKFLOW_REFERENCES = Object.freeze({
       "A completed deployment job proves Taproot wrote what it meant to write, not that a visitor receives it. The "
       + "check verifies the latest completed deployment for the target, and notes when the workspace recorded a "
       + "different one.",
-      "Routes come from the workspace manifest's pages plus '/', bounded to 20; each must answer 200 text/html "
+      "Routes are the pages a published site links in the workspace manifest (a saved page id, published or "
+      + "approved) plus '/', bounded to 20; run pull after approving pages in the app so their statuses are current. "
+      + "Saved pages whose manifest status is another one are omitted from that route sample and listed in "
+      + "uncheckedRoutes (path and reason, bounded to 20 with a total and fitted to the output bound, never '/'). "
+      + "A stale draft status says nothing about whether the deployed site links the page, so the summary says "
+      + "they were left out of the sample because of their manifest status, not that they are unchecked: the "
+      + "check may still fetch one as a link from another page. The verdict covers the sampled routes and the checks made from them "
+      + "(verdictCovers). verdictCovers and uncheckedRoutes are in every delivery report, a failed one included: uncheckedRoutes has "
+      + "no items and a total of 0 when no saved manifest page was left out for its status. With no manifest the sample holds only '/', "
+      + "so a total of 0 does not show that the other deployed pages were covered. The 20-route bound is reported separately as "
+      + "routes.truncated. Each sampled route must answer 200 text/html "
       + "without redirecting. Internal link targets found in those pages are checked too (bounded to 40).",
       "Assets are what the home page declares: favicon links, module preloads, the site bundle, and up to six "
       + "images. A 200 is not enough: the content type must match the kind, so an HTML error page served as an "
@@ -1083,7 +1105,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
     details: Object.freeze([
       "media images list returns one page in images.items and images.nextPageToken; pass --page-size 1–100 (default 25) and --page-token with that exact cursor for the next page. --missing-description is a server-side filter for a null image-owned default, independent of placement alt text, captions or decorative mode. No per-result reads or page-body scans run. The authoritative default-completeness findings are in the stored deployment report that health --staging reads after staging. Before staging, validate --site and pages push report the images the workspace places whose default is missing (imageFindings, with the exact media images describe command), reading the site's image records; without --describe-missing-images they never infer a default from placement strings, and a placement's alt text only suggests the text for that command. pages push --describe-missing-images (also with --dry-run) is the one push path that fills a missing default: it sets each such image's default from the one alt text its selected custom or unset placements agree on, never over an existing description, and reports describedImages (set and skipped, each with its total, and the skip reason of every image it left).",
       "media images get <image-id> reads one library image in the selected site. Both reads expose imageId, uploadedName, defaultDescription (null when missing), descriptionRevision as a decimal string, width, height, processingState, previewUrl and responsivePreviewUrls. Preview URLs are for inspection, may expire, and are omitted from GITHUB_OUTPUT. They are not descriptions and these verbs write no workspace file.",
-      "media images describe <image-id> --description <text> --expected-revision <n> saves the default; --clear replaces --description to remove it. Supply the exact revision from list/get, including 0. --if-missing is an atomic server condition, requires nonblank text, and refuses an existing default. Conflicts report media.image_description_conflict or media.image_description_exists with exit 1; read the current image and reconcile, never retry by overwriting it blindly. Input/option errors use exit 2.",
+      "media images describe <image-id> --description <text> --expected-revision <n> saves the default; --clear replaces --description to remove it. Supply the exact revision from list/get, including 0; the revision counts description text changes, so a described-then-cleared image is above 0. With --if-missing alone the CLI reads the current revision itself and refuses (media.image_description_exists) before writing when text exists. --if-missing is also an atomic server condition, requires nonblank text, and refuses an existing default. Conflicts report media.image_description_conflict or media.image_description_exists with exit 1; read the current image and reconcile, never retry by overwriting it blindly. Input/option errors use exit 2.",
       "The server owns the 1000-Unicode-scalar limit: outer whitespace is trimmed, blank text becomes null, and oversized text is rejected without truncation. Descriptions may contain Unicode and newlines. The CLI preserves their text in JSON and never copies preview URLs or resolved defaults into page bodies. Site media management is required for all three verbs; profile/account/installation media are excluded. A default edit affects inherited usages at the next selected deployment; current published and in-flight snapshots keep their frozen text, while contextual overrides and decorative placements keep their choices.",
       "Paths are relative to the configured workspace root, not the shell's current directory.",
       "PNG, JPEG, GIF, and WebP are accepted. Each file uploads as its own image: a name such as logo@2x.png is only a filename, nothing pairs it with logo.png, and the platform generates the display sizes from the one file you assign (see help appearance for logos).",
@@ -1460,18 +1482,18 @@ function decorationReference() {
     additionalProperties: false,
     fields: sectionAttributeReference().find((attr) => attr.name === "decoration").fields,
     deliveryUrlPolicy:
-      "In Markdown, give image as a media path recorded by media upload (such as \"media/starburst.webp\"); pages push stores the image record. In a .pm.json document it is the complete site-owned processed-image record: src and every urls[].url must be HTTPS or non-protocol-relative root-relative delivery URLs; credentials, whitespace, controls, and backslashes are rejected.",
+      "As for the background images: a media path in Markdown (such as \"media/starburst.webp\"), the complete processed-image record in .pm.json, with the same delivery URL rules.",
     tintTokens: Object.freeze({ ...DECORATION_DEFINITION.fields.tint.tokenByValue }),
     example: DECORATION_EXAMPLE,
     markdownExample: `:::section ${
       JSON.stringify({ decoration: { ...DECORATION_EXAMPLE, image: "media/starburst.webp" } })
     }\n## Rooted in warmth\n\nMove with confidence.\n:::`,
     maskGuidance:
-      "Use a transparent PNG or WebP whose alpha channel contains only the mark. The active section context supplies the tint in both schemes.",
+      "Use a transparent PNG or WebP whose alpha channel holds only the mark; the section context tints it in both schemes.",
     sizeGuidance:
-      "Set inlineSizePercent to size the art by the section's width, or blockSizePercent to size it by the section's height. The two cannot be combined.",
+      "Set inlineSizePercent to size the art by the section's width, or blockSizePercent by its height; the two cannot be combined. Or set repeat to tile a small seamless image: \"repeat\" tiles both ways at its natural size, with neither size; \"repeat-x\" and \"repeat-y\" tile along one axis and take either size. Leave repeat out for no tiling; true and false are refused.",
     opaqueWarning:
-      "An opaque rectangle uses its whole alpha channel and will render as a tinted rectangle, not as a cut-out mark.",
+      "An opaque rectangle renders as a tinted rectangle, not a cut-out mark.",
   });
 }
 
@@ -1724,6 +1746,29 @@ const TABLE_REFERENCE = tableReference();
 const INLINE_FACTS_REFERENCE = inlineFactsReference();
 const BACKGROUND_REFERENCE = backgroundReference();
 
+const SECTIONS_REFERENCE = Object.freeze({
+  summary: "The :::section container for free-form pages: its fields, photo backgrounds, decorations, and where each block may sit.",
+  node: Object.freeze({
+    type: FREE_FORM_SECTION_REGISTRY.section.nodeType,
+    label: FREE_FORM_SECTION_REGISTRY.section.label,
+    help: FREE_FORM_SECTION_REGISTRY.section.help,
+    minimumChildren: FREE_FORM_SECTION_REGISTRY.section.minimumChildren,
+    additionalProperties: false,
+    attrs: Object.freeze(sectionAttributeReference()),
+    content: "ordinary flow blocks or columns layouts; sections may not nest",
+  }),
+  markdownSyntax: ":::section {JSON object}\nordinary structured Markdown\n:::",
+  example:
+    ":::section {\"context\":\"inverted\",\"contentPadding\":\"standard\",\"surface\":\"none\"}\n## A real band\n\nOrdinary structured Markdown remains editable here.\n:::",
+  topLevelOnly: true,
+  defaults: Object.freeze(Object.fromEntries(
+    Object.entries(FREE_FORM_SECTION_REGISTRY.section.attrs).map(([name, definition]) => [name, definition.default]),
+  )),
+  background: BACKGROUND_REFERENCE,
+  decoration: decorationReference(),
+  placementMatrix: placementMatrix(),
+});
+
 const FREE_FORM_REFERENCE = Object.freeze({
   type: "free-form",
   displayName: "Free-form page",
@@ -1738,8 +1783,8 @@ const FREE_FORM_REFERENCE = Object.freeze({
       internalState:
         `${INTERNAL_PAGE_BASELINE_DIRECTORY}/<pageId>.pm.json holds the site's document for tracked Markdown. `
         + "<pageId>.revision.json records the revision a refused pull showed for a recovery push. These files are "
-        + "never discovered as a page source or pushed. A reconciled pull rewrites or removes them. You can ignore them in version control.",
-      formatChange: "Remove the tracked source before writing the other format. Two sources for one path are refused.",
+        + "never discovered as a page source or pushed. A reconciled pull rewrites or removes them.",
+      formatChange: "Remove the tracked source before writing the other format.",
       formatChangeError: "pages.path_conflict",
       renamedSource: "If a renamed source occupies another page's fallback file, rename or remove it and pull again.",
       renamedSourceError: "pages.source_conflict",
@@ -1748,8 +1793,7 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "pull saves the site version internally and refuses before editing pages/. For .pm.json, pull refreshes the site "
         + "version unless the body or manifest metadata (title, path, description or author) also has local edits. "
         + "Revision covers the stored body, title, path, short description and cover image. Approval, staging and production "
-        + "leave authored revisions alone. Publishing a legal page stamps its version and changes its revision. "
-        + "Place review category overrides affect the release alone.",
+        + "leave authored revisions alone. Publishing a legal page stamps its version and changes its revision.",
       conflictError: "pages.pull_conflict",
       metadata:
         "A .pm.json page's title, path and description live in the manifest. Edit title or description with "
@@ -1761,7 +1805,7 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "matter for any template or use pages meta set <path> --author for .pm.json. Use a site author's handle "
         + "(jane-doe) or the email of a member who can create pages. authors list refreshes authors.json. "
         + "authors add <handle> --name <name> [--email <address>] creates a site author with a private email, "
-        + "a byline and structured data. Site authors have no Taproot account or follow button. "
+        + "a byline and structured data. "
         + "A site author's byline can link to a page on the site (--link-page <path or resourceId>) or a web address "
         + "(--link-url <address>), never both (authors.link_conflict), and show an image from the media library "
         + "(--image <media path or image id>). authors set <handle> changes the name, email, link or image, sending "
@@ -1770,7 +1814,7 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "when that is not allowed). authors.json records each author's link and image. "
         + "Reusing a handle and name returns existing: true; a link or image is compared only when its option is "
         + "passed. A difference triggers authors.handle_taken and points at authors set. "
-        + "Only the CLI assigns authors, and only to authorless pages. Repeating the assigned author is a no-op. "
+        + "Only the CLI assigns authors, and only to authorless pages. "
         + "A different author triggers pages.author_conflict. Restore the site's author in front matter or with "
         + "pages meta set <path> --author. Use --author \"\" to clear an unsent assignment. "
         + "Offline validate and pages meta set warn pages.author_unverified on authors.json misses. pages push "
@@ -1868,6 +1912,8 @@ const FREE_FORM_REFERENCE = Object.freeze({
     root: Object.freeze({ type: "doc", content: "array of supported block nodes" }),
     nodes: NODE_TYPES,
     marks: MARK_TYPES,
+    // TR01420: hardBreak is listed in nodes, so say how Markdown writes one.
+    hardBreak: "In Markdown, end a line with a backslash or two spaces for a hard break.",
     // TR01190: what a link mark's rel and target publish as.
     links: Object.freeze({
       markdown: '[Shop](https://shop.example){rel="sponsored nofollow" target="_blank"}',
@@ -1909,11 +1955,13 @@ const FREE_FORM_REFERENCE = Object.freeze({
     headings: Object.freeze({
       rule:
         "A free-form page renders no automatic heading: its title is not printed on the page. "
-        + "The first level-1 heading in the body becomes the page's h1, so open the Markdown with '# Page title'. A "
+        + "A level-1 heading ('#' in Markdown) becomes the page's h1 when no earlier content has claimed it, so open the Markdown with '# Page title'. A "
         + "structured page (article, recipe, album, place review) prints its title as the h1, so its body starts at '## '.",
       claimedFirst:
-        "A hero-section with a title claims the h1, and so does an image-banner with overlay text that opens the page; "
-        + "a '# ' heading after either is then not a second h1. A titled hero-section renders its own h1 wherever it sits, so a '# ' line before one gives the page two h1s: use one or the other. Without a hero or banner, write the '# ' heading yourself.",
+        "The first title on the page claims the h1: a hero-section with a title, an image-banner with overlay text that opens the page, or a '# ' heading. "
+        + "Anything that comes later publishes as an h2, a hero-section title included, and validate reports it as seo.h1_demoted, so put the hero first when it should be the h1. Without a hero or banner, write the '# ' heading yourself. "
+        + "validate cannot see an integration placement's rendered h1 (a placement has no HTML in the document), so an earlier placement can make a '# ' heading or a hero title render as an h2 without an seo.h1_demoted finding, "
+        + "and a page whose only h1 comes from a placement can still receive seo.h1_missing; check the published page. Adopted fragments are different: their stored HTML is visible to validate and can trigger seo.h1_demoted.",
       laterHeadings:
         "Any later '# ' heading renders as an h2, like the other top-level sections, never as a second h1, "
         + "and the other headings are renumbered so none skips a level.",
@@ -1933,15 +1981,6 @@ const FREE_FORM_REFERENCE = Object.freeze({
         componentData: "JSON string containing that component's data object",
       }),
     }),
-    sectionNode: Object.freeze({
-      type: FREE_FORM_SECTION_REGISTRY.section.nodeType,
-      label: FREE_FORM_SECTION_REGISTRY.section.label,
-      help: FREE_FORM_SECTION_REGISTRY.section.help,
-      minimumChildren: FREE_FORM_SECTION_REGISTRY.section.minimumChildren,
-      additionalProperties: false,
-      attrs: Object.freeze(sectionAttributeReference()),
-      content: "ordinary flow blocks or columns layouts; sections may not nest",
-    }),
     integrationPlacementNode: Object.freeze({
       type: "integrationPlacement",
       attrs: Object.freeze({
@@ -1960,18 +1999,8 @@ const FREE_FORM_REFERENCE = Object.freeze({
       note: "Adopted integration content: preserved or deleted, never authored.",
     }),
   }),
-  sections: Object.freeze({
-    markdownSyntax: ":::section {JSON object}\nordinary structured Markdown\n:::",
-    example:
-      ":::section {\"context\":\"inverted\",\"contentPadding\":\"standard\",\"surface\":\"none\"}\n## A real band\n\nOrdinary structured Markdown remains editable here.\n:::",
-    topLevelOnly: true,
-    defaults: Object.freeze(Object.fromEntries(
-      Object.entries(FREE_FORM_SECTION_REGISTRY.section.attrs).map(([name, definition]) => [name, definition.default]),
-    )),
-    background: BACKGROUND_REFERENCE,
-    decoration: decorationReference(),
-    placementMatrix: placementMatrix(),
-  }),
+  // TR01420: the section reference lives in 'help sections' so this topic stays within the output limit.
+  sectionsPointer: `Sections (the :::section container, its fields, photo backgrounds, decorations, and where each block may sit) are in '${CLI_BINARY_NAME} help sections'.`,
   columns: Object.freeze({
     pageType: "free-form",
     placement: "Directly inside a top-level section only. Each region contains ordinary flow blocks; no nested layouts or full-width bands.",
@@ -2005,6 +2034,13 @@ const FREE_FORM_REFERENCE = Object.freeze({
     }),
   ]),
 });
+
+export function getSectionsReference() {
+  return SECTIONS_REFERENCE;
+}
+
+/** True of every page type, so `help pages` owns it and the type topics do not repeat it. */
+export const PAGE_SOURCE_CONFLICT_RULE = "Two sources for one path are refused (pages.path_conflict).";
 
 export function listPageTypeReferences() {
   return PAGE_TYPES.map((type) => {
@@ -2129,6 +2165,9 @@ function schemaConstraints(schema) {
   if (schema.applicationRegistered?.accepted === true) {
     constraints.push(`application-registered names accepted; ${schema.applicationRegistered.requirement}`);
   }
+  if (schema.valueDescriptions !== undefined) {
+    for (const [value, text] of Object.entries(schema.valueDescriptions)) constraints.push(`${value}: ${text.replace(/\.$/u, "")}`);
+  }
   if (schema.description) constraints.push(schema.description);
   return constraints;
 }
@@ -2243,12 +2282,33 @@ function formatDesignRecipe(recipe) {
   }`;
 }
 
+function formatSectionsReference(sections) {
+  return `Top-level section container:\n${sections.example}\n\nSection attributes:\n${
+        sections.node.attrs.map(formatSectionAttr).join("\n")
+      }\n\nSection photo background (closed object):\n${
+        sections.background.fields.map((field) => formatRegistryField(field)).join("\n")
+      }\n  delivery URLs         ${sections.background.deliveryUrlPolicy}\n  compact behavior      ${sections.background.compactBehavior}\n\nScrim opacity mapping:\n${
+        Object.entries(sections.background.scrimOpacityByValue).map(([name, opacity]) =>
+          `  ${name.padEnd(20)} ${opacity}`
+        ).join("\n")
+      }\n\nResponsive background example:\n${sections.background.markdownExample}\n\nSection decoration (closed object):\n${
+        sections.decoration.fields.map((field) => formatRegistryField(field)).join("\n")
+      }\n  delivery URLs         ${sections.decoration.deliveryUrlPolicy}\n\nTint mapping:\n${
+        Object.entries(sections.decoration.tintTokens).map(([name, token]) => `  ${name.padEnd(20)} ${token}`)
+          .join("\n")
+      }\n\nTransparent-mask example:\n${sections.decoration.markdownExample}\n\nMask guidance: ${sections.decoration.maskGuidance}\nSize guidance: ${sections.decoration.sizeGuidance}\nWarning: ${sections.decoration.opaqueWarning}\n\nRoot defaults and placement:\n${
+        sections.placementMatrix.map(formatPlacement).join("\n")
+      }\n`;
+}
+
 export function formatReferenceResult(result) {
   switch (result.topic) {
     case "fonts":
       return formatFontCatalog(result.fonts);
     case "tokens":
       return formatTokenReference(result);
+    case "sections":
+      return formatSectionsReference(result.sections);
     case "topics":
       return `Usage: ${CLI_BINARY_NAME} help <topic> [name] [--json]\n\nReference topics:\n${
         result.topics.map((topic) => `  ${topic.usage.padEnd(48)} ${topic.summary}`).join("\n")
@@ -2258,7 +2318,7 @@ export function formatReferenceResult(result) {
         result.pageTypes.map((page) =>
           `  ${page.type.padEnd(16)} ${page.summary}\n${" ".repeat(19)}Help: ${page.helpCommand}`
         ).join("\n")
-      }\n`;
+      }\n\n${result.sourceRule}\n`;
     case "component-types":
       return `Free-form components:\n${
         result.components.map((component) =>
@@ -2307,26 +2367,11 @@ export function formatReferenceResult(result) {
         page.document.nodes.join(", ")
       }\nSupported marks: ${
         page.document.marks.join(", ")
-      }\n\nLinks:\n  markdown              ${page.document.links.markdown}\n  rel                   ${
+      }\nHard break: ${page.document.hardBreak}\n\nLinks:\n  markdown              ${page.document.links.markdown}\n  rel                   ${
         page.document.links.rel.join(", ")
       }\n  default               ${page.document.links.default}\n  in Markdown           ${page.document.links.markdownRule}\n  in .pm.json           ${page.document.links.pmJson}\n  refusals              ${page.document.links.refusals}\n\nBlockquotes:\n  appearance            ${page.document.blockquotes.appearance}\n  attribution           ${page.document.blockquotes.attribution}\n  example\n${page.document.blockquotes.example.split("\n").map(line => `    ${line}`).join("\n")}\n  optional caption      ${page.document.blockquotes.metadata}\n  values                ${page.document.blockquotes.valuePolicy}\n  source URL            ${page.document.blockquotes.urlPolicy}\n  placement             ${page.document.blockquotes.placement}\n  round trip            ${page.document.blockquotes.roundTrip}\n\nBlockquote attributes (closed object):\n${page.document.blockquotes.attrs.map(attr => `  ${attr.name}: ${attr.type} | null; optional; maximum ${attr.maxScalars} Unicode characters. ${attr.help}`).join("\n")}\n\nAttributed Markdown quote:\n${page.document.blockquotes.metadataExample}\n\nDirect ProseMirror blockquote:\n${JSON.stringify(page.document.blockquotes.pmJsonExample, null, 2)}\n\nHeadings and the h1:\n  rule                  ${page.document.headings.rule}\n  banner and hero       ${page.document.headings.claimedFirst}\n  later headings        ${page.document.headings.laterHeadings}\n  depth                 ${page.document.headings.depth}\n  example\n${
         page.document.headings.example.split("\n").map((line) => `    ${line}`).join("\n")
-      }\n\nLegal and privacy pages:\n  linking Taproot       ${page.document.legalAndPrivacyPages.rule}\n  example               ${page.document.legalAndPrivacyPages.example}\n  versioned policies    ${page.document.legalAndPrivacyPages.choosing}\n\nTop-level section container:\n${page.sections.example}\n\nSection attributes:\n${
-        page.document.sectionNode.attrs.map(formatSectionAttr).join("\n")
-      }\n\nSection photo background (closed object):\n${
-        page.sections.background.fields.map((field) => formatRegistryField(field)).join("\n")
-      }\n  delivery URLs         ${page.sections.background.deliveryUrlPolicy}\n  compact behavior      ${page.sections.background.compactBehavior}\n\nScrim opacity mapping:\n${
-        Object.entries(page.sections.background.scrimOpacityByValue).map(([name, opacity]) =>
-          `  ${name.padEnd(20)} ${opacity}`
-        ).join("\n")
-      }\n\nResponsive background example:\n${page.sections.background.markdownExample}\n\nSection decoration (closed object):\n${
-        page.sections.decoration.fields.map((field) => formatRegistryField(field)).join("\n")
-      }\n  delivery URLs         ${page.sections.decoration.deliveryUrlPolicy}\n\nTint mapping:\n${
-        Object.entries(page.sections.decoration.tintTokens).map(([name, token]) => `  ${name.padEnd(20)} ${token}`)
-          .join("\n")
-      }\n\nTransparent-mask example:\n${page.sections.decoration.markdownExample}\n\nMask guidance: ${page.sections.decoration.maskGuidance}\nSize guidance: ${page.sections.decoration.sizeGuidance}\nWarning: ${page.sections.decoration.opaqueWarning}\n\nRoot defaults and placement:\n${
-        page.sections.placementMatrix.map(formatPlacement).join("\n")
-      }\n\nColumns inside sections:\n${page.columns.markdownSyntax}\n  placement             ${page.columns.placement}\n  defaults              ${page.columns.defaults}\n  responsive            ${page.columns.responsive}\n  markers               ${page.columns.markers}\n  limits                ${page.columns.node.limits.rowsPerSection} rows per section; ${page.columns.node.limits.blocksPerRegion} blocks per region; ${page.columns.node.limits.nodesPerDocument} nodes and depth ${page.columns.node.limits.nodeDepth}\n  transport             ${page.columns.transport}\n\nSemantic tables:\n  placement             document root or directly inside a top-level section; wide/full-well measure\n  rows                  exactly ${page.tables.structure.headerRows} header row, then ${page.tables.limits.dataRows.min} through ${page.tables.limits.dataRows.max} data rows\n  columns               ${page.tables.limits.columns.min} through ${page.tables.limits.columns.max}; delimiter and every row must match the header width\n  caption               optional non-empty plain text; maximum ${page.tables.limits.captionScalars.max} Unicode scalar values; syntax ${page.tables.markdown.captionSyntax}\n  caption guidance      ${page.tables.captionGuidance}\n  cells                 exactly ${page.tables.structure.paragraphChildrenPerCell} paragraph; headers need non-whitespace text; data cells may be empty; maximum ${page.tables.limits.cellTextScalars.max} text scalars\n  inline                ${
+      }\n\nLegal and privacy pages:\n  linking Taproot       ${page.document.legalAndPrivacyPages.rule}\n  example               ${page.document.legalAndPrivacyPages.example}\n  versioned policies    ${page.document.legalAndPrivacyPages.choosing}\n\n${page.sectionsPointer}\n\nColumns inside sections:\n${page.columns.markdownSyntax}\n  placement             ${page.columns.placement}\n  defaults              ${page.columns.defaults}\n  responsive            ${page.columns.responsive}\n  markers               ${page.columns.markers}\n  limits                ${page.columns.node.limits.rowsPerSection} rows per section; ${page.columns.node.limits.blocksPerRegion} blocks per region; ${page.columns.node.limits.nodesPerDocument} nodes and depth ${page.columns.node.limits.nodeDepth}\n  transport             ${page.columns.transport}\n\nSemantic tables:\n  placement             document root or directly inside a top-level section; wide/full-well measure\n  rows                  exactly ${page.tables.structure.headerRows} header row, then ${page.tables.limits.dataRows.min} through ${page.tables.limits.dataRows.max} data rows\n  columns               ${page.tables.limits.columns.min} through ${page.tables.limits.columns.max}; delimiter and every row must match the header width\n  caption               optional non-empty plain text; maximum ${page.tables.limits.captionScalars.max} Unicode scalar values; syntax ${page.tables.markdown.captionSyntax}\n  caption guidance      ${page.tables.captionGuidance}\n  cells                 exactly ${page.tables.structure.paragraphChildrenPerCell} paragraph; headers need non-whitespace text; data cells may be empty; maximum ${page.tables.limits.cellTextScalars.max} text scalars\n  inline                ${
         page.tables.structure.inlineNodes.join(", ")
       }; marks ${
         page.tables.structure.marks.join(", ")

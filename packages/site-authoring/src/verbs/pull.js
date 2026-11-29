@@ -18,6 +18,7 @@ import {
   withRefusalGuidance,
 } from "../api.js";
 import {
+  LIMITS,
   REFUSAL_CAPABILITY_MISSING,
   REFUSAL_UNCLASSIFIED,
   SURFACE_DOCS_PRESENTATION,
@@ -38,7 +39,7 @@ import { projectRedirectMapForWorkspace, REDIRECTS_FILE_NAME } from "../redirect
 import { navigationManifestEntry } from "../navigation-workspace.js";
 import { redirectsManifestEntry } from "../redirects-workspace.js";
 import { projectNavigationForWorkspace } from "./nav-push.js";
-import { parseFrontMatter } from "./pages-push.js";
+import { parseFrontMatter, readWorkspacePageSource } from "./pages-push.js";
 import { boundedList, openSession, successResult } from "../session.js";
 import {
   projectSettingsGroup,
@@ -478,13 +479,16 @@ function bodyStatusFor(summary) {
 function assignPageFiles(pages, tracked, kept = new Set()) {
   // `kept` holds files this pull must not write over: the sources of retired
   // generated pages, which may hold unpushed edits (TR01195).
-  const reserved = new Set([...pages.map((summary) => `${PAGES_DIRECTORY}/${summary.pageId}.pm.json`), ...kept]);
+  // Names compare case-insensitively: pages/ABOUT.pm.json and pages/about.pm.json are one file on macOS and Windows.
+  const key = (file) => file.toLowerCase();
+  const reserved = new Set([...pages.map((summary) => `${PAGES_DIRECTORY}/${summary.pageId}.pm.json`), ...kept].map(key));
+  const keptKeys = new Set([...kept].map(key));
   const claimed = new Set();
   const assigned = new Map();
   for (const summary of pages) {
     const source = tracked.get(summary.pageId);
     if (source === undefined) continue;
-    claimed.add(source.file);
+    claimed.add(key(source.file));
     assigned.set(summary.pageId, source.file);
   }
   const homeFirst = [...pages].sort((left, right) => {
@@ -498,13 +502,13 @@ function assignPageFiles(pages, tracked, kept = new Set()) {
     if (assigned.has(summary.pageId)) continue;
     const fallback = `${PAGES_DIRECTORY}/${summary.pageId}.pm.json`;
     const preferred = `${PAGES_DIRECTORY}/${workspaceFileNameForPage(summary.path, summary.pageId)}.pm.json`;
-    const available = preferred === fallback || (!claimed.has(preferred) && !reserved.has(preferred));
+    const available = preferred === fallback || (!claimed.has(key(preferred)) && !reserved.has(key(preferred)));
     const file = available ? preferred : fallback;
     // The page-id fallback is unique by construction, so the only way it is
     // already taken is a tracked source that was renamed onto another page's
     // reserved name by hand. Guessing which page owns it is exactly the
     // ambiguity this task exists to remove.
-    if (claimed.has(file)) {
+    if (claimed.has(key(file)) || keptKeys.has(key(file))) {
       throw new SiteAuthoringError(
         "pages.source_conflict",
         `Page ${summary.pageId} has no free workspace file: '${file}' is already the tracked source of another `
@@ -512,7 +516,7 @@ function assignPageFiles(pages, tracked, kept = new Set()) {
         { field: file },
       );
     }
-    claimed.add(file);
+    claimed.add(key(file));
     assigned.set(summary.pageId, file);
   }
   return assigned;
@@ -585,33 +589,165 @@ async function resolveTrackedSources(workspaceDir, pages, registry, onProgress) 
  * scheme; see `withoutSupersededRemoteHashes`.
  */
 async function readSourceRegistry(workspaceDir, siteId) {
-  if (!await workspaceFileExists(workspaceDir, MANIFEST_FILE_NAME)) return new Map();
+  if (!await workspaceFileExists(workspaceDir, MANIFEST_FILE_NAME)) return { registry: new Map(), pending: [] };
   let parsed;
   try {
     parsed = await readWorkspaceJson(workspaceDir, MANIFEST_FILE_NAME, WORKSPACE_LIMITS.manifestBytes);
   } catch {
-    return new Map();
+    return { registry: new Map(), pending: [] };
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed) || parsed.siteId !== siteId) {
-    return new Map();
+    return { registry: new Map(), pending: [] };
   }
   const manifest = withoutRetiredReadOnlyProjections(parsed);
+  // A new source's metadata lives only in its pending entry until its first save.
+  const pending = [];
   for (const entry of Array.isArray(manifest.pages) ? manifest.pages : []) {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry) || isCanonicalUuid(entry.pageId)) continue;
     if (!["file", "title", "path"].some((field) => Object.hasOwn(entry, field))) continue;
-    const field = sanitizeDiagnostic(entry.file, MANIFEST_FILE_NAME);
-    const label = sanitizeDiagnostic(entry.path, field);
-    // A new source's metadata lives only here until its first save.
-    throw new SiteAuthoringError(
-      "pages.source_conflict",
-      `The pending page entry '${label}' has no server page id. Pull would discard its saved metadata. `
-        + "Save the draft with 'taproot-site pages push' first, or back up and move its source file and manifest "
-        + "entry before running 'taproot-site pull' again. Nothing was changed.",
-      { field },
-    );
+    pending.push(entry);
   }
   const registry = pageSourceRegistry(manifest);
-  return parsed.manifestVersion === MANIFEST_VERSION ? registry : withoutSupersededRemoteHashes(registry);
+  return {
+    registry: parsed.manifestVersion === MANIFEST_VERSION ? registry : withoutSupersededRemoteHashes(registry),
+    pending,
+  };
+}
+
+/** The manifest is read back under a byte bound, so a pull that would write a larger one is refused first. */
+export function requireManifestRoom(pending, live) {
+  const bytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
+  // A pulled page entry also carries a baseline hash and authored fields; 512 bytes covers them.
+  const estimate = pending.reduce((total, entry) => total + bytes(entry), 0)
+    + live.reduce((total, summary) => total + bytes(summary) + 512, 0);
+  if (estimate > WORKSPACE_LIMITS.manifestBytes) {
+    throw new SiteAuthoringError(
+      "pull.manifest_too_large",
+      `The pull manifest would exceed ${WORKSPACE_LIMITS.manifestBytes} bytes with the pending page entries it keeps. `
+        + "Save or remove pending entries, then run 'taproot-site pull' again. Nothing was changed.",
+    );
+  }
+}
+
+function pendingRefusal(entry, reason) {
+  const field = sanitizeDiagnostic(entry.file, MANIFEST_FILE_NAME);
+  const label = sanitizeDiagnostic(entry.path, field);
+  return new SiteAuthoringError(
+    "pages.source_conflict",
+    `The pending page entry '${label}' has no server page id and ${reason}. Pull would discard its saved metadata. `
+      + "Save the draft with 'taproot-site pages push' first (a legal page needs 'taproot-site login --legal-drafts', "
+      + "then 'taproot-site --legal-drafts pages push'), or back up and move its source file and manifest "
+      + "entry before running 'taproot-site pull' again. Nothing was changed.",
+    { field },
+  );
+}
+
+/**
+ * Refuses, before any request, a pending entry pull cannot carry as it is: no file on disk, no usable path,
+ * or a path or file another pending entry already uses.
+ */
+async function requireCarriablePendingEntries(workspaceDir, pending) {
+  const seenPaths = new Set();
+  const seenFiles = new Set();
+  const effectivePaths = new Map();
+  for (const entry of pending) {
+    // Like pages push, only an entry with no pageId at all is a pending draft.
+    if (entry.pageId !== undefined) {
+      const field = sanitizeDiagnostic(entry.file, MANIFEST_FILE_NAME);
+      throw new SiteAuthoringError(
+        "pages.source_conflict",
+        `The page entry '${sanitizeDiagnostic(entry.path, field)}' has a pageId that is not a canonical page id. Remove the `
+          + "pageId to keep the entry as a draft, or replace it with the page's real id, then run 'taproot-site pull' again. "
+          + "Nothing was changed.",
+        { field },
+      );
+    }
+    const file = typeof entry.file === "string" ? entry.file : undefined;
+    if (file === undefined || !await workspaceFileExists(workspaceDir, file)) {
+      throw pendingRefusal(entry, "has no source file on disk");
+    }
+    if (pageSourceFormat(file) === undefined || !isDiscoverablePageSource(file)) {
+      throw pendingRefusal(entry, "names a file that is not a page source");
+    }
+    const paths = await pendingEffectivePaths(workspaceDir, entry);
+    if (paths.length === 0) throw pendingRefusal(entry, "has no usable path");
+    if (paths.some((path) => seenPaths.has(path)) || seenFiles.has(file.toLowerCase())) {
+      throw pendingRefusal(entry, "shares its path or source file with another pending entry");
+    }
+    for (const path of paths) seenPaths.add(path);
+    seenFiles.add(file.toLowerCase());
+    effectivePaths.set(entry, paths);
+  }
+  return effectivePaths;
+}
+
+/** The page paths a pending source claims: a Markdown source's front matter wins over its entry, as in pages push. */
+async function pendingEffectivePaths(workspaceDir, entry) {
+  if (pageSourceFormat(entry.file) !== PAGE_SOURCE_FORMAT_MARKDOWN) {
+    const path = normalizePagePath(entry.path);
+    return path === undefined ? [] : [path];
+  }
+  try {
+    const source = await readWorkspacePageSource({ workspaceDir, file: entry.file, manifestEntry: entry });
+    return source.pagePath === undefined ? source.pathClaims : [source.pagePath];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The pending entries this pull carries into the new manifest, unchanged, with their files.
+ *
+ * Once the page list is read, an entry is carried only when nothing can claim its path or file: no live page
+ * holds its path, no tracked source is the same file, and the listing was complete. Anything else refuses
+ * before a byte is written, so the saved metadata is never discarded.
+ */
+function requireNoPendingCollisions(pending, { live, tracked, truncated, retiredFiles, effectivePaths }) {
+  if (pending.length === 0) return;
+  if (truncated) throw pendingRefusal(pending[0], "cannot be checked against a page list this pull could not read in full");
+  const livePaths = new Set(live.map((summary) => normalizePagePath(summary.path) ?? summary.path));
+  const takenFiles = new Set([...[...tracked.values()].map((source) => source.file), ...retiredFiles].map((file) => file.toLowerCase()));
+  for (const entry of pending) {
+    if (effectivePaths.get(entry).some((path) => livePaths.has(path))) throw pendingRefusal(entry, "has a path a page on the site holds");
+    if (takenFiles.has(entry.file.toLowerCase())) throw pendingRefusal(entry, "shares its source file with another page");
+  }
+}
+
+const PENDING_SAVE_REMINDER = "Save kept pending pages with 'taproot-site pages push'.";
+const PENDING_LEGAL_REMINDER = "A legal page needs 'taproot-site login --legal-drafts', then 'taproot-site --legal-drafts pages push'.";
+
+/** What a pull tells the author about the pending entries it kept. */
+async function describeKeptPending(workspaceDir, entries, effectivePaths) {
+  const items = [];
+  let legal = false;
+  // One source at a time: each read can be as large as a document.
+  for (const entry of entries) {
+    try {
+      legal ||= (await readWorkspaceJson(workspaceDir, entry.file, WORKSPACE_LIMITS.documentBytes))?.template === TEMPLATE_LEGAL;
+    } catch {
+      // A Markdown source or an unreadable one is not a legal document.
+    }
+    // The path a targeted push will find: a Markdown source's front matter wins over its entry.
+    items.push({ file: entry.file, path: displayPagePath(effectivePaths.get(entry)?.[0] ?? entry.path ?? "") });
+  }
+  return {
+    count: items.length,
+    items,
+    reminder: legal ? `${PENDING_SAVE_REMINDER} ${PENDING_LEGAL_REMINDER}` : PENDING_SAVE_REMINDER,
+  };
+}
+
+/** Keeps the count and shrinks the item list until the block fits the bytes the rest of the result leaves. */
+function fitKeptPending(block, byteBudget) {
+  const shown = [];
+  let used = Buffer.byteLength(JSON.stringify({ ...block, items: [], itemsTruncated: true }), "utf8");
+  for (const item of block.items.slice(0, MAXIMUM_REPORTED)) {
+    const size = Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
+    if (used + size > byteBudget) break;
+    shown.push(item);
+    used += size;
+  }
+  return { ...block, items: shown, ...(shown.length < block.items.length ? { itemsTruncated: true } : {}) };
 }
 
 /**
@@ -806,7 +942,8 @@ export async function pull(invocation) {
 
   await requireWorkspaceBelongsToSite(config.workspaceDir, siteId);
 
-  const registry = await readSourceRegistry(config.workspaceDir, siteId);
+  const { registry, pending: pendingEntries } = await readSourceRegistry(config.workspaceDir, siteId);
+  const pendingPaths = await requireCarriablePendingEntries(config.workspaceDir, pendingEntries);
 
   // A managed Docs site has no pages, navigation, or redirects of its own to
   // snapshot (TR00790): the Docs shell takes those from the artifact, and the
@@ -953,10 +1090,14 @@ export async function pull(invocation) {
         );
       }
     }
+    const retiredFiles = retiredGeneratedSources.map((source) => source.file);
+    requireNoPendingCollisions(pendingEntries, { live, tracked, truncated, retiredFiles, effectivePaths: pendingPaths });
+    requireManifestRoom(pendingEntries, live);
+    const keptPendingEntries = pendingEntries;
     const pageFiles = assignPageFiles(
       authorable,
       tracked,
-      new Set(retiredGeneratedSources.map((source) => source.file)),
+      new Set([...retiredFiles, ...keptPendingEntries.map((entry) => entry.file)]),
     );
 
     // A fresh destination has no ownership baseline. Protect legal drafts even
@@ -1678,11 +1819,21 @@ export async function pull(invocation) {
       }),
       ...(formsBaseline === undefined ? {} : { forms: formsBaseline }),
       ...(marketingBaseline === undefined ? {} : { [MARKETING_MANIFEST_KEY]: marketingBaseline }),
-      pages: manifestPages,
+      pages: [...manifestPages, ...keptPendingEntries],
       ...(retiredGeneratedSources.length === 0 ? {} : { retiredGeneratedSources }),
     };
     await writeManifest(config.workspaceDir, manifest);
-    onProgress(`Wrote ${MANIFEST_FILE_NAME} describing ${manifestPages.length} pages.`);
+    // TR01420: count every manifest entry, so the line agrees with the file.
+    onProgress(
+      `Wrote ${MANIFEST_FILE_NAME} describing ${manifest.pages.length} pages`
+        + `${keptPendingEntries.length === 0 ? "" : ` (${keptPendingEntries.length} kept pending)`}.`,
+    );
+    const keptPendingPages = keptPendingEntries.length === 0
+      ? undefined
+      : await describeKeptPending(config.workspaceDir, keptPendingEntries, pendingPaths);
+    if (keptPendingPages !== undefined) {
+      onProgress(`Kept ${keptPendingPages.count} pending page(s) that were never saved. ${keptPendingPages.reminder}`);
+    }
     if (revisionsRecordedWithoutBodyComparison > 0) {
       onProgress(
         `revision recorded for ${revisionsRecordedWithoutBodyComparison} pages that had none; bodies were not compared`,
@@ -1704,7 +1855,7 @@ export async function pull(invocation) {
       })),
       MAXIMUM_REPORTED,
     );
-    return successResult(VERB_PULL, siteId, {
+    const result = successResult(VERB_PULL, siteId, {
       manifestFile: MANIFEST_FILE_NAME,
       ...(presentationOnly ? { authoringSurface: SURFACE_DOCS_PRESENTATION } : {}),
       pages: {
@@ -1746,6 +1897,10 @@ export async function pull(invocation) {
         files: pulledSettings.map((entry) => entry.file),
       },
     });
+    if (keptPendingPages === undefined) return result;
+    // Result bytes after the workspace was rewritten must never overflow, so the list gives way first.
+    const room = LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(result), "utf8") - 2048;
+    return { ...result, keptPendingPages: fitKeptPending(keptPendingPages, Math.max(0, room)) };
   }).finally(async () => {
     if (stageDirectory !== undefined) await rm(stageDirectory, { recursive: true, force: true });
   });

@@ -72,7 +72,7 @@ test("a description is usable only if the printed command is whole and identical
     const finding = buildImageFinding(image({ alts: [fits] }));
     assert.equal(finding.suggestedDescription, fits);
     assert.equal(sanitizeDiagnostic(finding.fix, ""), finding.fix);
-    assert.match(finding.fix, /--expected-revision 3 --if-missing$/u);
+    assert.match(finding.fix, / --if-missing$/u);
     // 1000 apostrophes are legal to the server but quote to 4000 scalars, which would be cut mid-quote.
     const refused = buildImageFinding(image({ alts: ["'".repeat(1000)] }));
     assert.equal(refused.needsDescription, true);
@@ -92,13 +92,14 @@ test("the image builder decides in the story's order and names an exact, safe fi
     assert.doesNotMatch(finding.fix, /media images get/u);
   });
 
-  await context.test("a failed read leaves the state unknown and sends the agent to media images get", () => {
+  await context.test("a failed read leaves the state unknown and sends the agent to media images describe --if-missing", () => {
     const finding = buildImageFinding(image({ descriptionRevision: undefined, hasDefault: undefined, alts: ["A bird"] }));
     for (const field of ["descriptionRevision", "imageAvailable", "currentlyDescribed"]) {
       assert.equal(Object.hasOwn(finding, field), false, field);
     }
     assert.equal(finding.suggestedDescription, "A bird");
-    assert.match(finding.fix, new RegExp(`media images get ${IMAGE_ID}`, "u"));
+    assert.match(finding.fix, new RegExp(`media images describe ${IMAGE_ID}.*--if-missing`, "u"));
+    assert.doesNotMatch(finding.fix, /--expected-revision/u);
     assert.equal(buildImageFinding(image({ descriptionRevision: undefined, alts: [] })).needsDescription, true);
   });
 
@@ -110,7 +111,7 @@ test("the image builder decides in the story's order and names an exact, safe fi
     assert.equal(finding.suggestedDescription, "A bird");
     assert.equal(
       finding.fix,
-      `taproot-site media images describe ${IMAGE_ID} --description='A bird' --expected-revision 3 --if-missing`,
+      `taproot-site media images describe ${IMAGE_ID} --description='A bird' --if-missing`,
     );
     assert.equal(Object.hasOwn(finding, "needsDescription"), false);
   });
@@ -183,7 +184,7 @@ test("the printed command round-trips through a shell and the CLI's own parser",
       assert.equal(exit, 0);
       assert.equal(received.imageId, IMAGE_ID);
       assert.equal(received.imageDescription, alt.trim());
-      assert.equal(received.expectedRevision, "9223372036854775807");
+      assert.equal(received.expectedRevision, undefined);
       assert.equal(received.onlyIfMissing, true);
     });
   }
@@ -594,7 +595,7 @@ test("the image fix carries the revision from the batched read and the alt text 
   assert.equal(finding.suggestedDescription, "Bird in flight");
   assert.equal(
     finding.fix,
-    `taproot-site media images describe ${uuid(1)} --description='Bird in flight' --expected-revision 7 --if-missing`,
+    `taproot-site media images describe ${uuid(1)} --description='Bird in flight' --if-missing`,
   );
   assert.deepEqual(finding.affectedPages, [{ path: "page-0", title: "Page 0", file: "pages/about.md" }]);
 });
@@ -804,7 +805,7 @@ test("a failed images batch still returns every image finding, and warns once", 
     for (const field of ["descriptionRevision", "imageAvailable", "currentlyDescribed"]) {
       assert.equal(Object.hasOwn(finding, field), false, field);
     }
-    assert.match(finding.fix, /media images get/u);
+    assert.match(finding.fix, /media images describe .*--if-missing/u);
   }
   assert.equal(stderr.split("\n").filter((line) => /^Warning: \d+ image\(s\) could not be read/u.test(line)).length, 1);
 });

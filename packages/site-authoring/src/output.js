@@ -198,7 +198,8 @@ export function humanFailure(error) {
     ? ` refusal=${sanitizeDiagnostic(kind, "unknown")}`
     : "";
   const details = error.details?.map((item) => `${item.field}: ${item.message}`).join("\n");
-  const problems = error.problems?.length > 1
+  // A lone problem is listed only when it has a source line, since the summary line has no room for the file.
+  const problems = error.problems?.length > 1 || error.problems?.[0]?.line !== undefined
     ? error.problems.map((problem) => `  ${problemLocation(problem)} [${problem.code}]: ${problem.message}`).join("\n")
     : undefined;
   return `${CLI_BINARY_NAME} failed [${error.code}]${field}${status}${refusal}: ${sanitizeDiagnostic(error.message)}`

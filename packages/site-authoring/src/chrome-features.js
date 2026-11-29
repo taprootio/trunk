@@ -6,7 +6,7 @@ import { resolveHeaderChromePresentation } from "./header-presentation.js";
 import { describeHeaderNavigationItem, MAX_NAVIGATION_DEPTH, prepareHeaderNavigation, SITE_NAVIGATION_KINDS, } from "./site-navigation-groups.js";
 import { isRenderableSocialLink } from "./social-link-url.js";
 /** Flags describe reachable paint across pages, viewport sizes and header scroll positions. */
-export function chromeFeatures({ headerSettings, footerSettings, navItems, footerPagePaths, logoPairs, searchEnabled, hasIconSprite, nameReportEnabled, }) {
+export function chromeFeatures({ headerSettings, footerSettings, navItems, footerPagePaths, logoPairs, searchEnabled, hasIconSprite, nameReportEnabled, themes, }) {
     const features = {};
     if (headerSettings) {
         const header = resolveHeaderChromePresentation(headerSettings);
@@ -34,7 +34,7 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
         features.header = schemeFeatures(flags, navigation, header.showBrandText ? header.brandText : undefined, {
             light: hasLogo,
             dark: hasLogo,
-        });
+        }, themeFlags(themes, headerSettings.context));
     }
     if (footerSettings?.enabled === true) {
         const flags = footerContentFlags(footerSettings, footerPagePaths);
@@ -47,10 +47,11 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
             // A one-scheme footer override must not become the opposite scheme's logo.
             light: showBrand && Boolean(logoPairs?.footer?.light.url),
             dark: showBrand && Boolean(logoPairs?.footer?.dark.url),
-        });
+        }, themeFlags(themes, footerSettings.context));
     }
     else if (nameReportEnabled === true) {
-        features.footer = schemeFeatures(["footerActionButton:standalone"], [], undefined, { light: false, dark: false });
+        // The standalone action sits outside any footer context, so only root properties apply.
+        features.footer = schemeFeatures(["footerActionButton:standalone"], [], undefined, { light: false, dark: false }, themeFlags(themes, undefined));
     }
     return features;
 }
@@ -62,14 +63,46 @@ export function standaloneFooterActionEntries(entries) {
         background: entry.kind === "ring" ? "background" : entry.background,
     }));
 }
-function schemeFeatures(flags, navigation, brandText, logos) {
+function schemeFeatures(flags, navigation, brandText, logos, themed = { light: [], dark: [] }) {
     const paintedText = hasText(brandText) ? ["brandText"] : [];
     // Nonbreaking whitespace has no ink but still gives the brand link a focusable box.
-    const forScheme = (hasLogo) => ({
-        flags: [...flags, ...paintedText, ...(brandText || hasLogo ? ["brandLink"] : [])],
-        navigation,
-    });
-    return { light: forScheme(logos.light), dark: forScheme(logos.dark) };
+    const forScheme = (hasLogo, themeEnabled) => {
+        // A filled heading is measured on its fill instead of layer 2, so the fill flag replaces the plain one.
+        const base = themeEnabled.includes("footerHeadingFill") ? flags.filter(flag => flag !== "footerHeadings") : flags;
+        const filled = themeEnabled.includes("footerHeadingFill") && flags.includes("footerHeadings");
+        return {
+            flags: [
+                ...base,
+                ...themeEnabled.filter(flag => flag !== "footerHeadingFill" || filled),
+                ...paintedText,
+                ...(brandText || hasLogo ? ["brandLink"] : []),
+            ],
+            navigation,
+        };
+    };
+    return { light: forScheme(logos.light, themed.light), dark: forScheme(logos.dark, themed.dark) };
+}
+const THEME_ENABLED_FLAGS = [
+    ["buttonFocusOutline", "--esp-button-focus-color"],
+    ["footerHeadingFill", "--esp-footer-heading-background"],
+];
+/** A color property is authored as a token or color string, or as a `{ source, lightness }` object. */
+function isAuthoredColor(value) {
+    if (typeof value === "string")
+        return value.trim() !== "";
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+        return false;
+    const { source } = value;
+    return typeof source === "string" && source.trim() !== "";
+}
+/** Espalier asks the consumer to set these flags when the theme authors the property, in the surface's own context. */
+function themeFlags(themes, context) {
+    const forScheme = (theme) => {
+        const properties = { ...theme?.componentProperties, ...(context ? theme?.contexts?.[context]?.componentProperties : undefined) };
+        return THEME_ENABLED_FLAGS.filter(([, name]) => isAuthoredColor(properties[name]))
+            .map(([flag]) => flag);
+    };
+    return { light: forScheme(themes?.light), dark: forScheme(themes?.dark) };
 }
 // The slots match NavItemKind in Sites.proto.
 const NAVIGATION_KIND_NAMES = ["", SITE_NAVIGATION_KINDS.page, SITE_NAVIGATION_KINDS.externalUrl, SITE_NAVIGATION_KINDS.groupHeader];

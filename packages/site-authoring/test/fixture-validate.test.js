@@ -228,14 +228,13 @@ test("the shipped example fixture validates without credentials, network, or wri
     { file: "pages/studio-tour.pm.json", path: "albums/studio-tour" },
     { file: "pages/visit.md", path: "visit" },
   ]);
-  assert.equal(json.warnings.count, 6);
+  // Espalier 7.6.0 no longer measures the nav focus ring against the hover bar (TR01411).
+  assert.equal(json.warnings.count, 4);
   assert.deepEqual(chromeWarningStates(json.warnings.items), [
-    "light header nav-item/hover-focus",
     "light header nav-button/focus",
     "light header nav-button/hover-focus",
     "light header nav-button/full-screen-focus",
     "light header nav-button/full-screen-hover-focus",
-    "dark header nav-item/hover-focus",
   ]);
   assert.deepEqual(json.findings.items.map(({ rule, severity, detail }) => ({ rule, severity, detail })), [
     { rule: "footer.word_breaks", severity: "warning", detail: "small_desktop:brand" },
@@ -500,12 +499,8 @@ test("the public CLI validates the complete TR00621 Taproot-www fixture without 
   assert.deepEqual(items, [...fitLints, ...chrome, ...inert]);
   assert.equal(fitLints.length, 8);
   assert.ok(fitLints.some((warning) => /^light: fit lint action-anchor-inversion — /u.test(warning)));
-  assert.deepEqual(chromeWarningStates(chrome), [
-    "light header nav-link/hover-focus",
-    "light header nav-item/hover-focus",
-    "dark header nav-link/hover-focus",
-    "dark header nav-item/hover-focus",
-  ]);
+  // Its only chrome warnings were the focus ring measured against the hover bar, which Espalier 7.6.0 dropped (TR01411).
+  assert.deepEqual(chromeWarningStates(chrome), []);
   assert.ok(inert.length > 0);
   assert.equal(json.warnings.truncated, true);
   assert.ok(json.warnings.count > items.length);

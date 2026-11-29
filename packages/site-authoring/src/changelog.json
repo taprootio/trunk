@@ -1,6 +1,93 @@
 {
   "entries": [
     {
+      "version": "0.59.0",
+      "note": "Follow-ups from the 0.58.0 trial: Espalier 7.8.0 outline buttons, button shadow and footer heading colors, file lines and every section problem in validate, pages and sections behind each context count, and delivery and help fixes.",
+      "behavior": [
+        "Espalier 7.8.0: an outline button casts the theme's button shadow only when the theme sets --esp-button-outline-background in componentProperties, so an unfilled outline button no longer prints its label and border twice and draws no shadow. A hero's secondary action is an outline button by default, so it casts the theme shadow only when the theme sets an outline fill and its style is outline; solid keeps its theme shadow. help component hero-section says so.",
+        "help theme lists Espalier 7.8.0's new settable properties: --esp-button-shadow-color (recolors the elevation levels used for button rest and hover), --esp-button-outline-background and --esp-button-outline-border-color (an outline button's fill and resting border color; its label is fitted to the fill), and --esp-footer-heading-color. theme push refused --esp-footer-heading-color as a public token on 0.58.0. help theme no longer says the shadow color stays the theme's or that the quote fill stays at layer 1 (--esp-blockquote-surface sets it), and help component explains that an outline button is transparent by default and can take a theme fill.",
+        "An ink fitted to a theme footer heading fill or outline button fill now also meets WCAG 4.5:1, so a footer heading whose fill is mid-tone can get a different heading ink on its next publish. --esp-footer-heading-color wins over the fitted ink, and theme resolve and validate measure it at WCAG 4.5:1 over the footer surface, or over the heading fill when --esp-footer-heading-background is set. It supplies the footer's resting configured brand text color only when no explicit brand color applies.",
+        "Since 0.58.0 (Espalier 7.7.0), --esp-blockquote-font-family reaches a quote's paragraphs and lists, not only its frame; 0.58.0 did not record this, and help theme now says it.",
+        "In a workspace, theme push, theme resolve and validate list the pages and sections behind each context warning's usedBy counts (theme resolve --site scans no workspace pages, so it emits neither usedIn nor contextUsageSkipped): usedIn holds up to 20 items (file, kind section or cta, 1-based position among the page's sections or call-to-action blocks) with the true total and truncated, once on the warning's first retained statusWarningPaints record in a successful JSON result; when validate refuses, its progress text carries the Used by lines instead. theme resolve's text view shows them as Used by lines.",
+        "Context counts come only from pages that read, convert and pass the shared document checks. When a status-color warning is scoped to a named context, theme push and theme resolve list the pages left out, with their first problem code, in contextUsageSkipped (up to 20 files, with total and truncated) and a Not counted line; validate reports them in its progress text before it refuses. When the page inventory itself cannot be read, one usage-unavailable line says so. The new fields never displace other results: usedIn can be left out of the JSON entirely when room runs out (the text view still shows it), and contextUsageSkipped can shrink to its total, which theme resolve's table still prints as Not counted, or be left out, and only then does the Not counted line move to the progress text. Retired generated sources are not pages.",
+        "Every Markdown page problem that has a source line reports the file line, as a line field and, when the message fits the diagnostic limit, in the message (front matter used to shift it), including an inline problem on the second line of a paragraph. Markdown problems name their file; an ordinary .pm.json document finding keeps its file-qualified field, and a recipe-step finding carries file and a document-relative field. A lone problem that has a source line gets its own stderr row.",
+        "In a free-form Markdown page, validate and pages push report every section decoration, background and section-owned image problem at once, each with its file line (a failed image field does not hide the others). Any other Markdown error still stops that file, a decoration or background problem in a typed page such as an article still stops at the first, and recipe steps keep reporting all of theirs. A refusal lists at most 5,000 problems and the bounded JSON can omit more, while problemCount counts every one found and problemsTruncated says rows were dropped.",
+        "delivery check prints the number of routes it checks (it counted / twice). Every delivery report carries verdictCovers and uncheckedRoutes, with items [] and a total of 0 when no saved manifest page was left out for its status; with no manifest the sample is only /, so 0 does not show the rest of the site was covered. A refusal such as delivery.no_completed_deployment has neither.",
+        "The deploy note says deployment.pageCount leaves out the home page, the 404 page and generated pages on Standard sites, and pagesGenerated counts the pages rendered for the deployment (null when the server sends none). The use note says use rewrites the file a leading --config names, which must exist, and that a missing one refuses with config.not_found; without it use rewrites the file found in this or a parent directory, or creates one here, and config.ambiguous points to --config.",
+        "validate cannot see an integration placement's h1, so a level-1 heading or hero title after a placement can publish as h2 without an seo.h1_demoted finding and a page whose only h1 is a placement can get seo.h1_missing; the validate note and help page free-form say to check the published page. Adopted fragments stay visible to validate. help component says a default hero or call-to-action button style writes no attribute in the delivered HTML.",
+        "Run help page free-form, help component hero-section and help component cta for the page and component topics; the help list names them as page and component, and bare help page and help component fail with help.usage.",
+        "Declined, with the alternative each time: a secondary button color role (set an outline fill and border color instead); saying whether a painting component appears inside a context (usedIn lists the places to look); counting pages that do not convert (contextUsageSkipped lists them); collecting every Markdown error (only decoration and background problems are self-contained); writing default style attributes (so a later default change reaches omitting heroes and calls to action; an explicit style is kept); use --config creating a missing file (a mistyped path would write a new configuration); validate seeing an integration placement's h1 (help and the validate note say it cannot).",
+        "Taproot refuses older authoring clients at sign-in and token exchange once this release deploys. Automation that signs in with TAPROOT_SITE_KEY skips that exchange, so upgrade it explicitly. Upgrade with npm install -g @taprootio/site-authoring@latest.",
+        "The help reference version is 83."
+      ],
+      "help": [
+        "theme",
+        "footer",
+        "delivery",
+        "page",
+        "component",
+        "import"
+      ]
+    },
+    {
+      "version": "0.58.0",
+      "note": "Follow-ups from a site build on 0.57.0: hero actions share the button look, buttons lift and take a focus outline, prose quotes, lists, code and footer headings gain Espalier 7.7.0 hooks, checks report where and why, and local keys say tr_test_.",
+      "behavior": [
+        "help sections is a new topic holding the section reference (fields, photo backgrounds, scrims, decorations, contexts, sizing) moved out of help page free-form, which keeps a pointer to it.",
+        "A section decoration's repeat is a keyword: repeat (both axes, natural size), repeat-x or repeat-y (one axis, and they take a size). The 0.57.0 boolean is refused, so re-set repeat: true as repeat.",
+        "hero-section actions render as buttons that share the theme's button border, shadow, hover lift, press and focus outline; the secondary action uses Espalier's outline look by default. hero-section takes titleSize compact and leadSize (normal, compact). An app-authored hero's subtitle now publishes as its lead. Publishing refuses an unknown hero titleSize or leadSize, or a decoration repeat or size the renderer cannot paint, in every page body.",
+        "A hero action or call-to-action button takes a look of the author's choosing: hero primaryActionStyle (default solid) and secondaryActionStyle (default outline), and cta buttonStyle (default solid), each solid (the theme's filled button), outline (a transparent button with a link-colored border) or text (a borderless button that reads as a link). Leaving an option out renders as before, a cta variant of danger colors only the solid button (an outline button follows the link colors and a text button the text color), and publishing refuses any other value. help component lists the values.",
+        "A hero's overline, title and lead and its action links, and a call-to-action's heading, description and button link, are now in the delivered HTML itself, so a crawler finds the page's h1, text and links in it (they were set from attributes after load); the text and links stay hidden until the elements upgrade. A hero-section title is the page's h1 only when nothing earlier claimed it: after a # heading, a banner title, an adopted fragment's h1 or another hero it publishes as an h2, and validate reports it as seo.h1_demoted. seo.h1_multiple is retired, and validate no longer reports it.",
+        "card-grid and image-row take mediaBorderWidth to frame their images; left out, the images stay unframed (unlike hero-section and cta, which follow the site's image border).",
+        "help theme lists Espalier 7.7.0's settable properties: button hover offset, hover shadow, focus color, focus width and focus offset; quote frame, glyph size and surface; code border width and shadow; the ordered-list marker frame (tag draws numbers as code tags); and the footer heading fill. Heading marks no longer reach footer headings.",
+        "Context status warnings no longer say to retune a status via intents when the collision is the context's action color, and each context-scoped warning reports usedBy: the header, footer, sections and CTAs that use that context across the workspace's page files, or null with usedByNote when none do. Pages are read only when such a warning needs it, and a failed read never blocks a theme push.",
+        "A refused theme reports every refusal in error.problems, a single one included (ordinary errors first, then each refused component property with its accepted form), and problemCount counts rows dropped by the cap; length properties are rem or em only, and the message says so with an example in range.",
+        "component_property_scheme_differs no longer warns for properties that only paint (heading mark height, shadows, offsets, underline offset and thickness); it compares only properties that can move layout.",
+        "theme resolve and validate measure the button focus outline instead of the glow when a theme sets --esp-button-focus-color, and footer headings on their fill when --esp-footer-heading-background is set.",
+        "delivery check routes the pages a published site links in the workspace manifest (a saved page id, published or approved) plus '/', so a kept pending page no longer fails it. Saved pages whose manifest status is not published or approved are omitted from that route sample and listed as uncheckedRoutes (path and reason, fitted to the output bound; a stale draft status says nothing about whether the deployed site links the page), the summary says they were left out of the sample because of their manifest status (the check may still fetch one as a link from another page), and verdictCovers says the verdict covers the sampled routes and the checks made from them; run pull after approving pages in the app so their statuses are current.",
+        "skippedNavigationLinks items add location (header or footer), resourceId and path; theme resolve bounds the list and keeps its count.",
+        "Terminal summaries strip control and bidirectional characters from page paths.",
+        "pull's summary counts every manifest entry and names the kept pending ones; deploy reports deployment.pagesGenerated (null when the server sends none), and the deploy note says what pageCount, pagesGenerated, stagedPageCount and plannedPageCount count.",
+        "An image placed only as a section decoration (including in an integration-managed page's introduction) no longer needs a default description (a11y.image_default_missing) in validate --site and Site Health; a decoration image is also never a page's feed thumbnail.",
+        "A publish also declares a bold companion for the body font when the family has a heavier upright face (700 for a 400 body when the family has 700, else the face CSS matches, such as 800 for Coda), with no preload of its own (a heading or another font field can still preload the same face), so bold body text no longer renders as synthesized bold for such families; a family with only a regular face, such as ABeeZee, still does. help fonts says so.",
+        "help theme says the theme's box image paints above each box's fill. help page free-form (the Markdown hard break, a trailing backslash or two spaces), the pull, authors add, pages push and use notes, and help page place-review regain facts trimmed in 0.57.0.",
+        "help pages now states the rule for every page type that two sources for one path are refused (pages.path_conflict); help page free-form no longer repeats it.",
+        "Keys and sign-ins minted by any Taproot other than production start tr_test_ (production stays tr_live_), and each Taproot accepts only its own prefix, so sign in again on a local stack after upgrading it; login and whoami help say so.",
+        "The help reference version is 82."
+      ],
+      "help": [
+        "sections",
+        "pages",
+        "page",
+        "components",
+        "component",
+        "theme",
+        "tokens",
+        "appearance",
+        "footer",
+        "fonts",
+        "delivery"
+      ]
+    },
+    {
+      "version": "0.57.0",
+      "note": "Chrome checks see staged nav links, status advice keeps each status's hue, and new options cover CTA fills, media frames, card press, footer brand hover, tiling decorations and Espalier 7.6.0's settable properties.",
+      "behavior": [
+        "validate, theme push and theme resolve treat approved pages as linked, as staging renders them, and report what they could not check in skippedNavigationLinks (draft_page, missing_page, unknown_path; at most 50 items). theme resolve --site reads the page list.",
+        "Status-color advice keeps each status within 16 degrees of its hue, ranks candidates as the check renders them, moves danger last, and names the context's action field for a context collision. statusWarningPaints lists the components each status color paints.",
+        "cta takes context (a theme context declared by both themes) so its panel paints that context's background and border; hero-section and cta take mediaBorderWidth.",
+        "card-grid interaction takes press; help component card-grid describes each interaction.",
+        "footer takes brandHoverGrow. The footer draft hash is footer-draft-v10, so pull before you footer push.",
+        "A section decoration takes repeat: true to tile its image at natural size, without a size percent.",
+        "pull keeps a never-saved page entry and its file (keptPendingPages) instead of refusing, unless another page claims its path or file.",
+        "media images describe --if-missing reads the current revision itself, so --expected-revision is optional with it.",
+        "help theme lists Espalier 7.6.0's settable properties: shadow geometry per level, button shadow, border width and press offset, list marker style and color, quote bar width, shadow and font, heading marks, inline code frame, nav indicator colors and footer hover backgrounds. help tokens names the layer each surface paints.",
+        "changelog --since lists the newest releases that fit one result and names the older ones it left out (complete: false).",
+        "The help reference version is 81."
+      ],
+      "help": ["theme", "tokens", "footer", "component", "page", "media", "settings"]
+    },
+    {
       "version": "0.56.0",
       "note": "Give a site author a byline link and an image, and change an author with authors set.",
       "behavior": [

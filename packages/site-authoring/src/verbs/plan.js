@@ -32,7 +32,7 @@ import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
-import { CHECK_AREA, collectProblems, problemsError, problemsOf, problemsWithinBudget, withinByteBudget } from "../problems.js";
+import { CHECK_AREA, appendAll, collectProblems, omittedAreas, omittedProblemDigest, problemTotal, problemsError, problemsOf, problemsWithinBudget, withFullProblems, withinByteBudget } from "../problems.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { IMAGE_IDENTIFIER, usedImageIds } from "../typed-pages.js";
 import { checkWorkspace } from "../workspace-check.js";
@@ -167,7 +167,7 @@ function step(name, status, detail = {}) {
 }
 
 function stepStatus(problems, name, changed) {
-  if (problems.some((problem) => problem.area === STEP_AREAS[name])) return BLOCKED;
+  if (problems.some((problem) => problem.area === STEP_AREAS[name]) || omittedAreas(problems).has(STEP_AREAS[name])) return BLOCKED;
   return changed ? READY : NOTHING_TO_DO;
 }
 
@@ -228,7 +228,7 @@ async function preflight(session, invocation) {
       areas: PLANNED_AREAS,
       onProgress,
     });
-    problems.push(...offline.problems);
+    appendAll(problems, offline.problems);
 
     // What the site holds of every image this plan depends on, read by id so a
     // large library cannot hide one: the recorded uploads, and the images the
@@ -254,7 +254,7 @@ async function preflight(session, invocation) {
       : { videos: [], truncated: false };
     const media = await collectProblems(problems, { area: CHECK_AREA.media }, async () =>
       await pendingMediaFiles(workspaceDir, mediaManifest, { imageStates, videos }));
-    problems.push(...(media?.problems ?? []));
+    appendAll(problems, media?.problems ?? []);
     const pendingMedia = media?.files ?? [];
     const plannedMedia = {
       ...mediaManifest,
@@ -293,9 +293,10 @@ async function preflight(session, invocation) {
       onProgress,
     });
     const pageTagCapabilities = await preflightPageTagWrites(client, siteId, pages);
-    problems.push(...pages.problems, ...latestPostsTagProblems(pages.planned, manifest, { sendingOnly: true }));
-    problems.push(...await placedVideoProblems(client, siteId, pages.planned));
-    problems.push(...(await placedFormProblems(client, siteId, pages.planned, () => workspaceFormKeys(workspaceDir))).problems);
+    appendAll(problems, pages.problems);
+    appendAll(problems, latestPostsTagProblems(pages.planned, manifest, { sendingOnly: true }));
+    appendAll(problems, await placedVideoProblems(client, siteId, pages.planned));
+    appendAll(problems, (await placedFormProblems(client, siteId, pages.planned, () => workspaceFormKeys(workspaceDir))).problems);
     const sending = pages.planned.filter((page) => !page.unchanged);
 
     // An image a page names must be one the site holds; an image this plan
@@ -312,7 +313,7 @@ async function preflight(session, invocation) {
       : new Map([...imageStates, ...await readImageStates(client, siteId, unread)]);
     for (const { file, imageId } of pageImages) {
       if (pageImageStates.has(imageId)) continue;
-      problems.push(...problemsOf(new SiteAuthoringError(
+      appendAll(problems, problemsOf(new SiteAuthoringError(
         "plan.page_image_missing",
         `'${file}' names image ${imageId}, which this site does not hold (it was deleted, or belongs to another `
           + "site). Upload the file with media upload and refer to it by its media path.",
@@ -326,9 +327,9 @@ async function preflight(session, invocation) {
       theme = await comparePresentation(client, siteId, offline.presentation, manifest);
       // Only a theme step that would run can be refused.
       if (theme.changed && theme.baseline === undefined) {
-        problems.push(...problemsOf(presentationPullRequired(), { area: CHECK_AREA.presentation }));
+        appendAll(problems, problemsOf(presentationPullRequired(), { area: CHECK_AREA.presentation }));
       } else if (theme.changed && theme.stale && !theme.replaying) {
-        problems.push(...problemsOf(presentationMovedRefusal(theme), { area: CHECK_AREA.presentation }));
+        appendAll(problems, problemsOf(presentationMovedRefusal(theme), { area: CHECK_AREA.presentation }));
       }
     }
 
@@ -340,7 +341,7 @@ async function preflight(session, invocation) {
       ? undefined
       : computeFooterDraftHash(theme.current.sitePublishingPreferences?.footerSettings ?? {});
     if (footerChanged && liveFooterDraftHash !== undefined && liveFooterDraftHash !== manifest.footer?.expectedDraftHash) {
-      problems.push(...problemsOf(new SiteAuthoringError(
+      appendAll(problems, problemsOf(new SiteAuthoringError(
         "footer.concurrent_modification",
         "The footer changed on the site after this workspace was pulled, so footer push would be refused. Pull, "
           + "reconcile the footer document, and plan again.",
@@ -352,12 +353,12 @@ async function preflight(session, invocation) {
     const unheld = (imageIds) => imageIds.filter((imageId) => imageStates.get(imageId) !== IMAGE_PROCESSING_STATE_COMPLETE);
     if (theme?.changed === true) {
       for (const imageId of unheld(appearanceImages)) {
-        problems.push(...problemsOf(settingsImageMissing(imageId, "the appearance settings"), { area: CHECK_AREA.presentation }));
+        appendAll(problems, problemsOf(settingsImageMissing(imageId, "the appearance settings"), { area: CHECK_AREA.presentation }));
       }
     }
     if (footerChanged) {
       for (const imageId of unheld(footerImages)) {
-        problems.push(...problemsOf(settingsImageMissing(imageId, "the footer"), {
+        appendAll(problems, problemsOf(settingsImageMissing(imageId, "the footer"), {
           area: CHECK_AREA.footer,
           file: FOOTER_SETTINGS_FILE,
         }));
@@ -395,7 +396,7 @@ async function preflight(session, invocation) {
           if (requireNavigationBaseline(manifest) !== live.revision) throw navigationMovedRefusal();
         } catch (error) {
           if (!(error instanceof SiteAuthoringError)) throw error;
-          problems.push(...problemsOf(error, { area: CHECK_AREA.navigation, file: NAVIGATION_FILE_NAME }));
+          appendAll(problems, problemsOf(error, { area: CHECK_AREA.navigation, file: NAVIGATION_FILE_NAME }));
         }
       }
     }
@@ -438,7 +439,11 @@ async function preflight(session, invocation) {
       footer: [footerChanged, workspaceFooter === undefined ? "" : computeFooterContentHash(workspaceFooter), liveFooterDraftHash ?? ""],
       theme: theme === undefined ? [] : [theme.changeSetHash, theme.current.revision],
       navigation: [stableJson(offline.navigation?.navItems ?? null), stableJson(liveNavigation ?? null)],
-      problems: problems.map((problem) => [problem.area ?? "", problem.file ?? "", problem.code, problem.field ?? ""]),
+      problems: [
+        ...problems.map((problem) => [problem.area ?? "", problem.file ?? "", problem.code, problem.field ?? ""]),
+        omittedProblemDigest(problems),
+        problemTotal(problems),
+      ],
     }), "utf8").digest("hex")}`;
     return {
       steps,
@@ -487,12 +492,13 @@ function planReport(planned) {
   // The problems get whatever the rest of the report leaves of the result's
   // bound, so a long plan still serializes.
   const rest = Buffer.byteLength(JSON.stringify(report), "utf8");
+  const total = problemTotal(problems);
   const shown = problemsWithinBudget(problems, LIMITS.githubOutputBytes - RESULT_ENVELOPE_BYTES - rest);
   return {
     ...report,
     problems: shown,
-    problemCount: problems.length,
-    ...(shown.length < problems.length ? { problemsTruncated: true } : {}),
+    problemCount: total,
+    ...(shown.length < total ? { problemsTruncated: true } : {}),
   };
 }
 
@@ -504,7 +510,7 @@ export async function plan(invocation) {
   session.onProgress(
     report.ready
       ? `Ready: run 'taproot-site apply --plan ${report.planHash}' to send it. Nothing was written.`
-      : `${planned.problems.length} problem(s) block the plan; fix them and plan again. Nothing was written.`,
+      : `${problemTotal(planned.problems)} problem(s) block the plan; fix them and plan again. Nothing was written.`,
   );
   return successResult(VERB_PLAN, session.siteId, report);
 }
@@ -549,12 +555,14 @@ export async function apply(invocation) {
   onProgress("Re-planning to confirm the workspace and the site still match the plan.");
   const planned = await recordedPlan(session, invocation);
   if (planned.planHash !== invocation.planHash) {
-    throw new SiteAuthoringError(
+    const stale = new SiteAuthoringError(
       "apply.plan_stale",
       "The workspace or the site changed since that plan was made, so nothing was applied. Run 'taproot-site plan' "
         + "again, read it, and apply the new planHash.",
       { field: "planHash", alternatives: [planned.planHash] },
-    ).withProblems(planned.problems);
+    );
+    withFullProblems(stale, planned.problems);
+    throw stale;
   }
   if (planned.problems.length > 0) throw problemsError(planned.problems, "apply sent nothing; the plan has problems");
 

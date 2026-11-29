@@ -27,6 +27,22 @@ export const DEFAULT_TIPTAP_IMAGE_BORDER_WIDTH_PX = 2;
 export const MEDIA_MAX_HEIGHT_PROPERTY = "--taproot-article-image-max-height";
 /** The custom property every bordered media block reads its border from. */
 export const MEDIA_BORDER_PROPERTY = "--esp-image-border";
+/**
+ * The custom property a card grid or an image row holds its images' whole frame in.
+ * The images read it as their `border` shorthand, not through `--esp-image-border`,
+ * because the page shell sets that one on each free-form image and would win (TR01421).
+ */
+export const MEDIA_FRAME_PROPERTY = "--taproot-media-border";
+/**
+ * The frame's width alone, set beside the frame. A framed image is `content-box` so its aspect ratio and its
+ * raster stay whole inside the frame, and a row caps its width with twice this width added (TR01421).
+ */
+export const MEDIA_FRAME_WIDTH_PROPERTY = "--taproot-media-border-width";
+/** The space a frame takes from an image's `inline-size` and `block-size`, in the image's own units. */
+// Clamped at zero: a negative calc() width draws no border, so it must not widen the image either.
+export const MEDIA_FRAME_INSET = `calc(2 * max(0px, var(${MEDIA_FRAME_WIDTH_PROPERTY}, 0px)))`;
+/** The declaration card and row images use: the host's frame, or none when it sets none. */
+export const MEDIA_FRAME_DECLARATION = `border: var(${MEDIA_FRAME_PROPERTY}, none)`;
 /** A number, or text read as one (a cleared field reads as 0); anything else is not a number. */
 function optionNumber(value) {
     if (typeof value === "number")
@@ -70,6 +86,7 @@ const CSS_CALC_RE = new RegExp(`^calc\\(\\s*${CSS_CALC_TERM}(?:\\s*[+\\-*/]\\s*$
  * unitless `0`, a non-negative length, `var(--token)`, `calc(...)` of those
  * terms, and — when `allowNone` is set — the `none` keyword (max-height).
  * Returns the trimmed value, or null when invalid or set to the site default.
+ * `percent: false` refuses a percentage anywhere in the value, `calc()` included.
  */
 export function normalizeCssLengthOverride(value, options) {
     if (typeof value !== "string")
@@ -81,6 +98,8 @@ export function normalizeCssLengthOverride(value, options) {
         return trimmed;
     if (options?.allowNone && trimmed.toLowerCase() === "none")
         return "none";
+    if (options?.percent === false && trimmed.includes("%"))
+        return null;
     if (CSS_LENGTH_RE.test(trimmed))
         return trimmed;
     if (CSS_VAR_RE.test(trimmed))
@@ -96,6 +115,14 @@ export function normalizeMaxHeightOverride(value) {
 /** The validated border width override of a block (a CSS length), or null for the site default. */
 export function normalizeBorderWidthOverride(value) {
     return normalizeCssLengthOverride(value);
+}
+/**
+ * The validated `mediaBorderWidth` of a hero, call to action, card grid or image row, or null for the default.
+ * A percentage is refused: `border-width` takes none, and the frame inset in a `calc()` would size by the
+ * image's own width instead of the border. Image and video `borderWidth` keep the older grammar (TR01421).
+ */
+export function normalizeFrameWidthOverride(value) {
+    return normalizeCssLengthOverride(value, { percent: false });
 }
 /** CSS value for the border hook given a width; zero collapses to none. */
 export function imageBorderValue(width) {
@@ -120,4 +147,14 @@ export function mediaOverrideStyleParts(overrides) {
     if (borderWidth)
         parts.push(`${MEDIA_BORDER_PROPERTY}: ${imageBorderValue(borderWidth)}`);
     return parts;
+}
+/** The host declaration that frames every image of a card grid or image row; empty leaves them unframed. */
+export function mediaFrameStyleParts(width) {
+    const borderWidth = normalizeFrameWidthOverride(width);
+    return borderWidth
+        ? [
+            `${MEDIA_FRAME_PROPERTY}: ${imageBorderValue(borderWidth)}`,
+            `${MEDIA_FRAME_WIDTH_PROPERTY}: ${imageBorderValue(borderWidth) === "none" ? "0px" : borderWidth}`,
+        ]
+        : [];
 }

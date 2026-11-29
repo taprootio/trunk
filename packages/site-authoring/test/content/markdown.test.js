@@ -665,6 +665,32 @@ const GOLDENS = [
     },
   },
   {
+    name: "a repeating section decoration keeps repeat and fills no size",
+    markdown: `:::section ${
+      JSON.stringify({ decoration: { image: "media/starburst.webp", anchor: "top-start", repeat: "repeat" } })
+    }\n## Tiled band\n:::`,
+    doc: {
+      type: "doc",
+      content: [{
+        type: "section",
+        attrs: {
+          contentPadding: "standard",
+          surface: "none",
+          decoration: {
+            image: DECORATION_IMAGE,
+            anchor: "top-start",
+            inlineOffsetPercent: 0,
+            blockOffsetPercent: 0,
+            repeat: "repeat",
+            opacity: 0.12,
+            tint: "heading",
+          },
+        },
+        content: [{ type: "heading", attrs: { level: 2 }, content: [text("Tiled band")] }],
+      }],
+    },
+  },
+  {
     name: "section background JSON round-trips both processed images and normalized focal defaults",
     markdown: `:::section ${
       JSON.stringify({
@@ -1149,6 +1175,16 @@ test("refuses every construct outside the subset by name", async (testContext) =
   }
 });
 
+// TR01427: every paragraph now carries a source object, so the inline-image message must check for a recipe step
+// itself; a body page must not be told to move its image to a recipe introduction.
+test("an inline image in a page body is refused with the body message, not a recipe step's", async () => {
+  await assert.rejects(convert("text ![a](x.png) more"), (error) => {
+    assert.equal(error.code, "content.markdown_image");
+    assert.doesNotMatch(error.message, /step|introduction/iu);
+    return true;
+  });
+});
+
 test("section scanning does not treat a code fence's ::: line as a container marker", async () => {
   const { doc } = await convert(":::section {}\n```text\n:::\n```\n:::");
   assert.deepEqual(doc, {
@@ -1474,4 +1510,183 @@ test("blockquote envelopes preserve nested placement and depth refusals", async 
   const tooDeep = ":::blockquote {}\n".repeat(CONTENT_LIMITS.markdownNesting + 2)
     + "Words.\n" + ":::endblockquote\n".repeat(CONTENT_LIMITS.markdownNesting + 2);
   await assert.rejects(convert(tooDeep), { code: "content.markdown_nesting" });
+});
+
+// TR01427: errors name the line in the file, and a free-form page reports every section decoration and background
+// problem instead of the first.
+
+const LINK_TITLE = 'A line of text\nwith a [bad link](/x "titled") here.';
+
+async function refusal(markdown, options = {}) {
+  try {
+    await markdownToProseMirror(markdown, { resolveImage, ...options });
+  } catch (error) {
+    return error;
+  }
+  return assert.fail("expected the conversion to be refused");
+}
+
+const MISSING_IMAGE_RESOLVER = async (reference) => {
+  if (reference.includes("gone")) throw new Error("not recorded");
+  return resolveImage(reference);
+};
+
+test("numbers errors from the first line of the file's body, even on a paragraph's continuation line", async () => {
+  const error = await refusal(LINK_TITLE, { firstLine: 11 });
+  assert.equal(error.markdownLine, 12);
+  assert.match(error.message, /\(line 12\)$/u);
+  assert.deepEqual(error.problems.map(({ code, line }) => [code, line]), [["content.markdown_link", 12]]);
+  assert.equal((await refusal(LINK_TITLE)).markdownLine, 2, "a string converted outside a page file keeps line 1");
+  assert.equal((await refusal("---\ntitle: x\n---\nBody", { firstLine: 6 })).markdownLine, 6);
+});
+
+test("a control character in a body is refused without a line", async () => {
+  const control = await refusal("a\u0001b", { firstLine: 9 });
+  assert.equal(control.markdownLine, undefined);
+  assert.equal(control.problems, undefined);
+});
+
+test("ordinary link parsing is unchanged once line mapping is on", async () => {
+  const { doc } = await markdownToProseMirror(
+    'See [the guide](/guide){rel="nofollow" target="_blank"} and [plain](https://example.com/a) text\nthat continues.',
+    { resolveImage, firstLine: 20 },
+  );
+  const links = doc.content[0].content.filter((node) => node.marks?.some((mark) => mark.type === "link"));
+  assert.deepEqual(links.map((node) => [node.text, node.marks[0].attrs]), [
+    ["the guide", { href: "/guide", rel: "nofollow", target: "_blank" }],
+    ["plain", { href: "https://example.com/a" }],
+  ]);
+  // A recipe-step-only attribute is still refused as an ordinary link's stray text, not read as a step attribute.
+  const stray = await markdownToProseMirror('[a](/a){title="t"}', { resolveImage });
+  assert.equal(stray.doc.content[0].content[0].marks[0].attrs.title, undefined);
+});
+
+const SECTION = (attrs) => `:::section ${JSON.stringify(attrs)}\nBody\n:::`;
+
+test("a free-form page reports every decoration and background problem, each on its header's line", async () => {
+  const markdown = [
+    SECTION({ decoration: { image: "media/a.webp", repeat: true } }),
+    SECTION({ background: { image: "media/a.webp", scrimStrength: "nope" } }),
+    SECTION({ decoration: { image: "media/a.webp", repeat: true } }),
+  ].join("\n");
+  const error = await refusal(markdown, { firstLine: 7, recoverSectionProblems: true });
+  assert.deepEqual(error.problems.map(({ code, field, line }) => [code, field, line]), [
+    ["content.attr_invalid", "/attrs/decoration/repeat", 7],
+    ["content.attr_invalid", "/attrs/background/scrimStrength", 10],
+    ["content.attr_invalid", "/attrs/decoration/repeat", 13],
+  ]);
+  assert.equal(error.code, "content.attr_invalid");
+  assert.equal(error.field, "/attrs/decoration/repeat");
+  assert.equal(error.message, error.problems[0].message);
+
+  const stopping = await refusal(markdown, { firstLine: 7 });
+  assert.equal(stopping.problems.length, 1, "without the opt-in the first error stops the file, as before");
+});
+
+test("each failure in one background is reported once, with no duplicate missing-image error", async () => {
+  const error = await refusal(
+    SECTION({ background: { image: "media/gone.webp", portraitImage: "media/gone-2.webp", scrimStrength: "nope" } }),
+    { resolveImage: MISSING_IMAGE_RESOLVER, recoverSectionProblems: true },
+  );
+  assert.deepEqual(error.problems.map(({ code, field }) => [code, field]), [
+    ["content.markdown_image", "background.image"],
+    ["content.markdown_image", "background.portraitImage"],
+    ["content.attr_invalid", "/attrs/background/scrimStrength"],
+  ]);
+});
+
+test("an unresolved decoration image and an independent bad background give exactly those two problems", async () => {
+  const error = await refusal(
+    SECTION({
+      decoration: { image: "media/gone.webp" },
+      background: { image: "media/a.webp", scrimStrength: "nope" },
+    }),
+    { resolveImage: MISSING_IMAGE_RESOLVER, recoverSectionProblems: true },
+  );
+  assert.deepEqual(error.problems.map(({ code, field }) => [code, field]), [
+    ["content.markdown_image", "decoration.image"],
+    ["content.attr_invalid", "/attrs/background/scrimStrength"],
+  ]);
+});
+
+test("a failed background image does not hide a later section's problems", async () => {
+  const error = await refusal(
+    [
+      SECTION({ background: { image: "media/gone.webp" } }),
+      SECTION({ decoration: { image: "media/a.webp", repeat: true } }),
+    ].join("\n"),
+    { resolveImage: MISSING_IMAGE_RESOLVER, recoverSectionProblems: true },
+  );
+  assert.deepEqual(error.problems.map(({ field, line }) => [field, line]), [
+    ["background.image", 1],
+    ["/attrs/decoration/repeat", 4],
+  ]);
+});
+
+test("a structural error after recovered problems is appended last, under the first problem's code", async () => {
+  const markdown = [
+    SECTION({ decoration: { image: "media/a.webp", repeat: true } }),
+    "Fine.",
+    "",
+    "Heading\n=======",
+  ].join("\n");
+  const error = await refusal(markdown, { recoverSectionProblems: true });
+  assert.deepEqual(error.problems.map(({ code }) => code), ["content.attr_invalid", "content.markdown_setext"]);
+  assert.equal(error.code, "content.attr_invalid");
+  assert.equal(error.problems[1].line, 7);
+});
+
+test("a recovered section problem still reports the columns limit of a later section", async () => {
+  const row = ":::columns {}\n:::column {}\nOne.\n:::endcolumn\n:::column {}\nTwo.\n:::endcolumn\n:::endcolumns";
+  const crowded = `:::section {}\n${Array.from({ length: 9 }, () => row).join("\n")}\n:::`;
+  const markdown = [SECTION({ decoration: { image: "media/a.webp", repeat: true } }), crowded].join("\n");
+  const error = await refusal(markdown, { recoverSectionProblems: true });
+  assert.deepEqual(error.problems.map(({ code }) => code), ["content.attr_invalid", "content.markdown_columns"]);
+  assert.equal(error.code, "content.attr_invalid");
+});
+
+test("a recovered section problem still reports a document with no content", async () => {
+  const markdown = `:::section ${JSON.stringify({ decoration: { image: "media/a.webp", repeat: true } })}\n---\n:::`;
+  const error = await refusal(markdown, { recoverSectionProblems: true });
+  assert.deepEqual(error.problems.map(({ code }) => code), ["content.attr_invalid", "content.markdown_empty"]);
+  assert.equal(error.code, "content.attr_invalid");
+});
+
+test("other section header errors still stop the file at the first", async () => {
+  const error = await refusal(
+    `:::section {"nope":1}\nBody\n:::\n${SECTION({ decoration: { image: "media/a.webp", repeat: true } })}`,
+    { recoverSectionProblems: true },
+  );
+  assert.deepEqual(error.problems.map(({ code }) => code), ["content.attr_unknown"]);
+});
+
+test("many bad section headers keep the validators' count, and the output bounds report the cut", async () => {
+  const { failureResult } = await import("../../src/output.js");
+  const headers = Array.from({ length: 300 }, () => SECTION({ background: { image: "media/a.webp", scrimStrength: "nope" } }));
+  const error = await refusal(headers.join("\n"), { recoverSectionProblems: true });
+  assert.equal(error.problemCount, 300);
+  const { error: json } = failureResult(error);
+  assert.equal(json.problemCount, 300);
+  assert.equal(json.problemsTruncated, true);
+  assert.ok(json.problems.length < 300);
+});
+
+test("a link attribute repeated on a continuation line is reported at the repeated key's line", async () => {
+  await assert.rejects(
+    convert("intro\n\n[x](https://a.test){rel=\"ugc\"\nrel=\"me\"}"),
+    (error) => error.code === "content.markdown_link" && error.markdownLine === 4,
+  );
+});
+
+test("a link attribute syntax failure reports the first malformed attribute's line, else the brace's", async () => {
+  const split = await refusal('[x](https://a.test){rel="ugc"\ntarget=_blank}', { firstLine: 4, recoverSectionProblems: true });
+  const lines = (error) => error.problems.filter(({ field }) => field === "link attributes").map(({ line }) => line);
+  assert.deepEqual(lines(split), [5]);
+  const sameLine = await refusal('[x](https://a.test){rel=ugc}', { firstLine: 4, recoverSectionProblems: true });
+  assert.deepEqual(lines(sameLine), [4]);
+  const unclosed = await refusal('[x](https://a.test){rel="ugc"\ntarget="_blank"', { firstLine: 4, recoverSectionProblems: true });
+  assert.deepEqual(lines(unclosed), [4]);
+  // `title` is no ordinary-link attribute, so the scan stops at it rather than accepting it and pointing at the brace.
+  const title = await refusal('[x](https://a.test){rel="ugc"\ntitle="t"}', { firstLine: 4, recoverSectionProblems: true });
+  assert.deepEqual(lines(title), [5]);
 });

@@ -27,6 +27,7 @@ import {
   getComponentReference,
   getDesignBlueprint,
   getPageTypeReference,
+  getSectionsReference,
   getWorkflowReference,
   listComponentTypeReferences,
   listDesignBlueprints,
@@ -59,7 +60,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 80);
+  assert.equal(REFERENCE_VERSION, 83);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -203,8 +204,13 @@ test("the free-form reference exposes the production document vocabulary and aut
     defaultForNew: "",
   });
   assert.equal(page.layout, undefined);
-  assert.equal(page.sections.topLevelOnly, true);
-  assert.deepEqual(page.sections.defaults, {
+  // TR01420: sections have their own topic, so the page reference no longer carries them.
+  assert.equal(Object.hasOwn(page, "sections"), false);
+  assert.equal(Object.hasOwn(page.document, "sectionNode"), false);
+  assert.match(page.sectionsPointer, /help sections/u);
+  const sections = getSectionsReference();
+  assert.equal(sections.topLevelOnly, true);
+  assert.deepEqual(sections.defaults, {
     context: null,
     contentPadding: "standard",
     surface: "none",
@@ -214,54 +220,54 @@ test("the free-form reference exposes the production document vocabulary and aut
     decoration: null,
   });
   assert.deepEqual(
-    page.document.sectionNode.attrs.map((attr) => attr.name),
+    sections.node.attrs.map((attr) => attr.name),
     Object.keys(FREE_FORM_SECTION_REGISTRY.section.attrs),
   );
   assert.deepEqual(
-    page.sections.placementMatrix.map((row) => [row.kind, row.type]),
+    sections.placementMatrix.map((row) => [row.kind, row.type]),
     [
       ...Object.keys(FREE_FORM_SECTION_REGISTRY.rootNodes).map((type) => ["node", type]),
       ...Object.keys(FREE_FORM_SECTION_REGISTRY.components).map((type) => ["component", type]),
     ],
   );
   assert.equal(
-    page.sections.placementMatrix.find((row) => row.type === "hero-section").rootPlacement,
+    sections.placementMatrix.find((row) => row.type === "hero-section").rootPlacement,
     "flow",
   );
-  assert.equal(page.sections.placementMatrix.find((row) => row.type === "paragraph").measure, "prose");
-  assert.equal(page.sections.placementMatrix.find((row) => row.type === "table").measure, "wide");
-  assert.equal(page.sections.placementMatrix.find((row) => row.type === "blockquote").measure, "wide");
-  assert.equal(page.sections.placementMatrix.find((row) => row.type === "inlineFacts").measure, "wide");
-  assert.equal(page.sections.background.additionalProperties, false);
+  assert.equal(sections.placementMatrix.find((row) => row.type === "paragraph").measure, "prose");
+  assert.equal(sections.placementMatrix.find((row) => row.type === "table").measure, "wide");
+  assert.equal(sections.placementMatrix.find((row) => row.type === "blockquote").measure, "wide");
+  assert.equal(sections.placementMatrix.find((row) => row.type === "inlineFacts").measure, "wide");
+  assert.equal(sections.background.additionalProperties, false);
   assert.deepEqual(
-    page.sections.background.fields.map((field) => field.name),
+    sections.background.fields.map((field) => field.name),
     Object.keys(FREE_FORM_SECTION_REGISTRY.section.attrs.background.fields),
   );
-  assert.deepEqual(page.sections.background.defaults, {
+  assert.deepEqual(sections.background.defaults, {
     portraitImage: null,
     focus: { x: 0.5, y: 0.5 },
     portraitFocus: null,
     scrimStrength: "medium",
   });
-  assert.deepEqual(page.sections.background.scrimOpacityByValue, {
+  assert.deepEqual(sections.background.scrimOpacityByValue, {
     none: 0,
     soft: 0.28,
     medium: 0.48,
     strong: 0.68,
   });
-  assert.equal(page.sections.decoration.additionalProperties, false);
+  assert.equal(sections.decoration.additionalProperties, false);
   assert.deepEqual(
-    page.sections.decoration.fields.map((field) => field.name),
+    sections.decoration.fields.map((field) => field.name),
     Object.keys(FREE_FORM_SECTION_REGISTRY.section.attrs.decoration.fields),
   );
-  assert.deepEqual(page.sections.decoration.tintTokens, {
+  assert.deepEqual(sections.decoration.tintTokens, {
     accent: "--esp-color-link",
     heading: "--esp-color-headings",
     text: "--esp-color-text",
     action: "--esp-color-action-background",
     border: "--esp-color-border",
   });
-  const decorationImage = page.sections.decoration.fields.find((field) => field.name === "image");
+  const decorationImage = sections.decoration.fields.find((field) => field.name === "image");
   assert.deepEqual(decorationImage.requiredKeys, ["imageId", "src", "urls"]);
   assert.deepEqual(decorationImage.optionalKeys, [
     "width", "height", "alt", "descriptionMode", "defaultDescription", "descriptionRevision",
@@ -278,7 +284,7 @@ test("the free-form reference exposes the production document vocabulary and aut
   });
   assert.equal(decorationImage.srcMustMatchUrls, true);
   assert.deepEqual(
-    Object.fromEntries(page.sections.decoration.fields.filter((field) => field.minimum !== undefined).map(
+    Object.fromEntries(sections.decoration.fields.filter((field) => field.minimum !== undefined).map(
       (field) => [field.name, [field.minimum, field.maximum, field.default]],
     )),
     {
@@ -289,9 +295,14 @@ test("the free-form reference exposes the production document vocabulary and aut
       opacity: [0, 1, 0.12],
     },
   );
-  assert.match(page.sections.decoration.maskGuidance, /transparent PNG or WebP/u);
-  assert.match(page.sections.decoration.opaqueWarning, /opaque rectangle/u);
-  assert.match(page.sections.decoration.markdownExample, /"anchor":"top-end"/u);
+  assert.match(sections.decoration.maskGuidance, /transparent PNG or WebP/u);
+  const repeat = sections.decoration.fields.find((field) => field.name === "repeat");
+  assert.deepEqual([repeat.type, repeat.required, Object.hasOwn(repeat, "default")], ["enum", false, false]);
+  assert.deepEqual(repeat.values, ["repeat", "repeat-x", "repeat-y"]);
+  assert.match(sections.decoration.sizeGuidance, /"repeat" tiles both ways at its natural size/u);
+  assert.match(sections.decoration.sizeGuidance, /"repeat-x" and "repeat-y" tile along one axis and take either size/u);
+  assert.match(sections.decoration.opaqueWarning, /opaque rectangle/u);
+  assert.match(sections.decoration.markdownExample, /"anchor":"top-end"/u);
   assert.equal(Object.hasOwn(page.document, "rawHtml"), false);
   assert.deepEqual(page.document.integrationFragmentNode, {
     type: "integrationFragment",
@@ -326,8 +337,8 @@ test("the free-form reference exposes the production document vocabulary and aut
 });
 
 test("section substrate help exposes registry delivery readiness and executable examples", async () => {
-  const page = getPageTypeReference("free-form");
-  const backgroundImages = page.sections.background.fields.filter((field) => field.type === "processed-image");
+  const sections = getSectionsReference();
+  const backgroundImages = sections.background.fields.filter((field) => field.type === "processed-image");
   assert.deepEqual(backgroundImages.map((field) => field.name), ["image", "portraitImage"]);
 
   for (const field of backgroundImages) {
@@ -342,7 +353,7 @@ test("section substrate help exposes registry delivery readiness and executable 
     assert.equal(field.srcMustMatchUrls, true);
   }
 
-  for (const markdown of [page.sections.background.markdownExample, page.sections.decoration.markdownExample]) {
+  for (const markdown of [sections.background.markdownExample, sections.decoration.markdownExample]) {
     const converted = await markdownToProseMirror(markdown, { resolveImage: async () => LIBRARY_IMAGE });
     assert.deepEqual(validateDocument(converted.doc).errors, []);
   }
@@ -479,13 +490,13 @@ test("inline-facts reference is executable and documents the canonical SHY row",
 });
 
 test("plain-text page help reports full-bleed placement for every supported node and component", () => {
-  const page = getPageTypeReference("free-form");
-  const output = formatReferenceResult({ topic: "page", page });
+  const sections = getSectionsReference();
+  const output = formatReferenceResult({ topic: "sections", sections });
   const placementLines = output.split("\n").filter((line) =>
-    page.sections.placementMatrix.some((row) => line.trimStart().startsWith(`${row.kind}:${row.type}`))
+    sections.placementMatrix.some((row) => line.trimStart().startsWith(`${row.kind}:${row.type}`))
   );
 
-  assert.equal(placementLines.length, page.sections.placementMatrix.length);
+  assert.equal(placementLines.length, sections.placementMatrix.length);
   assert.ok(placementLines.every((line) => /full bleed (?:yes|no)/u.test(line)));
   assert.match(placementLines.find((line) => line.includes("component:hero-section")), /full bleed no/u);
   assert.match(placementLines.find((line) => line.includes("node:paragraph")), /full bleed no/u);
@@ -503,8 +514,8 @@ test("plain-text free-form help treats home and the 404 as editable system pages
   assert.match(output, /never discovered as a page source/u);
 });
 
-test("plain-text free-form help prints background defaults, focal bounds, scrim mapping, and both image paths", () => {
-  const output = formatReferenceResult({ topic: "page", page: getPageTypeReference("free-form") });
+test("plain-text sections help prints background defaults, focal bounds, scrim mapping, and both image paths", () => {
+  const output = formatReferenceResult({ topic: "sections", sections: getSectionsReference() });
 
   assert.match(output, /Section photo background \(closed object\):/u);
   assert.match(output, /image\s+media path in Markdown; processed-image in \.pm\.json; required/u);
@@ -525,8 +536,8 @@ test("plain-text free-form help prints background defaults, focal bounds, scrim 
   assert.match(output, /"portraitFocus"/u);
 });
 
-test("plain-text free-form help prints decoration bounds, tint mapping, and alpha-mask guidance", () => {
-  const output = formatReferenceResult({ topic: "page", page: getPageTypeReference("free-form") });
+test("plain-text sections help prints decoration bounds, tint mapping, and alpha-mask guidance", () => {
+  const output = formatReferenceResult({ topic: "sections", sections: getSectionsReference() });
 
   assert.match(output, /Section decoration \(closed object\):/u);
   assert.match(output, /inlineOffsetPercent[^\n]+bounds -50 through 50/u);
@@ -534,6 +545,8 @@ test("plain-text free-form help prints decoration bounds, tint mapping, and alph
   assert.match(output, /blockSizePercent[^\n]+optional; no default[^\n]+bounds 10 through 200/u);
   assert.doesNotMatch(output, /default undefined/u);
   assert.match(output, /Size guidance:[^\n]+blockSizePercent[^\n]+cannot be combined/u);
+  assert.match(output, /repeat\s+"repeat" \| "repeat-x" \| "repeat-y"; optional; no default/u);
+  assert.match(output, /Size guidance:[^\n]+"repeat-x" and "repeat-y" tile along one axis/u);
   assert.match(output, /opacity[^\n]+bounds 0 through 1/u);
   for (const [tint, token] of Object.entries(FREE_FORM_SECTION_REGISTRY.section.attrs.decoration.fields.tint.tokenByValue)) {
     assert.match(output, new RegExp(`${tint}\\s+${token}`, "u"));
@@ -578,13 +591,17 @@ test("the hero reference is the closed refined content contract with exact defau
     "title",
     "titleSize",
     "lead",
+    "leadSize",
     "primaryAction",
+    "primaryActionStyle",
     "secondaryAction",
+    "secondaryActionStyle",
     "alignment",
     "media",
     "mediaArrangement",
     "mediaPosition",
     "mediaWidth",
+    "mediaBorderWidth",
   ]);
   assert.deepEqual(
     hero.properties.filter((property) => property.required).map((property) => property.name),
@@ -601,17 +618,42 @@ test("the hero reference is the closed refined content contract with exact defau
       title: { kind: "invalid" },
       titleSize: { kind: "value", value: "normal" },
       lead: { kind: "value", value: "" },
+      leadSize: { kind: "value", value: "normal" },
       primaryAction: { kind: "invalid" },
+      primaryActionStyle: { kind: "unspecified" },
       secondaryAction: { kind: "value", value: null },
+      secondaryActionStyle: { kind: "unspecified" },
       alignment: { kind: "value", value: "start" },
       media: { kind: "value", value: null },
       mediaArrangement: { kind: "value", value: "split" },
       mediaPosition: { kind: "value", value: "after" },
       mediaWidth: { kind: "value", value: "equal" },
+      mediaBorderWidth: { kind: "unspecified" },
     },
   );
   const output = formatReferenceResult({ topic: "component", component: hero });
   assert.match(output, /title\s+string; required/u);
+  // The title and lead type steps each name their compact step (TR01418).
+  assert.deepEqual(hero.properties.find((property) => property.name === "titleSize").schema.enum, [
+    "normal",
+    "compact",
+    "display",
+  ]);
+  assert.deepEqual(hero.properties.find((property) => property.name === "leadSize").schema.enum, ["normal", "compact"]);
+  assert.match(output, /leadSize/u);
+  assert.match(output, /compact\b.*normal type step/u);
+  // One shared enum names each look; the default is marked on the option that renders it (TR01418).
+  for (const name of ["primaryActionStyle", "secondaryActionStyle"]) {
+    assert.deepEqual(hero.properties.find((property) => property.name === name).schema.enum, ["solid", "outline", "text"]);
+  }
+  const style = (name, value) =>
+    hero.properties.find((property) => property.name === name).schema.valueDescriptions[value];
+  assert.match(style("primaryActionStyle", "solid"), /default/u);
+  assert.match(style("secondaryActionStyle", "outline"), /default/u);
+  assert.doesNotMatch(style("secondaryActionStyle", "solid"), /default/u);
+  const cta = getComponentReference("cta").properties.find((property) => property.name === "buttonStyle");
+  assert.deepEqual(cta.schema.enum, ["solid", "outline", "text"]);
+  assert.match(cta.schema.valueDescriptions.solid, /default/u);
   assert.match(output, /primaryAction\.url\s+string \(safe-url\); required/u);
   for (const legacy of ["backgroundImage", "overlayOpacity", "layout", "paddingTop"]) {
     assert.equal(output.includes(legacy), false);
@@ -932,8 +974,22 @@ test("the image-row reference prints its bounds, required image fields and heigh
   assert.match(align.schema.description, /start is the left edge and end the right edge/u);
   const printed = formatReferenceResult({ topic: "component", component });
   assert.match(printed, /40px/u);
-  assert.match(printed, /never cropped or framed/u);
+  assert.match(printed, /never cropped; it is unframed unless you set mediaBorderWidth/u);
   assert.match(printed, /Width and height are required/u);
+});
+
+test("card grids and image rows frame their images with mediaBorderWidth and say it defaults to unframed (TR01421)", () => {
+  for (const type of ["card-grid", "image-row"]) {
+    const component = getComponentReference(type);
+    const frame = component.properties.find((property) => property.name === "mediaBorderWidth");
+    assert.deepEqual(frame.whenOmitted, { kind: "unspecified" });
+    assert.match(frame.schema.description, /Leave it out to keep the images unframed/u);
+    assert.match(frame.schema.description, /unlike hero and call-to-action images/u);
+    assert.equal(typeof component.example.mediaBorderWidth, "string");
+  }
+  const grid = getComponentReference("card-grid");
+  const border = grid.properties.find((property) => property.name === "borderWidth");
+  assert.match(border.schema.description, /mediaBorderWidth frames the card images instead/u);
 });
 
 test("the card-grid reference prints the image options, their sizes in rem and px and when images are cropped (TR01326)", () => {
@@ -1068,4 +1124,26 @@ test("site workflow help explains scroll-linked tall fixed headers and first-shr
   const output = formatReferenceResult({ topic: "workflow", reference });
   assert.match(output, /visible height follows scroll distance down to the minimum height/u);
   assert.match(output, /compact logo switches at the first actual shrink/u);
+});
+
+test("help component lists the call-to-action context and the media border options (TR01413)", () => {
+  const cta = getComponentReference("cta");
+  const byName = Object.fromEntries(cta.properties.map((property) => [property.name, property]));
+  assert.ok(byName.context);
+  assert.match(byName.context.schema.description, /background and border/u);
+  assert.match(byName.context.schema.description, /theme resolve/u);
+  assert.ok(byName.mediaBorderWidth);
+  assert.ok(getComponentReference("hero-section").properties.some((property) => property.name === "mediaBorderWidth"));
+  assert.match(formatReferenceResult({ topic: "component", component: cta }), /mediaBorderWidth/u);
+});
+
+test("help component card-grid describes every interaction value (TR01414)", () => {
+  const component = getComponentReference("card-grid");
+  const interaction = component.properties.find((property) => property.name === "interaction");
+  assert.deepEqual(interaction.schema.enum, ["none", "lift", "zoom", "caption-reveal", "press"]);
+  assert.deepEqual(Object.keys(interaction.schema.valueDescriptions), interaction.schema.enum);
+  const printed = formatReferenceResult({ topic: "component", component });
+  assert.match(printed, /press: .*hard offsets/u);
+  assert.doesNotMatch(printed, /\.; (lift|zoom|caption-reveal|press):/u);
+  assert.match(printed, /lift: On hover or focus a card rises and casts a shadow \(none on editorial cards\); zoom:/u);
 });

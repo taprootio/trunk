@@ -106,10 +106,11 @@ async function extraPaintEntries(nameReportEnabled) {
 /** Measure optional chrome without changing the command that accepted the appearance. */
 export async function completeChromeReport(inputs, { loadFit = loadFitReport } = {}) {
   let navigationUnavailable = true;
+  let skippedNavigationLinks;
   try {
     const { themes, appearance, resources, nameReportEnabled } = inputs;
     const input = buildChromeInput({ appearance, resources, nameReportEnabled });
-    ({ navigationUnavailable } = input);
+    ({ navigationUnavailable, skippedNavigationLinks } = input);
     const light = parseTheme(themes.light);
     const dark = parseTheme(themes.dark);
     if (!light || !dark) throw new Error("Missing accepted theme pair.");
@@ -158,7 +159,7 @@ export async function completeChromeReport(inputs, { loadFit = loadFitReport } =
         }
       }
     }
-    return { entries, badges, flags, warnings, contrast: { pairs, belowAa: flags.filter(({ code }) => code === CONTRAST_TEXT_BELOW_AA).length }, navigationUnavailable, unavailable: false };
+    return { entries, badges, flags, warnings, contrast: { pairs, belowAa: flags.filter(({ code }) => code === CONTRAST_TEXT_BELOW_AA).length }, navigationUnavailable, skippedNavigationLinks, unavailable: false };
   } catch {
     return {
       entries: { light: [], dark: [] },
@@ -167,6 +168,7 @@ export async function completeChromeReport(inputs, { loadFit = loadFitReport } =
       warnings: [CHROME_UNAVAILABLE_MESSAGE],
       contrast: { pairs: 0, belowAa: 0 },
       navigationUnavailable,
+      skippedNavigationLinks,
       unavailable: true,
     };
   }

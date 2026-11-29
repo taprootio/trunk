@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -97,6 +99,23 @@ function protoFields(source, messageName) {
   ].map((match) => camelCase(match[1]));
 }
 
+// An empty config home, so a real credential store's recorded release can never make help refuse.
+const configHome = mkdtempSync(join(tmpdir(), "taproot-site-presentation-"));
+test.after(() => rmSync(configHome, { recursive: true, force: true }));
+
+async function helpText(arguments_) {
+  let stdout = "";
+  let stderr = "";
+  const exitCode = await runCli({
+    arguments_,
+    environment: { XDG_CONFIG_HOME: configHome, HOME: configHome },
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+  });
+  assert.equal(exitCode, 0, stderr);
+  return stdout;
+}
+
 function csharpIntegerConstant(source, name) {
   const match = source.match(new RegExp(`public const int ${name} = ([0-9_]+);`, "u"));
   assert.ok(match, `${name} remains a public integer contract constant`);
@@ -105,7 +124,7 @@ function csharpIntegerConstant(source, name) {
 
 test("the presentation references expose examples accepted by their executable validators", async () => {
   await assert.doesNotReject(() => assertPresentationExamples());
-  assert.match(getThemeReference().espalierVersion, /^7\.[345]\.0$/u);
+  assert.match(getThemeReference().espalierVersion, /^7\.[3-8]\.0$/u);
   const normalizedFooter = validateFooterDocument(FOOTER_EXAMPLE);
   assert.equal(normalizedFooter.featureImage.alt, FOOTER_EXAMPLE.featureImage.alt);
   assert.equal(normalizedFooter.light.backgroundPresentation, "FOOTER_BACKGROUND_PRESENTATION_COVER");
@@ -154,7 +173,7 @@ test("theme help publishes the installed settable properties, including shared h
       "--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color",
       ...(reference.espalierVersion !== "7.3.0"
         ? ["--esp-badge-link-color", "--esp-badge-link-focus-color", "--esp-badge-link-hover-color"] : []),
-      ...(reference.espalierVersion === "7.5.0" ? [
+      ...(["7.6.0", "7.7.0", "7.8.0"].includes(reference.espalierVersion) ? [
         "--esp-badge-link-focus-ring-color",
         ...["link", "link-hover", "link-focus"].flatMap(state =>
           ["background", "border-color"].map(property => `--esp-badge-${state}-${property}`)
@@ -167,6 +186,10 @@ test("theme help publishes the installed settable properties, including shared h
   assert.ok(breadcrumbStroke);
 
   const text = formatPresentationReference(reference);
+  assert.match(text, /^Elevation$/mu);
+  assert.match(text, /three levels/u);
+  assert.match(text, /interaction press/u);
+  assert.match(text, /"--esp-shadow-2-geometry": "4px 4px 0"/u);
   assert.match(text, /^Component properties$/mu);
   assert.match(text, /componentProperties at a scheme root or within one of its contexts/u);
   assert.match(text, /semantic token name.*"source":"analogous-left","lightness":"border"/u);
@@ -181,11 +204,53 @@ test("theme help publishes the installed settable properties, including shared h
   const wanted = ["--esp-blockquote-bar-color", "--esp-blockquote-glyph-color",
     ...[1, 2, 3, 4].map((level) => `--esp-heading-${level}-color`)];
   assert.ok(wanted.every((name) => reference.componentProperties.some((entry) => entry.name === name)));
+  // Espalier 7.6.0's settable properties reach help theme from the manifest alone (TR01411, TR01414–TR01416).
+  const added = [
+    "--esp-menu-item-hover-indicator-color", "--esp-menu-item-active-indicator-color",
+    ...[1, 2, 3].map((level) => `--esp-shadow-${level}-geometry`),
+    "--esp-box-shadow", "--esp-button-shadow", "--esp-button-border-width", "--esp-button-press-offset",
+    "--esp-ordered-list-marker-style", "--esp-list-marker-color",
+    "--esp-blockquote-bar-width", "--esp-blockquote-shadow", "--esp-blockquote-font-family",
+    ...[1, 2, 3, 4].map((level) => `--esp-heading-${level}-mark-color`), "--esp-heading-mark-height",
+    "--esp-code-border-style", "--esp-code-border-color", "--esp-code-background",
+    "--esp-footer-brand-hover-background", "--esp-footer-link-hover-bg", "--esp-section-decoration-repeat",
+  ];
+  assert.deepEqual(added.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+  // Espalier 7.7.0 adds these (TR01418–TR01421); they reach help theme from the manifest alone.
+  const addedIn770 = [
+    "--esp-button-hover-offset", "--esp-button-hover-shadow", "--esp-button-focus-color",
+    "--esp-button-focus-width", "--esp-button-focus-offset",
+    "--esp-blockquote-frame", "--esp-blockquote-glyph-size", "--esp-blockquote-surface",
+    "--esp-code-border-width", "--esp-code-shadow", "--esp-ordered-list-marker-frame",
+    "--esp-footer-heading-background",
+  ];
+  if (["7.7.0", "7.8.0"].includes(reference.espalierVersion)) {
+    assert.deepEqual(addedIn770.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+  }
+  // Espalier 7.8.0 adds these (TR01425); the rows reach help theme from the manifest, and the footer one reaches help footer.
+  const addedIn780 = [
+    "--esp-button-shadow-color", "--esp-button-outline-background", "--esp-button-outline-border-color",
+    "--esp-footer-heading-color",
+  ];
+  if (reference.espalierVersion === "7.8.0") {
+    assert.deepEqual(addedIn780.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+    for (const name of addedIn780) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+    assert.ok(text.includes("--esp-footer-heading-color (esp-footer)"));
+    assert.match(text, /--esp-button-shadow-color recolors the theme elevation levels used for button rest and hover.*focus glow keep the theme's shadow color.*raw CSS shadow keeps its declared color.*outline button casts the theme shadow only when the theme sets --esp-button-outline-background in componentProperties/u);
+    const footerHelp = await helpText(["help", "footer"]);
+    assert.ok(footerHelp.includes("--esp-footer-heading-color (esp-footer)"), "help footer lists the footer heading color");
+    const heroHelp = await helpText(["help", "component", "hero-section"]);
+    assert.match(heroHelp, /secondary action is an outline button by default.*only when the theme sets --esp-button-outline-background.*solid style it keeps the theme shadow/u);
+    assert.match(heroHelp, /fits the resting label and border to the fill.*border color sets the resting border with or without a fill.*only when the theme sets --esp-button-outline-background/u);
+  }
   const guidance = reference.headingAndQuoteColors.join(" ");
   assert.match(guidance, /native h1–h4 under esp-root.*published page title.*recipe card title/u);
   assert.match(guidance, /slotted product-grid title.*shadow headings.*chrome headings keep the semantic headings color/u);
   assert.match(guidance, /authored h3 as h3.*normalizes it to h2.*h2 color/u);
-  assert.match(guidance, /glyph follows the bar when unset.*quote fill stays at layer1/u);
+  assert.match(guidance, /glyph follows the bar when unset.*quote fill defaults to layer 1.*--esp-blockquote-surface/u);
+  assert.match(guidance, /--esp-blockquote-font-family sets the font of the quote's own paragraphs and lists/u);
+  assert.match(guidance, /guidance about the per-level heading tokens.*--esp-footer-heading-color sets the footer heading ink/u);
+  assert.match(guidance, /native --esp-heading-N-color overrides.*footer heading color is checked at WCAG 4\.5:1.*footer surface.*heading fill/u);
   assert.match(guidance, /background at APCA Lc 60.*recipe card paints on layer1.*lower contrast/u);
   for (const line of reference.headingAndQuoteColors) assert.ok(text.includes(line));
 });
@@ -1096,4 +1161,60 @@ test("footer logoVariant is strict for authoring and tolerant only for stored re
   const reference = getFooterReference();
   assert.ok(reference.messages.find(message => message.name === "FooterSettings").fields.some(field => field.name === "logoVariant"));
   assert.match(formatPresentationReference(getAppearanceReference()), /Light-background logo/u);
+});
+
+test("theme help explains the status-color rule, the context limit and statusWarningPaints", async () => {
+  let stdout = "";
+  const exitCode = await runCli({
+    arguments_: ["help", "theme", "--json"],
+    environment: {},
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: () => {} },
+  });
+  assert.equal(exitCode, 0);
+  const text = JSON.stringify(JSON.parse(stdout).reference);
+  assert.match(text, /closer than 0\.045 apart in OKLab/u);
+  assert.match(text, /re-rendered at the action color's lightness stop/u);
+  assert.match(text, /a context cannot set its own/u);
+  assert.match(text, /statusWarningPaints/u);
+  assert.match(text, /status-color warning in a context that renders no status UI may stay/u);
+});
+
+test("rendered theme help says where the box image paints and how to fade or remove it (TR01419)", async () => {
+  let stdout = "";
+  const exitCode = await runCli({
+    arguments_: ["help", "theme"],
+    environment: {},
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: () => {} },
+  });
+  assert.equal(exitCode, 0);
+  const line = stdout.split("\n").find((entry) => entry.includes("boxBackgroundImage ") && entry.includes("painted"));
+  assert.match(line, /painted above each box's fill/u);
+  assert.match(line, /--esp-box-background\) shows that instead; no Taproot template does/u);
+  assert.match(line, /Removing boxBackgroundImage removes the image/u);
+  assert.match(stdout, /boxBackgroundImageOpacity\s.*fading it over each box's fill/u);
+  assert.doesNotMatch(line, /settable/u);
+});
+
+test("theme help says which surfaces a root layer pin reaches", async () => {
+  let stdout = "";
+  await runCli({
+    arguments_: ["help", "theme", "--json"],
+    environment: {},
+    stdout: { write: (chunk) => { stdout += chunk; } },
+    stderr: { write: () => {} },
+  });
+  const text = JSON.stringify(JSON.parse(stdout).reference);
+  assert.match(text, /A root layer pin therefore reaches the header and footer contexts and the header drawer/u);
+});
+
+test("the decoration repeat keywords are Espalier's allowed values minus no-repeat (TR01421)", () => {
+  const { tokens } = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8"));
+  const property = tokens.find((token) => token.name === "--esp-section-decoration-repeat");
+  const registry = JSON.parse(readFileSync(new URL("../src/content/free-form-section-registry.json", import.meta.url), "utf8"));
+  assert.deepEqual(
+    registry.section.attrs.decoration.fields.repeat.values,
+    property.allowedValues.filter((value) => value !== "no-repeat"),
+  );
 });

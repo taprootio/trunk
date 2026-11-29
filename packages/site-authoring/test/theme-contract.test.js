@@ -433,6 +433,8 @@ test("footer draft hashes agree with the shared cross-port vectors", async conte
     "explicitLinkCtaStyle",
     "buttonCtaStyle",
     "buttonWithCta",
+    "explicitHoverGrowOff",
+    "hoverGrowOn",
   ]);
   for (const vector of footerDraftVectors.vectors) {
     await context.test(vector.name, () => {
@@ -462,6 +464,8 @@ test("footer v8 normalizes omitted defaults and retains span intent", () => {
   );
   assert.equal(computeFooterDraftHash({ logoBox: null, alignment: { wide: {} } }), computeFooterDraftHash({}));
   assert.notEqual(computeFooterDraftHash({ logoBox: "natural" }), computeFooterDraftHash({}));
+  assert.equal(computeFooterDraftHash({ brandHoverGrow: false }), computeFooterDraftHash({}));
+  assert.notEqual(computeFooterDraftHash({ brandHoverGrow: true }), computeFooterDraftHash({}));
   assert.notEqual(computeFooterDraftHash({ alignment: { wide: { horizontal: "start" } } }), computeFooterDraftHash({}));
   assert.notEqual(
     computeFooterDraftHash({ bottomAlignment: { stacked: { textAlign: "auto" } } }),
@@ -921,7 +925,7 @@ test("each kind of contrast warning names the token its own remedy retunes, and 
 test("status-color proposals made together never give two families the same color (TR01189)", async () => {
   const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
   const same = "#b0005a";
-  const intents = { danger: same, warning: same, success: same, info: same };
+  const intents = { danger: same, warning: same, success: same };
   const light = { ...defaults.light.theme, intents };
   // Both schemes collide the same way, as an author who copies intents across does.
   const dark = { ...defaults.dark.theme, intents };
@@ -935,7 +939,9 @@ test("status-color proposals made together never give two families the same colo
   assert.equal(new Set(proposed.map((match) => match[1])).size, proposed.length);
   // Taken together they leave no collision among the families they retune
   // that was not already there.
-  assert.equal(proposed.length, 3, values.join(", "));
+  assert.equal(proposed.length, 2, values.join(", "));
+  // Danger moves last, so it is the family left alone.
+  assert.ok(proposed.every((match) => match[1] !== "danger"));
   const retuned = { ...light, intents: { ...light.intents, ...Object.fromEntries(proposed.map((match) => [match[1], match[2]])) } };
   const after = (await validateAndLintThemePair(retuned, dark)).warnings
     .filter((warning) => /^light: Status colors/u.test(warning));

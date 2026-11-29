@@ -332,6 +332,12 @@ function enumValue(value, allowed, zero, code, field) {
   return value;
 }
 
+// TR01420: an absent count is null, never 0, so a caller can tell "not reported" from "none".
+function optionalCount(value) {
+  const numeric = typeof value === "string" && value !== "" ? Number(value) : value;
+  return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : null;
+}
+
 function safeCount(value) {
   const numeric = typeof value === "string" ? Number(value) : value;
   return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : 0;
@@ -1928,6 +1934,7 @@ export function normalizeDeployment(value) {
     completedAt: text(deployment.completedAt),
     errorMessage: text(deployment.errorMessage),
     pageCount: safeCount(deployment.pageCount),
+    pagesGenerated: optionalCount(deployment.pagesGenerated),
     phaseTimings: normalizePhaseTimings(deployment.phaseHistory),
     // Identical requests coalesced into this deployment inside its settling
     // window (TR00839). Zero for a deployment that never anchored one.

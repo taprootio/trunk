@@ -56,13 +56,15 @@ export function imageDescriptionOptions(invocation = {}) {
     });
   }
   const expectedRevision = normalizeImageDescriptionRevision(invocation.expectedRevision);
-  if (expectedRevision === undefined) {
+  const onlyIfMissing = invocation.onlyIfMissing === true;
+  // --if-missing without a revision reads the image first, so the write still carries the revision it saw.
+  if (expectedRevision === undefined && (invocation.expectedRevision !== undefined || !onlyIfMissing)) {
     throw new SiteAuthoringError("media.image_revision_required",
-      "Supply --expected-revision from the image's list/get result, as a nonnegative int64 decimal integer.", {
+      "Supply --expected-revision from the image's list/get result, as a nonnegative int64 decimal integer, "
+        + "or pass --if-missing alone to write at the revision the CLI reads.", {
         field: "expectedRevision", exitCode: 2,
       });
   }
-  const onlyIfMissing = invocation.onlyIfMissing === true;
   if (onlyIfMissing && description.trim() === "") {
     throw new SiteAuthoringError("media.image_condition_clear", "--if-missing cannot clear a description.", {
       field: "onlyIfMissing", exitCode: 2,

@@ -84,6 +84,7 @@ import {
   getDesignBlueprint,
   getFooterReference,
   getPageTypeReference,
+  getSectionsReference,
   getSettingsReference,
   getThemeReference,
   getTokenReference,
@@ -91,6 +92,7 @@ import {
   listComponentTypeReferences,
   listDesignBlueprints,
   listPageTypeReferences,
+  PAGE_SOURCE_CONFLICT_RULE,
   DESIGN_TYPES,
   PAGE_TYPES,
   REFERENCE_TOPICS,
@@ -149,18 +151,31 @@ const VERBS = Object.freeze([
       "With no directory, checks the pulled workspace taproot-site.json names; with one, checks that directory, which "
       + "is either an offline fixture (manifest.fixture.json) or a pulled workspace. Every page source, the theme, "
       + "appearance, header, brand, footer, navigation, redirects, and forms are checked with the validators the "
-      + "pushes use, and every problem is reported at once in error.problems (each with its file, code, and field) "
-      + "rather than one per run. A pulled workspace is checked offline against the pages (generated ones included, "
+      + "pushes use, and the refusing validators' findings are reported at once in error.problems (each with its code and "
+      + "optional field, a file for most findings, and a line for a Markdown page when the problem has a source line) rather than one per run: "
+      + "every problem in a .pm.json page, and every section decoration, background and section-owned image problem "
+      + "in a free-form Markdown page. An ordinary .pm.json document finding carries a "
+      + "file-qualified field (pages/post.pm.json:data.body), so read the source path from field; a refusal that merges "
+      + "several files' problems also adds file, and drops field when it only repeats file. A .pm.json recipe step finding "
+      + "is the other shape: it carries file plus a document-relative field. Any other Markdown problem "
+      + "stops that file at its first, and so does a decoration or background problem in a typed page such as an "
+      + "article; recipe steps report all of theirs. The JSON keeps the problems that fit its size budget and reports "
+      + "problemCount and problemsTruncated, error.problems holds at most 5,000, and stderr lists the problems kept. "
+      + "A pulled workspace is checked offline against the pages (generated ones included, "
       + "so navigation to a folder index resolves), images, and baselines its manifests recorded at the pull. "
       + "A link whose address is only http(s):// plus its own text (left by older editor autolinking) is reported in "
       + "linkWarnings without refusing; pages push reports the same for the pages it sends. "
       + "The site checks that can run offline are reported in findings (a rule id, severity, file, and the value "
       + "found, such as link.page_missing for a link to a page the workspace does not have) and never refuse a "
       + "warning. For a free-form page they include the page-structure rules: seo.h1_missing when no heading, banner "
-      + "title or hero title is the page's h1, seo.h1_demoted when a # heading is published as an h2 because the "
+      + "title or hero title is the page's h1, seo.h1_demoted when a # heading or a hero title is published as an h2 because the "
       + "banner's overlay text, a hero title or an earlier # heading already is the h1 (detail names which), "
       + "seo.heading_renumbered and seo.heading_before_title for headings published at another level, "
-      + "a11y.link_text_empty. Image-default completeness (a11y.image_default_missing) needs the site's own image "
+      + "a11y.link_text_empty. validate cannot see an integration placement's rendered h1, because a placement carries no "
+      + "HTML in the document: an earlier placement can make a level-1 heading (a Markdown page has no placement syntax) "
+      + "or a hero title render as an h2 without an seo.h1_demoted finding, and a page whose only h1 comes from a "
+      + "placement can still receive seo.h1_missing, so check the published page for those. Adopted fragments are "
+      + "different: their stored HTML is visible to validate and can trigger seo.h1_demoted. Image-default completeness (a11y.image_default_missing) needs the site's own image "
       + "records, so plain validate lists it in siteChecks.skipped with imageCheckReason; validate --site reads those "
       + "records and reports each undescribed image the workspace places in imageFindings, with the exact 'media images "
       + "describe' command for its fix (notInSiteLibrary lists placed ids that are not in the site's library: deleted, another site's, or owned media such as a copied video poster, on which no description can be set). Placement alt strings "
@@ -198,7 +213,8 @@ const VERBS = Object.freeze([
       + "The issued sign-in is written to credentials.json under $XDG_CONFIG_HOME/taproot-site/ (falling back to "
       + "~/.config/taproot-site/), directory 0700 and file 0600, one per API origin, replacing any sign-in already "
       + "stored for that origin. The secret itself is never displayed, logged, or placed in the JSON result: the "
-      + "result names the credential by id and display prefix only. "
+      + "result names the credential by id and display prefix only. The display prefix is tr_live_ for production Taproot "
+      + "and tr_test_ for any other Taproot, so a tr_test_ credential can never act on production. "
       + "The sign-in authorizes nothing on any site — it lists the account's sites and exchanges itself for "
       + "short-lived site credentials. It expires after 24 hours without a successful exchange, and any "
       + "expiry the approver chose bounds that: using the CLI keeps it alive, but never past their date. "
@@ -238,9 +254,14 @@ const VERBS = Object.freeze([
     configFree: true,
     positionals: "siteSelector",
     note: "Accepts a site id, an exact name, or an unambiguous case-insensitive name, and records the choice as "
-      + "siteId in taproot-site.json — creating that file in the current directory when there is not one yet — "
-      + "together with the site's authoringSurface, which is what lets a later verb refuse offline when the site "
-      + "cannot take it. Two sites sharing a name is refused rather than guessed: pass the site id instead.",
+      + "siteId in the taproot-site.json found in this or a parent directory, keeping its workspaceDir; it creates "
+      + "one in the current directory only when none is found. It also records "
+      + "the site's authoringSurface, which is what lets a later verb refuse offline when the site "
+      + "cannot take it. Two sites sharing a name is refused rather than guessed: pass the site id instead. "
+      + "A leading --config <path> chooses the file to rewrite instead: use rewrites that file, keeping its workspaceDir, "
+      + "and the file must already exist (config.not_found otherwise); it never creates one there. When the parent "
+      + "chain holds more than one taproot-site.json, discovery refuses with config.ambiguous, and a leading "
+      + "--config <path> chooses the intended one.",
   },
   {
     name: VERB_WHOAMI,
@@ -255,7 +276,8 @@ const VERBS = Object.freeze([
     note: "Answers entirely from local state — the stored sign-in and the configuration — so it still works when the "
       + `network or the credential does not. Reports whether ${PUBLISH_KEY_ENVIRONMENT_VARIABLE} is set, but never `
       + "its value. The sign-in secret is never printed; the credential is named by id and display prefix, which are "
-      + "what an owner needs to revoke it.",
+      + "what an owner needs to revoke it. The display prefix is tr_live_ for production Taproot and tr_test_ for any "
+      + "other Taproot.",
   },
   {
     name: VERB_CHANGELOG,
@@ -300,7 +322,10 @@ const VERBS = Object.freeze([
     note: "Every page path keeps exactly one authoritative source. A page whose manifest entry names a source that is "
       + "still on disk keeps that file, so pull never writes a '.pm.json' beside a tracked '.md'. "
       + "For a page tracked as Markdown the site's own document is kept as internal state under "
-      + "'.taproot-site-state/' instead; it is never a page source and is never pushed. "
+      + "'.taproot-site-state/' instead; it is never a page source and is never pushed, and you can ignore that "
+      + "folder in version control. "
+      + "A manifest entry that was never saved (no pageId) and whose source is still on disk is kept, not dropped; "
+      + "the result lists these as keptPendingPages, and 'pages push' creates them. "
       + "To change a page's source format, remove the tracked source and author the other format beside it — two "
       + "editable sources for one path is a refusal, not a guess. "
       + "Markdown is deliberately one-way, so a page edited on the site since the last pull cannot be rewritten as "
@@ -410,7 +435,8 @@ const VERBS = Object.freeze([
       + "already has under another name is refused (authors.handle_taken); under the same name it succeeds with "
       + "existing: true. A link or image is compared only when its option was passed, so repeating a command after "
       + "someone added a link still succeeds; a passed value that differs is refused with authors.handle_taken and "
-      + "points at 'authors set'. authors.json is updated with the new author.",
+      + "points at 'authors set'. Site authors have no Taproot account or follow button. "
+      + "authors.json is updated with the new author.",
   },
   {
     name: VERB_AUTHORS_SET,
@@ -470,6 +496,7 @@ const VERBS = Object.freeze([
       + "saved, with completedWrites naming what was written; throttling or a denied write stops further writes and "
       + "exits 0. Once images are set, nextStep is approve while any selected page holds a draft and deploy --staging "
       + "otherwise. "
+      + "Repeating the author a page already has sends no author update. "
       + "A page is created without an author unless its source names one ('author:' in the front matter, or 'pages "
       + "meta set --author'); the pages created that way are listed in pages.authorless with how to credit them, except one whose "
       + "typed source names a displayAuthor (a site author's handle the byline shows instead of the member). "
@@ -843,11 +870,11 @@ const VERBS = Object.freeze([
     capabilities: [CAPABILITY_CONTENT],
     surfaceCapabilities: { [SURFACE_DOCS_PRESENTATION]: [CAPABILITY_DESIGN] },
     tokens: ["media", "images", "describe"],
-    summary: "Save or clear an image-owned default with its expected revision.",
+    summary: "Save or clear an image-owned default, fenced by its revision.",
     positionals: "imageId",
     imageDescriptionOptions: true,
     json: true,
-    note: "Supply exactly one of --description and --clear, plus --expected-revision from list/get. "
+    note: "Supply exactly one of --description and --clear, plus --expected-revision from list/get, or --if-missing alone to write at the revision the CLI reads. "
       + "Text is outer-trimmed and limited by the server to 1000 Unicode scalar values; blank text clears to null. "
       + "--if-missing is checked atomically on the server and cannot clear. A conflict never retries or overwrites another edit. "
       + "This changes the reusable image default, never a page-body override. Existing published output changes only after deployment.",
@@ -901,6 +928,13 @@ const VERBS = Object.freeze([
       + "the staged release stored and returns it as siteHealth, the object 'health --staging' returns: each warning, the ones "
       + "new since production marked newSinceProduction, with a fix. A warning never fails the deploy, and a report that cannot be "
       + "read is siteHealth with available false; fix every new warning and stage again before handing the release to the owner. "
+      + "The four page counts differ. deployment.pageCount is the authored pages the release publishes, the number "
+      + "counted against the published-pages allowance; on a Standard site it leaves out the home page, the 404 page "
+      + "and generated pages. deployment.pagesGenerated is the pages this deployment "
+      + "rendered, and is null when the server reports none (a production promotion of a staged output, a failed "
+      + "deployment, or an older record); null is not 0. selection.stagedPageCount is the pages selected for this "
+      + "deploy. readiness.pageEstimate.plannedPageCount is the pages staging would generate, the number charged "
+      + "against the pages-generated allowance. "
       + STAGING_REVIEW_SESSION_NOTE,
   },
   {
@@ -944,7 +978,7 @@ const VERBS = Object.freeze([
     deliveryOptions: true,
     note: "A completed deployment job is not a verified delivery. This read-only check reads the target the way a "
       + "visitor does and reports each dimension separately: the latest completed deployment for the target, HTTP "
-      + "delivery of the authored routes (from the workspace manifest, bounded), the favicon, images, module "
+      + "delivery of the authored routes (the pages the workspace manifest links, bounded), the favicon, images, module "
       + "preloads and site bundle they reference, internal link targets, accidental local-only references, and the "
       + "pinned runtime (its version, entry module and capability modules), plus a browser "
       + "dimension that runs only when Playwright is installed and is reported as unchecked otherwise. --staging "
@@ -1196,8 +1230,8 @@ function verbHelp(verb) {
     : verb.imageDescriptionOptions
     ? `\n  --description <text>   Set the shared image default; --description=<text> accepts leading hyphens.
   --clear                Clear the default instead of supplying --description.
-  --expected-revision <n> Required decimal revision from list/get, including 0.
-  --if-missing           Save only while the stored default is still null; cannot clear.`
+  --expected-revision <n> Decimal revision from list/get, including 0. It counts description text changes, so a cleared description is not 0. Optional with --if-missing, which reads it.
+  --if-missing           Save only while the stored default has no text; cannot clear. Without --expected-revision it reads the image first.`
     : "";
   const authorOptions = verb.authorOptions
     ? `\n  --name <text>        The name readers see on the byline${verb.authorSet ? "" : " (required)"}.
@@ -1441,6 +1475,7 @@ function parseReferenceArguments(arguments_) {
   if (
     (
       topic === "pages"
+      || topic === "sections"
       || topic === "components"
       || topic === "designs"
       || topic === "nav"
@@ -1485,7 +1520,9 @@ function referenceResult(parsed) {
     case "topics":
       return { ...result, topic: "topics", topics: REFERENCE_TOPICS };
     case "pages":
-      return { ...result, topic: "page-types", pageTypes: listPageTypeReferences() };
+      return { ...result, topic: "page-types", pageTypes: listPageTypeReferences(), sourceRule: PAGE_SOURCE_CONFLICT_RULE };
+    case "sections":
+      return { ...result, topic: "sections", sections: getSectionsReference() };
     case "components":
       return { ...result, topic: "component-types", components: listComponentTypeReferences() };
     case "designs":

@@ -41,9 +41,8 @@ export function usableDescription(value) {
   return [...quoted].length > MAXIMUM_QUOTED_SCALARS || sanitizeDiagnostic(quoted, "") !== quoted ? undefined : text;
 }
 
-function describeCommand(imageId, text, revision) {
-  return `${CLI_BINARY_NAME} media images describe ${imageId} --description=${shellQuote(text)}`
-    + ` --expected-revision ${revision} --if-missing`;
+function describeCommand(imageId, text) {
+  return `${CLI_BINARY_NAME} media images describe ${imageId} --description=${shellQuote(text)} --if-missing`;
 }
 
 /** Production's report changes only when the owner promotes a release, so a fix for it says so. */
@@ -82,9 +81,8 @@ export function buildImageFinding({ imageId, name, descriptionRevision, hasDefau
     return {
       ...base,
       ...needs,
-      fix: `This image's state could not be read. Run ${CLI_BINARY_NAME} media images get ${imageId} for its description `
-        + "revision, then save the description with media images describe, passing --expected-revision and --if-missing, "
-        + `and run ${CLI_BINARY_NAME} deploy --staging to refresh the report${promotionNote(environment)}.`,
+      fix: `This image's state could not be read. Save the description with ${CLI_BINARY_NAME} media images describe ${imageId}, `
+        + `passing --description and --if-missing, and run ${CLI_BINARY_NAME} deploy --staging to refresh the report${promotionNote(environment)}.`,
     };
   }
   const common = { ...base, descriptionRevision, imageAvailable: true };
@@ -102,15 +100,15 @@ export function buildImageFinding({ imageId, name, descriptionRevision, hasDefau
       currentlyDescribed: false,
       needsDescription: true,
       fix: "This image has no description and its placements carry no usable alt text. Write one, then save it with "
-        + `${CLI_BINARY_NAME} media images describe ${imageId}, passing --description, --expected-revision ${descriptionRevision} `
-        + `and --if-missing, then run ${CLI_BINARY_NAME} deploy --staging to refresh the report${promotionNote(environment)}.`,
+        + `${CLI_BINARY_NAME} media images describe ${imageId}, passing --description and --if-missing, `
+        + `then run ${CLI_BINARY_NAME} deploy --staging to refresh the report${promotionNote(environment)}.`,
     };
   }
   return {
     ...common,
     currentlyDescribed: false,
     suggestedDescription: suggestion,
-    fix: describeCommand(imageId, suggestion, descriptionRevision),
+    fix: describeCommand(imageId, suggestion),
   };
 }
 

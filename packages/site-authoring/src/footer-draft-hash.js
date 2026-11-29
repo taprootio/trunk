@@ -85,6 +85,7 @@ export function computeFooterDraftHash(settings = {}) {
   append(canonical, settings.brandSize || "standard");
   append(canonical, resolveFooterLogoScale(settings.logoScale, settings.brandSize).canonical);
   append(canonical, normalizeFooterLogoBox(settings.logoBox));
+  append(canonical, settings.brandHoverGrow === true);
   appendAlignment(canonical, settings.alignment);
   appendAlignment(canonical, settings.brandAlignment);
   appendAlignment(canonical, settings.asideAlignment);

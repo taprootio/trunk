@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import corpus from "./fixtures/image-reference-corpus.json" with { type: "json" };
-import { placedImageIds } from "../src/placed-image-ids.js";
+import { decorationOnlyImageIds, placedImageIds } from "../src/placed-image-ids.js";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -16,6 +16,17 @@ for (const testCase of corpus) {
     assert.deepEqual(placedImageIds(testCase.templateType, testCase.wire), testCase.ids);
   });
 }
+
+test("an id placed only as a section decoration is reported as decoration only (TR01421)", () => {
+  const section = (decorationId, ...content) => ({
+    type: "section", attrs: { decoration: { image: { imageId: decorationId } }, background: { image: { imageId: B } } }, content,
+  });
+  const body = doc(section(A), section(B.toUpperCase(), image(A)));
+  // Both ids are placed. A is also content (an image node), and B is also a section background, which is content.
+  assert.deepEqual(placedImageIds("free-form", { body }), [A, B]);
+  assert.deepEqual(decorationOnlyImageIds("free-form", { body: doc(section(A)) }), [A]);
+  assert.deepEqual(decorationOnlyImageIds("free-form", { body }), []);
+});
 
 test("an unknown template type, or an integration-managed page, places nothing", () => {
   for (const templateType of ["integration-managed", "profile-home", "unknown", "", undefined, null, 7]) {

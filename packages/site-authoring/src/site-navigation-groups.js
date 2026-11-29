@@ -15,6 +15,22 @@ export function canStyleNavigationAsButton(kind, hasChildren, kinds = SITE_NAVIG
 export function canPlaceNavigationAtHeaderEnd(kind, depth, hasChildren, kinds = SITE_NAVIGATION_KINDS) {
     return depth === 1 && canStyleNavigationAsButton(kind, hasChildren, kinds);
 }
+/** A page link takes its page's path; an unresolved page gets "" and renders without a link. */
+export function resolveNavigationUrl(item, urlsByResourceId, kinds) {
+    if (item.kind === kinds.externalUrl)
+        return item.externalUrl ?? "";
+    if (item.kind === kinds.page)
+        return urlsByResourceId.get(item.resourceId ?? "") ?? "";
+    return "";
+}
+/** Attach a url to every item. Generator rendering and the CLI's chrome check both call this. */
+export function resolveNavigationItems(items, urlsByResourceId, kinds) {
+    return (items ?? []).map((item) => ({
+        ...item,
+        url: resolveNavigationUrl(item, urlsByResourceId, kinds),
+        children: resolveNavigationItems(item.children, urlsByResourceId, kinds),
+    }));
+}
 /** Rendering treatment after the navigation tree has been prepared. */
 export function describeHeaderNavigationItem(item, kinds, buttonAppearance) {
     const group = item.kind === kinds.groupHeader || (item.children?.length ?? 0) > 0;

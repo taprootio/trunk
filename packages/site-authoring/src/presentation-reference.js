@@ -300,8 +300,17 @@ const THEME_GROUPS = Object.freeze([
         "How strongly the page background image shows, from 0 (invisible) to 1 (fully opaque).",
         { minimum: 0, maximum: 1 },
       ),
-      themeField("boxBackgroundImage", "Optional inherited box-surface background image."),
-      themeField("boxBackgroundImageOpacity", "Optional box background opacity.", { minimum: 0, maximum: 1 }),
+      themeField(
+        "boxBackgroundImage",
+        "Optional background image on every box, painted above each box's fill. A component that sets its own box "
+          + "background (--esp-box-background) shows that instead; no Taproot template does. Removing "
+          + "boxBackgroundImage removes the image.",
+      ),
+      themeField(
+        "boxBackgroundImageOpacity",
+        "How strongly the box background image shows, from 0 (invisible) to 1 (fully opaque), fading it over each box's fill.",
+        { minimum: 0, maximum: 1 },
+      ),
       themeField("vellumOpacity", "Optional modal-vellum opacity.", { minimum: 0, maximum: 1 }),
       themeField("vellumBackgroundImage", "Optional inherited vellum background image."),
       themeField("vellumBackgroundImageOpacity", "Optional vellum image opacity.", { minimum: 0, maximum: 1 }),
@@ -368,7 +377,9 @@ export const ROLE_RESOLUTION = Object.freeze({
     "Otherwise the Espalier default mapping applies.",
     "A context rebinds roles, lightness, tones and pins for one zone with the same precedence inside that zone. A root "
     + "pin applies inside every context unless that context pins the token itself. theme resolve shows the inherited "
-    + "pin as inherited_pin.",
+    + "pin as inherited_pin. A root layer pin therefore reaches the header and footer contexts and the header drawer "
+    + "(the header bar and footer paint their context's layer2, the drawer and vertical rail paint layer1) unless that "
+    + "context pins the layer itself.",
   ]),
 });
 
@@ -413,10 +424,18 @@ function assertExampleContrast(theme, scheme) {
 
 const HEADING_AND_QUOTE_COLORS = Object.freeze([
   "Per-level colors apply to native h1–h4 under esp-root, including prose, folder, archive, not-found, docs, and profile headings. The published page title uses the h1 color and the recipe card title uses the h2 color. Ingredients and group headings use their own rendered levels.",
-  "Light-DOM component headings can inherit those colors, such as a slotted product-grid title. Component shadow headings and locally styled chrome headings keep the semantic headings color.",
+  "Light-DOM component headings can inherit those colors, such as a slotted product-grid title. Component shadow headings and locally styled chrome headings keep the semantic headings color. This is guidance about the per-level heading tokens: --esp-footer-heading-color sets the footer heading ink.",
   "The editor and app draft preview color an authored h3 as h3. If publishing normalizes it to h2, the published page uses the h2 color.",
-  "Set --esp-blockquote-bar-color for the quote bar and --esp-blockquote-glyph-color for the glyph. The glyph follows the bar when unset. The quote fill stays at layer1.",
-  "Espalier measures heading overrides against the scheme or context background at APCA Lc 60. The recipe card paints on layer1, where the same heading may have lower contrast.",
+  "Set --esp-blockquote-bar-color for the quote bar and --esp-blockquote-glyph-color for the glyph. The glyph follows the bar when unset. --esp-blockquote-font-family sets the font of the quote's own paragraphs and lists. The quote fill defaults to layer 1, and --esp-blockquote-surface (layer1, layer2 or background) sets it.",
+  "Espalier measures the native --esp-heading-N-color overrides against the scheme or context background at APCA Lc 60. The footer heading color is checked at WCAG 4.5:1 against the footer surface, or against the heading fill when one is set. The recipe card paints on layer1, where the same heading may have lower contrast.",
+]);
+
+/** TR01414: one elevation scale; components take a level, never their own geometry. */
+const ELEVATION_RULE = Object.freeze([
+  "Shadows have three levels, --esp-shadow-1 to --esp-shadow-3. A scheme root or a context sets each level's offsets and blur with --esp-shadow-N-geometry (an inline offset, a block offset and an optional blur), and every consumer of that level there follows. --esp-button-shadow-color recolors the theme elevation levels used for button rest and hover; other elevations and the focus glow keep the theme's shadow color, and a raw CSS shadow keeps its declared color. An outline button casts the theme shadow only when the theme sets --esp-button-outline-background in componentProperties.",
+  "A component that takes a shadow takes a level (none, 1, 2 or 3), never its own geometry: --esp-box-shadow and --esp-button-shadow are examples. Raised and elevated sections, boxes and cards read the same levels.",
+  "A card grid with interaction press rests on level 2, moves 0.125rem toward its shadow on hover and shows level 1, and moves 0.25rem with no shadow when pressed. It looks like a press when levels 1 and 2 are hard offsets, so set the geometry to match the steps.",
+  'Example componentProperties for a hard-offset look: {"--esp-shadow-1-geometry": "2px 2px 0", "--esp-shadow-2-geometry": "4px 4px 0"}.',
 ]);
 
 export function getThemeReference() {
@@ -432,6 +451,7 @@ export function getThemeReference() {
     groups: THEME_GROUPS,
     componentProperties: structuredClone(getSettableComponentProperties()),
     headingAndQuoteColors: HEADING_AND_QUOTE_COLORS,
+    elevationRule: ELEVATION_RULE,
     vocabulary: {
       roles: ROLE_NAMES,
       colorSources: COLOR_SOURCES,
@@ -452,9 +472,27 @@ export function getThemeReference() {
       "Add named contexts for whole zones, including inverted zones, and rebind lightness when the zone changes brightness. A context that declares its own action needs its own actionBackground pin: without one it compiles at the engine's mid-band stop, and where the root is pinned it carries the root's pin instead, whatever action colour the context declares.",
       "Tune typography, type/space ratios, radii, and viewport interpolation as one layout system.",
       "Typography is per scheme on purpose: light and dark set their own moods, so a heading, body, or brand face that differs between them is a design choice, and theme push never warns about it.",
-      "Retune danger/success/warning/info through intents without changing their meanings; design data palettes separately.",
+      "Retune danger/success/warning/info through intents without changing their meanings; design data palettes separately. "
+      + "Espalier compares the four statuses and the action color as action fills: each is re-rendered at the action color's lightness stop and "
+      + "the actionBackground chroma band, and two that land closer than 0.045 apart in OKLab (ΔE-OK) raise a 'Status colors' warning. "
+      + "Intents are set once per scheme and every context inherits them; a context cannot set its own, so a warning that starts with "
+      + "'contexts.<name>:' and involves action is fixed by that context's action color (the advice names the field), or left alone; one "
+      + "between two statuses is retuned through root intents and applies to every zone. A context that "
+      + "renders no status UI, such as a decorative band, can keep its warning: it is advisory, and each status warning lists the "
+      + "components that paint that color in statusWarningPaints (statusWarningPaintsOmitted counts warnings left out). A proposal keeps a status within 16 degrees of its hue; when none "
+      + "clears the warning it says so and names the action lightness stop, the chroma band and the other family as the levers.",
+      "A status warning for a named context also says what in the workspace uses that context. usedBy counts the header, "
+      + "the footer, and the sections and calls to action that name it (usedBy: null means nothing was found). The first record of "
+      + "each warning adds usedIn: { items: [{ file, kind, position }], total, truncated }, where kind is section or cta and position is "
+      + "the 1-based ordinal among all of the page's sections (or calls to action), with or without a context, in document order. "
+      + "items holds at most 20 rows, in page-walk order, and total is the full count. A page counts only when it reads, converts and passes "
+      + "the same content checks validate runs, against the theme being evaluated; any other page is listed in contextUsageSkipped: "
+      + "{ items: [{ file, code }], total, truncated }, also at most 20, and the text output adds a 'Not counted' line. When the pages "
+      + "folder cannot be listed, no usage is claimed and the text says why. theme push and theme resolve add these fields last, "
+      + "from the bytes the result has left, so a full result can omit usedIn or contextUsageSkipped (the text still reports the total). "
+      + "validate prints the skipped sources in its progress text and returns its error envelope without contextUsageSkipped.",
       "Use semanticMappings only for meanings roles and contexts cannot express; scattered pins shadow the coherent model. pull keeps only authored pins there and lists them in explicitMappingTokens; a mapping the marker does not name is never applied, so a hand-added pin at the root needs its token added to the marker or theme push reports it as inert. A pin inside a context needs no marker.",
-      "Run theme push --dry-run and clear its warnings, fit lints included; then run theme push and verify text, actions, focus states, and both schemes in authoring previews.",
+      "Run theme push --dry-run and clear its warnings, fit lints included (a status-color warning in a context that renders no status UI may stay); then run theme push and verify text, actions, focus states, and both schemes in authoring previews.",
     ],
     example: THEME_EXAMPLE,
   };
@@ -558,6 +596,9 @@ export function getAppearanceReference() {
       + "base colors they use in both schemes. Text needs 4.5:1. Icons and focus indicators need 3:1. Inspect "
       + "background artwork and states outside the audited interactions on staging. "
       + `Offline reports leave ${CHROME_OFFLINE_PAGE_LIMITATION} unchecked. `
+      + "Approved pages count as links, as staging renders them. A draft page, a page the inventory lacks, or a page "
+      + "with no usable path is left out and listed in skippedNavigationLinks with the reason draft_page, missing_page "
+      + "or unknown_path. Each item also names its location (header or footer), resourceId and path (null when no known page has that id), so the two copies of one page are told apart. theme resolve --site reads the site's page inventory instead of assuming every page is linked. "
       + "A staged edit to a live page or a truncated inventory can leave its production path unknown. "
       + "Settings-only Docs validation lacks the navigation and page inventory for navigation and footer page links. "
       + CHROME_NAVIGATION_UNAVAILABLE_MESSAGE + " When report-name display eligibility is unknown, only validate "
@@ -667,8 +708,8 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
   "FooterSettings.context": {
     appLabel: "Footer > Colors",
     description:
-      "Theme-owned color context. Empty follows the page. Declare the name in both schemes and save it with theme push. Footer push preserves local presentation edits.",
-    renders: "The enabled footer's background, text, links and controls.",
+      "Theme-owned color context. Empty follows the page. Declare the name in both schemes and save it with theme push. Footer push preserves local presentation edits. The footer base paints the context's layer2, so a layer2 pin in the root theme or in this context sets its background.",
+    renders: "The enabled footer's background (the context's layer2), text, links and controls.",
   },
   "FooterSettings.enabled": {
     type: "boolean",
@@ -699,6 +740,12 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
     values: FOOTER_CTA_STYLES,
     description: "Choose a regular link, bold link or a compact button. An empty value selects link.",
     renders: "The call to action in the enabled footer's aside region.",
+  },
+  "FooterSettings.brandHoverGrow": {
+    type: "boolean",
+    description:
+      "Grows the footer brand slightly on hover, by the same fixed scale as the header's brandHoverGrow. Save it with footer push.",
+    renders: "Footer logo and brand text on hover",
   },
   "FooterSettings.brandSize": {
     type: "enum",
@@ -934,19 +981,16 @@ export function getFooterReference() {
     referenceKind: "footer",
     usage: CLI_BINARY_NAME + " footer push [--dry-run]",
     fixedValues: structuredClone(FOOTER_FIXED_VALUES),
-    componentProperties: structuredClone(getSettableComponentProperties().filter(({ name }) => [
-      "--esp-footer-link-decoration",
-      "--esp-footer-link-underline-offset",
-      "--esp-footer-link-underline-thickness",
-      "--esp-footer-heading-size",
-    ].includes(name))),
+    // The manifest owns which properties the footer has, so a new one shows up here without an edit.
+    componentProperties: structuredClone(getSettableComponentProperties().filter(({ component }) => component === "esp-footer")),
     linkDefaults: structuredClone(FOOTER_LINK_DEFAULTS),
     footerStyleRule:
       "Both footer headings default to the normal text size. The link properties cover column, bottom and brand links, "
       + "links in the aside and bottom rich text, and the link and bold-link aside actions. Set resting decoration, "
       + "offset and thickness in the scheme or footer context. Offset is in em. Divide the target pixels by the "
       + "rendered link font size in pixels, for example 4 px at 16 px is 0.25em. Covered links underline on hover. Social icons keep "
-      + "their own decoration and the button uses the footer action colors.",
+      + "their own decoration and the button uses the footer action colors. Heading marks (the --esp-heading-N-mark-* "
+      + "properties) do not reach footer headings; set --esp-footer-heading-background to fill behind them.",
     workspaceFile: APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES],
     workspacePath: "settings.footerSettings",
     messages: footerMessages(),
@@ -990,7 +1034,7 @@ export function getFooterReference() {
       + "The deployment check covers standard and profile sites; managed Docs sites use validate and the Footer tab.",
     readOnlyProjections: FOOTER_READ_ONLY_FIELDS,
     concurrency:
-      `pull records the ${FOOTER_DRAFT_VERSION} expectedDraftHash, including asideCtaStyle, effective logoScale, logoBox, all sparse profiles `
+      `pull records the ${FOOTER_DRAFT_VERSION} expectedDraftHash, including asideCtaStyle, brandHoverGrow, effective logoScale, logoBox, all sparse profiles `
       + "and both logo ids, but no context, logoVariant, retired colors, response URLs or effective inherited choices. Earlier draft hash versions are refused. Upgrade and pull again. A conflict returns "
       + "footer.concurrent_modification; pull, reconcile, and retry.",
     themeInteraction:
@@ -1106,6 +1150,7 @@ export function formatPresentationReference(reference) {
       + "\n\nPrecedence:\n"
       + reference.roleResolution.precedence.map((line, index) => "  " + (index + 1) + ". " + line).join("\n")
       + "\n\nTheme groups:\n" + groups + "\n\n" + formatComponentProperties(reference.componentProperties)
+      + "\n\nElevation\n" + reference.elevationRule.map((line) => "  " + line).join("\n")
       + "\n\nHeading and quote colors\n" + reference.headingAndQuoteColors.map((line) => "  " + line).join("\n")
       + "\n\nValid complete pair (both schemes resolved and contrast-checked):\n"
       + JSON.stringify(reference.example, null, 2) + "\n";

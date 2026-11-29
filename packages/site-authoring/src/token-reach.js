@@ -59,7 +59,22 @@ const BORDER_PAINT_NOTES = [
     text: "--esp-blockquote-glyph-color overrides the quote glyph. When unset, the glyph follows the bar.",
   },
 ];
+// A form field's row repeats on layer2 to layer4: the layer is chosen by the surface the field sits on.
+const FORM_FIELD_LAYER_NOTE = {
+  token: "--esp-color-layer-N",
+  component: "esp-input",
+  part: "dynamic",
+  state: "ordinary",
+  label: "field surface layer fill",
+  folder: "input",
+  text: "A form field paints one layer above the surface it sits on: a field on a layer1 surface paints layer2, "
+    + "on layer2 paints layer3, and on layer3 paints layer4.",
+};
+const formFieldLayerNote = (level) => ({ ...FORM_FIELD_LAYER_NOTE, token: `--esp-color-layer-${level}` });
 const COMPONENT_PAINT_NOTES = {
+  layer2: [formFieldLayerNote(2)],
+  layer3: [formFieldLayerNote(3)],
+  layer4: [formFieldLayerNote(4)],
   border: BORDER_PAINT_NOTES,
   headings: [1, 2, 3, 4].map((level) => ({
     token: "--esp-color-headings",
@@ -86,6 +101,11 @@ function getComponentPaints(name) {
     manifestPaintsByCssName = new Map(getEspalierTokenManifest().tokens.map(({ name, paints }) => [name, paints]));
   }
   return manifestPaintsByCssName.get(semanticToCSS(name));
+}
+
+/** The components whose paint rows name this semantic token, in manifest order. */
+export function getPaintingComponents(name) {
+  return [...new Set((getComponentPaints(name) ?? []).map(({ component }) => component).filter(Boolean))];
 }
 
 export function getTokenDerivation(name) {

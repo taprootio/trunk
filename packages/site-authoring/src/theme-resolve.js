@@ -12,10 +12,11 @@ import {
   wcagRatio,
 } from "@taprootio/espalier/shared/theme";
 
-import { CHROME_NAVIGATION_UNAVAILABLE_MESSAGE } from "./chrome-input.js";
+import { CHROME_NAVIGATION_UNAVAILABLE_MESSAGE, describeSkippedLinks } from "./chrome-input.js";
 import { CHROME_UNAVAILABLE_MESSAGE, decodeChromePair, floorTo } from "./chrome-output.js";
 import { SiteAuthoringError } from "./errors.js";
 import { loadEspalierShared } from "./espalier-shared.js";
+import { notCountedLine, statusPaintLines, TEXT_USED_IN, withTextUsedIn } from "./status-warning-paints.js";
 import { pinnedTheme } from "./theme-proposals.js";
 import { validateAndEncodeThemePair } from "./theme-validation.js";
 import { formatTokenPaints, getTokenDerivation } from "./token-reach.js";
@@ -465,8 +466,20 @@ export function formatThemeResolve(result) {
       ]));
     }
   }
+  if (result.statusWarningPaints !== undefined || result.statusWarningPaintsOmitted !== undefined) {
+    lines.push("", "Status color warnings");
+    const records = withTextUsedIn(result.statusWarningPaints, result[TEXT_USED_IN]);
+    for (const warning of new Set((records ?? []).map((record) => record.warning))) {
+      lines.push(`  ${warning}`, ...statusPaintLines(records, warning).map((line) => `  ${line}`));
+    }
+    if (result.statusWarningPaintsOmitted !== undefined) {
+      lines.push(`  ${result.statusWarningPaintsOmitted} more status warning(s) have no paint information; run with --json for the count.`);
+    }
+  }
+  if (result.contextUsageSkipped !== undefined) lines.push("", ...notCountedLine(result.contextUsageSkipped));
   if (result.chromeUnavailable) lines.push("", CHROME_UNAVAILABLE_MESSAGE);
   if (result.chromeNavigationUnavailable) lines.push("", CHROME_NAVIGATION_UNAVAILABLE_MESSAGE);
+  if (result.skippedNavigationLinks !== undefined) lines.push("", describeSkippedLinks(result.skippedNavigationLinks));
   const { belowAa, pairs } = result.contrast;
   const measured = result.chromeUnavailable ? " measured" : "";
   const codes = [...new Set(result.flags.items.map((flag) => flag.code))];

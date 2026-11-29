@@ -1,4 +1,6 @@
 import { assertTimeAtLeast, assertTimeBetween, assertTimeCloseTo } from "../test-support/timing.js";
+import { requireManifestRoom } from "../src/verbs/pull.js";
+import { CHROME_OFFLINE_PAGE_LIMITATION } from "../src/chrome-input.js";
 import { openSession } from "../src/session.js";
 import { encodeTheme, parseTheme } from "@taprootio/espalier/shared/theme";
 import assert from "node:assert/strict";
@@ -2020,11 +2022,10 @@ test("theme push warns only when a layout property's effective value differs by 
   assert.deepEqual(applied.warnings, dryRun.warnings);
   const prefix = "theme.component_property_scheme_differs:";
   const layoutWarnings = dryRun.warnings.items.filter((warning) => warning.startsWith(prefix));
+  // The underline thickness differs too, but it is paint-only (Espalier 7.7.0), so only the width warns.
   assert.deepEqual(layoutWarnings, [
-    `${prefix} root ${thickness} is auto in light and .1em in dark.`,
-    `${prefix} root ${width} is 20rem in light and 16rem in dark.`,
-    `${prefix} contexts.feature ${thickness} is auto in light and .1em in dark.`,
-    `${prefix} contexts.feature ${width} is 20rem in light and 16rem in dark.`,
+    `${prefix} root ${width} can move layout and is 20rem in light and 16rem in dark.`,
+    `${prefix} contexts.feature ${width} can move layout and is 20rem in light and 16rem in dark.`,
   ]);
 });
 
@@ -2040,16 +2041,16 @@ test("theme push counts reflow warnings past the shared publication cap", async 
     "--esp-breadcrumb-separator-size": "0.5rem",
     "--esp-footer-heading-size": "large",
     "--esp-footer-link-decoration": "none",
-    "--esp-footer-link-underline-offset": ".1em",
-    "--esp-footer-link-underline-thickness": "auto",
+    "--esp-button-border-width": "0.0625rem",
+    "--esp-code-border-width": "0.0625rem",
     "--esp-header-brand-logo-max-width": "20rem",
   };
   darkTheme.componentProperties = {
     "--esp-breadcrumb-separator-size": "2rem",
     "--esp-footer-heading-size": "medium",
     "--esp-footer-link-decoration": "underline",
-    "--esp-footer-link-underline-offset": ".2em",
-    "--esp-footer-link-underline-thickness": ".1em",
+    "--esp-button-border-width": "0.125rem",
+    "--esp-code-border-width": "0.125rem",
     "--esp-header-brand-logo-max-width": "16rem",
   };
   const expectedReflowCount = 6 * (1 + Object.keys(lightTheme.contexts).length);
@@ -2064,6 +2065,129 @@ test("theme push counts reflow warnings past the shared publication cap", async 
   assert.equal(result.warnings.items.length, MAXIMUM_THEME_WARNINGS);
   assert.ok(result.warnings.count >= compiled.warningCount);
   assert.deepEqual(result.warnings.items, compiled.warnings);
+});
+
+const STATUS_COLLISION_INTENTS = { danger: "oklch(0.6 0.2 25)", warning: "oklch(0.6 0.2 32)" };
+
+function assertStatusPaintRecords(records) {
+  assert.ok(Array.isArray(records) && records.length > 0);
+  for (const record of records) {
+    assert.deepEqual(Object.keys(record), ["warning", "family", "paints"]);
+    assert.match(record.warning, /Status colors/u);
+    assert.ok(["danger", "warning"].includes(record.family));
+    assert.ok(Array.isArray(record.paints));
+  }
+}
+
+test("theme push dry run and validate publish a paints record for every status-color warning", async (site) => {
+  const files = themeWorkspace();
+  files["settings/taproot-styles.json"].settings.lightTheme.intents = STATUS_COLLISION_INTENTS;
+  const workspace = await fixture(site, files);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const pushed = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  assertStatusPaintRecords(pushed.statusWarningPaints);
+  assert.ok(pushed.warnings.items.includes(pushed.statusWarningPaints[0].warning));
+
+  const validateFiles = wholeWorkspace({ uploaded: true });
+  validateFiles["settings/taproot-styles.json"].settings.lightTheme.intents = STATUS_COLLISION_INTENTS;
+  const validated = await cliRun(await fixture(site, validateFiles), ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  assertStatusPaintRecords(validated.result.statusWarningPaints);
+  assert.ok(validated.stderr.includes("Paints ("), validated.stderr);
+});
+
+/** Two contexts whose action color collides with the warning status, so each raises a context-scoped warning. */
+function declareCollidingContexts(files) {
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  for (const theme of [lightTheme, darkTheme]) {
+    theme.anchors.gold = "#e8a800";
+    for (const name of ["highlight", "riso-pink"]) theme.contexts[name] = { canvas: "anchor:brand", ink: "primary", action: "anchor:gold" };
+  }
+}
+
+function sectionIn(context) {
+  return { type: "section", attrs: { context }, content: [{ type: "paragraph", content: [{ type: "text", text: "Hello" }] }] };
+}
+
+function ctaIn(context) {
+  return { type: "componentBlock", attrs: { componentType: "cta", componentData: JSON.stringify({ context }) } };
+}
+
+const usedByFor = (records, context) => records.find(({ warning }) => warning.includes(`contexts.${context}: `));
+
+function assertContextUsage(records, { absent = false } = {}) {
+  const highlight = usedByFor(records, "highlight");
+  const unused = usedByFor(records, "riso-pink");
+  if (absent) {
+    assert.equal(highlight.usedBy, undefined);
+    assert.equal(unused.usedBy, undefined);
+    return;
+  }
+  assert.equal(highlight.usedBy.sections, 2);
+  assert.equal(highlight.usedBy.ctas, 1);
+  assert.equal(unused.usedBy, null);
+  assert.equal(unused.usedByNote, "no use found in this workspace");
+}
+
+test("validate and theme push dry run say what uses a context-scoped warning, and make no claim without pages", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  declareCollidingContexts(files);
+  files["pages/index.pm.json"] = { type: "doc", content: [sectionIn("highlight"), sectionIn("highlight"), ctaIn("highlight")] };
+  const workspace = await fixture(site, files);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const pushed = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  assertContextUsage(pushed.statusWarningPaints);
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  assertContextUsage(validated.result.statusWarningPaints);
+  assert.match(validated.stderr, /Used by: .*2 section/u);
+
+  // Bodies that are absent from the workspace are not a statement that nothing uses a context.
+  const bare = themeWorkspace();
+  declareCollidingContexts(bare);
+  bare[".taproot-site-manifest.json"].pages = [{ workspaceMode: "editable", ...HOME_ENTRY }];
+  const barePush = await themePush(invoke(await fixture(site, bare), wire, { verb: "theme push", dryRun: true }).invocation);
+  assertContextUsage(barePush.statusWarningPaints, { absent: true });
+});
+
+/** A content pipeline that counts the pages converted through it. */
+function countingContent() {
+  const counter = { conversions: 0 };
+  const count = (convert) => (...args) => { counter.conversions += 1; return convert(...args); };
+  return { counter, content: { markdownToProseMirror: count(markdownToProseMirror), validateDocument: count(validateDocument) } };
+}
+
+test("theme push reads page sources for context usage only when a context-scoped status warning needs it", async (site) => {
+  const page = { type: "doc", content: [sectionIn("highlight")] };
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const run = async (files) => {
+    const { content, counter } = countingContent();
+    files["pages/index.pm.json"] = page;
+    const workspace = await fixture(site, files);
+    await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true, content }).invocation);
+    return counter.conversions;
+  };
+  const warningFree = wholeWorkspace({ uploaded: true });
+  assert.equal(await run(warningFree), 0);
+  const colliding = wholeWorkspace({ uploaded: true });
+  declareCollidingContexts(colliding);
+  assert.ok(await run(colliding) > 0);
+});
+
+test("theme push still saves when the context-usage read fails", async (site) => {
+  const files = themeWorkspace();
+  declareCollidingContexts(files);
+  // A page name the workspace walk refuses makes the whole usage read reject.
+  files["pages/bad name.pm.json"] = { type: "doc", content: [] };
+  const workspace = await fixture(site, files);
+  const { exitCode, result, stderr } = await runSite(workspace, ["theme", "push"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },
+  ]);
+  assert.equal(exitCode, 0, stderr);
+  assert.equal(result.applied, true);
+  assert.ok(result.statusWarningPaints.length > 0);
+  assert.ok(result.statusWarningPaints.every((record) => record.usedBy === undefined));
 });
 
 test("theme push reports both widths after saving a valid length with redundant decimals", async (site) => {
@@ -2096,7 +2220,7 @@ test("theme push reports both widths after saving a valid length with redundant 
   assert.ok(result.warnings.count > result.warnings.items.length);
   const reflow = result.warnings.items.filter((warning) => warning.startsWith("theme.component_property_scheme_differs:"));
   assert.ok(reflow.length > 1);
-  assert.ok(reflow.every((warning) => warning.endsWith(`${width} is 20rem in light and 16rem in dark.`)));
+  assert.ok(reflow.every((warning) => warning.endsWith(`${width} can move layout and is 20rem in light and 16rem in dark.`)));
   for (const name of fullNames) assert.ok(reflow.some((warning) => warning.includes(`contexts.${name} ${width}`)));
   for (const position of [3, 4]) {
     assert.ok(reflow.some((warning) => warning.includes(`…${"y".repeat(40)} [context ${position}] ${width}`)));
@@ -2371,6 +2495,9 @@ test("theme push --dry-run accepts supported component properties in both scheme
       "--esp-blockquote-bar-color": { source: "analogous-left", lightness: "border" },
       "--esp-heading-1-color": "--esp-color-text",
       "--esp-heading-2-color": { source: "anchor:sage", lightness: "muted" },
+      // Espalier 7.8.0 makes these settable (TR01425); 7.7.0 refused the footer heading color as a public token.
+      "--esp-footer-heading-color": "--esp-color-text",
+      "--esp-button-outline-background": "--esp-color-layer-1",
     };
     theme.contexts.feature.componentProperties = { "--esp-footer-link-underline-offset": "0.25em" };
   }
@@ -2461,6 +2588,53 @@ test("validate and theme push --dry-run refuse unknown settings without dropping
   }
 });
 
+function refuseSeveralThemeProblems(files, propertyCount = 2) {
+  const { lightTheme } = files["settings/taproot-styles.json"].settings;
+  lightTheme.contexts.feature.canvas = "anchor:missing";
+  lightTheme.componentProperties = {
+    ...Object.fromEntries(Array.from({ length: propertyCount }, (_, index) =>
+      [`--esp-breadcrumb-seperator-color-${String(index).padStart(3, "0")}`.padEnd(80, "x"), "--esp-color-border"])),
+    "--esp-button-shadow": "0 0 4px red",
+  };
+}
+
+test("validate and both theme push modes list every refused property after the ordinary errors", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  refuseSeveralThemeProblems(files);
+  const workspace = await fixture(site, files);
+  const offline = await cliRun(workspace, ["validate"]);
+  const dryRun = await runSite(workspace, ["theme", "push", "--dry-run"], []);
+  const live = await runSite(workspace, ["theme", "push"], []);
+  for (const { exitCode, result } of [offline, dryRun, live]) {
+    assert.equal(exitCode, 1);
+    assert.equal(result.error.code, "theme.validation_failed");
+    assert.equal(result.error.problemCount, 4);
+    const { problems } = result.error;
+    assert.deepEqual(problems.map(({ code }) => code), Array(4).fill("theme.validation_failed"));
+    assert.equal(problems[0].field, "contexts.feature.canvas");
+    assert.ok(problems.slice(1).every(({ field, message }) => field.startsWith("lightTheme.componentProperties.--esp-") && message.length > 0));
+    assert.equal(result.error.field, problems[0].field);
+    assert.equal(result.error.problemsTruncated, undefined);
+  }
+});
+
+test("an oversized refusal list is cut to a counted, explicitly truncated prefix", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  refuseSeveralThemeProblems(files, 700);
+  const workspace = await fixture(site, files);
+  const offline = await cliRun(workspace, ["validate"]);
+  const dryRun = await runSite(workspace, ["theme", "push", "--dry-run"], []);
+  for (const { exitCode, result, stdout } of [offline, dryRun]) {
+    assert.equal(exitCode, 1);
+    assert.equal(result.error.problemCount, 702);
+    assert.equal(result.error.problemsTruncated, true);
+    assert.ok(result.error.problems.length < 702);
+    assert.ok(Buffer.byteLength(JSON.stringify(result.error.problems), "utf8") <= 40 * 1024);
+    assert.ok(Buffer.byteLength(stdout ?? JSON.stringify(result), "utf8") <= LIMITS.githubOutputBytes);
+    assert.equal(result.error.problems[0].field, "contexts.feature.canvas");
+  }
+});
+
 test("theme push --dry-run reports unknown component properties and root fields", async (context) => {
   for (const [key, value, code, field, nearest] of [
     [
@@ -2482,6 +2656,14 @@ test("theme push --dry-run reports unknown component properties and root fields"
       { "--esp-blockquote-background": "--esp-color-layer-2" },
       "theme.validation_failed",
       "lightTheme.componentProperties.--esp-blockquote-background",
+      undefined,
+    ],
+    [
+      // An elevation takes a level, never raw CSS (TR01414).
+      "componentProperties",
+      { "--esp-button-shadow": "0 0 4px red" },
+      "theme.validation_failed",
+      "lightTheme.componentProperties.--esp-button-shadow",
       undefined,
     ],
     [
@@ -2509,6 +2691,26 @@ test("theme push --dry-run reports unknown component properties and root fields"
       assert.equal(wire.calls.length, 0);
     });
   }
+});
+
+test("theme push --dry-run accepts Espalier 7.6.0's shadow, button and prose properties (TR01414, TR01415)", async (site) => {
+  const files = themeWorkspace();
+  const style = files["settings/taproot-styles.json"].settings;
+  const properties = {
+    "--esp-shadow-1-geometry": "2px 2px 0",
+    "--esp-shadow-2-geometry": "4px 4px 0",
+    "--esp-button-shadow": "2",
+    "--esp-button-border-width": "0.125rem",
+    "--esp-button-press-offset": "0.125rem",
+    "--esp-ordered-list-marker-style": "decimal-leading-zero",
+    "--esp-code-border-style": "solid",
+  };
+  style.lightTheme.componentProperties = { ...properties };
+  style.darkTheme.componentProperties = { ...properties };
+  const workspace = await fixture(site, files);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const result = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  assert.equal(result.ok, true);
 });
 
 test("theme push --dry-run reports a baseline the site has moved past as stale", async (site) => {
@@ -3566,6 +3768,23 @@ test("the footer round-trips byte-identically through pull, footer push and pull
   const pushed = await read();
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
   assert.equal(await read(), pushed);
+
+  document.settings.footerSettings.brandHoverGrow = true;
+  await writeFile(workspacePath(workspace, file), JSON.stringify(document));
+  await footerPush(invoke(workspace, wire, { verb: "footer push" }).invocation);
+  assert.equal(stored.brandHoverGrow, true);
+  const grown = await read();
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal(await read(), grown);
+  assert.equal(JSON.parse(grown).settings.footerSettings.brandHoverGrow, true);
+
+  document.settings.footerSettings.brandHoverGrow = "yes";
+  await writeFile(workspacePath(workspace, file), JSON.stringify(document));
+  const notBoolean = await runSite(workspace, ["footer", "push"], []);
+  assert.equal(notBoolean.exitCode, 1);
+  assert.deepEqual(notBoolean.result.error, { code: "footer.field_invalid", field: "footerSettings.brandHoverGrow" });
+  assert.equal(notBoolean.wire.calls.length, 0);
+  document.settings.footerSettings.brandHoverGrow = true;
 
   document.settings.footerSettings.asideCtaStyle = "unsupported";
   await writeFile(workspacePath(workspace, file), JSON.stringify(document));
@@ -8961,6 +9180,41 @@ test("pages push refuses an explicit section context outside the staged theme in
   assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
 });
 
+test("pages push refuses a call to action context outside the staged theme intersection before mutation", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{
+      pageId: HOME_PAGE_ID,
+      resourceId: resourceIdFor(HOME_PAGE_ID),
+      path: "",
+      title: "Home",
+      description: "",
+      status: "PAGE_STATUS_PUBLISHED",
+      templateType: "TEMPLATE_TYPE_FREE_FORM",
+      file: "pages/index.pm.json",
+    }]),
+    "pages/index.pm.json": {
+      type: "doc",
+      content: [{
+        type: "componentBlock",
+        attrs: { componentType: "cta", componentData: JSON.stringify({ heading: "Go", context: "lightOnly" }) },
+      }],
+    },
+    "settings/taproot-styles.json": settingsDocument("SETTING_TYPE_TAPROOT_STYLES", {
+      lightTheme: { contexts: { zebra: {}, lightOnly: {} } },
+      darkTheme: { contexts: { zebra: {}, darkOnly: {} } },
+    }),
+  });
+  const wire = api(pushRoutes());
+  const { invocation } = invoke(workspace, wire, { verb: "pages push", content: contentStub().module });
+  await assert.rejects(pagesPush(invocation), (error) => {
+    assert.equal(error?.code, "content.section_context_unknown");
+    assert.match(error.message, /'lightOnly'/u);
+    return true;
+  });
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
 test("pages push does not require a styles snapshot for root-only content", async (site) => {
   const workspace = await fixture(site, PUSH_WORKSPACE);
   assert.equal(await workspaceHas(workspace, "settings/taproot-styles.json"), false);
@@ -12467,6 +12721,8 @@ function deploymentRecord(overrides = {}) {
 
 function deployRoutes({
   statuses = ["DEPLOYMENT_STATUS_COMPLETED"],
+  // The pages the server says the deployment rendered; left out, as on a promotion.
+  pagesGenerated,
   deployReply,
   readiness = {},
   stagingProbeResponse,
@@ -12566,6 +12822,7 @@ function deployRoutes({
           deployments: [deploymentRecord({
             status: value,
             completedAt: value === "DEPLOYMENT_STATUS_COMPLETED" ? "2026-08-20T00:01:00Z" : "",
+            ...(pagesGenerated === undefined ? {} : { pagesGenerated }),
           })],
           nextPageToken: "",
         };
@@ -12620,9 +12877,12 @@ test("deploy --staging checks readiness, sends the candidate, and polls to compl
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
   });
-  const wire = api(deployRoutes({ statuses: ["DEPLOYMENT_STATUS_GENERATING", "DEPLOYMENT_STATUS_COMPLETED"] }));
+  const wire = api(deployRoutes({ statuses: ["DEPLOYMENT_STATUS_GENERATING", "DEPLOYMENT_STATUS_COMPLETED"], pagesGenerated: 7 }));
   const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging", handoff: true });
   const result = await deploy(invocation);
+  // TR01420: the rendered count is its own field, apart from the authored pageCount.
+  assert.equal(result.deployment.pagesGenerated, 7);
+  assert.equal(result.deployment.pageCount, 1);
 
   const readiness = wire.matching("POST", READINESS)[0];
   assert.deepEqual((readiness.body.stagedPageIds ?? []), [ABOUT_PAGE_ID]);
@@ -13354,6 +13614,8 @@ test("deploy --production promotes a staging deployment and never carries a sele
   assert.equal(wire.matching("GET", PAGES_LIST).length, 0);
   assert.equal(result.promotedStagingDeploymentId, STAGING_DEPLOYMENT_ID);
   assert.equal(result.deployment.status, "DEPLOYMENT_STATUS_COMPLETED");
+  // A promotion renders nothing, so the server sends no count and the field is null, not 0.
+  assert.equal(result.deployment.pagesGenerated, null);
 });
 
 test("deploy --production refuses an explicit selection alongside the promotion", async (site) => {
@@ -15092,6 +15354,28 @@ test("site health precheck: plain validate skips the image rule with a reason, m
   assert.equal(Object.hasOwn(result, "notInSiteLibrary"), false);
 });
 
+test("site health precheck: validate --site skips a decoration-only image and still flags a content image (TR01421)", async (site) => {
+  const decorationId = crabId(1);
+  const contentId = crabId(2);
+  const band = {
+    type: "doc",
+    content: [
+      {
+        type: "section",
+        attrs: { decoration: { image: { imageId: decorationId, src: "", urls: [], width: 10, height: 10 } } },
+        content: [{ type: "paragraph", content: [{ type: "text", text: "A decorated band." }] }],
+      },
+      { type: "taprootImage", attrs: { imageId: contentId, src: "", urls: [], width: 10, height: 10, alt: "Crab dish" } },
+    ],
+  };
+  const workspace = await fixture(site, crabWorkspace(0, { files: { "pages/index.pm.json": band } }));
+  const library = { [decorationId]: {}, [contentId]: {} };
+  const { exitCode, result, stderr } = await runSite(workspace, ["validate", "--site"], [imageReadRoute(library)]);
+  assert.equal(exitCode, 0, stderr);
+  assert.deepEqual(result.imageFindings.items.map((finding) => finding.imageId), [contentId]);
+  assert.deepEqual(result.notInSiteLibrary, { total: 0, items: [] });
+});
+
 test("site health precheck: validate of a directory gives the directory_argument reason", async (site) => {
   const workspace = await fixture(site, crabWorkspace());
   const { exitCode, result, stderr } = await runSite(workspace, ["validate", workspace.workspaceDir]);
@@ -15119,7 +15403,7 @@ test("site health precheck: validate --site reports the nine undescribed Happy C
       const [first] = result.imageFindings.items;
       assert.deepEqual(first.affectedPages, [{ path: "happy-crab", title: "Happy Crab", file: "pages/crab.md" }]);
       assert.equal(first.suggestedDescription, "Crab dish 1");
-      assert.equal(first.fix, `taproot-site media images describe ${crabId(1)} --description='Crab dish 1' --expected-revision 5 --if-missing`);
+      assert.equal(first.fix, `taproot-site media images describe ${crabId(1)} --description='Crab dish 1' --if-missing`);
       // The rule ran, and the findings counts are the offline ones.
       assert.ok(!(result.siteChecks.skipped ?? []).includes(IMAGE_RULE));
       assert.equal(Object.hasOwn(result.siteChecks, "imageCheckReason"), false);
@@ -15390,7 +15674,7 @@ test("site health precheck: pages push --dry-run and pages push report the same 
       assert.equal(block.imageFindings.total, 9);
       assert.deepEqual(block.imageFindings.items.map((finding) => finding.imageId), Array.from({ length: 9 }, (_, index) => crabId(index + 1)));
       assert.equal(block.imageFindings.items[0].fix,
-        `taproot-site media images describe ${crabId(1)} --description='Crab dish 1' --expected-revision 5 --if-missing`);
+        `taproot-site media images describe ${crabId(1)} --description='Crab dish 1' --if-missing`);
       assert.deepEqual(block.imageFindings.items[0].affectedPages, [{ path: "happy-crab", title: "Happy Crab", file: "pages/crab.md" }]);
       assert.deepEqual(block.notInSiteLibrary, { total: 0, items: [] });
       // One read for all nine ids, taken once, and a warning is never a refusal.
@@ -17317,9 +17601,12 @@ function deliveryRoutes({ pinned = true, environment = "DEPLOYMENT_ENVIRONMENT_P
   ];
 }
 
+// TR01420: delivery routes come from linked pages, which carry a resource id and a published or approved status.
+const linkedPage = (entry) => ({ resourceId: entry.pageId, status: "PAGE_STATUS_PUBLISHED", ...entry });
+
 test("delivery check --production verifies the public origin it is given and reports every dimension", async (site) => {
   const workspace = await fixture(site, {
-    ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }], {
+    ".taproot-site-manifest.json": manifestFixture([linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" })], {
       deployments: { production: { id: DEPLOYMENT_ID, status: "DEPLOYMENT_STATUS_COMPLETED", completedAt: "2026-08-20T00:01:00Z" } },
     }),
   });
@@ -17345,7 +17632,7 @@ test("delivery check --production verifies the public origin it is given and rep
   assert.equal(result.browser.status, "unchecked");
   assert.equal(result.browser.reason, "disabled");
   assert.ok(result.doesNotProve.some((line) => /returning browser/u.test(line)));
-  // Read-only: the platform API saw only the deployment log; the public origin saw only GETs.
+  // Read-only: the platform API saw the deployment log and the page list; the public origin saw only GETs.
   assert.deepEqual(wire.calls.filter((call) => call.pathname.startsWith("/api/")).map((call) => `${call.method} ${call.pathname}`), [
     `GET /api/v1/sites/${SITE_ID}/deployments`,
   ]);
@@ -17354,7 +17641,7 @@ test("delivery check --production verifies the public origin it is given and rep
 });
 
 test("delivery check spends its route allowance on every template before repeating one", async (site) => {
-  const posts = Array.from({ length: 25 }, (_, index) => ({
+  const posts = Array.from({ length: 25 }, (_, index) => linkedPage({
     pageId: `7777777${index % 10}-7777-4777-8777-77777777${String(index).padStart(4, "0")}`,
     path: `journal/post-${index}`,
     title: `Post ${index}`,
@@ -17363,7 +17650,7 @@ test("delivery check spends its route allowance on every template before repeati
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([
       ...posts,
-      { pageId: STORY_PAGE_ID, path: "recipes/lemon-bars", title: "Lemon bars", templateType: "TEMPLATE_TYPE_RECIPE" },
+      linkedPage({ pageId: STORY_PAGE_ID, path: "recipes/lemon-bars", title: "Lemon bars", templateType: "TEMPLATE_TYPE_RECIPE" }),
     ]),
   });
   const html = () => new Response(deliveredHtml(), { status: 200, headers: { "content-type": "text/html" } });
@@ -17383,6 +17670,133 @@ test("delivery check spends its route allowance on every template before repeati
   // The recipe is the last page in the manifest, yet it is among the routes
   // fetched: the first article and the recipe are chosen before the second article.
   assert.deepEqual(checked.slice(0, 3), ["/", "/journal/post-0/", "/recipes/lemon-bars/"]);
+});
+
+test("delivery check does not fetch a never-saved page that pull kept (TR01420)", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([
+      linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }),
+      // Kept pending: a path and a resource id, but no page id and no saved status.
+      { resourceId: STORY_PAGE_ID, path: "unsaved", title: "Unsaved", status: "PAGE_STATUS_DRAFT" },
+      { path: "also-unsaved", title: "Also unsaved" },
+    ]),
+  });
+  const wire = api(deliveryRoutes());
+  const { invocation } = invoke(workspace, wire, {
+    verb: "delivery check",
+    deployTarget: "production",
+    deliveryUrl: `${PUBLIC_ORIGIN}/`,
+    browser: false,
+  });
+  const result = await deliveryCheck(invocation);
+  assert.deepEqual(result.routes.items.map((item) => item.path), ["/", "/about/"]);
+  assert.equal(wire.calls.some((call) => /unsaved/u.test(call.pathname)), false);
+  assert.equal(result.verdict, "delivered");
+});
+
+test("delivery check reports a saved unapproved page as unchecked instead of fetching it", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([
+      linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }),
+      // Saved but not approved: it has a page id and a draft status.
+      { resourceId: STORY_PAGE_ID, pageId: STORY_PAGE_ID, path: "draft-story", title: "Draft", status: "PAGE_STATUS_DRAFT" },
+      { path: "also-unsaved", title: "Also unsaved" },
+      // A stale draft home entry is never listed: '/' is always probed.
+      { resourceId: "55555555-5555-4555-8555-555555555555", pageId: "55555555-5555-4555-8555-555555555555", path: "", title: "Home", status: "PAGE_STATUS_DRAFT" },
+    ]),
+  });
+  const wire = api(deliveryRoutes());
+  const messages = [];
+  const { invocation } = invoke(workspace, wire, {
+    verb: "delivery check",
+    deployTarget: "production",
+    deliveryUrl: `${PUBLIC_ORIGIN}/`,
+    browser: false,
+  });
+  invocation.onProgress = (message) => messages.push(message);
+  const result = await deliveryCheck(invocation);
+  assert.deepEqual(result.routes.items.map((item) => item.path), ["/", "/about/"]);
+  assert.deepEqual(result.uncheckedRoutes.items.map((item) => item.path), ["/draft-story/"]);
+  assert.equal(result.uncheckedRoutes.total, 1);
+  assert.equal(result.verdictCovers, "sampled routes and the checks made from them");
+  assert.match(result.uncheckedRoutes.basis, /manifest/u);
+  assert.ok(messages.some((message) => /verdict covers the sampled routes and the checks made from them/u.test(message)));
+  assert.equal(wire.calls.some((call) => /draft-story/u.test(call.pathname)), false);
+  assert.ok(messages.some((message) => /left out of the authored-route sample.*run pull/u.test(message)));
+});
+
+const DELIVERY_OPTIONS = Object.freeze({ verb: "delivery check", deployTarget: "production", deliveryUrl: `${PUBLIC_ORIGIN}/`, browser: false });
+
+test("delivery check prints the route count it checks, with the home page counted once (TR01428)", async (site) => {
+  const html = () => new Response(deliveredHtml(), { status: 200, headers: { "content-type": "text/html" } });
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([
+      // A published home entry with a page id and a resource id: the old count added a second '/' for it.
+      linkedPage({ pageId: HOME_PAGE_ID, path: "", title: "Home" }),
+      linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }),
+      linkedPage({ pageId: STORY_PAGE_ID, path: "contact", title: "Contact" }),
+      linkedPage({ pageId: NEW_PAGE_ID, path: "404", title: "Not found" }),
+    ]),
+  });
+  const wire = api([...deliveryRoutes(), { method: "GET", pattern: /^\/(contact|404)\/$/u, reply: html }]);
+  const { invocation, progress } = invoke(workspace, wire, DELIVERY_OPTIONS);
+  const result = await deliveryCheck(invocation);
+  assert.deepEqual(result.routes.items.map((item) => item.path).sort(), ["/", "/404/", "/about/", "/contact/"]);
+  const printed = progress.map((line) => /\((\d+) route\(s\), assets, runtime\)/u.exec(line)?.[1]).find((count) => count !== undefined);
+  assert.equal(Number(printed), 4);
+  assert.equal(result.routes.checked, 4);
+});
+
+test("every delivery report carries verdictCovers and uncheckedRoutes, a failed one included (TR01428)", async (site) => {
+  const COVERS = "sampled routes and the checks made from them";
+  const run = async (pages, routes) => {
+    const workspace = await fixture(site, pages === undefined ? {} : { ".taproot-site-manifest.json": manifestFixture(pages) });
+    const { invocation } = invoke(workspace, api(routes), DELIVERY_OPTIONS);
+    return await deliveryCheck(invocation);
+  };
+  const clean = await run([linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" })], deliveryRoutes());
+  assert.equal(clean.verdict, "delivered");
+  assert.equal(clean.verdictCovers, COVERS);
+  assert.deepEqual([clean.uncheckedRoutes.items, clean.uncheckedRoutes.total], [[], 0]);
+
+  const left = await run([
+    linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }),
+    { resourceId: STORY_PAGE_ID, pageId: STORY_PAGE_ID, path: "draft-story", title: "Draft", status: "PAGE_STATUS_DRAFT" },
+  ], deliveryRoutes());
+  assert.equal(left.verdictCovers, COVERS);
+  assert.deepEqual(left.uncheckedRoutes.items.map((item) => item.path), ["/draft-story/"]);
+
+  // No manifest: the sample holds only '/', and the origin serves nothing, so the verdict is failed.
+  const failed = await run(undefined, deliveryRoutes().filter((route) => route.pattern === DEPLOYMENTS));
+  assert.equal(failed.verdict, "failed");
+  assert.equal(failed.routes.checked, 1);
+  assert.equal(failed.verdictCovers, COVERS);
+  assert.deepEqual(failed.uncheckedRoutes.items, []);
+  assert.equal(failed.uncheckedRoutes.total, 0);
+});
+
+test("delivery check fits long unchecked paths and strips control characters from them", async (site) => {
+  const long = (index) => `${"é".repeat(200)}-${index}\u0085\u202e`;
+  const pages = [linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" })];
+  for (let index = 0; index < 40; index += 1) {
+    const id = `44444444-4444-4444-8444-${String(index).padStart(12, "0")}`;
+    pages.push({ resourceId: id, pageId: id, path: long(index), title: "Draft", status: "PAGE_STATUS_DRAFT" });
+  }
+  const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture(pages) });
+  const wire = api(deliveryRoutes());
+  const { invocation } = invoke(workspace, wire, {
+    verb: "delivery check",
+    deployTarget: "production",
+    deliveryUrl: `${PUBLIC_ORIGIN}/`,
+    browser: false,
+  });
+  const result = await deliveryCheck(invocation);
+  assert.equal(result.uncheckedRoutes.total, 40);
+  assert.equal(result.uncheckedRoutes.truncated, true);
+  assert.ok(result.uncheckedRoutes.items.length > 0 && result.uncheckedRoutes.items.length < 20);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.uncheckedRoutes), "utf8") <= 8 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), "utf8") < 64 * 1024);
+  for (const item of result.uncheckedRoutes.items) assert.doesNotMatch(item.path, /[\u0080-\u009f\u202a-\u202e]/u);
 });
 
 test("delivery check fails a page that pins no runtime, with a differing workspace record", async (site) => {
@@ -18147,9 +18561,7 @@ test("validate checks a pulled workspace with no credential or request and repor
   assert.equal(passed.exitCode, 0, passed.stderr);
   assert.equal(passed.result.offline, true);
   assert.deepEqual(passed.result.workspace, { manifest: ".taproot-site-manifest.json", settingsOnly: false });
-  assert.ok(passed.result.doesNotProve.includes(
-    "navigation or footer page-link contrast for destinations without a published path in the workspace inventory",
-  ));
+  assert.ok(passed.result.doesNotProve.includes(CHROME_OFFLINE_PAGE_LIMITATION));
   assert.equal(passed.result.validated.pages.total, 2);
 
   const broken = await fixture(site, wholeWorkspace({
@@ -18479,7 +18891,7 @@ test("validate warns when a free-form page has no h1, or a banner or earlier hea
   assert.ok(validated.result.siteChecks.ranOffline.includes("seo.h1_missing"));
   assert.ok(validated.result.siteChecks.checkedInEditor.includes("seo.social_image_fallback"));
   assert.ok(validated.stderr.includes("pages/bare.md has no h1"));
-  assert.ok(validated.stderr.includes("pages/doubled.md has the level 1 heading 'Second', which publishes as an h2"));
+  assert.ok(validated.stderr.includes("pages/doubled.md has the title 'Second', which publishes as an h2"));
 });
 
 const WORKSPACE_CONTACT_FORM = Object.freeze({
@@ -19271,6 +19683,28 @@ test("plan keeps its problem list inside the result bound", async (site) => {
   assert.equal(planned.result.problemCount, 300);
   assert.equal(planned.result.problemsTruncated, true);
   assert.ok(planned.result.problems.length < 300);
+});
+
+test("plan counts the problems one source dropped past its own cap", async (site) => {
+  const section = ':::section {"decoration":{"image":"media/a.webp","repeat":true}}\nB\n:::';
+  const files = { "pages/many.md": `---\ntitle: Many\npath: many\n---\n\n${Array.from({ length: 2_501 }, () => section).join("\n")}\n` };
+  const workspace = await fixture(site, wholeWorkspace({ files }));
+  const planned = await cliRun(workspace, ["plan"], api(siteRoutes()));
+  assert.equal(planned.exitCode, 0, planned.stderr);
+  assert.equal(planned.result.problemCount, 5_002);
+  assert.equal(planned.result.problemsTruncated, true);
+});
+
+test("a stale-plan refusal over a capped problem list reports the full problem count", async (site) => {
+  const section = ':::section {"decoration":{"image":"media/a.webp","repeat":true}}\nB\n:::';
+  const files = { "pages/many.md": `---\ntitle: Many\npath: many\n---\n\n${Array.from({ length: 2_501 }, () => section).join("\n")}\n` };
+  const workspace = await fixture(site, wholeWorkspace({ files }));
+  const wire = api(siteRoutes());
+  const planned = await cliRun(workspace, ["plan"], wire);
+  await writeFile(workspacePath(workspace, "pages/about.md"), "---\ntitle: About us\npath: about\n---\n\nRewritten.\n");
+  const applied = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+  assert.equal(applied.result.error.code, "apply.plan_stale", applied.stderr);
+  assert.equal(applied.result.error.problemCount, 5_002);
 });
 
 test("validate judges redirect sources against the paths the workspace's own sources will hold", async (site) => {
@@ -21354,13 +21788,13 @@ test("legal pull, edit and push preserves identity and the revision baseline", a
   assert.equal("displayDate" in wire.matching("PATCH", PAGE_BY_ID)[0].body, false);
 });
 
-test("pull preserves pending page metadata before consulting any remote listing", async (t) => {
+test("pull refuses a pending page entry that a site page or a missing file would make it discard", async (t) => {
   const sources = [
     ["legal", `${JSON.stringify(legalDocument("Local draft"), undefined, 2)}\n`],
     ["malformed", '{ "template": "legal", unfinished'],
     ["missing", undefined],
   ];
-  for (const remote of ["legal", "ordinary", "absent"]) {
+  for (const remote of ["legal", "ordinary"]) {
     for (const [source, local] of sources) {
       await t.test(`${source} source with ${remote} remote`, async (site) => {
         const workspace = await fixture(site, {
@@ -21371,31 +21805,181 @@ test("pull preserves pending page metadata before consulting any remote listing"
         const manifestBefore = await readWorkspaceText(workspace, ".taproot-site-manifest.json");
         const wire = api(remote === "ordinary" ? [{ method: "GET", pattern: PAGES_LIST,
           reply: { pages: [pageSummary({ path: "terms" })], nextPageToken: "" } }]
-          : legalRoutes({ exists: remote !== "absent", document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+          : legalRoutes({ exists: true, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
         await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation),
           (error) => error.code === "pages.source_conflict" && error.field === LEGAL_SOURCE);
         assert.equal(await readWorkspaceText(workspace, ".taproot-site-manifest.json"), manifestBefore);
         assert.equal(await readWorkspaceText(workspace, "nav.json"), "local navigation sentinel\n");
-        if (local === undefined) assert.equal(await workspaceHas(workspace, LEGAL_SOURCE), false);
-        else assert.equal(await readWorkspaceText(workspace, LEGAL_SOURCE), local);
-        assert.equal(wire.calls.length, 0);
+        if (local === undefined) {
+          assert.equal(await workspaceHas(workspace, LEGAL_SOURCE), false);
+          assert.equal(wire.calls.length, 0);
+        } else {
+          assert.equal(await readWorkspaceText(workspace, LEGAL_SOURCE), local);
+        }
       });
     }
   }
-  for (const pageId of [undefined, "not-a-canonical-page-id"]) {
-    await t.test(`ordinary pending draft with pageId ${pageId}`, async (site) => {
-      const workspace = await fixture(site, {
-        ".taproot-site-manifest.json": manifestFixture([{ pageId, file: "pages/new.pm.json", path: "new", title: "New page" }]),
-        "pages/new.pm.json": paragraphDocument("An ordinary pending draft"),
+});
+
+test("pull keeps a never-saved page entry and its file when no site page holds its path", async (t) => {
+  const entries = [
+    ["legal", LEGAL_SOURCE, `${JSON.stringify(legalDocument("Local draft"), undefined, 2)}\n`, /--legal-drafts pages push/u],
+    ["ordinary", "pages/new.pm.json", paragraphDocument("An ordinary pending draft"), /pages push'\.$/u],
+  ];
+  for (const [name, file, local, reminder] of entries) {
+    for (const pageId of [undefined]) {
+      await t.test(`${name} pending draft with pageId ${pageId}`, async (site) => {
+        const entry = { pageId, file, path: name === "legal" ? "terms" : "new", title: "Pending" };
+        const workspace = await fixture(site, {
+          ".taproot-site-manifest.json": manifestFixture([entry]),
+          [file]: typeof local === "string" ? local : `${JSON.stringify(local, undefined, 2)}\n`,
+        });
+        const sourceBefore = await readWorkspaceText(workspace, file);
+        const wire = api(legalRoutes({ exists: false, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+        const result = await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+        assert.equal(result.keptPendingPages.count, 1);
+        assert.deepEqual(result.keptPendingPages.items, [{ file, path: entry.path }]);
+        assert.match(result.keptPendingPages.reminder, reminder);
+        assert.equal(await readWorkspaceText(workspace, file), sourceBefore);
+        const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+        const [kept] = manifest.pages.filter((page) => page.file === file);
+        assert.deepEqual([kept.file, kept.path, kept.title, kept.pageId], [file, entry.path, entry.title, pageId]);
       });
-      const manifestBefore = await readWorkspaceText(workspace, ".taproot-site-manifest.json");
-      const sourceBefore = await readWorkspaceText(workspace, "pages/new.pm.json");
-      await assert.rejects(pull(invoke(workspace, api([]), { verb: "pull" }).invocation),
-        (error) => error.code === "pages.source_conflict" && error.field === "pages/new.pm.json");
-      assert.equal(await readWorkspaceText(workspace, ".taproot-site-manifest.json"), manifestBefore);
-      assert.equal(await readWorkspaceText(workspace, "pages/new.pm.json"), sourceBefore);
-    });
+    }
   }
+});
+
+test("pull counts every manifest entry in its summary and says how many were kept pending (TR01420)", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: "pages/new.pm.json", path: "new", title: "Pending" }]),
+    "pages/new.pm.json": paragraphDocument("An ordinary pending draft"),
+  });
+  const saved = Array.from({ length: 4 }, (_, index) => pageSummary({
+    pageId: `4444444${index}-4444-4444-8444-444444444444`,
+    path: `saved-${index}`,
+    title: `Saved ${index}`,
+  }));
+  const wire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: saved, nextPageToken: "" } },
+    { method: "GET", pattern: PAGE_BY_ID, reply: (call) => freeFormPageDetail(call.pathname.split("/").pop(), BODY_MARKER) },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+  ]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "pull" });
+  await pull(invocation);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  assert.equal(manifest.pages.length, 5);
+  assert.ok(progress.includes(`Wrote ${".taproot-site-manifest.json"} describing 5 pages (1 kept pending).`), progress.join("\n"));
+});
+
+test("pull refuses to give a remote page the file of a kept pending draft, fallback included", async (site) => {
+  const fallback = `pages/${LEGAL_PAGE_ID}.pm.json`;
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([
+      { file: LEGAL_SOURCE, path: "other", title: "Other" },
+      { file: fallback, path: "new", title: "New" },
+    ]),
+    [LEGAL_SOURCE]: paragraphDocument("First draft"),
+    [fallback]: paragraphDocument("Second draft"),
+  });
+  const manifestBefore = await readWorkspaceText(workspace, ".taproot-site-manifest.json");
+  const draftBefore = await readWorkspaceText(workspace, fallback);
+  const wire = api(legalRoutes({ exists: true, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation),
+    (error) => error.code === "pages.source_conflict");
+  assert.equal(await readWorkspaceText(workspace, ".taproot-site-manifest.json"), manifestBefore);
+  assert.equal(await readWorkspaceText(workspace, fallback), draftBefore);
+});
+
+test("pull compares kept pending files case-insensitively before giving a remote page a name", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: "pages/TERMS.pm.json", path: "other", title: "Other" }]),
+    ["pages/TERMS.pm.json"]: paragraphDocument("Draft"),
+  });
+  const wire = api(legalRoutes({ exists: true, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+  const result = await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const files = manifest.pages.map((page) => page.file.toLowerCase());
+  assert.equal(new Set(files).size, files.length);
+  assert.equal(result.keptPendingPages.count, 1);
+});
+
+test("pull refuses before any write when kept pending entries would push the manifest past its bound", () => {
+  const pending = Array.from({ length: 40 }, (_, index) => ({ file: `pages/${index}.pm.json`, path: "p".repeat(250000) }));
+  assert.throws(() => requireManifestRoom(pending, []), (error) => error.code === "pull.manifest_too_large");
+  assert.doesNotThrow(() => requireManifestRoom(pending.slice(0, 2), []));
+});
+
+test("pull refuses a pending entry with a pageId that is not canonical, and says how to repair it", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ pageId: "not-a-canonical-page-id", file: "pages/new.pm.json", path: "new", title: "New" }]),
+    "pages/new.pm.json": paragraphDocument("Draft"),
+  });
+  const wire = api([]);
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation),
+    (error) => error.code === "pages.source_conflict" && /Remove the pageId/u.test(error.message));
+  assert.equal(wire.calls.length, 0);
+});
+
+test("pull checks a pending Markdown source's front-matter path against the site's pages", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: "pages/new.md", path: "new", title: "New" }]),
+    "pages/new.md": "---\ntitle: New\npath: terms\n---\n\nBody\n",
+  });
+  const wire = api(legalRoutes({ exists: true, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation),
+    (error) => error.code === "pages.source_conflict" && error.field === "pages/new.md");
+});
+
+test("pull reports a kept Markdown draft under the path its front matter declares", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: "pages/new.md", path: "stale", title: "New" }]),
+    "pages/new.md": "---\ntitle: New\npath: fresh\n---\n\nBody\n",
+  });
+  const wire = api(legalRoutes({ exists: false, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+  const result = await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.deepEqual(result.keptPendingPages.items, [{ file: "pages/new.md", path: "fresh" }]);
+});
+
+test("pull refuses a pending entry that names a file that is not a page source", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: "nav.json", path: "new", title: "New" }]),
+    "nav.json": "local navigation sentinel\n",
+  });
+  const wire = api([]);
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation),
+    (error) => error.code === "pages.source_conflict" && error.field === "nav.json");
+  assert.equal(wire.calls.length, 0);
+});
+
+test("pull keeps the count but trims the item list of kept pending pages to the output budget", async (site) => {
+  const entries = Array.from({ length: 200 }, (_, index) => ({
+    file: `pages/${"d".repeat(100)}-${index}.pm.json`, path: `new-${"p".repeat(400)}-${index}`, title: "New",
+  }));
+  const files = { ".taproot-site-manifest.json": manifestFixture(entries) };
+  for (const entry of entries) files[entry.file] = paragraphDocument("Draft");
+  const workspace = await fixture(site, files);
+  const wire = api(legalRoutes({ exists: false, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+  const result = await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal(result.keptPendingPages.count, 200);
+  assert.equal(result.keptPendingPages.itemsTruncated, true);
+  assert.ok(result.keptPendingPages.items.length < 200);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), "utf8") < 64 * 1024);
+});
+
+test("pull refuses a pending entry whose file is another page's tracked source", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([
+      { pageId: LEGAL_PAGE_ID, resourceId: resourceIdFor(LEGAL_PAGE_ID), path: "terms", title: "Terms", file: LEGAL_SOURCE, sourceFormat: "pm-json", workspaceMode: "editable" },
+      { file: LEGAL_SOURCE, path: "other", title: "Other" },
+    ]),
+    [LEGAL_SOURCE]: `${JSON.stringify(legalDocument("Local draft"), undefined, 2)}\n`,
+  });
+  const manifestBefore = await readWorkspaceText(workspace, ".taproot-site-manifest.json");
+  const wire = api(legalRoutes({ exists: true, document: legalDocument("Remote draft"), revision: "v1:1111111111111111" }));
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation),
+    (error) => error.code === "pages.source_conflict" && error.field === LEGAL_SOURCE);
+  assert.equal(await readWorkspaceText(workspace, ".taproot-site-manifest.json"), manifestBefore);
 });
 
 test("pull preserves incomplete pending page entries and unreadable source metadata", async (t) => {
@@ -21907,4 +22491,308 @@ test("a full page-workspace findings budget keeps totals when logo warnings do n
   assert.equal(combined.result.findings.total, primary.result.findings.total + 2);
   assert.equal(combined.result.findings.warnings, primary.result.findings.warnings + 2);
   assert.deepEqual(combined.result.findings.items.slice(0, primary.result.findings.items.length), primary.result.findings.items);
+});
+
+test("a paint-only property that differs between schemes is silent, and a layout property still warns", async () => {
+  const defaults = JSON.parse(await readFile(new URL("./fixtures/default-site-theme.json", import.meta.url), "utf8"));
+  const lightTheme = { ...defaults.light.theme, componentProperties: {
+    "--esp-heading-mark-height": "0.25em", "--esp-button-border-width": "0.0625rem" } };
+  const darkTheme = { ...defaults.dark.theme, componentProperties: {
+    "--esp-heading-mark-height": "0.125em", "--esp-button-border-width": "0.125rem" } };
+  const { warnings } = await validateAndLintThemePair(lightTheme, darkTheme);
+  const differs = warnings.filter((warning) => warning.startsWith("theme.component_property_scheme_differs:"));
+  assert.equal(differs.some((warning) => warning.includes("--esp-heading-mark-height")), false, differs.join("\n"));
+  assert.equal(differs.some((warning) => warning.includes("--esp-button-border-width")), true, differs.join("\n"));
+});
+
+// TR01427: Markdown problems carry their file line, and a free-form page reports every section problem.
+
+const FRONT_MATTER_FIVE = "---\ntitle: Notes\npath: notes\ndescription: Notes page\n---\n";
+const LINE_TWELVE_PAGE = `${FRONT_MATTER_FIVE}\nIntro paragraph.\n\nAnother.\n\nA line of text\nwith a [bad link](/x "titled") here.\n`;
+
+async function pageRuns(site, files, manifestPages = []) {
+  const whole = wholeWorkspace({ uploaded: true, files });
+  whole[".taproot-site-manifest.json"].pages.push(...manifestPages);
+  const workspace = await fixture(site, whole);
+  const validate = await runSite(workspace, ["validate"], undefined);
+  const dry = await runSite(workspace, ["pages", "push", "--dry-run"], siteRoutes());
+  const push = await runSite(workspace, ["pages", "push"], siteRoutes());
+  return { workspace, runs: { validate, dry, push } };
+}
+
+test("a Markdown page's problem reports its file line in validate and both push modes, and stderr names it", async (site) => {
+  const { runs } = await pageRuns(site, { "pages/notes.md": LINE_TWELVE_PAGE });
+  for (const [name, { exitCode, result, stderr, wire }] of Object.entries(runs)) {
+    assert.equal(exitCode, 1, name);
+    assert.equal(result.error.code, "content.markdown_link", name);
+    assert.match(result.error.problems[0].message, /\(line 12\)$/u, name);
+    assert.deepEqual(
+      result.error.problems.map(({ code, file, line }) => [code, file, line]),
+      [["content.markdown_link", "pages/notes.md", 12]],
+      name,
+    );
+    assert.match(stderr, /pages\/notes\.md link \[content\.markdown_link\].*\(line 12\)/u, name);
+    if (wire !== undefined) assert.equal(writes(wire).length, 0, name);
+  }
+});
+
+test("a free-form page reports every section decoration and background problem with its file and line", async (site) => {
+  const decoration = ':::section {"decoration":{"image":"media/studio.png","repeat":true}}\nBody\n:::\n';
+  const background = ':::section {"background":{"image":"media/studio.png","scrimStrength":"nope"}}\nBody\n:::\n';
+  const { workspace, runs } = await pageRuns(site, {
+    "pages/notes.md": `${FRONT_MATTER_FIVE}\n${decoration}${background}${decoration}`,
+  });
+  for (const [name, { exitCode, result, wire }] of Object.entries(runs)) {
+    assert.equal(exitCode, 1, name);
+    assert.equal(result.error.code, "content.attr_invalid", name);
+    assert.deepEqual(
+      result.error.problems.map(({ file, field, line }) => [file, field, line]),
+      [
+        ["pages/notes.md", "/attrs/decoration/repeat", 7],
+        ["pages/notes.md", "/attrs/background/scrimStrength", 10],
+        ["pages/notes.md", "/attrs/decoration/repeat", 13],
+      ],
+      name,
+    );
+    if (wire !== undefined) assert.equal(writes(wire).length, 0, name);
+  }
+  assert.match(await readWorkspaceText(workspace, "pages/notes.md"), /repeat/u);
+});
+
+test("a decoration problem and a later structural error are both reported, decoration first", async (site) => {
+  const page = `${FRONT_MATTER_FIVE}\n:::section {"decoration":{"image":"media/studio.png","repeat":true}}\nBody\n:::\n\nTitle\n=====\n`;
+  const { runs } = await pageRuns(site, { "pages/notes.md": page });
+  for (const [name, { result }] of Object.entries(runs)) {
+    assert.equal(result.error.code, "content.attr_invalid", name);
+    assert.deepEqual(result.error.problems.map(({ code, line }) => [code, line]), [
+      ["content.attr_invalid", 7],
+      ["content.markdown_setext", 12],
+    ], name);
+  }
+});
+
+test("a page with only a structural error still gives one problem", async (site) => {
+  const { runs } = await pageRuns(site, { "pages/notes.md": `${FRONT_MATTER_FIVE}\nTitle\n=====\n` });
+  for (const [name, { result }] of Object.entries(runs)) {
+    assert.deepEqual(result.error.problems.map(({ code, line }) => [code, line]), [["content.markdown_setext", 8]], name);
+  }
+});
+
+test("a file with many bad section headers reports the count and truncation, not every problem", async (site) => {
+  const header = ':::section {"background":{"image":"media/studio.png","scrimStrength":"nope"}}\nBody\n:::\n';
+  const { runs } = await pageRuns(site, { "pages/notes.md": `${FRONT_MATTER_FIVE}\n${header.repeat(300)}` });
+  for (const [name, { result }] of Object.entries(runs)) {
+    assert.equal(result.error.problemCount, 300, name);
+    assert.equal(result.error.problemsTruncated, true, name);
+    assert.ok(result.error.problems.length < 300, name);
+  }
+});
+
+test("an invalid .pm.json page keeps its file-qualified field and no line", async (site) => {
+  const document = {
+    type: "doc",
+    content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }],
+  };
+  const { runs } = await pageRuns(
+    site,
+    { "pages/notes.pm.json": document },
+    [{ file: "pages/notes.pm.json", title: "Notes", path: "notes", workspaceMode: "editable" }],
+  );
+  const { result } = runs.validate;
+  assert.deepEqual(result.error.problems.map(({ field, line, file }) => [field, line, file]), [
+    ["pages/notes.pm.json:/content/0/attrs/decoration/image", undefined, undefined],
+    ["pages/notes.pm.json:/content/0/attrs/decoration/repeat", undefined, undefined],
+    ["pages/notes.pm.json:doc", undefined, undefined],
+  ]);
+});
+
+// TR01426: context usage that names the pages and sections behind each count, and the pages it could not count.
+
+const plainSection = () => ({ type: "section", attrs: {}, content: [{ type: "paragraph", content: [{ type: "text", text: "Plain" }] }] });
+const USAGE_ABOUT = '---\ntitle: About us\npath: about\n---\n\n:::section {"context":"highlight"}\nHi\n:::\n';
+const BAD_DECORATION_PAGE = {
+  type: "doc",
+  content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }],
+};
+const USAGE_PAGE_ENTRY = (file, pagePath) => ({ file, title: pagePath, path: pagePath, workspaceMode: "editable" });
+
+/** A workspace whose two colliding contexts raise context-scoped warnings, with extra page sources and manifest rows. */
+function usageWorkspace(files = {}, manifestPages = []) {
+  const whole = wholeWorkspace({ uploaded: true, files });
+  declareCollidingContexts(whole);
+  whole[".taproot-site-manifest.json"].pages.push(...manifestPages);
+  return whole;
+}
+
+async function usageRuns(site, files, manifestPages) {
+  const workspace = await fixture(site, usageWorkspace(files, manifestPages));
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const lines = [];
+  const pushInvocation = invoke(workspace, wire, { verb: "theme push", dryRun: true });
+  const pushed = await themePush({ ...pushInvocation.invocation, onProgress: (line) => lines.push(line) });
+  const validated = await cliRun(workspace, ["validate"]);
+  return { pushed, pushLines: lines, validated };
+}
+
+const recordFor = (records, context) => records.find(({ warning }) => warning.includes(`contexts.${context}: `));
+
+test("each context warning lists the pages and positions behind its counts in theme push and validate", async (site) => {
+  const { pushed, validated } = await usageRuns(site, {
+    "pages/about.md": USAGE_ABOUT,
+    // The uncontexted first section still takes ordinal 1.
+    "pages/index.pm.json": { type: "doc", content: [plainSection(), sectionIn("highlight"), ctaIn("riso-pink"), sectionIn("highlight")] },
+  });
+  const expectedHighlight = {
+    items: [
+      { file: "pages/about.md", kind: "section", position: 1 },
+      { file: "pages/index.pm.json", kind: "section", position: 2 },
+      { file: "pages/index.pm.json", kind: "section", position: 3 },
+    ],
+    total: 3,
+    truncated: false,
+  };
+  const expectedPink = { items: [{ file: "pages/index.pm.json", kind: "cta", position: 1 }], total: 1, truncated: false };
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  for (const [name, records] of [["push", pushed.statusWarningPaints], ["validate", validated.result.statusWarningPaints]]) {
+    assert.deepEqual(recordFor(records, "highlight").usedIn, expectedHighlight, name);
+    assert.deepEqual(recordFor(records, "riso-pink").usedIn, expectedPink, name);
+    // Listed once per warning: the second status family's record has no list.
+    const own = records.filter(({ warning }) => warning === recordFor(records, "highlight").warning);
+    assert.deepEqual(own.map((record) => record.usedIn !== undefined), own.map((_, index) => index === 0), name);
+  }
+  assert.match(
+    validated.stderr,
+    /Used by: 3 section\(s\): pages\/about\.md section 1, pages\/index\.pm\.json section 2, pages\/index\.pm\.json section 3/u,
+  );
+  assert.match(validated.stderr, /Used by: 1 call\(s\) to action: pages\/index\.pm\.json call to action 1/u);
+});
+
+test("an article's sections are numbered across its body, and a retired generated source is not a page to count", async (site) => {
+  const article = "---\ntitle: Post\npath: post\ntemplate: article\n---\n\nIntro.\n\n"
+    + ':::section {"context":"highlight"}\nOne\n:::\n\n:::section {}\nTwo\n:::\n\n:::section {"context":"highlight"}\nThree\n:::\n';
+  const files = { "pages/post.md": article, "pages/stale/old.pm.json": {} };
+  const whole = usageWorkspace(files);
+  whole[".taproot-site-manifest.json"].retiredGeneratedSources = [{ file: "pages/stale/old.pm.json", path: "old" }];
+  const workspace = await fixture(site, whole);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const pushed = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  const highlight = recordFor(pushed.statusWarningPaints, "highlight");
+  assert.deepEqual(highlight.usedIn.items.map(({ file, position }) => [file, position]), [["pages/post.md", 1], ["pages/post.md", 3]]);
+  assert.equal(pushed.contextUsageSkipped, undefined, "a retired source is never listed");
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  assert.match(validated.stderr, /retire|no longer has/u);
+  assert.doesNotMatch(validated.stderr, /Not counted/u);
+});
+
+test("a retired entry without a path does not hide a live page source from the usage count", async (site) => {
+  const article = "---\ntitle: Post\npath: post\ntemplate: article\n---\n\nIntro.\n\n"
+    + ':::section {"context":"highlight"}\nOne\n:::\n';
+  const whole = usageWorkspace({ "pages/post.md": article });
+  whole[".taproot-site-manifest.json"].retiredGeneratedSources = [{ file: "pages/post.md" }];
+  const workspace = await fixture(site, whole);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const pushed = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  const highlight = recordFor(pushed.statusWarningPaints, "highlight");
+  assert.deepEqual(highlight.usedIn.items.map(({ file }) => file), ["pages/post.md"]);
+});
+
+test("a retired generated source is skipped silently by the usage count while an unknown kind is still listed", async (site) => {
+  const generated = (kind) => ({ template: "generated", data: { kind } });
+  const { pushed } = await usageRuns(
+    site,
+    {
+      "pages/about.md": USAGE_ABOUT,
+      "pages/places.pm.json": generated("GENERATED_PAGE_KIND_PLACES_CITY"),
+      "pages/odd.pm.json": generated("GENERATED_PAGE_KIND_UNKNOWN"),
+    },
+    [USAGE_PAGE_ENTRY("pages/places.pm.json", "places"), USAGE_PAGE_ENTRY("pages/odd.pm.json", "odd")],
+  );
+  assert.deepEqual(pushed.contextUsageSkipped.items.map(({ file }) => file), ["pages/odd.pm.json"]);
+  assert.equal(pushed.contextUsageSkipped.total, 1);
+});
+
+test("a page that cannot be counted is listed with the code validate reports, while its sibling still counts", async (site) => {
+  const { pushed, pushLines, validated } = await usageRuns(
+    site,
+    {
+      "pages/about.md": USAGE_ABOUT,
+      "pages/bad.pm.json": BAD_DECORATION_PAGE,
+    },
+    [USAGE_PAGE_ENTRY("pages/bad.pm.json", "bad")],
+  );
+  assert.equal(validated.exitCode, 1);
+  const firstCode = validated.result.error.problems.find((problem) => problem.field?.startsWith("pages/bad.pm.json")).code;
+  assert.notEqual(firstCode, "pages.document_invalid");
+  const expected = { items: [{ file: "pages/bad.pm.json", code: firstCode }], total: 1, truncated: false };
+  assert.deepEqual(pushed.contextUsageSkipped, expected);
+  assert.equal(recordFor(pushed.statusWarningPaints, "highlight").usedBy.sections, 1);
+  const line = `Not counted: 1 page source(s) skipped: pages/bad.pm.json (${firstCode})`;
+  assert.ok(pushLines.includes(line), pushLines.join("\n"));
+  assert.ok(validated.stderr.includes(line), validated.stderr);
+  assert.ok(validated.stderr.indexOf(line) < validated.stderr.indexOf("taproot-site failed"), "the line comes before the refusal");
+});
+
+test("validate lists a page that converts but fails a later check, and both claimants of one path", async (site) => {
+  const workspace = await fixture(site, usageWorkspace({
+    "forms/contact.json": WORKSPACE_CONTACT_FORM,
+    "pages/about.md": USAGE_ABOUT.replace("Hi", "```component:form\n{\"formKey\":\"contakt\"}\n```"),
+    "pages/one.md": "---\ntitle: One\npath: shared\n---\n\n:::section {\"context\":\"highlight\"}\nHi\n:::\n",
+    "pages/two.md": "---\ntitle: Two\npath: shared\n---\n\nHello.\n",
+  }));
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 1);
+  const line = validated.stderr.split("\n").find((text) => text.startsWith("Not counted:"));
+  assert.ok(line.startsWith("Not counted: 3 page source(s) skipped: "), line);
+  assert.match(line, /pages\/about\.md \(pages\.form_unknown\)/u);
+  assert.match(line, /pages\/one\.md \(pages\.path_conflict\)/u);
+  assert.match(line, /pages\/two\.md \(pages\.path_conflict\)/u);
+  // The page that failed after planning is absent from the counts, so no section is attributed to it.
+  assert.doesNotMatch(validated.stderr, /pages\/about\.md section/u);
+});
+
+test("validate with a malformed page and no context-scoped warning still refuses and prints no usage line", async (site) => {
+  const files = wholeWorkspace({ uploaded: true, files: { "pages/bad.pm.json": BAD_DECORATION_PAGE } });
+  files[".taproot-site-manifest.json"].pages.push(USAGE_PAGE_ENTRY("pages/bad.pm.json", "bad"));
+  const validated = await cliRun(await fixture(site, files), ["validate"]);
+  assert.equal(validated.exitCode, 1);
+  assert.doesNotMatch(validated.stderr, /Not counted|Used by|Usage not counted/u);
+});
+
+test("a page name the walk refuses gives one usage-unavailable line in both theme verbs and in validate", async (site) => {
+  const workspace = await fixture(site, usageWorkspace({ "pages/Hero Draft.md": "---\ntitle: Hero\npath: hero\n---\n\nHi\n" }));
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const lines = [];
+  const pushed = await themePush({ ...invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation, onProgress: (line) => lines.push(line) });
+  const resolved = await runSite(workspace, ["theme", "resolve", "--json"]);
+  const validated = await cliRun(workspace, ["validate"]);
+  const unavailable = /Usage not counted: the page inventory could not be read \(workspace\.name_unsupported, pages\/Hero Draft\.md\)\./u;
+  assert.equal(lines.filter((line) => unavailable.test(line)).length, 1);
+  assert.match(resolved.stderr, unavailable);
+  assert.equal(validated.exitCode, 1);
+  assert.equal(validated.stderr.split("\n").filter((line) => unavailable.test(line)).length, 1);
+  for (const records of [pushed.statusWarningPaints, resolved.result.statusWarningPaints]) {
+    assert.ok(records.every((record) => record.usedBy === undefined && record.usedIn === undefined));
+  }
+  assert.equal(pushed.contextUsageSkipped, undefined);
+  assert.equal(resolved.result.contextUsageSkipped, undefined);
+});
+
+test("a page naming a context only the candidate theme defines is still counted", async (site) => {
+  const files = usageWorkspace({
+    "pages/about.md": '---\ntitle: About us\npath: about\n---\n\n:::section {"context":"candidate-only"}\nHi\n:::\n',
+  });
+  // The styles file on disk is the candidate under evaluation; a disk reread would see the same theme, so make the
+  // page's context exist only in the theme the verb evaluates by adding it to both schemes.
+  for (const theme of [files["settings/taproot-styles.json"].settings.lightTheme, files["settings/taproot-styles.json"].settings.darkTheme]) {
+    theme.contexts["candidate-only"] = { canvas: "anchor:brand", ink: "primary", action: "anchor:gold" };
+  }
+  const workspace = await fixture(site, files);
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: presentationReply() }]);
+  const pushed = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+  const resolved = await runSite(workspace, ["theme", "resolve", "--json"]);
+  for (const records of [pushed.statusWarningPaints, resolved.result.statusWarningPaints]) {
+    assert.equal(recordFor(records, "candidate-only").usedBy.sections, 1);
+  }
+  assert.equal(pushed.contextUsageSkipped, undefined);
 });

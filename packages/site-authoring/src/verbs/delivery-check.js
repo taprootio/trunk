@@ -7,9 +7,11 @@ import {
   mintStagingPreviewHandoff,
   withRefusalGuidance,
 } from "../api.js";
-import { DEPLOY_TARGET_PRODUCTION, DEPLOY_TARGET_STAGING, VERB_DELIVERY_CHECK } from "../constants.js";
+import { boundSkippedLinks } from "../chrome-additions.js";
+import { linkedPageEntries, unlinkedSavedPageEntries } from "../chrome-input.js";
+import { DEPLOY_TARGET_PRODUCTION, DEPLOY_TARGET_STAGING, LIMITS, VERB_DELIVERY_CHECK } from "../constants.js";
 import { probeDeliveryWithBrowser } from "../delivery-browser.js";
-import { checkDelivery, DELIVERY_LIMITS } from "../delivery-check.js";
+import { checkDelivery, selectDeliveryRoutes } from "../delivery-check.js";
 import { SiteAuthoringError } from "../errors.js";
 import { openSession, successResult } from "../session.js";
 import { authorizeStagingHandoff } from "../staging-check.js";
@@ -44,17 +46,31 @@ function environmentFor(target) {
  * is exactly what a delivery check on a typed-content site has to prove (TR00893).
  */
 function routesToCheck(pages) {
-  const usable = pages.filter((page) => page !== null && typeof page === "object" && typeof page.path === "string");
   const seenTemplates = new Set();
   const firstOfTemplate = [];
   const rest = [];
-  for (const page of usable) {
+  for (const page of linkedPageEntries(pages)) {
     (seenTemplates.has(page.templateType) ? rest : firstOfTemplate).push(page);
     seenTemplates.add(page.templateType);
   }
-  return [...firstOfTemplate, ...rest].map((page) =>
-    page.path === "" ? "/" : `/${page.path.replace(/^\/+/u, "")}/`.replace(/\/\/$/u, "/")
-  );
+  return [...firstOfTemplate, ...rest].map((page) => (page.path === "" ? "/" : `/${page.path}/`));
+}
+
+const UNCHECKED_ROUTE_LIMIT = 20;
+const UNCHECKED_ROUTE_REASON = "omitted from the authored-route sample: the workspace manifest records a status other than published or approved (a stale status may not match the deployed site); the check may still fetch the page as a link from another page";
+// Room kept for the envelope a verb wraps around its fields.
+const RESULT_ENVELOPE_RESERVE_BYTES = 2048;
+
+/** Saved manifest pages the check skips, bounded like the other report lists. */
+function uncheckedRoutes(pages) {
+  // The home page is always probed, so it is never listed as unchecked.
+  const entries = unlinkedSavedPageEntries(pages).filter(({ path }) => path !== "/");
+  return {
+    items: entries.slice(0, UNCHECKED_ROUTE_LIMIT).map(({ path }) => ({ path, reason: UNCHECKED_ROUTE_REASON })),
+    total: entries.length,
+    truncated: entries.length > UNCHECKED_ROUTE_LIMIT,
+    basis: "workspace manifest status",
+  };
 }
 
 async function resolveTarget(client, siteId, target, invocation, onProgress, now) {
@@ -141,7 +157,13 @@ export async function deliveryCheck(invocation) {
 
     const resolved = await resolveTarget(client, siteId, target, invocation, onProgress, now);
     const routes = routesToCheck(manifest?.pages ?? []);
-    onProgress(`Checking ${resolved.baseUrl} (${Math.min(routes.length + 1, DELIVERY_LIMITS.routes)} route(s), assets, runtime).`);
+    const unchecked = uncheckedRoutes(manifest?.pages ?? []);
+    if (unchecked.total > 0) {
+      onProgress(
+        `${unchecked.total} saved page(s) the workspace manifest records as not published or approved were left out of the authored-route sample because of their manifest status (a stale status may not match the deployed site; the check may still fetch one as a link from another page), so the verdict covers the sampled routes and the checks made from them; run pull after approving pages in the app, then check again.`,
+      );
+    }
+    onProgress(`Checking ${resolved.baseUrl} (${selectDeliveryRoutes(routes).sampled.length} route(s), assets, runtime).`);
     const report = await checkDelivery({
       fetch: client.fetch,
       timeoutSignal: client.timeoutSignal,
@@ -171,16 +193,18 @@ export async function deliveryCheck(invocation) {
     if (browser.status === "checked" && browser.returningCache?.status !== "checked") onProgress("Browser dimension: cache reuse on the returning load could not be observed; it is unchecked.");
 
     const verdict = report.verdict === "delivered" && browser.status === "checked" && !browser.ok ? "degraded" : report.verdict;
+    if (unchecked.total > 0) onProgress("The verdict covers the sampled routes and the checks made from them; a page left out of the sample for its manifest status can still be fetched as a link and affect it.");
     onProgress(
       verdict === "delivered"
         ? "Delivery verified over HTTP" + (browser.status === "checked" ? " and in a browser." : "; browser behaviour unchecked.")
         : `Delivery ${verdict}: ${report.failures.length} HTTP finding(s)` + (browser.status === "checked" && !browser.ok ? " and a browser mismatch." : "."),
     );
-    return successResult(VERB_DELIVERY_CHECK, siteId, {
+    const fields = {
       environment,
       target: { ...report.target, resolvedFrom: resolved.source },
       deployment,
       verdict,
+      verdictCovers: "sampled routes and the checks made from them",
       routes: report.routes,
       assets: report.assets,
       links: report.links,
@@ -200,6 +224,16 @@ export async function deliveryCheck(invocation) {
           ? []
           : ["what a returning browser loads from its own cache"]),
       ],
+    };
+    // The unchecked list takes only the room the rest of the result leaves, so long paths never exceed the output bound.
+    // It is present in every report: no items and a total of 0 mean no saved page was left out for its status.
+    const room = Math.min(
+      8 * 1024,
+      LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(fields), "utf8") - RESULT_ENVELOPE_RESERVE_BYTES,
+    );
+    return successResult(VERB_DELIVERY_CHECK, siteId, {
+      ...fields,
+      uncheckedRoutes: boundSkippedLinks(unchecked, Math.max(room, 0)),
     });
   });
 }

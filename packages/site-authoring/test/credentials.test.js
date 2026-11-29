@@ -2125,6 +2125,31 @@ test("use records the selected site's surface in the configuration", async (test
   assert.ok(whoamiRun.progress.some((line) => line.includes(`Site: ${MANAGED_DOCS_SITE_ID} (docs-presentation`)));
 });
 
+test("use with a leading --config rewrites the file it names, which must exist (TR01428)", async (testContext) => {
+  const site = await fixture(testContext);
+  await seedCredential(site);
+  const named = path.join(site.project, "other", "taproot-site.json");
+  await mkdir(path.dirname(named), { recursive: true });
+  await writeFile(named, `${JSON.stringify({ configVersion: 1, siteId: SITE_ID, workspaceDir: "other-site" })}\n`);
+  const discoveredBefore = await readFile(site.configPath, "utf8");
+
+  const wire = api([authorableSitesRoute()]);
+  const { invocation } = invoke(site, wire, { verb: "use", siteSelector: "wtfm docs", configPath: named });
+  const result = await use(invocation);
+  assert.equal(result.siteId, MANAGED_DOCS_SITE_ID);
+  const written = JSON.parse(await readFile(named, "utf8"));
+  assert.equal(written.siteId, MANAGED_DOCS_SITE_ID);
+  assert.equal(written.workspaceDir, "other-site");
+  assert.equal(await readFile(site.configPath, "utf8"), discoveredBefore, "the discovered file is left alone");
+
+  const missing = path.join(site.project, "nowhere", "taproot-site.json");
+  await assert.rejects(
+    use(invoke(site, api([authorableSitesRoute()]), { verb: "use", siteSelector: "wtfm docs", configPath: missing }).invocation),
+    (error) => error?.code === "config.not_found",
+  );
+  await assert.rejects(readFile(missing, "utf8"), { code: "ENOENT" });
+});
+
 test("a Docs-presentation exchange asks only for the capabilities the surface offers", async (testContext) => {
   const site = await fixture(testContext, { siteId: MANAGED_DOCS_SITE_ID });
   await writeFile(
