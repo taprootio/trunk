@@ -114,10 +114,12 @@ const DISPLAY_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const ALBUM_IMAGES_HEADING = "images";
 const RECIPE_HEADINGS = Object.freeze(["ingredients", "instructions"]);
 
+export const GENERATED_PAGE_KIND_FOLDER_INDEX = "GENERATED_PAGE_KIND_FOLDER_INDEX";
+
 /** The generated page kinds the site reports, as the API names them (never the unknown kind). */
 export const GENERATED_PAGE_KINDS = Object.freeze([
   "GENERATED_PAGE_KIND_PUBLISHED_INDEX",
-  "GENERATED_PAGE_KIND_FOLDER_INDEX",
+  GENERATED_PAGE_KIND_FOLDER_INDEX,
   "GENERATED_PAGE_KIND_MAP_INDEX",
 ]);
 /**

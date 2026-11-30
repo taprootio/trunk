@@ -91,6 +91,7 @@ const THEME_FIELD_TYPES = Object.freeze({
   vellumOpacity: "number",
   vellumBackgroundImage: "string",
   vellumBackgroundImageOpacity: "number",
+  typeRatioMin: "number",
 });
 
 function exampleTheme(defaults, scheme) {
@@ -259,6 +260,12 @@ const THEME_GROUPS = Object.freeze([
       ),
       themeField("rootFontSize", "Root font size in px.", { minimum: 1, warningMaximum: 100 }),
       themeField("typeRatio", "Modular type-scale ratio.", { exclusiveMinimum: 1, warningMaximum: 1.3 }),
+      themeField(
+        "typeRatioMin",
+        "Optional type-scale ratio at viewportMin, so headings step down on phones; typeRatio applies at viewportMax. "
+          + "Above 1 and at most typeRatio. Unset, every viewport uses typeRatio.",
+        { exclusiveMinimum: 1 },
+      ),
       themeField("spaceRatio", "Modular spacing-scale ratio.", { exclusiveMinimum: 1, warningMaximum: 2 }),
       themeField("borderRadius", "Global border radius in rem.", { minimum: 0, warningMaximum: 10 }),
       themeField("viewportMin", "Minimum fluid-interpolation viewport in px.", { minimum: 100 }),
@@ -482,7 +489,7 @@ export function getThemeReference() {
       + "components that paint that color in statusWarningPaints (statusWarningPaintsOmitted counts warnings left out). A proposal keeps a status within 16 degrees of its hue; when none "
       + "clears the warning it says so and names the action lightness stop, the chroma band and the other family as the levers.",
       "A status warning for a named context also says what in the workspace uses that context. usedBy counts the header, "
-      + "the footer, and the sections and calls to action that name it (usedBy: null means nothing was found). The first record of "
+      + "the footer, the listing cards (the boolean listingCards, set when the site's listingCardContext names it), and the sections and calls to action that name it (usedBy: null means nothing was found). The first record of "
       + "each warning adds usedIn: { items: [{ file, kind, position }], total, truncated }, where kind is section or cta and position is "
       + "the 1-based ordinal among all of the page's sections (or calls to action), with or without a context, in document order. "
       + "items holds at most 20 rows, in page-walk order, and total is the full count. A page counts only when it reads, converts and passes "
@@ -654,7 +661,7 @@ export function getAppearanceReference() {
     changeSet: [
       "the footer context and logo variant, saved alongside the theme and header presentation",
       "default scheme, assets, favicon, breadcrumb marks, heading spacing and header scalars",
-      "recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges and optional destination maps in settings/site-publishing-preferences.json",
+      "recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings/site-publishing-preferences.json",
       "the complete light theme and the complete dark theme",
     ],
     atomic: true,
@@ -664,7 +671,7 @@ export function getAppearanceReference() {
       + "documents the workspace holds; theme push sends it back as the baseline. The whole change set commits in "
       + "one transaction or none of it does; a change to any of those fields since the pull refuses the push "
       + "(theme.concurrent_modification) and nothing is written. The revision includes recipeJumpControl, recipeTagsIcon and pageTagBadges "
-      + "when they differ from their defaults. The same holds for breadcrumbSeparator and breadcrumbTrailEnd. "
+      + "when they differ from their defaults, and so do the listing card interaction, border width and context. The same holds for breadcrumbSeparator and breadcrumbTrailEnd. "
       + "The revision includes each nonempty heading spacing override, including zero, the tag bar overrides and both destination maps. "
       + "Footer prose, links and imagery and the other publishing scalars are "
       + "outside the revision, so concurrent edits to those values are preserved. Footer content saves retain the "
@@ -683,7 +690,7 @@ export function getAppearanceReference() {
     footerBoundary:
       "theme push owns header and footer contexts and logo variants. Use footer push for prose, links, layout, logos, images, fade and padding.",
     surfaceContexts:
-      "Set site-header.context and footerSettings.context to a name declared by both themes, or empty to follow the page. Deleting either key clears it on theme push. Invalid names fail settings.context_unknown; dropping a context a surface still uses fails theme.context_in_use. Repoint the surface and drop the old context in one atomic push.",
+      "Set site-header.context, footerSettings.context and site-publishing-preferences.listingCardContext to a name declared by both themes, or empty to follow the page. Deleting the header or footer key clears it on theme push; omitting listingCardContext keeps the current choice. Invalid names fail settings.context_unknown; dropping a context a surface still uses fails theme.context_in_use. Repoint the surface and drop the old context in one atomic push.",
     footerColorMigration:
       "Before upgrading a site with custom footer colors, pull and record its five values per scheme. In each theme declare a context: the background is layer2, text is ink.color, headings are ink.heading, links are accent.text and hover is accent.hover. Add named color anchors for literal values and bind those roles to the anchors. For a semantic background such as --esp-color-layer-1, copy that token's source/lightness mapping into the context's semanticMappings.layer2. Set footerSettings.context to the shared name, remove backgroundColor/textColor/headingColor/linkColor/linkHoverColor from both footer schemes, then theme push. Retired keys fail appearance.retired_footer_color; images, fade and padding remain footer content.",
     footerContentGuard: "theme push --dry-run includes unpushed local footer content in its checks and reports the "

@@ -29,7 +29,8 @@ const BORDER_PAINT_NOTES = [
     state: "default",
     label: "header border value",
     folder: "header",
-    text: "The header bottom hairline uses 1px of the context's border token.",
+    text: "The header bottom hairline uses 1px of the context's border token, or the theme's "
+      + "--esp-header-border-bottom-width.",
   },
   {
     token: "--esp-color-border",

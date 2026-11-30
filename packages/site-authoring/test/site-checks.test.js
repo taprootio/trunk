@@ -173,9 +173,10 @@ test("metadata advice covers every authored template without refusing valid shor
       planned: [{ file: "pages/about.pm.json", pagePath: "about", title: "About", description: "About", document }],
       pagePaths: ["about"],
     });
-    assert.deepEqual(findings.items.map((finding) => finding.rule), [
-      "seo.title_short", "seo.description_short", "seo.description_matches_title",
-    ], template);
+    // A legal page carries no description, so only its title is advised on (TR01433).
+    assert.deepEqual(findings.items.map((finding) => finding.rule), template === "legal"
+      ? ["seo.title_short"]
+      : ["seo.title_short", "seo.description_short", "seo.description_matches_title"], template);
     assert.equal(findings.errors, 0);
   }
 });

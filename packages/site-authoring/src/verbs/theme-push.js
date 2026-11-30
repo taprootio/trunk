@@ -215,6 +215,7 @@ export async function validateThemeWorkspace(
       darkTheme: style.darkTheme,
       headerContext: header.context,
       footerContext: footerPresentation.context,
+      listingCardContext: publishing.listingCardContext,
     });
   }
   const themes = await validateAndLintThemePair(style.lightTheme, style.darkTheme);
@@ -371,6 +372,11 @@ export function presentationMovedRefusal({ baseline, current, differences }) {
   ).withDifferences(differences.flatMap((entry) => entry.paths.map((path) => `${entry.file}:${path}`)));
 }
 
+/** The context the site holds after this push: a workspace without the field keeps the site's, and "" clears it. */
+function effectiveListingCardContext(validated, current) {
+  return validated.publishing.listingCardContext ?? current?.sitePublishingPreferences?.listingCardContext ?? "";
+}
+
 /**
  * What pushing this validated presentation would do, from one fresh read of
  * the site: the JSON paths that differ, whether the pull's baseline is still
@@ -390,6 +396,8 @@ export async function comparePresentation(client, siteId, validated, manifest) {
     darkTheme: validated.style.darkTheme,
     headerContext: validated.header.context,
     footerContext: validated.footerPresentation.context,
+    // A workspace without the field keeps the site's choice, so that choice must still be declared.
+    listingCardContext: effectiveListingCardContext(validated, current),
   }, current);
   const stale = baseline !== undefined && baseline.revision !== current.revision;
   // A save this workspace sent and never heard back from (TR00807). When the
@@ -643,6 +651,7 @@ export async function themePush(invocation, chromeDependencies) {
       mediaManifest: resources.mediaManifest,
       header: validated.header,
       footerSettings: validated.publishing?.footerSettings,
+      listingCardContext: effectiveListingCardContext(validated, comparison.current),
       content: invocation.content,
       contexts: contextScopedNames(validated.themes.warnings),
     }).catch(() => undefined);

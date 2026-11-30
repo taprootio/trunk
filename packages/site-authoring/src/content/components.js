@@ -96,7 +96,10 @@ const image = (options = {}) => Object.freeze({ kind: "image", ...options });
  */
 const safeUrl = (options = {}) =>
   Object.freeze({ kind: "safe-url", ...(options.https ? { required: true, allowEmpty: false } : {}), ...options });
-/** A CSS length the published renderer accepts as a per-block override; `allowNone` adds `none` (a max height). */
+/**
+ * A CSS length the published renderer accepts as a per-block override. `allowNone` makes it a max height: it adds
+ * `none` and reads a bare percentage as that share of the screen height (TR01434).
+ */
 const cssLength = (options = {}) => Object.freeze({ kind: "css-length", ...options });
 // A border width: CSS takes no percentage there.
 const borderLength = (options = {}) => cssLength({ ...options, percent: false });
@@ -331,9 +334,15 @@ const LATEST_POSTS = Object.freeze({
   borderWidth: num({
     integer: true,
     minimum: 0,
-    description: "Pixel border around each card, as on a card grid; the grid itself is never framed. 0 boxes nothing; omitted publishes 1.",
+    description: "Pixel border around each card, as on a card grid; the grid itself is never framed. 0 boxes nothing; omitted follows the site's listing card default, 1 until set (taproot-site help settings).",
   }),
   bannerScheme: enumOf("auto", "light", "dark"),
+  interaction: describedEnum({
+    grow: "On hover or focus a card grows slightly and casts a shadow. The default until the site's listingCardInteraction setting says otherwise; omitted follows that setting, which folder and archive pages use too.",
+    lift: "On hover or focus a card rises and casts a shadow, as on a card grid.",
+    press: "A card rests on a shadow, moves toward it on hover and presses flat when pressed, as on a card grid. It reads as a press when theme shadow levels 1 and 2 are hard offsets; see 'help theme'.",
+    none: "No hover effect.",
+  }),
 });
 
 /** The registry owns the row heights; the help text and the renderer derive from the same map. */
@@ -475,7 +484,7 @@ const VIDEO_ASPECT_RATIO_RE = new RegExp(VIDEO_ASPECT_RATIO_PATTERN, "u");
 
 /** Shown with both video blocks: the two optional fields follow the same site settings images use. */
 const MEDIA_PRESENTATION_HELP =
-  "Leave maxHeight and borderWidth out to follow the site's image max height and border; set maxHeight (a viewport or fixed height such as 50vh or 30rem, or none) or borderWidth (such as 4px, or 0 for no border) to override them for this block. The frame is never wider than the video's own pixel size.";
+  "Leave maxHeight and borderWidth out to follow the site's image max height and border; set maxHeight (a viewport or fixed height such as 50vh or 30rem, a bare percentage such as 50% for that share of the screen height, or none; a percentage inside calc() is ignored and the site height applies) or borderWidth (such as 4px, or 0 for no border) to override them for this block. The frame is never wider than the video's own pixel size.";
 
 /**
  * `VideoData`. The page names a library video by id and nothing about where it
@@ -847,6 +856,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       showAuthor: false,
       borderWidth: 1,
       bannerScheme: "auto",
+      interaction: "grow",
     },
     [
       "Use tags with tagMatch any (the default) or all. Names are case-insensitive. Omit tags or pass [] for no tag filter.",
@@ -1341,7 +1351,7 @@ function describe(spec) {
       } safe HTTP(S), mailto, tel, non-protocol-relative root path, fragment, query, or relative URL; backslashes and ASCII control characters are rejected`;
     case "css-length":
       return spec.allowNone
-        ? "a CSS height such as 60vh or 32rem, or none"
+        ? "a CSS height such as 60vh or 32rem, a percentage of the screen height such as 50%, or none"
         : "a CSS width such as 2px or 0.25rem, or 0 for no border";
     case "texture-name":
       return "a lowercase hyphenated texture identifier of at most 64 characters";
@@ -1388,8 +1398,13 @@ function validateValue(spec, value, path, errors) {
       }
       return;
     case "css-length":
-      // The renderer drops a value outside this grammar silently, so it is refused here instead.
-      if (normalizeCssLengthOverride(value, { allowNone: spec.allowNone === true, percent: spec.percent !== false }) === null) fail(describe(spec));
+      // The renderer drops a value outside this grammar silently, so it is refused here instead. A max height keeps the
+      // grammar it always had: a bare percentage is now read as screen height, and a percentage inside calc() falls
+      // back to the site height rather than blocking a source saved before TR01434.
+      if (
+        normalizeCssLengthOverride(value, { ...(spec.allowNone === true ? { allowNone: true } : {}), percent: spec.percent !== false })
+          === null
+      ) fail(describe(spec));
       return;
     case "texture-name":
       if (

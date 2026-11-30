@@ -39,18 +39,35 @@ export function addUsageFields(result, { usedIn = new Map(), skipped } = {}) {
   if (wanted.length === 0 && skipped === undefined) return result;
   // The result is already wrapped, so what it measures is what is left.
   const room = LIMITS.githubOutputBytes - bytes(result);
+  const fit = (available) => {
+    const kept = [...wanted];
+    while (kept.length > 0 && listCost(kept) + skippedCost > available) kept.pop();
+    let reported = skipped;
+    if (skipped !== undefined && listCost(kept) + skippedCost > available) {
+      const left = available - listCost(kept);
+      reported = boundSkippedLinks(skipped, left - keyBytes);
+      if (keyBytes + bytes(reported) > left) reported = undefined;
+    }
+    return { kept, reported };
+  };
   // Adding a list to a record costs its comma and `"usedIn":[...]`, which is the object's size less its two braces.
   const listCost = (rows) => rows.reduce((sum, [, list]) => sum + bytes({ usedIn: list }) - 1, 0);
   // What the field adds beyond its value: the comma, the quoted key and the colon.
   const keyBytes = bytes({ contextUsageSkipped: 0 }) - 3 + 1;
   const skippedCost = skipped === undefined ? 0 : keyBytes + bytes(skipped);
-  const kept = [...wanted];
-  while (kept.length > 0 && listCost(kept) + skippedCost > room) kept.pop();
-  let reported = skipped;
-  if (skipped !== undefined && listCost(kept) + skippedCost > room) {
-    const available = room - listCost(kept);
-    reported = boundSkippedLinks(skipped, available - keyBytes);
-    if (keyBytes + bytes(reported) > available) reported = undefined;
+  let { kept, reported } = fit(room);
+  // A field left out is named, so a caller reading only JSON knows to narrow the run (TR01433).
+  let omitted;
+  const marker = (left, dropped) => ({
+    ...(left > 0 ? { usedIn: left } : {}),
+    ...(dropped ? { contextUsageSkipped: true } : {}),
+    narrowWith: "taproot-site theme resolve --scheme <light|dark> --context <name>",
+  });
+  const markerCost = bytes({ usageFieldsOmitted: marker(wanted.length, true) }) + 1;
+  // When even the marker cannot fit, the progress text is all that is left.
+  if ((kept.length < wanted.length || (skipped !== undefined && reported === undefined)) && room >= markerCost) {
+    ({ kept, reported } = fit(room - markerCost));
+    omitted = marker(wanted.length - kept.length, skipped !== undefined && reported === undefined);
   }
   const lists = new Map(kept);
   const seen = new Set();
@@ -64,6 +81,7 @@ export function addUsageFields(result, { usedIn = new Map(), skipped } = {}) {
       }),
     }),
     ...(reported === undefined ? {} : { contextUsageSkipped: reported }),
+    ...(omitted === undefined ? {} : { usageFieldsOmitted: omitted }),
   };
 }
 

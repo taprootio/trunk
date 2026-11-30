@@ -1,3 +1,4 @@
+import { footerLinkWarnings } from "./footer-push.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
@@ -23,7 +24,7 @@ import {
   withoutUsedIn,
 } from "../status-warning-paints.js";
 import { loadSiteConfig } from "../config.js";
-import { SURFACE_DOCS_PRESENTATION, VERB_VALIDATE } from "../constants.js";
+import { LIMITS, SURFACE_DOCS_PRESENTATION, VERB_VALIDATE } from "../constants.js";
 import { freeFormRootPresentation } from "../content/free-form-sections.js";
 import { autolinkWarnings } from "../content/link-warnings.js";
 import { isCanonicalUuid, SiteAuthoringError } from "../errors.js";
@@ -44,7 +45,7 @@ import { FORMS_DIRECTORY } from "../forms-contract.js";
 import { authorWarnings, descriptionWarnings } from "../page-metadata.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedFileCodes, refuseProblems } from "../problems.js";
 import { isRedirectMapRevision, REDIRECT_KIND_GONE, REDIRECTS_FILE_NAME } from "../redirects-contract.js";
-import { boundedList, openSession, successResult } from "../session.js";
+import { boundedList, openSession, storedPlatformLegalSite, successResult } from "../session.js";
 import {
   evaluateOfflineSiteChecks,
   mergeOfflineSiteChecks,
@@ -819,6 +820,7 @@ export function pageContextUsage(checked, problems) {
   return buildContextUsage({
     header: checked.presentation.header,
     footerSettings: checked.footer?.footerSettings,
+    listingCardContext: checked.presentation.publishing?.listingCardContext,
     contexts: contextScopedNames(checked.presentation.themes.warnings),
     pages: (checked.pages?.planned ?? []).filter((page) => !codes.has(page.file)),
     skipped: [...codes].map(([file, code]) => ({ file, code })),
@@ -1027,6 +1029,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     manifest,
     mediaManifest,
     content: invocation.content,
+    platformLegalSite: await storedPlatformLegalSite(invocation, siteId),
     onProgress,
   });
   const options = { ...reporting, nameReportEnabled: selectNameReportEligibility({ manifest }) };
@@ -1102,11 +1105,17 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     ],
     nextStep: "Run 'taproot-site plan' to check the workspace against the live site and see the ordered apply.",
   }));
-  if (site.block === undefined) return withContextUsage(base, checked);
+  // Footer links outside the release, fitted into the bytes the result has left (TR01433).
+  const withFooterLinks = checked.footer?.footerSettings === undefined ? base : {
+    ...base,
+    ...footerLinkWarnings(manifest.pages, checked.footer.footerSettings, onProgress,
+      LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(base), "utf8") - 2048 - 256),
+  };
+  if (site.block === undefined) return withContextUsage(withFooterLinks, checked);
   const fitted = fitPrecheckToBudget(
-    base,
+    withFooterLinks,
     { imageFindings: site.block.imageFindings, notInSiteLibrary: site.block.notInSiteLibrary },
     ["notInSiteLibrary", "imageFindings"],
   );
-  return withContextUsage({ ...base, ...fitted }, checked);
+  return withContextUsage({ ...withFooterLinks, ...fitted }, checked);
 }

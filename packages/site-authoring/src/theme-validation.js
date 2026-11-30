@@ -75,6 +75,7 @@ export const OPTIONAL_THEME_FIELDS = Object.freeze([
   "vellumOpacity",
   "vellumBackgroundImage",
   "vellumBackgroundImageOpacity",
+  "typeRatioMin",
   "componentProperties",
 ]);
 
@@ -122,7 +123,10 @@ export const HEADER_BRAND_COLOR_TOKENS = Object.freeze(
 );
 
 /** Validate the complete post-save state, including an atomic repoint and context removal. */
-export function requireSurfaceContexts({ lightTheme, darkTheme, headerContext = "", footerContext = "" }, current) {
+export function requireSurfaceContexts(
+  { lightTheme, darkTheme, headerContext = "", footerContext = "", listingCardContext = "" },
+  current,
+) {
   const declared = new Set(sharedDeclaredThemeContextNames(lightTheme, darkTheme));
   const previous = current === undefined ? new Set() : new Set(sharedEncodedThemeContextNames(
     current.styleSettings?.lightTheme,
@@ -136,6 +140,12 @@ export function requireSurfaceContexts({ lightTheme, darkTheme, headerContext = 
         "footerSettings.context",
         footerContext,
         current?.sitePublishingPreferences?.footerSettings?.context ?? "",
+      ],
+      [
+        "listing card",
+        "site-publishing-preferences.listingCardContext",
+        listingCardContext,
+        current?.sitePublishingPreferences?.listingCardContext ?? "",
       ],
     ]
   ) {

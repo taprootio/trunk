@@ -170,6 +170,7 @@ async function readReportEvidence({ siteId, style, config, session, presentation
         mediaManifest,
         header,
         footerSettings: publishing?.footerSettings,
+        listingCardContext: publishing?.listingCardContext,
         content,
         contexts,
       }));

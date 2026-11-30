@@ -282,6 +282,7 @@ async function preflight(session, invocation) {
       livePages,
       online: true,
       legalDrafts: session.legalDrafts === true,
+      platformLegalSite: session.legalDraftPlatformSite === true,
       readLegalPage: (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status),
       // Asked of the site but never written down: `plan` leaves the workspace as it found it.
       refreshAuthors: liveAuthorsRefresher({ client, workspaceDir, siteId, write: false, onProgress }),

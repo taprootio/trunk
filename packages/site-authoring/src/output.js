@@ -39,6 +39,8 @@ export function failureResult(error) {
     error: { code: error.code },
   };
   if (error.field) result.error.field = error.field;
+  // The site's reason for a refused field, so an agent reading only JSON learns what to change (TR01433).
+  if (typeof error.reason === "string" && error.reason !== "") result.error.reason = error.reason;
   if (error.rule) result.error.rule = error.rule;
   if (error.details?.length) result.error.details = error.details;
   if (error.status) result.error.status = error.status;

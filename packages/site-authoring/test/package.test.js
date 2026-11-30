@@ -52,7 +52,7 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   assert.deepEqual(packageJson.scripts, { test: "node --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
-  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.8.0", mediabunny: "1.61.1" });
+  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.10.0", mediabunny: "1.61.1" });
   assert.equal(packageJson.devDependencies, undefined);
   // The public release identity (TR00635). The Trunk stager refuses a package
   // without public access, provenance, and the public repository pointer, and
@@ -218,7 +218,9 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/index.js",
     "src/json-guard.js",
     "src/json-path-diff.js",
+    "src/latest-posts-settings.js",
     "src/latest-posts-tags.js",
+    "src/legal-roles.js",
     "src/logo-inputs.js",
     "src/logo-surface-checks.js",
     "src/marketing-api.js",

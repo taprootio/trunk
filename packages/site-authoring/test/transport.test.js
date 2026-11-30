@@ -7,6 +7,7 @@ import { getNavigation, saveNavigation } from "../src/api.js";
 import { CLI_VERSION, CAPABILITY_REFUSAL_REASON, LIMITS, REFUSAL_KINDS } from "../src/constants.js";
 import { ApiError, capabilityRefusal, fieldViolations, planLimitRefusal, SiteApiClient } from "../src/transport.js";
 import { SiteAuthoringError } from "../src/errors.js";
+import { failureResult } from "../src/output.js";
 
 const ISO_MILLISECOND_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 const API_BASE_URL = "https://app.taproot.test/api";
@@ -1484,6 +1485,22 @@ test("generic error output retains a safe upgrade status message without exposin
     assert.equal(new ApiError(400, body(unsafe)).message, "Taproot rejected the request field 'CliUpgradeRequired'.");
   }
   assert.equal(new ApiError(400, body(TOKEN, "OtherField")).message, "Taproot rejected the request field 'OtherField'.");
+});
+
+test("a refused field carries the site's own reason into the message and the JSON failure (TR01433)", () => {
+  const reason = "This document role is managed by Taproot and can only be used on Taproot's platform legal site.";
+  const violation = (description) => ({
+    code: 3,
+    message: "internal detail",
+    details: [{ "@type": "type.googleapis.com/google.rpc.BadRequest", fieldViolations: [{ field: "DocumentRole", description }] }],
+  });
+  const error = new ApiError(400, violation(reason));
+  assert.equal(error.message, `Taproot rejected the request field 'DocumentRole': ${reason}`);
+  assert.equal(failureResult(error).error.reason, reason);
+  // An unsafe description is never printed; the field alone is.
+  const unsafe = new ApiError(400, violation("bad\u001b[31m"));
+  assert.equal(unsafe.message, "Taproot rejected the request field 'DocumentRole'.");
+  assert.equal(failureResult(unsafe).error.reason, undefined);
 });
 
 /**

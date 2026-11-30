@@ -193,6 +193,8 @@ const IMAGE_ATTRS = Object.freeze({
       ? null
       : `one of ${IMAGE_MAX_HEIGHT_OPTIONS.join(", ")} or "site-default"`;
   }),
+  // A bare percentage is read as screen height; a percentage inside calc() falls back to the site height (TR01434),
+  // so a source saved before then still pushes.
   maxHeight: optionalCssLength({ allowNone: true }),
   borderWidth: optionalCssLength(),
   presentationPlacement: optionalEnum(IMAGE_PRESENTATION_PLACEMENTS, [TIPTAP_SITE_DEFAULT]),

@@ -439,7 +439,9 @@ const PREFERENCES_ENTRIES = {
   ),
   tiptapImageMaxHeightVh: entry(
     `${FEATURES} > Image height`,
-    "The tallest an image in a page body may be, as a percent of the screen height (45, 60, 75 or 90).",
+    "The tallest an image in a page body may be, in screen-height units (vh: 45, 60, 75 or 90). An image's own "
+      + "maxHeight overrides it; a bare percentage there (\"50%\") also means that share of the screen height, "
+      + "and a percentage inside calc() is ignored.",
     "Images in page bodies.",
     60,
   ),
@@ -469,7 +471,7 @@ const PREFERENCES_ENTRIES = {
   ),
   albumMaxRowHeightVh: entry(
     `${FEATURES} > Album maximum row height`,
-    "The tallest an album row may be, as a percent of the screen height (1 to 100). A partial last row stays no "
+    "The tallest an album row may be, in screen-height units (vh, 1 to 100). A partial last row stays no "
       + "taller than the rows before it.",
     "Album pages.",
     90,
@@ -512,6 +514,23 @@ const PREFERENCES_ENTRIES = {
     "Recipe tag bar ink",
     RECIPE_TAG_BAR_COLOR_USAGE + " Empty uses --esp-color-text. Validation warns below 3:1 against the bar fill in either color scheme. Set badge ink in help theme.",
     "The recipe tag bar's decorative icon.",
+  ),
+  listingCardInteraction: entry(
+    `${FEATURES} > Listing cards > Card interaction`,
+    "Choose grow, lift, press or none. An empty value resets this setting to grow.",
+    "How a card answers a pointer in folder indexes and the archive, and in any Latest Posts list that leaves its own interaction out. Applies after deployment.",
+  ),
+  listingCardBorderWidth: entry(
+    `${FEATURES} > Listing cards > Card border width`,
+    "A whole number of pixels from 0 through 20; 0 draws no border. An empty string resets it to 1. Leave the field out to keep the site's value.",
+    "The line around each card in folder indexes and the archive, and in any Latest Posts list that leaves its own borderWidth out. Applies after deployment.",
+  ),
+  listingCardContext: entry(
+    `${FEATURES} > Listing cards > Card colors`,
+    "Name a context declared by both lightTheme and darkTheme, or leave it empty to follow the page. Leave the field out to keep the site's value. "
+      + "A context that no longer exists in both themes fails settings.context_unknown, and dropping one the listing cards still use fails theme.context_in_use. "
+      + "A profile site renders in its owner's own theme, so it accepts only an empty value.",
+    "The card fill, border and shadow colors of every generated listing and every Latest Posts list. Define a context whose border and shadow roles differ from the page to give cards their own. Applies after deployment.",
   ),
   tagDestinations: entry(
     "Tag destinations",

@@ -124,7 +124,7 @@ function csharpIntegerConstant(source, name) {
 
 test("the presentation references expose examples accepted by their executable validators", async () => {
   await assert.doesNotReject(() => assertPresentationExamples());
-  assert.match(getThemeReference().espalierVersion, /^7\.[3-8]\.0$/u);
+  assert.match(getThemeReference().espalierVersion, /^7\.(?:[3-9]|1\d)\.0$/u);
   const normalizedFooter = validateFooterDocument(FOOTER_EXAMPLE);
   assert.equal(normalizedFooter.featureImage.alt, FOOTER_EXAMPLE.featureImage.alt);
   assert.equal(normalizedFooter.light.backgroundPresentation, "FOOTER_BACKGROUND_PRESENTATION_COVER");
@@ -173,7 +173,7 @@ test("theme help publishes the installed settable properties, including shared h
       "--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color",
       ...(reference.espalierVersion !== "7.3.0"
         ? ["--esp-badge-link-color", "--esp-badge-link-focus-color", "--esp-badge-link-hover-color"] : []),
-      ...(["7.6.0", "7.7.0", "7.8.0"].includes(reference.espalierVersion) ? [
+      ...(["7.6.0", "7.7.0", "7.8.0", "7.9.0", "7.10.0"].includes(reference.espalierVersion) ? [
         "--esp-badge-link-focus-ring-color",
         ...["link", "link-hover", "link-focus"].flatMap(state =>
           ["background", "border-color"].map(property => `--esp-badge-${state}-${property}`)
@@ -224,7 +224,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-code-border-width", "--esp-code-shadow", "--esp-ordered-list-marker-frame",
     "--esp-footer-heading-background",
   ];
-  if (["7.7.0", "7.8.0"].includes(reference.espalierVersion)) {
+  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn770.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
   }
   // Espalier 7.8.0 adds these (TR01425); the rows reach help theme from the manifest, and the footer one reaches help footer.
@@ -232,7 +232,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-button-shadow-color", "--esp-button-outline-background", "--esp-button-outline-border-color",
     "--esp-footer-heading-color",
   ];
-  if (reference.espalierVersion === "7.8.0") {
+  if (["7.8.0", "7.9.0", "7.10.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn780.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn780) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
     assert.ok(text.includes("--esp-footer-heading-color (esp-footer)"));
@@ -242,6 +242,20 @@ test("theme help publishes the installed settable properties, including shared h
     const heroHelp = await helpText(["help", "component", "hero-section"]);
     assert.match(heroHelp, /secondary action is an outline button by default.*only when the theme sets --esp-button-outline-background.*solid style it keeps the theme shadow/u);
     assert.match(heroHelp, /fits the resting label and border to the fill.*border color sets the resting border with or without a fill.*only when the theme sets --esp-button-outline-background/u);
+  }
+  // Espalier 7.9.0 adds these (TR01435, jereme.net feedback); they reach help theme from the manifest alone.
+  const addedIn790 = [
+    "--esp-byline-color", "--esp-header-shadow", "--esp-header-border-bottom-width", "--esp-footer-bottom-size",
+    "--esp-badge-shape", "--esp-button-outline-hover-background",
+  ];
+  if (["7.9.0", "7.10.0"].includes(reference.espalierVersion)) {
+    assert.deepEqual(addedIn790.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+    for (const name of addedIn790) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+  }
+  // Espalier 7.10.0 adds the filled button border color (TR01439, jereme.net feedback).
+  if (reference.espalierVersion === "7.10.0") {
+    assert.ok(reference.componentProperties.some((entry) => entry.name === "--esp-button-border-color"));
+    assert.ok(text.includes("--esp-button-border-color ("), "help theme lists --esp-button-border-color");
   }
   const guidance = reference.headingAndQuoteColors.join(" ");
   assert.match(guidance, /native h1–h4 under esp-root.*published page title.*recipe card title/u);
@@ -451,12 +465,12 @@ test("appearance help is derived from the same ordered registries theme push exe
   assert.match(reference.breadcrumbContract, /--esp-breadcrumb-separator-size/u);
   assert.equal(reference.atomic, true);
   assert.equal(reference.changeSet.length, 4);
-  assert.ok(reference.changeSet.includes("recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges and optional destination maps in settings/site-publishing-preferences.json"));
+  assert.ok(reference.changeSet.includes("recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings/site-publishing-preferences.json"));
   assert.match(reference.revision, /theme\.concurrent_modification/u);
   assert.match(reference.revision, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
   assert.match(reference.revision, /other publishing scalars are outside the revision/u);
   const text = formatPresentationReference(reference);
-  assert.match(text, /recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges and optional destination maps in settings\/site-publishing-preferences\.json/u);
+  assert.match(text, /recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings\/site-publishing-preferences\.json/u);
   assert.match(text, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
   assert.match(reference.dryRun, /--dry-run/u);
   assert.match(reference.retry, /applied=false/u);

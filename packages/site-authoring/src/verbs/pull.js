@@ -40,7 +40,7 @@ import { navigationManifestEntry } from "../navigation-workspace.js";
 import { redirectsManifestEntry } from "../redirects-workspace.js";
 import { projectNavigationForWorkspace } from "./nav-push.js";
 import { parseFrontMatter, readWorkspacePageSource } from "./pages-push.js";
-import { boundedList, openSession, successResult } from "../session.js";
+import { boundedByBytes, boundedList, openSession, successResult } from "../session.js";
 import {
   projectSettingsGroup,
   SETTINGS_GROUPS,
@@ -142,6 +142,8 @@ import {
  */
 
 const MAXIMUM_REPORTED = 200;
+// Paths and file names run long, so the retired list is bounded by bytes as well as count (TR01433).
+const RETIRED_SOURCES_BYTES = 4 * 1024;
 // A settings group the credential's envelope does not reach is a narrower
 // snapshot, not a failed pull. The server names that shortfall as a
 // capability denial (TR00691), and an older server answers a bare 403; both
@@ -1696,6 +1698,9 @@ export async function pull(invocation) {
         workspaceMode: PAGE_WORKSPACE_MODE_METADATA_ONLY,
         ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
         ...(summary.reviewAuthorMissing === undefined ? {} : { reviewAuthorMissing: summary.reviewAuthorMissing }),
+        // Whether a legal page was ever published: an approved one that never was is in no release the CLI
+        // deploys (TR01433). Absent in older manifests, where the checks treat it as unknown.
+        ...(isLegalTemplateType(summary.templateType) ? { neverPublished: summary.datePublished === "" } : {}),
       };
       if (isAuthorableTemplateType(summary.templateType)) {
         // This pull is reconciling the page, so the manifest below carries the
@@ -1897,10 +1902,27 @@ export async function pull(invocation) {
         files: pulledSettings.map((entry) => entry.file),
       },
     });
-    if (keptPendingPages === undefined) return result;
+    // Files left behind by generated pages the site no longer has, so an agent reading only JSON can delete them
+    // (TR01433). Absent when there are none; fitted into the bytes the result has left, since the workspace was
+    // already rewritten and the result must not overflow.
+    // Left out, as the progress text still names the files, when not even its summary fits.
+    const retiredRoom = LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(result), "utf8") - 2048;
+    const withRetired = retiredGeneratedSources.length === 0 || retiredRoom < 512 ? result : {
+      ...result,
+      retiredGeneratedSources: {
+        count: retiredGeneratedSources.length,
+        ...boundedByBytes(
+          retiredGeneratedSources.slice(0, MAXIMUM_REPORTED).map(({ file, path }) => ({ file, path: displayPagePath(path) })),
+          Math.min(RETIRED_SOURCES_BYTES, retiredRoom - 256),
+        ),
+        ...(retiredGeneratedSources.length > MAXIMUM_REPORTED ? { truncated: true } : {}),
+        ...(truncated ? { listingTruncated: true } : {}),
+      },
+    };
+    if (keptPendingPages === undefined) return withRetired;
     // Result bytes after the workspace was rewritten must never overflow, so the list gives way first.
-    const room = LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(result), "utf8") - 2048;
-    return { ...result, keptPendingPages: fitKeptPending(keptPendingPages, Math.max(0, room)) };
+    const room = LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(withRetired), "utf8") - 2048;
+    return { ...withRetired, keptPendingPages: fitKeptPending(keptPendingPages, Math.max(0, room)) };
   }).finally(async () => {
     if (stageDirectory !== undefined) await rm(stageDirectory, { recursive: true, force: true });
   });

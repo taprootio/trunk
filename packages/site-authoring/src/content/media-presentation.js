@@ -108,9 +108,20 @@ export function normalizeCssLengthOverride(value, options) {
         return trimmed;
     return null;
 }
-/** The validated max height override of a block (a CSS length or "none"), or null for the site default. */
+/**
+ * The validated max height override of a block (a CSS length or "none"), or null for the site default.
+ * A bare percentage reads as that share of the screen height, the unit of the site default: a page body
+ * has no set height, so `max-height: 50%` would not cap the image at all. A percentage inside `calc()`
+ * cannot be read that way, so it is refused (TR01434).
+ */
 export function normalizeMaxHeightOverride(value) {
-    return normalizeCssLengthOverride(value, { allowNone: true });
+    const length = normalizeCssLengthOverride(value, { allowNone: true });
+    if (length === null)
+        return null;
+    const percent = /^(\d+(?:\.\d+)?)%$/.exec(length);
+    if (percent)
+        return `${percent[1]}vh`;
+    return length.includes("%") ? null : length;
 }
 /** The validated border width override of a block (a CSS length), or null for the site default. */
 export function normalizeBorderWidthOverride(value) {

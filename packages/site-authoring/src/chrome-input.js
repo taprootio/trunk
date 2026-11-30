@@ -124,8 +124,55 @@ function* navigationPageItems(items) {
 
 function* footerPageTargets(node) {
   if (node === null || typeof node !== "object") return;
+  // An inline link is a rich-text run, and its words are its label (TR01437).
+  if (typeof node.link?.pageResourceId === "string") {
+    yield { label: node.text, resourceId: node.link.pageResourceId };
+    return;
+  }
   if (typeof node.pageResourceId === "string") yield { label: node.label, resourceId: node.pageResourceId };
   for (const value of Object.values(node)) yield* footerPageTargets(value);
+}
+
+/**
+ * An approved legal page that pull recorded as never published: deploy leaves legal pages to the app, so no CLI
+ * release carries it (TR01433). A published legal page with an approved revision still serves its published version,
+ * and an entry from an older pull, which records neither, is not assumed absent.
+ */
+export function isUnpublishedApprovedLegalPage(page) {
+  return page?.templateType === "TEMPLATE_TYPE_LEGAL" && page.status === PAGE_STATUS_APPROVED
+    && page.neverPublished === true;
+}
+
+/**
+ * Footer links to a page the CLI's next release will not carry, which the published footer prints as plain words
+ * (TR01433): a page not yet approved, or an approved legal page that was never published, since deploy leaves legal
+ * pages to the app.
+ */
+export function unservedFooterLinks(pages, footerSettings) {
+  if (footerSettings?.enabled !== true) return [];
+  const byResource = new Map((pages ?? []).filter((page) => isCanonicalUuid(page?.resourceId))
+    .map((page) => [page.resourceId, page]));
+  const found = [];
+  for (const target of footerPageTargets(footerSettings)) {
+    const page = byResource.get(target.resourceId);
+    // A page this workspace does not know is refused by the footer contract before this check runs.
+    const reason = page === undefined
+      ? undefined
+      : !LINKED_PAGE_STATUSES.has(page.status)
+      ? "page_not_approved"
+      : isUnpublishedApprovedLegalPage(page)
+      ? "legal_page_not_published"
+      : undefined;
+    if (reason === undefined) continue;
+    const path = normalizePagePath(page?.path);
+    found.push({
+      label: [...sanitizeDiagnostic(String(target.label || ""), "footer link")].slice(0, MAXIMUM_SKIPPED_LABEL).join(""),
+      resourceId: target.resourceId,
+      path: path === undefined ? null : sanitizedPath(`/${path}`),
+      reason,
+    });
+  }
+  return found;
 }
 
 /** A path safe to print and to put in a result: control and bidirectional characters removed, null when none is left. */

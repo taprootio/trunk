@@ -14,7 +14,8 @@ import {
   readPresentationBaseline,
   reportFooterPreview,
 } from "../footer-workspace.js";
-import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { unservedFooterLinks } from "../chrome-input.js";
 import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "../settings-catalog.js";
 import { ApiError } from "../transport.js";
 import { readWorkspaceJson, WORKSPACE_LIMITS, writeWorkspaceJson } from "../workspace.js";
@@ -65,6 +66,28 @@ function translateConcurrency(error) {
   return error;
 }
 
+const FOOTER_LINK_REASONS = Object.freeze({
+  page_not_approved: "the page is not approved, so no release carries it",
+  legal_page_not_published: "it is an approved legal page that was never published; deploy leaves legal pages out, so "
+    + "stage and publish it from the app",
+});
+
+/** Footer page links the next release cannot render as links, reported rather than refused (TR01433). */
+const FOOTER_LINK_WARNING_BYTES = 4 * 1024;
+
+export function footerLinkWarnings(pages, footerSettings, onProgress, budget = FOOTER_LINK_WARNING_BYTES) {
+  const links = unservedFooterLinks(pages, footerSettings);
+  for (const link of links) {
+    onProgress(`Warning: the footer link '${link.label}'${link.path === null ? "" : ` to ${link.path}`} is unavailable `
+      + "until its page is in the release (a column, utility or aside link is left out; an inline link keeps only its "
+      + `words): ${FOOTER_LINK_REASONS[link.reason]}.`);
+  }
+  // Left out, as the progress text still names the links, when not even its summary fits.
+  if (links.length === 0 || budget < 512) return {};
+  const reported = boundedByBytes(links, Math.min(budget - 256, FOOTER_LINK_WARNING_BYTES));
+  return { footerLinkWarnings: { count: links.length, ...reported } };
+}
+
 export async function footerPush(invocation) {
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
@@ -84,12 +107,15 @@ export async function footerPush(invocation) {
   );
   onProgress("Validated the complete footer document, stable page targets, and site-owned image references locally.");
 
-  const footerChecks = evaluateOfflineSiteChecks({
-    pagePaths: [],
-    footerOnly: true,
-    footerInput: await readFooterFitInput(config.workspaceDir, footerSettings),
-    onProgress,
-  });
+  const footerChecks = {
+    ...evaluateOfflineSiteChecks({
+      pagePaths: [],
+      footerOnly: true,
+      footerInput: await readFooterFitInput(config.workspaceDir, footerSettings),
+      onProgress,
+    }),
+    ...footerLinkWarnings(context.manifest.pages, footerSettings, onProgress),
+  };
 
   if (dryRun) {
     const response = await withRefusalGuidance(onProgress, VERB_FOOTER_PUSH, () =>

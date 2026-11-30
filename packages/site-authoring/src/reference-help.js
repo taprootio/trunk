@@ -99,7 +99,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 84;
+export const REFERENCE_VERSION = 85;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -562,7 +562,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "and every section decoration, background and section-owned image problem in a free-form Markdown page. Any other "
       + "Markdown problem, or a decoration or background problem in a typed page such as an article, stops that file at "
       + "its first; recipe steps report all of theirs. The JSON keeps the problems that fit its size budget (problemCount "
-      + "and problemsTruncated say what was cut; at most 5,000 are kept), and stderr lists the kept ones. "
+      + "always, and problemsTruncated: true only when some were cut; at most 5,000 are kept), and stderr lists the kept ones. "
       + "'validate --site' also reads the site's image records and reports each placed image with no default description "
       + "in imageFindings, with the 'media images describe' command to fix it. "
       + "'pages push --dry-run' then checks the pages against the live site — paths taken, templates, revisions, "
@@ -842,7 +842,20 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "'/b?x=1' and '/b' are the same destination to it.",
       "Refused by the site, which alone knows what it serves: a path a live page, Docs resource, or generated "
       + "resource already occupies. '/' is such a path while the site's home page is served there — and a "
-      + "usable source once the home page has moved, which is the entry a home-page rename records.",
+      + "usable source once the home page has moved, which is the entry a home-page rename records. A page you "
+      + "deleted ('pages delete', which stages a live page's removal) no longer occupies its path, and neither "
+      + "does a folder index once every page under it is deleted, so the redirect goes live in the release that "
+      + "removes the page. If the page is kept or restored, it takes its path back and the redirect is dropped.",
+      "Moving pages to another site: on the old site, point navigation items at the new site's URLs (kind "
+      + "NAV_ITEM_KIND_EXTERNAL_URL with externalUrl, and no resourceId) and 'nav push', which the next staging deploy "
+      + "carries; change links in pages that stay, 'pages push' and 'approve' them; 'pages "
+      + "delete' each moved page; add one entry per old path with the absolute target ('https://new.example/path', in the "
+      + "spelling the new site serves) and repoint every entry whose target was a moved page, path_history "
+      + "entries included (a changed entry becomes authored; an unchanged one would now be a chain); "
+      + "'validate', 'redirects push', 'deploy --staging', then 'redirects check' (delivery check may report a "
+      + "removed folder index as degraded, since its path now answers 301). Promoting that release removes "
+      + "the pages and starts the redirects at once. Generated lists, the archive and sitemap.xml drop the pages "
+      + "with that release.",
       `Bounded: at most ${REDIRECT_LIMITS.entries} entries, ${REDIRECT_LIMITS.pathBytes} bytes of path, and `
       + `${REDIRECT_LIMITS.targetBytes} bytes of target, matching the edge's own key and value limits.`,
       `The ${REDIRECT_LIMITS.pathBytes}-byte path bound governs what you declare, not what the site already `

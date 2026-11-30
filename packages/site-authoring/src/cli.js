@@ -160,7 +160,7 @@ const VERBS = Object.freeze([
       + "is the other shape: it carries file plus a document-relative field. Any other Markdown problem "
       + "stops that file at its first, and so does a decoration or background problem in a typed page such as an "
       + "article; recipe steps report all of theirs. The JSON keeps the problems that fit its size budget and reports "
-      + "problemCount and problemsTruncated, error.problems holds at most 5,000, and stderr lists the problems kept. "
+      + "problemCount always, and problemsTruncated: true only when some were dropped; error.problems holds at most 5,000, and stderr lists the problems kept. "
       + "A pulled workspace is checked offline against the pages (generated ones included, "
       + "so navigation to a folder index resolves), images, and baselines its manifests recorded at the pull. "
       + "A link whose address is only http(s):// plus its own text (left by older editor autolinking) is reported in "

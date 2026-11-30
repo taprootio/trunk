@@ -8,6 +8,7 @@ import { SiteAuthoringError } from "./errors.js";
 import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
 import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
 import { parseHeaderHeightMultiplier, resolveLogoVariant } from "./header-presentation.js";
+import { latestPostsInteraction } from "./latest-posts-settings.js";
 import { normalizePageTagBadges } from "./page-tag-badge-modes.js";
 import { normalizeRecipeJumpControl, normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./recipe-page-options.js";
 import { projectPulledTheme } from "./theme-projection.js";
@@ -181,6 +182,10 @@ export const SETTINGS_GROUPS = Object.freeze([
       { name: "recipeTagsBarBackground", wireType: "string", optional: true },
       { name: "recipeTagsBarBorderColor", wireType: "string", optional: true },
       { name: "recipeTagsBarColor", wireType: "string", optional: true },
+      // The site's listing card default (TR01438). An unset width stays absent so it reads as "1".
+      { name: "listingCardInteraction", wireType: "string", normalize: latestPostsInteraction, optional: true },
+      { name: "listingCardBorderWidth", wireType: "int", optional: true },
+      { name: "listingCardContext", wireType: "string", optional: true },
       { name: "footerSettings", wireType: "document", zero: {} },
     ]),
   }),

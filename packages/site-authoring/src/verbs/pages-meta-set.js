@@ -10,7 +10,7 @@ import { VERB_PAGES_META_SET } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { descriptionWarnings, PAGE_AUTHOR_UNVERIFIED, requireDescriptionLength } from "../page-metadata.js";
 import { openAnonymousSession, successResult } from "../session.js";
-import { isGeneratedTemplateType, TEMPLATE_GENERATED, typedDocumentFromJson } from "../typed-pages.js";
+import { isGeneratedTemplateType, isLegalTemplateType, TEMPLATE_GENERATED, typedDocumentFromJson } from "../typed-pages.js";
 import {
   displayPagePath,
   normalizePagePath,
@@ -105,6 +105,15 @@ export async function pagesMetaSet(invocation) {
       "pages.meta_source_missing",
       `'${shown}' has no source file in this workspace. Run 'taproot-site pull' to restore it first.`,
       { field: shown },
+    );
+  }
+  // Taproot stores and renders no description for a legal page, so one would be dropped without a word (TR01433).
+  if (description !== undefined && description !== "" && isLegalTemplateType(entry.templateType)) {
+    throw new SiteAuthoringError(
+      "pages.legal_description_unsupported",
+      `'${shown}' is a legal page, which carries no description: Taproot drops it on save and renders none, and `
+        + "the description checks skip legal pages.",
+      { field: "description", exitCode: 2 },
     );
   }
   if (description !== undefined) requireDescriptionLength(description);

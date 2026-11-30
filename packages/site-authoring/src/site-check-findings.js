@@ -6,7 +6,7 @@ import rules from "./site-check-rules.json" with { type: "json" };
 import { isFormKey } from "./forms-contract.js";
 import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./page-structure-checks.js";
 import { missingPageLinkFindings, normalizedPathSet } from "./site-checks.js";
-import { documentTemplate, TEMPLATE_FREE_FORM, TEMPLATE_GENERATED } from "./typed-pages.js";
+import { documentTemplate, TEMPLATE_FREE_FORM, TEMPLATE_GENERATED, TEMPLATE_LEGAL } from "./typed-pages.js";
 import { displayPagePath } from "./workspace.js";
 
 /**
@@ -75,7 +75,9 @@ export const SITE_CHECK_WORDING = Object.freeze({
   "a11y.link_text_empty": (finding) => `has a link to ${finding.subject} with no text`,
   "seo.title_missing": () => "has no title; add one that identifies the page",
   "seo.title_short": (finding) => `has a title of ${finding.detail} characters; consider a more specific title (guidance: ${TITLE_MINIMUM_LENGTH}–${TITLE_WARN_LENGTH})`,
-  "seo.title_long": (finding) => `has a title of ${finding.detail} characters; consider shortening it (guidance: ${TITLE_MINIMUM_LENGTH}–${TITLE_WARN_LENGTH})`,
+  // A post card takes five lines, which holds a title within the guidance on the usual card widths (TR01437).
+  "seo.title_long": (finding) => `has a title of ${finding.detail} characters; consider shortening it (guidance: ${TITLE_MINIMUM_LENGTH}–${TITLE_WARN_LENGTH}). `
+    + "Search results and post cards may cut a longer title; a card ends it in an ellipsis",
   "seo.description_missing": () => "has no description; add a short account of what the page offers",
   "seo.description_short": (finding) => `has a description of ${finding.detail} characters; consider adding useful detail (guidance: ${DESCRIPTION_MINIMUM_LENGTH}–${DESCRIPTION_WARN_LENGTH})`,
   "seo.description_long": (finding) => `has a description of ${finding.detail} characters; consider shortening it (guidance: ${DESCRIPTION_MINIMUM_LENGTH}–${DESCRIPTION_WARN_LENGTH})`,
@@ -199,7 +201,10 @@ function structureFindingsFor(page) {
       body: freeForm ? page.document : undefined,
       ...localAuthoringMetadata({
         title: page.title,
-        description: page.metadataDescriptionKnown === false ? undefined : page.declaredDescription ?? page.description,
+        // A legal page carries no description: Taproot stores and renders none (TR01433).
+        description: template === TEMPLATE_LEGAL || page.metadataDescriptionKnown === false
+          ? undefined
+          : page.declaredDescription ?? page.description,
         homePage: page.pagePath === "" || page.pagePath === "/",
         generated: template === TEMPLATE_GENERATED ? page.document.data ?? {} : undefined,
       }),

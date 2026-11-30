@@ -27,12 +27,12 @@ const KIND_CTA = "cta";
  * ordinal among every section (or every call to action) of the page, in document order. Documents arrive in the
  * workspace page walk's order, so the first rows kept are the first in that order.
  */
-export function createContextUsageCounter({ header, footerSettings, contexts } = {}) {
+export function createContextUsageCounter({ header, footerSettings, listingCardContext, contexts } = {}) {
   const usage = new Map();
   let documents = 0;
   const entry = (name) => {
     if (!contexts?.has(name)) return undefined;
-    if (!usage.has(name)) usage.set(name, { header: false, footer: false, sections: 0, ctas: 0, items: [], total: 0 });
+    if (!usage.has(name)) usage.set(name, { header: false, footer: false, listingCards: false, sections: 0, ctas: 0, items: [], total: 0 });
     return usage.get(name);
   };
   if (typeof header?.context === "string" && header.context !== "") {
@@ -42,6 +42,10 @@ export function createContextUsageCounter({ header, footerSettings, contexts } =
   if (footerSettings?.enabled === true && typeof footerSettings?.context === "string" && footerSettings.context !== "") {
     const used = entry(footerSettings.context);
     if (used !== undefined) used.footer = true;
+  }
+  if (typeof listingCardContext === "string" && listingCardContext !== "") {
+    const used = entry(listingCardContext);
+    if (used !== undefined) used.listingCards = true;
   }
   return {
     add(document, file) {
@@ -104,8 +108,10 @@ function skippedReport(skipped) {
  * counted with their first problem code, and, when the page inventory itself could not be read, why (TR01426).
  * `pages` are `{ file, document }` rows already converted and checked; `skipped` are `{ file, code }` rows.
  */
-export function buildContextUsage({ header, footerSettings, contexts, pages = [], skipped = [], unavailable } = {}) {
-  const counter = createContextUsageCounter({ header, footerSettings, contexts });
+export function buildContextUsage(
+  { header, footerSettings, listingCardContext, contexts, pages = [], skipped = [], unavailable } = {},
+) {
+  const counter = createContextUsageCounter({ header, footerSettings, listingCardContext, contexts });
   for (const { file, document } of pages) counter.add(document, file);
   return { usage: counter.result(), skipped: skippedReport(skipped), ...(unavailable === undefined ? {} : { unavailable }) };
 }
@@ -138,11 +144,12 @@ export async function readWorkspaceContextUsage({
   mediaManifest,
   header,
   footerSettings,
+  listingCardContext,
   content,
   contexts,
   themeContexts,
 }) {
-  const counter = createContextUsageCounter({ header, footerSettings, contexts });
+  const counter = createContextUsageCounter({ header, footerSettings, listingCardContext, contexts });
   const manifestByFile = new Map(
     (manifest?.pages ?? []).filter((entry) => typeof entry?.file === "string").map((entry) => [entry.file, entry]),
   );

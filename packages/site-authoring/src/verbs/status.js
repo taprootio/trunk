@@ -2,6 +2,7 @@ import { describeNavigationReadiness, reportNavigationReadiness } from "../navig
 import {
   getDeploySelection,
   getPublishingReadiness,
+  getSiteAuthoringCapabilities,
   getSiteHealth,
   getStagingPreviewStatus,
   IMAGE_PROCESSING_STATE_COMPLETE,
@@ -11,6 +12,7 @@ import {
   STAGING_HOSTING_SETUP_GUIDANCE,
   withRefusalGuidance,
 } from "../api.js";
+import { SiteAuthoringError } from "../errors.js";
 import { installedWhatsNew } from "../changelog.js";
 import { isBehindLatest } from "../cli-release.js";
 import {
@@ -222,6 +224,26 @@ export async function status(invocation) {
       onProgress("Reading the stored deployment health report.");
       health = await getSiteHealth(client, siteId);
     }
+    // Whether 'tags' in a page source can be sent, so a paused platform switch shows here and not first at a push
+    // (TR01433). Absent from a server that predates authored tag writes, and on a Docs site.
+    // Advisory, so a failed read leaves the field out rather than failing status.
+    const tagCapabilities = presentationOnly
+      ? undefined
+      : await getSiteAuthoringCapabilities(client, siteId).catch((error) => {
+        if (!(error instanceof SiteAuthoringError)) throw error;
+        onProgress("Authored tags: Taproot did not say whether tag writes are accepted; 'plan' checks before a push.");
+        return undefined;
+      });
+    const authoredTagWrites = tagCapabilities === undefined ? undefined : {
+      enabled: tagCapabilities.authoredTagWritesEnabled,
+      permitted: tagCapabilities.authoredTagWritesPermitted,
+    };
+    if (authoredTagWrites !== undefined && !(authoredTagWrites.enabled && authoredTagWrites.permitted)) {
+      onProgress(authoredTagWrites.enabled
+        ? "Authored tags: this credential cannot write them; a push that sets 'tags' is refused."
+        : "Authored tags: Taproot has paused tag writes; a push that sets 'tags' is refused until an administrator "
+          + "turns them on.");
+    }
     const reportedFindings = boundedList(health.findings, MAXIMUM_HEALTH_FINDINGS);
     const reportedImageFindings = boundedByBytes(health.images ?? [], MAXIMUM_HEALTH_IMAGE_BYTES);
     const stagedSiteHealth = presentationOnly
@@ -259,6 +281,7 @@ export async function status(invocation) {
       platform: platformReport,
       cliRelease: cliReleaseReport,
       ...(presentationOnly ? { authoringSurface: SURFACE_DOCS_PRESENTATION } : {}),
+      ...(authoredTagWrites === undefined ? {} : { authoredTagWrites }),
       readiness: {
         state: readiness.state,
         navigationReadiness: reportNavigationReadiness(readiness.navigationReadiness),

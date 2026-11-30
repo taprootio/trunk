@@ -249,7 +249,7 @@ test("help tokens notes the installed header and footer border hairline defaults
   const header = installedCss("header/esp-header.js");
   const footer = installedCss("footer/esp-footer.js");
   assert.match(header, /--esp-header-border, solid var\(--esp-color-border\)/u);
-  assert.match(header, /--esp-header-border-width, 0 0 1px 0\)/u);
+  assert.match(header, /--esp-header-border-width, 0 0 var\(--esp-header-border-bottom-width, 1px\) 0\)/u);
   assert.match(footer, /border-block-start: var\(--esp-footer-border, 1px solid var\(--esp-color-border\)\)/u);
   const { tokens: { border }, paintCatalog } = await help("tokens", true);
   const text = await help("tokens");
@@ -262,7 +262,7 @@ test("help tokens notes the installed header and footer border hairline defaults
     [{
       token: "--esp-color-border", component: "esp-header", part: "header", state: "default",
       label: "header border value", folder: "header",
-    }, "The header bottom hairline uses 1px of the context's border token."],
+    }, "The header bottom hairline uses 1px of the context's border token, or the theme's --esp-header-border-bottom-width."],
     [{
       token: "--esp-color-border", component: "esp-footer", part: "footer", state: "default",
       label: "footer border block start", folder: "footer",

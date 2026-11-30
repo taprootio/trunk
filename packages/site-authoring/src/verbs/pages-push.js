@@ -82,6 +82,7 @@ import {
   wirePageFields,
   wireTemplate,
 } from "../typed-pages.js";
+import { legalRoleRefusal } from "../legal-roles.js";
 import {
   hasNamedFreeFormSectionContext,
   sharedThemeContextNames,
@@ -1211,6 +1212,7 @@ export async function planPages({
   getSharedThemeContexts,
   refreshAuthors,
   legalDrafts = false,
+  platformLegalSite = false,
   readLegalPage,
   onProgress = () => {},
 }) {
@@ -1288,10 +1290,9 @@ export async function planPages({
           file,
         );
       }
-      if (!targeted) {
-        staleGenerated.push({ file, path: displayPagePath(retiredPath) });
-        onProgress(`'${file}' is the source of a generated page the site no longer has; nothing is sent for it.`);
-      }
+      // Reported on a targeted run too, since `discovered` counts the file (TR01433).
+      staleGenerated.push({ file, path: displayPagePath(retiredPath) });
+      onProgress(`'${file}' is the source of a generated page the site no longer has; nothing is sent for it.`);
       continue;
     }
     try {
@@ -1646,6 +1647,12 @@ export async function planPages({
           }
         }
       }
+      // Only a changed legal source is checked, as the site checks only what it saves, and after
+      // the identity fence so an edited identity is named as that (TR01433).
+      if (documentTemplate(document_) === TEMPLATE_LEGAL && !unchanged) {
+        const refusal = legalRoleRefusal(legalIdentity(document_.data), pagePath, file, { platformLegalSite });
+        if (refusal !== undefined) throw refusal;
+      }
       // Only for a page this push sends: a description stored before the limit
       // existed must not block a push that leaves it alone (TR01194). A
       // generated page's derived description is not the owner's to shorten;
@@ -1867,6 +1874,7 @@ export async function pagesPush(invocation) {
       livePages,
       online: true,
       legalDrafts: session.legalDrafts === true,
+      platformLegalSite: session.legalDraftPlatformSite === true,
       readLegalPage: (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status),
       requestedPaths,
       refreshAuthors: liveAuthorsRefresher({

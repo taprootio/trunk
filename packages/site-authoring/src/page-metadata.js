@@ -1,3 +1,4 @@
+import { documentTemplate, TEMPLATE_LEGAL } from "./typed-pages.js";
 import { SiteAuthoringError } from "./errors.js";
 import { DESCRIPTION_WARN_LENGTH } from "./page-structure-checks.js";
 import { boundedByBytes } from "./session.js";
@@ -30,6 +31,8 @@ export function requireDescriptionLength(description, field = "description") {
 export function descriptionWarnings(pages, onProgress) {
   const items = [];
   for (const page of pages ?? []) {
+    // A legal page carries no description: Taproot drops it (TR01433).
+    if (page.document !== null && typeof page.document === "object" && documentTemplate(page.document) === TEMPLATE_LEGAL) continue;
     const description = page.metadataDescriptionKnown === false ? undefined : page.declaredDescription ?? page.description;
     if (typeof description !== "string" || length(description.trim()) <= DESCRIPTION_WARN_LENGTH) continue;
     const item = {

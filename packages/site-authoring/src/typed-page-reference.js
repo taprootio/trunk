@@ -1,3 +1,4 @@
+import { LEGAL_ROLE_MEMBERSHIP_TERMS, LEGAL_ROLE_OTHER_NOTICE, TAPROOT_OWNED_LEGAL_ROLES } from "./legal-roles.js";
 import { CLI_BINARY_NAME } from "./constants.js";
 import { RECIPE_STEP_CONTRACT } from "./recipe-step-contract.js";
 import {
@@ -442,7 +443,13 @@ function legalReference() {
       Object.freeze({
         name: "documentRole",
         description:
-          "The typed purpose of the document, such as membership_terms or privacy_notice. Fixed after creation.",
+          `The typed purpose of the document, fixed after creation. A creator site uses '${LEGAL_ROLE_OTHER_NOTICE}' for `
+          + "its own policies, its privacy policy included, with documentKey equal to the last segment of the path "
+          + `(documentKey 'privacy' at /privacy), or '${LEGAL_ROLE_MEMBERSHIP_TERMS}' for a membership product's terms `
+          + "(documentKey '<product-slug>-membership-terms' at /<product-slug>/membership-terms; validate checks that "
+          + "shape, and the site checks the product exists). Every other role "
+          + `(${TAPROOT_OWNED_LEGAL_ROLES.join(", ")}) is Taproot's own and is refused on a creator site; validate and `
+          + "pages push say so before anything is sent.",
       }),
       Object.freeze({ name: "summaryOfChanges", description: "A short note on what this version changed, written by the owner." }),
       Object.freeze({
@@ -535,7 +542,9 @@ function typedReference(type) {
           purpose: generated
             ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
               + "are the custom ones in data."
-            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, coverImageId?, data }. Title, path and description come from the manifest.",
+            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, coverImageId?, tags?, data }. tags is "
+              + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
+              + "writes now. Title, path and description come from the manifest.",
           dataFields: Object.freeze(details.dataFields),
         }),
       ]),

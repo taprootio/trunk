@@ -18,6 +18,7 @@ import {
   CAPABILITY_CONTENT,
   CAPABILITY_DEPLOYMENTS,
   CAPABILITY_DESIGN,
+  CAPABILITY_LEGAL_DRAFTS,
   SITE_AUTHORING_CAPABILITIES,
 } from "../src/capabilities.js";
 import { CHROME_REPORT_NAME_RULE } from "../src/chrome-input.js";
@@ -2847,6 +2848,44 @@ test("theme push --dry-run refuses removing a context still used by either surfa
   }
 });
 
+test("theme push --dry-run keeps the site's listing card context when the workspace omits it, and clears it for an empty string", async context => {
+  for (const omitted of [true, false]) {
+    await context.test(omitted ? "omitted" : "empty", async site => {
+      const files = themeWorkspace({ header: { context: "" }, footerSettings: { context: "" } });
+      for (const scheme of ["light", "dark"]) {
+        files["settings/taproot-styles.json"].settings[`${scheme}Theme`].contexts = {};
+      }
+      const publishing = files["settings/site-publishing-preferences.json"].settings;
+      if (omitted) delete publishing.listingCardContext;
+      else publishing.listingCardContext = "";
+      const workspace = await fixture(site, files);
+      const wire = api([{
+        method: "GET",
+        pattern: PRESENTATION,
+        reply: presentationReply({
+          publishing: { listingCardContext: "feature" },
+          styleSettings: {
+            lightTheme: encodeTheme(agentTheme(DEFAULT_SITE_THEME.light.theme)),
+            darkTheme: encodeTheme(agentTheme(DEFAULT_SITE_THEME.dark.theme)),
+          },
+        }),
+      }]);
+      const push = themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+      if (omitted) {
+        await assert.rejects(
+          push,
+          error =>
+            error?.code === "theme.context_in_use"
+            && error?.field === "site-publishing-preferences.listingCardContext",
+        );
+      } else {
+        await push;
+      }
+      assert.deepEqual(writes(wire), []);
+    });
+  }
+});
+
 test("theme push accepts an already-current answer as success and refreshes the baseline", async (site) => {
   const workspace = await fixture(site, themeWorkspace());
   const wire = api([
@@ -3908,6 +3947,26 @@ test("an unsupported parent-directory sync does not report the committed replace
   assert.equal(await readWorkspaceText(workspace, "settings/example.json"), "replacement\n");
 });
 
+test("footer push --dry-run warns about a footer link to a page the release will not carry (TR01433)", async (site) => {
+  const footer = authorableFooter();
+  footer.linkColumns[0].groups[0].links[0].pageResourceId = resourceIdFor(ABOUT_PAGE_ID);
+  const files = footerWorkspace(footer);
+  Object.assign(files[".taproot-site-manifest.json"].pages[0], {
+    path: "privacy", title: "Privacy", status: "PAGE_STATUS_APPROVED", templateType: "TEMPLATE_TYPE_LEGAL", neverPublished: true,
+  });
+  const workspace = await fixture(site, files);
+  const { exitCode, result, stderr } = await runSite(workspace, ["footer", "push", "--dry-run"], [{
+    method: "GET",
+    pattern: SETTINGS,
+    reply: { sitePublishingPreferences: { footerSettings: footer } },
+  }]);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.deepEqual(result.footerLinkWarnings.items.map(({ path, reason }) => ({ path, reason })),
+    [{ path: "/privacy", reason: "legal_page_not_published" }]);
+  assert.match(stderr, /is unavailable until its page is in the release/u);
+});
+
 test("footer push validates the whole local document and references before the first request", async (site) => {
   const footer = authorableFooter();
   footer.bottomLinks[0].pageResourceId = resourceIdFor(ABOUT_PAGE_ID);
@@ -4579,6 +4638,18 @@ test("pages meta set refuses what it cannot set and warns on a long description 
       (error) => error?.code === "pages.meta_page_unknown" && error?.field === "nowhere",
     );
   });
+  await t.test("a legal page's description is refused, since Taproot drops it (TR01433)", async (site) => {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([{ file: LEGAL_SOURCE, path: "terms", title: "Terms", templateType: "TEMPLATE_TYPE_LEGAL" }]),
+      [LEGAL_SOURCE]: legalDocument(),
+    });
+    await assert.rejects(
+      VERB_HANDLERS["pages meta set"](
+        invoke(workspace, api([]), { verb: "pages meta set", metaPagePath: "terms", metaDescription: "Our terms." }).invocation,
+      ),
+      (error) => error?.code === "pages.legal_description_unsupported",
+    );
+  });
   await t.test("over 1000 characters is refused; over 160 is warned about", async (site) => {
     const workspace = await fixture(site);
     const wire = api(trackedRoutes({ body: paragraphDocument(BODY_MARKER) }));
@@ -5122,8 +5193,10 @@ test("an untouched generated page never blocks a whole-workspace push (TR01195)"
 
     // So does a pull, which will not delete the authored file.
     const pulling = invoke(workspace, wire, { verb: "pull" });
-    await pull(pulling.invocation);
+    const pulled = await pull(pulling.invocation);
     assert.ok(pulling.progress.some((line) => line.includes(FOLDER_SOURCE) && line.includes("no longer has")));
+    // And its JSON names the file, for an agent that reads only JSON (TR01433).
+    assert.deepEqual(pulled.retiredGeneratedSources, { items: [{ file: FOLDER_SOURCE, path: "trails" }], count: 1 });
     assert.equal(await workspaceHas(workspace, FOLDER_SOURCE), true);
 
     // After that pull, and the next, the file is still known: a whole push
@@ -18199,6 +18272,54 @@ test("delivery check --staging resolves the acknowledged host, authorizes one pr
   assert.ok(!JSON.stringify(result).includes(HANDOFF_TOKEN));
 });
 
+test("delivery check --staging leaves out an approved legal page deploy cannot stage, and says why (TR01433)", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([
+      { pageId: ABOUT_PAGE_ID, path: "about", title: "About" },
+      { pageId: STORY_PAGE_ID, resourceId: resourceIdFor(STORY_PAGE_ID), path: "privacy", title: "Privacy", status: "PAGE_STATUS_APPROVED", templateType: "TEMPLATE_TYPE_LEGAL", neverPublished: true },
+    ]),
+  });
+  const cookieValue = "B".repeat(43);
+  const routes = deliveryRoutes({ environment: "DEPLOYMENT_ENVIRONMENT_STAGING" }).filter((route) => !/^\/\$$/u.test(String(route.pattern)) && route.pattern.source !== "^\\/$");
+  const wire = api([
+    { method: "GET", pattern: STAGING_PREVIEW_STATUS, reply: { siteId: SITE_ID, ready: true, stagingUrl: `https://${STAGING_HOST}/` } },
+    {
+      method: "POST",
+      pattern: STAGING_MINT,
+      reply: { siteId: SITE_ID, stagingUrl: `https://${STAGING_HOST}/`, url: STAGING_HANDOFF_URL, handoffExpiresAt: HANDOFF_EXPIRES_AT },
+    },
+    {
+      method: "GET",
+      pattern: STAGING_PREVIEW_ROOT,
+      reply: (call) => {
+        if (call.query.has("__taproot_preview_handoff")) {
+          return new Response("", {
+            status: 302,
+            headers: {
+              location: `https://${STAGING_HOST}/?__taproot_preview_check=1`,
+              "set-cookie": `__Host-taproot_staging_preview=${cookieValue}; Path=/; Secure; HttpOnly; SameSite=Lax`,
+            },
+          });
+        }
+        if (call.query.has("__taproot_preview_check")) {
+          return new Response("", { status: 302, headers: { location: `https://${STAGING_HOST}/` } });
+        }
+        // The gated page: served only with the preview cookie.
+        return call.headers?.cookie === `__Host-taproot_staging_preview=${cookieValue}`
+          ? new Response(deliveredHtml(["/about/"]), { status: 200, headers: { "content-type": "text/html" } })
+          : new Response("denied", { status: 403, headers: { "content-type": "text/html" } });
+      },
+    },
+    ...routes,
+  ]);
+  const { invocation } = invoke(workspace, wire, { verb: "delivery check", deployTarget: "staging", browser: false });
+  const result = await deliveryCheck(invocation);
+  assert.equal(result.routes.items.some((item) => item.path === "/privacy/"), false);
+  assert.equal(wire.calls.some((call) => /privacy/u.test(call.pathname)), false);
+  const unchecked = result.uncheckedRoutes.items.find((item) => item.path === "/privacy/");
+  assert.match(unchecked?.reason ?? "", /legal page.*deploy --staging leaves out/u);
+});
+
 test("deploy --staging on a managed Docs site stages settings and skips the staging redirect inspection", async (site) => {
   const workspace = await fixture(site, {}, { config: { authoringSurface: "docs-presentation" } });
   const wire = api([
@@ -19766,6 +19887,47 @@ test("validate judges redirect sources against the paths the workspace's own sou
   const failed = await cliRun(occupied, ["validate"]);
   assert.equal(failed.exitCode, 1);
   assert.equal(failed.result.error.code, "redirects.path_occupied");
+});
+
+test("validate frees a folder index's path for a redirect once no page stays under it (TR01431)", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  const base = files[".taproot-site-manifest.json"];
+  const folder = {
+    workspaceMode: "editable",
+    pageId: "01a05f35-350c-4778-b58c-1ae45a08e722",
+    resourceId: "01a05f35-350c-4778-b58c-1ae45a08e722",
+    path: "code",
+    title: "Code",
+    status: "PAGE_STATUS_PUBLISHED",
+    templateType: "TEMPLATE_TYPE_GENERATED",
+    isGenerated: true,
+    generated: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX" },
+  };
+  const child = {
+    workspaceMode: "editable",
+    pageId: STORY_PAGE_ID,
+    resourceId: resourceIdFor(STORY_PAGE_ID),
+    path: "code/kept",
+    title: "Kept",
+    status: "PAGE_STATUS_PUBLISHED",
+    templateType: "TEMPLATE_TYPE_FREE_FORM",
+  };
+  const withPages = async (pages) => await fixture(site, {
+    ...files,
+    ".taproot-site-manifest.json": {
+      ...base,
+      redirects: { file: "redirects.json", revision: REDIRECT_REVISION, entries: 1 },
+      pages: [...base.pages, ...pages],
+    },
+    "redirects.json": redirectsDocument([{ path: "/code", target: "https://www.example.test/writings" }]),
+  });
+
+  const emptied = await cliRun(await withPages([folder]), ["validate"]);
+  assert.equal(emptied.exitCode, 0, emptied.stderr);
+
+  const listing = await cliRun(await withPages([folder, child]), ["validate"]);
+  assert.equal(listing.exitCode, 1);
+  assert.equal(listing.result.error.code, "redirects.path_occupied");
 });
 
 /**
@@ -21752,7 +21914,7 @@ test("validate cannot prove an author absent from a stale authors.json, so it wa
 
 const LEGAL_SOURCE = "pages/terms.pm.json";
 const legalDocument = (text = "Terms") => ({ template: "legal", data: {
-  documentKey: "terms", documentRole: "platform_terms", summaryOfChanges: "", material: false,
+  documentKey: "terms", documentRole: "other_notice", summaryOfChanges: "", material: false,
   body: paragraphDocument(text),
 } });
 
@@ -21795,7 +21957,7 @@ test("legal pull, edit and push preserves identity and the revision baseline", a
   const pulled = await readWorkspaceJson(workspace, LEGAL_SOURCE);
   assert.deepEqual(pulled, legalDocument());
   assert.deepEqual((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].legal,
-    { documentKey: "terms", documentRole: "platform_terms" });
+    { documentKey: "terms", documentRole: "other_notice" });
   assert.equal((await legalPush(workspace, wire, false)).pages.unchanged, 1);
   state.revision = "v1:2222222222222222";
   assert.equal((await legalPush(workspace, wire, false)).pages.unchanged, 1);
@@ -22107,6 +22269,46 @@ test("legal create requires a grant before any ordinary page is written", async 
   assert.deepEqual(wire.matching("POST", PAGES_COLLECTION)[0].body.template.legalDocumentData, legalDocument().data);
 });
 
+test("a creator site's legal source with a Taproot-owned role is refused before any write; the platform legal site may use it (TR01433)", async (site) => {
+  // The platform's canonical privacy notice: role privacy_notice, key and path privacy-notice.
+  const owned = legalDocument(); owned.data.documentRole = "privacy_notice"; owned.data.documentKey = "privacy-notice";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: LEGAL_SOURCE, path: "privacy-notice", title: "Privacy notice" }]),
+    [LEGAL_SOURCE]: owned,
+  });
+  const state = { exists: false, document: owned };
+  const wire = api(legalRoutes(state));
+
+  await assert.rejects(legalPush(workspace, wire, true), (error) => failureCodes(error).includes("pages.legal_role_taproot_owned"));
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+  const offline = await cliRun(workspace, ["validate"]);
+  assert.equal(offline.exitCode, 1);
+  assert.ok(failureCodes(offline.result.error).includes("pages.legal_role_taproot_owned"), offline.stderr);
+
+  // The platform legal site's sign-in carries the exception, at push and in offline validate.
+  const invocation = invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation;
+  const session = await openSession(invocation);
+  const created = await pagesPush({ ...invocation, resolvedSession: { ...session, legalDrafts: true, legalDraftPlatformSite: true } });
+  assert.equal(created.pages.created, 1);
+  await saveCredential({ XDG_CONFIG_HOME: workspace.configHome }, {
+    apiOrigin: "https://app.taproot.test",
+    accountId: "eeee5555-ffff-4555-8555-aaaa55555555",
+    key: "tr_live_legal_secret_never_display_this_value",
+    keyId: "dddd4444-eeee-4444-8444-ffff44444444",
+    keyPrefix: "tr_live_legal...",
+    keyExpiresAt: "2099-01-01T00:00:00.000Z",
+    purpose: "legal-drafts",
+    siteId: SITE_ID,
+    capabilities: [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS],
+    legalDraftPlatformSite: true,
+  }, { now: () => 1_700_000_000_000 });
+  const platform = await cliRun(workspace, ["validate"]);
+  // The fixture has no theme, which validate reports; the page sources were checked and the role passed.
+  const codes = failureCodes(platform.result.error);
+  assert.ok(codes.includes("theme.settings_missing"), platform.stderr);
+  assert.equal(codes.includes("pages.legal_role_taproot_owned"), false, platform.stderr);
+});
+
 test("legal edits refuse changed identity or revision before a write", async (site) => {
   const workspace = await fixture(site);
   const state = { document: legalDocument(), revision: "v1:1111111111111111" };
@@ -22120,7 +22322,7 @@ test("legal edits refuse changed identity or revision before a write", async (si
   await writeFile(workspacePath(workspace, LEGAL_SOURCE), `${JSON.stringify(legalDocument("Edited"))}\n`);
   state.document.data.documentRole = "privacy_notice";
   await assert.rejects(legalPush(workspace, wire, true), (error) => failureCodes(error).includes("pages.legal_identity"));
-  state.document.data.documentRole = "platform_terms";
+  state.document.data.documentRole = "other_notice";
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   manifest.pages[0].path = "renamed-terms";
   await writeFile(workspacePath(workspace, ".taproot-site-manifest.json"), `${JSON.stringify(manifest)}\n`);
@@ -22294,17 +22496,23 @@ test("deleting both context keys sends explicit clears and permits removing thei
   assert.equal(save.body.settings.find(write => write.setting === "context").value, "");
 });
 
-test("validate names unknown header and footer contexts at their workspace fields", async context => {
-  for (const surface of ["header", "footer"]) {
+test("validate names unknown header, footer and listing card contexts at their workspace fields", async context => {
+  const fields = {
+    header: "site-header.context",
+    footer: "footerSettings.context",
+    "listing cards": "site-publishing-preferences.listingCardContext",
+  };
+  for (const surface of Object.keys(fields)) {
     await context.test(surface, async site => {
       const files = wholeWorkspace({ uploaded: true });
       if (surface === "header") files["settings/site-header.json"].settings.context = "missing";
-      else files["settings/site-publishing-preferences.json"].settings.footerSettings.context = "missing";
+      else if (surface === "footer") files["settings/site-publishing-preferences.json"].settings.footerSettings.context = "missing";
+      else files["settings/site-publishing-preferences.json"].settings.listingCardContext = "missing";
       const workspace = await fixture(site, files);
       const result = await cliRun(workspace, ["validate"]);
       assert.equal(result.exitCode, 1);
       assert.equal(result.result.error.code, "settings.context_unknown");
-      assert.equal(result.result.error.field, surface === "header" ? "site-header.context" : "footerSettings.context");
+      assert.equal(result.result.error.field, fields[surface]);
     });
   }
 });

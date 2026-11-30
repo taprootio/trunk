@@ -8,11 +8,11 @@ import {
   withRefusalGuidance,
 } from "../api.js";
 import { boundSkippedLinks } from "../chrome-additions.js";
-import { linkedPageEntries, unlinkedSavedPageEntries } from "../chrome-input.js";
+import { isUnpublishedApprovedLegalPage, linkedPageEntries, unlinkedSavedPageEntries } from "../chrome-input.js";
 import { DEPLOY_TARGET_PRODUCTION, DEPLOY_TARGET_STAGING, LIMITS, VERB_DELIVERY_CHECK } from "../constants.js";
 import { probeDeliveryWithBrowser } from "../delivery-browser.js";
 import { checkDelivery, selectDeliveryRoutes } from "../delivery-check.js";
-import { SiteAuthoringError } from "../errors.js";
+import { sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { openSession, successResult } from "../session.js";
 import { authorizeStagingHandoff } from "../staging-check.js";
 import { readManifest } from "../workspace.js";
@@ -45,11 +45,12 @@ function environmentFor(target) {
  * the recipe, album or review that renders through a different template, which
  * is exactly what a delivery check on a typed-content site has to prove (TR00893).
  */
-function routesToCheck(pages) {
+function routesToCheck(pages, target) {
   const seenTemplates = new Set();
   const firstOfTemplate = [];
   const rest = [];
-  for (const page of linkedPageEntries(pages)) {
+  const unstaged = unstagedLegalResourceIds(pages, target);
+  for (const page of linkedPageEntries(pages).filter((entry) => !unstaged.has(entry.resourceId))) {
     (seenTemplates.has(page.templateType) ? rest : firstOfTemplate).push(page);
     seenTemplates.add(page.templateType);
   }
@@ -61,15 +62,35 @@ const UNCHECKED_ROUTE_REASON = "omitted from the authored-route sample: the work
 // Room kept for the envelope a verb wraps around its fields.
 const RESULT_ENVELOPE_RESERVE_BYTES = 2048;
 
+const UNSTAGED_LEGAL_ROUTE_REASON = "omitted from the authored-route sample: an approved legal page that has never been published, which deploy --staging leaves out; staging serves it only if it was staged from the app, so check it there by hand";
+
+/**
+ * An approved, never-published legal page on a staging check: the CLI's deploy leaves legal pages out, so staging
+ * serves no copy of it and sampling it could only fail (TR01433).
+ */
+function unstagedLegalResourceIds(pages, target) {
+  return new Set(target !== DEPLOY_TARGET_STAGING ? [] : (pages ?? [])
+    .filter(isUnpublishedApprovedLegalPage)
+    .map((page) => page.resourceId));
+}
+
 /** Saved manifest pages the check skips, bounded like the other report lists. */
-function uncheckedRoutes(pages) {
+function uncheckedRoutes(pages, target) {
   // The home page is always probed, so it is never listed as unchecked.
-  const entries = unlinkedSavedPageEntries(pages).filter(({ path }) => path !== "/");
+  const unstaged = unstagedLegalResourceIds(pages, target);
+  const entries = [
+    ...unlinkedSavedPageEntries(pages).map(({ path }) => ({ path, reason: UNCHECKED_ROUTE_REASON })),
+    ...linkedPageEntries(pages).filter((page) => unstaged.has(page.resourceId))
+      .map((page) => ({
+        path: sanitizeDiagnostic(page.path === "" ? "/" : `/${page.path}/`, "(unprintable path)"),
+        reason: UNSTAGED_LEGAL_ROUTE_REASON,
+      })),
+  ].filter(({ path }) => path !== "/");
   return {
-    items: entries.slice(0, UNCHECKED_ROUTE_LIMIT).map(({ path }) => ({ path, reason: UNCHECKED_ROUTE_REASON })),
+    items: entries.slice(0, UNCHECKED_ROUTE_LIMIT),
     total: entries.length,
     truncated: entries.length > UNCHECKED_ROUTE_LIMIT,
-    basis: "workspace manifest status",
+    basis: "workspace manifest status and template",
   };
 }
 
@@ -156,8 +177,8 @@ export async function deliveryCheck(invocation) {
     }
 
     const resolved = await resolveTarget(client, siteId, target, invocation, onProgress, now);
-    const routes = routesToCheck(manifest?.pages ?? []);
-    const unchecked = uncheckedRoutes(manifest?.pages ?? []);
+    const routes = routesToCheck(manifest?.pages ?? [], target);
+    const unchecked = uncheckedRoutes(manifest?.pages ?? [], target);
     if (unchecked.total > 0) {
       onProgress(
         `${unchecked.total} saved page(s) the workspace manifest records as not published or approved were left out of the authored-route sample because of their manifest status (a stale status may not match the deployed site; the check may still fetch one as a link from another page), so the verdict covers the sampled routes and the checks made from them; run pull after approving pages in the app, then check again.`,

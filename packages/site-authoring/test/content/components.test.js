@@ -117,6 +117,7 @@ const COMPLETE = {
     showAuthor: false,
     borderWidth: 2,
     bannerScheme: "light",
+    interaction: "press",
   },
   "card-grid": {
     cards: [{
@@ -285,6 +286,8 @@ test("holds creative component options to their published vocabularies", async (
     ["card-grid", "presentation", ["cards", "editorial", "featured", "poster"], "gallery"],
     ["card-grid", "imageAspect", ["auto", "landscape", "square", "portrait"], "cinematic"],
     ["card-grid", "interaction", ["none", "lift", "zoom", "caption-reveal"], "tilt"],
+    // Latest Posts shares the card grid's lift and press beside its own grow (TR01434).
+    ["latest-posts", "interaction", ["grow", "lift", "press", "none"], "zoom"],
     ["card-grid", "imageFit", ["cover", "contain"], "fill"],
     // These two mean something only with `contain` (TR01326).
     ["card-grid", "imageHeight", Object.keys(registry.components["image-row"].heights), "huge", { imageFit: "contain" }],
@@ -819,6 +822,10 @@ test("video and video embed blocks take the same optional max height and border 
     assert.deepEqual(issues(type, { ...base, maxHeight: "50vh", borderWidth: "4px" }), []);
     assert.deepEqual(issues(type, { ...base, maxHeight: "none", borderWidth: "0" }), []);
     assert.deepEqual(issues(type, { ...base, maxHeight: "calc(100vh - 4rem)" }), []);
+    // A bare percentage is that share of the screen height; inside calc() it falls back to the site height, so a source
+    // saved before TR01434 still pushes.
+    assert.deepEqual(issues(type, { ...base, maxHeight: "50%" }), []);
+    assert.deepEqual(issues(type, { ...base, maxHeight: "calc(50% - 2rem)" }), []);
     assert.deepEqual(issues(type, { ...base, maxHeight: "tall" }), ["/attrs/componentData/maxHeight"]);
     assert.deepEqual(issues(type, { ...base, maxHeight: 50 }), ["/attrs/componentData/maxHeight"]);
     assert.deepEqual(issues(type, { ...base, borderWidth: "none" }), ["/attrs/componentData/borderWidth"]);

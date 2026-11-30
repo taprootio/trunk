@@ -512,6 +512,9 @@ function parseRetryAfterHeader(headers) {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
+// A site authoring key, or a URL with a query string (which is how a presigned URL carries its signature).
+const CREDENTIAL_SHAPED = /\btr_[a-z]+_|[a-z][a-z0-9+.-]*:\/\/[^\s]*\?/iu;
+
 export class ApiError extends SiteAuthoringError {
   constructor(httpStatus, body, headers) {
     const grpcCode = Number.isSafeInteger(body?.code) ? body.code : undefined;
@@ -527,10 +530,19 @@ export class ApiError extends SiteAuthoringError {
       && !hasControlCharacter(body.message)
       ? sanitizeDiagnostic(body.message, "")
       : undefined;
+    const descriptions = fieldDescriptions(body);
+    // The site's own reason for the first refused field, already length-capped and control-free (TR01433). A reason
+    // that looks like it carries a key or a signed URL is withheld, since results reach logs and Actions output.
+    const described = fields.length > 0 ? descriptions.get(fields[0]) : undefined;
+    const reason = typeof described === "string" && !CREDENTIAL_SHAPED.test(described)
+      ? sanitizeDiagnostic(described, "")
+      : "";
     super(
       "api.request_rejected",
       upgradeMessage || (fields.length > 0
-        ? `Taproot rejected the request field '${fields[0]}'.`
+        ? reason === ""
+          ? `Taproot rejected the request field '${fields[0]}'.`
+          : `Taproot rejected the request field '${fields[0]}': ${reason}`
         : planLimit !== undefined
         ? planLimit.reason === BANDWIDTH_ALLOWANCE_REFUSAL_REASON
           ? "Taproot paused deployments: the site used more than its monthly bandwidth for two months in a row."
@@ -552,7 +564,8 @@ export class ApiError extends SiteAuthoringError {
     this.httpStatus = httpStatus;
     this.grpcCode = grpcCode;
     this.fields = fields;
-    this.violationDescriptions = fieldDescriptions(body);
+    this.violationDescriptions = descriptions;
+    if (reason !== "") this.reason = reason;
     this.capability = capability;
     this.planLimit = planLimit;
     // The `retry-after` trailer (TR00839's deployment throttle, or any other

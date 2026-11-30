@@ -15,6 +15,7 @@ import { missingTagDestinations, reportTagDestinationWarnings } from "./tag-dest
 import { validateFooterWorkspaceDocument } from "./verbs/footer-push.js";
 import { validateNavigationWorkspaceDocument } from "./verbs/nav-push.js";
 import { planPages } from "./verbs/pages-push.js";
+import { GENERATED_PAGE_KIND_FOLDER_INDEX } from "./typed-pages.js";
 import { validateThemeWorkspace } from "./verbs/theme-push.js";
 import {
   NAVIGATION_FILE_NAME,
@@ -55,6 +56,7 @@ export async function checkWorkspace({
   binding = {},
   content,
   areas = ALL_AREAS,
+  platformLegalSite = false,
   onProgress = () => {},
 }) {
   const problems = [];
@@ -137,6 +139,7 @@ export async function checkWorkspace({
       // pulled, which is what an offline check can know.
       livePages: manifest.pages.filter((entry) => typeof entry?.pageId === "string"),
       online: false,
+      platformLegalSite,
       // The theme was validated above, so its contexts come from it; reading
       // the styles file again would re-check a binding a fixture spells
       // differently, and repeat a theme problem once per page.
@@ -219,18 +222,27 @@ async function checkRedirects(workspaceDir, siteId, manifest, sources) {
   const redirects = validateRedirectsDocument(document_, siteId);
   // The pages the next push leaves on the site: each workspace source at the
   // path it declares, and every recorded page no source here claims. A page a
-  // source renames frees its old path for a redirect.
+  // source renames frees its old path for a redirect, and so does 'pages
+  // delete', which drops the page from the manifest. A folder index occupies
+  // its path only while a page stays under it (TR01431), as the site judges it.
   const claimed = new Set((sources ?? []).map((source) => source.file));
+  const folderIndexFiles = new Set(manifest.pages
+    .filter((entry) => entry?.generated?.kind === GENERATED_PAGE_KIND_FOLDER_INDEX)
+    .map((entry) => entry.file));
+  const routeKey = (pagePath) => (`/${pagePath}`.replace(/\/+$/u, "") || "/").toLowerCase();
   const occupied = [
-    ...(sources ?? []).map((source) => source.pagePath),
+    ...(sources ?? []).map((source) => ({ pagePath: source.pagePath, folder: folderIndexFiles.has(source.file) })),
     ...manifest.pages
       .filter((entry) => typeof entry?.path === "string" && !claimed.has(entry.file))
-      .map((entry) => normalizePagePath(entry.path)),
-  ];
-  const pagePaths = new Set(
-    occupied.filter((pagePath) => pagePath !== undefined)
-      .map((pagePath) => (`/${pagePath}`.replace(/\/+$/u, "") || "/").toLowerCase()),
-  );
+      .map((entry) => ({
+        pagePath: normalizePagePath(entry.path),
+        folder: entry.generated?.kind === GENERATED_PAGE_KIND_FOLDER_INDEX,
+      })),
+  ].filter(({ pagePath }) => pagePath !== undefined).map(({ pagePath, folder }) => ({ key: routeKey(pagePath), folder }));
+  const listed = occupied.filter(({ folder }) => !folder).map(({ key }) => key);
+  const pagePaths = new Set(occupied
+    .filter(({ key, folder }) => !folder || key === "/" || listed.some((path) => path.startsWith(`${key}/`)))
+    .map(({ key }) => key));
   const authoredIndexByPath = new Map();
   for (const [index, entry] of document_.entries.entries()) {
     const path = normalizeRedirectPath(entry?.path);

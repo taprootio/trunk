@@ -1136,6 +1136,9 @@ test("holds every taprootImage attribute to the extension's declared values", as
   const accepted = [
     ["maxHeight none", { maxHeight: "none" }],
     ["maxHeight calc", { maxHeight: "calc(100vh - 4rem)" }],
+    ["maxHeight bare percentage, read as screen height", { maxHeight: "50%" }],
+    // TR01434: a source saved before then still pushes; the renderer falls back to the site height.
+    ["maxHeight percentage inside calc", { maxHeight: "calc(50% - 2rem)" }],
     ["borderWidth zero", { borderWidth: "0" }],
     ["borderWidth var", { borderWidth: "var(--my-border-width)" }],
     ["imageAlign start", { imageAlign: "start" }],

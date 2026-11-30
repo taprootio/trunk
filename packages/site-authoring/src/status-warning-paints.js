@@ -83,8 +83,8 @@ const USE_KIND_LABEL = Object.freeze({ section: "section", cta: "call to action"
 function usageLine(record) {
   if (record.usedBy === undefined) return [];
   if (record.usedBy === null) return [`  Used by: ${record.usedByNote}`];
-  const { header, footer, sections, ctas } = record.usedBy;
-  const parts = [header ? "header" : "", footer ? "footer" : "", sections > 0 ? `${sections} section(s)` : "", ctas > 0 ? `${ctas} call(s) to action` : ""];
+  const { header, footer, listingCards, sections, ctas } = record.usedBy;
+  const parts = [header ? "header" : "", footer ? "footer" : "", listingCards ? "listing cards" : "", sections > 0 ? `${sections} section(s)` : "", ctas > 0 ? `${ctas} call(s) to action` : ""];
   const { items = [], total = 0 } = record.usedIn ?? {};
   const where = items.map(({ file, kind, position }) => `${file} ${USE_KIND_LABEL[kind] ?? kind} ${position}`);
   if (total > items.length) where.push(`and ${total - items.length} more`);

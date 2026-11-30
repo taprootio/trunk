@@ -211,6 +211,22 @@ export async function openAccountSession(invocation = {}) {
  * credential. One override, one precedence rule.
  */
 /**
+ * Whether this machine's legal-drafts sign-in for the site says it is Taproot's platform legal site, read from the
+ * local store without a request so offline validate can apply the same legal-role rule a push does (TR01433).
+ * Anything unreadable answers false: a creator site is the common case and the site refuses again regardless.
+ */
+export async function storedPlatformLegalSite(invocation, siteId) {
+  try {
+    const environment = invocation.environment ?? process.env;
+    const store = await readCredentialStore(environment);
+    const credential = selectCredential(store.credentials, credentialApiOrigin(await resolveApiBaseUrl(environment)), { siteId });
+    return credential?.legalDraftPlatformSite === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Which Taproot to talk to. Machine state, then the production default — the
  * project has no say since TR00645, so every session path resolves it here
  * rather than reaching into a config field that no longer exists.
@@ -271,7 +287,9 @@ export async function resolveSiteSession(invocation = {}) {
           + `If Taproot refuses it, run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.`,
       );
     }
-    return resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, credential.key);
+    const session = resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, credential.key);
+    // Only Taproot's platform legal site may use Taproot-owned legal roles (TR01433).
+    return { ...session, open: () => ({ ...session.open(), legalDraftPlatformSite: credential.legalDraftPlatformSite === true }) };
   }
 
   let config;

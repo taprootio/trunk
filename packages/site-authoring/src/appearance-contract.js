@@ -19,6 +19,7 @@ import { AUTHORED_TAG_SLUG, authoredTagSlug, validateAuthoredTagNames } from "./
 import { CONTENT_INSET_OPTIONS, DEFAULT_CONTENT_INSET } from "./content-inset.js";
 import { hasControlCharacter, isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { FOOTER_PRESENTATION_FIELDS } from "./footer-content.js";
+import { LATEST_POSTS_INTERACTIONS, LISTING_CARD_BORDER_WIDTH_MAX } from "./latest-posts-settings.js";
 import { DEFAULT_PAGE_TAG_BADGES, PAGE_TAG_BADGE_MODES } from "./page-tag-badge-modes.js";
 import { refuseRetiredFooterColors } from "./footer-contract.js";
 import { HEADER_HEIGHT_MULTIPLIER_LIMITS, LOGO_VARIANTS, parseHeaderHeightMultiplier } from "./header-presentation.js";
@@ -317,6 +318,39 @@ export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
   ),
   Object.freeze({
     settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+    name: "listingCardInteraction",
+    path: "site-publishing-preferences.listingCardInteraction",
+    type: "enum",
+    values: LATEST_POSTS_INTERACTIONS,
+    default: LATEST_POSTS_INTERACTIONS[0],
+    emptyIsDefault: true,
+    optional: true,
+    onlyIfPresent: true,
+  }),
+  Object.freeze({
+    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+    name: "listingCardBorderWidth",
+    path: "site-publishing-preferences.listingCardBorderWidth",
+    type: "number",
+    integer: true,
+    minimum: 0,
+    maximum: LISTING_CARD_BORDER_WIDTH_MAX,
+    default: 1,
+    emptyIsDefault: true,
+    optional: true,
+    onlyIfPresent: true,
+  }),
+  Object.freeze({
+    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+    name: "listingCardContext",
+    path: "site-publishing-preferences.listingCardContext",
+    type: "theme-context",
+    default: "",
+    optional: true,
+    onlyIfPresent: true,
+  }),
+  Object.freeze({
+    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
     name: "recipeMetadataDestinations",
     path: "site-publishing-preferences.recipeMetadataDestinations",
     type: "tag-destinations",
@@ -556,10 +590,11 @@ function validateScalar(definition, value, knownImageIds) {
         || !Number.isFinite(value)
         || value < definition.minimum
         || value > definition.maximum
+        || (definition.integer === true && !Number.isInteger(value))
       ) {
         fail(
           "theme.setting_invalid",
-          `${definition.path} must be a number from ${definition.minimum} through ${definition.maximum}.`,
+          `${definition.path} must be ${definition.integer === true ? "a whole" : "a"} number from ${definition.minimum} through ${definition.maximum}.`,
           definition.path,
         );
       }

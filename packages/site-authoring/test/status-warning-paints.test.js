@@ -75,9 +75,16 @@ test("context usage counts header, footer, sections and call-to-action contexts,
     ),
   });
   const counts = ({ usedIn: _usedIn, ...rest }) => rest;
-  assert.deepEqual(counts(usage.get("band")), { header: true, footer: true, sections: 2, ctas: 1 });
-  assert.deepEqual(counts(usage.get("other")), { header: false, footer: false, sections: 0, ctas: 1 });
+  assert.deepEqual(counts(usage.get("band")), { header: true, footer: true, listingCards: false, sections: 2, ctas: 1 });
+  assert.deepEqual(counts(usage.get("other")), { header: false, footer: false, listingCards: false, sections: 0, ctas: 1 });
   assert.equal(usage.has(""), false);
+});
+
+test("a context only the listing cards use is still a use", () => {
+  const usage = usageOf({ listingCardContext: "band", contexts: new Set(["band", "other"]), pages: pagesOf({ type: "doc", content: [] }) });
+  assert.equal(usage.get("band").listingCards, true);
+  assert.equal(usage.has("other"), false);
+  assert.equal(usage.get("band").header, false);
 });
 
 test("context usage lists each use by page file, kind and ordinal among every section or call to action", () => {

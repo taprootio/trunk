@@ -198,6 +198,8 @@ test("the shipped status handler honors explicit config from a config-free cwd a
       body = { images: [], totalImages: 0, processingImages: 0, nextPageToken: "" };
     } else if (url.pathname.endsWith("/health")) {
       body = {};
+    } else if (url.pathname.endsWith("/authoring-capabilities")) {
+      body = { authoredTagWritesEnabled: false, authoredTagWritesPermitted: true };
     } else {
       assert.fail(`unexpected request path ${url.pathname}`);
     }
@@ -230,6 +232,8 @@ test("the shipped status handler honors explicit config from a config-free cwd a
       assert.equal(exitCode, 0);
       const result = JSON.parse(stdout.read());
       assert.equal(result.ok, true);
+      // A paused tag-write switch shows in status, not first at a push (TR01433).
+      assert.deepEqual(result.authoredTagWrites, { enabled: false, permitted: true });
       assert.equal(result.verb, "status");
       assert.equal(result.siteId, SITE_ID);
       // Not anchored: `status` states the platform authoring switch first, from
@@ -976,7 +980,7 @@ test("validate and import help say which problems stop a file and how the proble
   for (const text of [await output("validate", "--help"), await output("help", "import")]) {
     assert.match(text, /every section decoration, background and section-owned image problem in a free-form Markdown page/u);
     assert.match(text, /a decoration or background problem in a typed page such as an article/u);
-    assert.match(text, /problemCount and problemsTruncated/u);
+    assert.match(text, /problemsTruncated: true only when some were (cut|dropped)/u);
     assert.match(text, /line/u);
     assert.match(text, /recipe steps report all of theirs/u);
   }

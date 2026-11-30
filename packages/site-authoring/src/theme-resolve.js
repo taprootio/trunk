@@ -351,6 +351,14 @@ function formatComponentContrast({ apca, adjusted, targetLc }) {
     + `(${apca.againstColor}), ${adjusted ? "adjusted" : "unchanged"}`;
 }
 
+/** The label ink Espalier fits to a fill property, as the fit report traces it (TR01437). */
+function formatComponentInk({ ink }) {
+  if (ink === undefined || ink === null) return "";
+  return `Label ink Lc ${floorTo(ink.fromLc, 1)} → ${floorTo(ink.toLc, 1)} (target ${ink.targetLc}) on this fill `
+    + `(${ink.againstColor}), WCAG ${floorTo(ink.wcagRatio, 2)}:1, ${ink.requested === ink.resolved ? "unchanged" : "fitted"} `
+    + `to ${ink.resolved}`;
+}
+
 function displayLc(value, target) {
   const shown = floorTo(value, 1);
   return value < target && shown >= target ? target - 0.1 : shown;
@@ -444,6 +452,8 @@ export function formatThemeResolve(result) {
             `    Authored ${JSON.stringify(property.authored)} → resolved ${property.resolved}. Root override ${override}.`,
           );
           if (contrast !== "") lines.push(`    ${contrast}`);
+          const ink = formatComponentInk(property);
+          if (ink !== "") lines.push(`    ${ink}`);
         }
       }
     }

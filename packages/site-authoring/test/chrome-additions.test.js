@@ -124,6 +124,9 @@ test("at a small room the usage fields are shed, usedIn lists first, and the exi
       assert.equal(fitted.contextUsageSkipped.total, 23);
       assert.equal(fitted.contextUsageSkipped.truncated, true);
     }
+    // A shed field is named when the name fits (TR01433).
+    const shed = fitted.statusWarningPaints.filter((record) => record.usedIn !== undefined).length < 3;
+    if (shed && spare >= 800) assert.ok(fitted.usageFieldsOmitted?.usedIn > 0, `spare ${spare}`);
   }
 });
 

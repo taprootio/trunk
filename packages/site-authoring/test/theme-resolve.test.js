@@ -568,6 +568,30 @@ test("reports the released component-property rows for the root and context in b
   assert.match(text.stdout, /--esp-breadcrumb-hover-color\n    Authored null → resolved oklch\(.+\)\. Root override no\.\n    Lc \d+(?:\.\d+)? → \d+(?:\.\d+)? \(target 75\) on --esp-breadcrumb-hover-background \(oklch\(.+\)\), adjusted$/mu);
 });
 
+// TR01437: an outline fill and its derived hover print the label ink fitted to them, as the JSON traces it.
+test("prints the label ink fitted to an outline fill and its derived hover", async (context) => {
+  const fill = "--esp-button-outline-background";
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) theme.componentProperties = { [fill]: "--esp-color-link" };
+  });
+  const { json } = await resolveJson(site);
+  const rows = new Map(surfaceFor(json, "light", null).componentProperties.map((row) => [row.name, row]));
+  const hover = "--esp-button-outline-hover-background";
+  assert.equal(rows.get(hover).authored, null);
+  for (const name of [fill, hover]) assert.ok(rows.get(name).ink, `${name} carries its fitted label ink`);
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "light"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  for (const name of [fill, hover]) {
+    const ink = rows.get(name).ink;
+    assert.match(
+      text.stdout,
+      new RegExp(`${name}\\n    Authored .+\\n    Label ink Lc [\\d.]+ → [\\d.]+ \\(target ${ink.targetLc}\\) on this fill `
+        + `\\(${ink.againstColor.replace(/[()]/gu, "\\$&")}\\), WCAG [\\d.]+:1, (?:unchanged|fitted) to oklch\\(`, "u"),
+    );
+  }
+});
+
 test("flags pairs under WCAG AA with stable codes and the field to edit, and still exits 0", async (context) => {
   // Pinning the canvas to a mid-tone leaves the enforcer one direction to walk, which ends at black on 4.48:1.
   const site = await workspace(context, ({ lightTheme }) => {

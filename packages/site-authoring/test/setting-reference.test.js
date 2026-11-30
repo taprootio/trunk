@@ -273,6 +273,9 @@ const RESPONSE_CONVERSIONS = {
     ...Object.fromEntries(["recipeTagsBarBackground", "recipeTagsBarBorderColor", "recipeTagsBarColor"]
       .map(name => [name, `sitePrefs.${upperInitial(name)} ?? ""`])),
     pageTagBadges: "PageTagBadgeValues.Resolve(sitePrefs.PageTagBadges)",
+    listingCardInteraction: "ListingCardValues.ResolveInteraction(sitePrefs.ListingCardInteraction)",
+    listingCardBorderWidth: "ListingCardValues.ResolveBorderWidth(sitePrefs.ListingCardBorderWidth)",
+    listingCardContext: 'sitePrefs.ListingCardContext ?? ""',
     commentsMode: "MapSiteCommentsMode(sitePrefs.CommentsMode)",
     timeZone: "SiteTimeZone.Resolve(sitePrefs.TimeZone)",
     tiptapImageMaxHeightVh: "TiptapImageMaxHeight.Resolve(sitePrefs.TiptapImageMaxHeightVh)",
