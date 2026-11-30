@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "0.60.0",
+      "note": "An emptied folder index no longer blocks staging: deploys leave it out, approving the move that empties a folder deletes its unpublished index, and deploy shows Taproot's reason when it cannot stage a page.",
+      "behavior": [
+        "Server side, once this release deploys: an approved edit of a generated page that no staging could produce, such as a folder index no page is listed in any more, is left out of the deploy review's release set, of status readiness (approvedPageCount and the default selection) and of the page estimate, and staging no longer refuses it when it is left unselected. A folder index you customized and approved, whose last page then moved to another folder, used to make deploy --staging fail with StagedPageIds while status reported READY.",
+        "When approving a move leaves no draft, approved or published page listed in a folder, that folder's index is deleted if it has no live version (never published, or already retired) and the approver may delete any page; the next pull reports its source as gone. A published index is retired by the promotion that publishes the move. An index the navigation links to is kept and marked unavailable until the link is removed. approve's approved list leaves out an index this deleted. help page generated says so.",
+        "deploy fails with deploy.page_not_stageable (field StagedPageIds) and Taproot's reason, naming the page's title, path and ID, when a page in the release cannot be staged; 0.59.0 printed only \"Taproot rejected the request field 'StagedPageIds'.\" The deploy note names the code.",
+        "Taproot refuses older authoring clients at sign-in and token exchange once this release deploys. Automation that signs in with TAPROOT_SITE_KEY skips that exchange, so upgrade it explicitly. Upgrade with npm install -g @taprootio/site-authoring@latest.",
+        "The help reference version is 84."
+      ],
+      "help": ["pages", "page"]
+    },
+    {
       "version": "0.59.0",
       "note": "Follow-ups from the 0.58.0 trial: Espalier 7.8.0 outline buttons, button shadow and footer heading colors, file lines and every section problem in validate, pages and sections behind each context count, and delivery and help fixes.",
       "behavior": [

@@ -729,7 +729,16 @@ push of the whole workspace, even when Taproot changed it since the pull. If the
 site no longer has the page (its folder is gone, or Taproot retired its kind),
 a whole-workspace push reports the file under `pages.staleGeneratedSources` and
 sends nothing for it, and `pull` says so; delete the file. Naming that path in
-`pages push <page-path>` is refused with `pages.generated_create`. A description over 160 characters is warned about,
+`pages push <page-path>` is refused with `pages.generated_create`. A folder index
+lives while a page is listed in its folder, as a draft, approved or published.
+When approving a move leaves none there, an index with no live version (never
+published, or already retired) is deleted, if the approver may delete any page,
+and the next `pull` reports its source as gone. While no page is listed in
+a folder, an approved edit of its index is left out of `deploy`, `status` and the
+page estimate, and a published index is retired by the promotion that publishes
+the move. An index the navigation links to is kept and marked unavailable: remove
+the link, unapprove the index on the site's Pages page (the CLI cannot
+unapprove), then save any page to delete it. A description over 160 characters is warned about,
 since search results cut it off, and one over 1000 is refused.
 
 `pages push [page-path...]` validates and sends the selected pages, or every
@@ -1512,6 +1521,10 @@ without the leading slash, and a query is allowed. When a requested handoff cann
 `stagingPreview.reason` and `stagingPreview.recovery` say why and what to do
 next; `staging review` mints another on any surface. `status` checks that exact current candidate, so a
 completed CLI stage counts as successful until that candidate changes.
+
+A page Taproot cannot stage, such as a folder index no page in the release is
+listed on, refuses deployment as `deploy.page_not_stageable` with Taproot's
+reason, naming the page's title, path and ID.
 
 A retained failed preview of selected page content refuses deployment as
 `deploy.preview_failed`, naming the page and snapshot. Render a new successful

@@ -382,7 +382,13 @@ const TYPE_DETAILS = Object.freeze({
       + "pages push updates the page and refuses to create one (pages.generated_create), move it (pages.generated_move) "
       + "or change its identity (pages.generated_identity). The site derives the page's title and description from "
       + "customTitle, customDescription and introductionBody, so what a push sends for them is ignored. A source the site "
-      + "no longer has a page for is reported and skipped by a whole-workspace push.",
+      + "no longer has a page for is reported and skipped by a whole-workspace push. "
+      + "A folder index lives while a page is listed in its folder, as a draft, approved or published. When approving a "
+      + "move leaves none there, an index with no live version (never published, or already retired) is deleted, if the "
+      + "approver may delete any page, and the next pull reports its source as gone. While no page is listed in a folder, an approved edit of its index is left out of deploy, status and the "
+      + "page estimate, and a published index is retired by the promotion that publishes the move. An index the "
+      + "navigation links to is kept and marked unavailable: remove the link, unapprove the index on the site's Pages "
+      + "page (the CLI cannot unapprove), then save any page to delete it.",
   },
 });
 

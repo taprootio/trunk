@@ -13212,6 +13212,26 @@ test("deploy --staging tells the user to confirm again when the plan grew after 
   });
 });
 
+test("deploy --staging shows Taproot's reason when it cannot stage a page (TR01430)", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
+  });
+  const reason = "Taproot no longer generates the page 'Coding notes' at /articles (ID 01a22807-10d3-4de3-9601-de09b7534c2e), "
+    + "because no page in this release is listed on it.";
+  const wire = api(deployRoutes({
+    readiness: { plannedPageCount: 22 },
+    deployReply: () => jsonResponse(violation("StagedPageIds", reason), 400),
+  }));
+  const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+
+  await assert.rejects(deploy(invocation), (error) => {
+    assert.equal(error.code, "deploy.page_not_stageable");
+    assert.equal(error.field, "StagedPageIds");
+    assert.match(error.message, /at \/articles \(ID 01a22807-10d3-4de3-9601-de09b7534c2e\)/u);
+    return true;
+  });
+});
+
 test("deploy --staging reports one page in the singular and an unlimited licence without a limit", async (site) => {
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),

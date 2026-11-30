@@ -2010,6 +2010,15 @@ export async function deploySite(client, siteId, body) {
         { field: "ExpectedPageCount", status: error.status },
       );
     }
+    if (error instanceof ApiError && error.hasField("StagedPageIds")) {
+      // The server names the page and says why it cannot be staged (TR01430); the bare field name did not.
+      const fallback = "Taproot cannot stage a page in this release. Nothing was staged.";
+      throw new SiteAuthoringError(
+        "deploy.page_not_stageable",
+        sanitizeDiagnostic(error.descriptionFor("StagedPageIds") ?? fallback, fallback),
+        { field: "StagedPageIds", status: error.status },
+      );
+    }
     throw error;
   }
   const deployment = normalizeDeployment(response.deployment);

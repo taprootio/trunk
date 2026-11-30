@@ -934,7 +934,9 @@ const VERBS = Object.freeze([
       + "rendered, and is null when the server reports none (a production promotion of a staged output, a failed "
       + "deployment, or an older record); null is not 0. selection.stagedPageCount is the pages selected for this "
       + "deploy. readiness.pageEstimate.plannedPageCount is the pages staging would generate, the number charged "
-      + "against the pages-generated allowance. "
+      + "against the pages-generated allowance. deploy.page_not_stageable carries Taproot's reason a page in the release "
+      + "cannot be staged, naming its title, path and ID, such as a folder index no page in the release is listed on "
+      + "(see 'help page generated'). "
       + STAGING_REVIEW_SESSION_NOTE,
   },
   {
