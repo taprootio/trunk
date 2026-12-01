@@ -121,6 +121,8 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // covered settings catalog, and the workspace and its manifests.
     "src/api.js",
     "src/appearance-contract.js",
+    "src/article-appearance.js",
+    "src/article-appearance.json",
     // The one durable single-file write (TR00645), shared by the workspace and
     // the credential store so the fsync/rename discipline exists once.
     "src/atomic-file.js",

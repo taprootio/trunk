@@ -303,9 +303,9 @@ function ownedDocuments(validated, projected) {
     local: Object.fromEntries(names.map((name) => [name, valueOf(settingsType, local, name)])),
     remote: Object.fromEntries(names.map((name) => [name, valueOf(settingsType, remote, name)])),
   });
-  const scalarNames = (settingsType) =>
+  const scalarNames = (settingsType, document) =>
     APPEARANCE_SCALAR_FIELDS.filter((field) => field.settingsType === settingsType
-      && (!field.onlyIfPresent || Object.hasOwn(validated.publishing, field.name))).map((field) => field.name);
+      && (!field.onlyIfPresent || Object.hasOwn(document, field.name))).map((field) => field.name);
   const publishingDocument = document => ({
     ...document,
     footerSettings: Object.fromEntries(
@@ -317,20 +317,20 @@ function ownedDocuments(validated, projected) {
       SETTINGS_TYPE_TAPROOT_STYLES,
       validated.style,
       projected[SETTINGS_TYPE_TAPROOT_STYLES],
-      [...THEME_SETTINGS, ...scalarNames(SETTINGS_TYPE_TAPROOT_STYLES)],
+      [...THEME_SETTINGS, ...scalarNames(SETTINGS_TYPE_TAPROOT_STYLES, validated.style)],
     ),
-    owned(SETTINGS_TYPE_BRAND, validated.brand, projected[SETTINGS_TYPE_BRAND], scalarNames(SETTINGS_TYPE_BRAND)),
+    owned(SETTINGS_TYPE_BRAND, validated.brand, projected[SETTINGS_TYPE_BRAND], scalarNames(SETTINGS_TYPE_BRAND, validated.brand)),
     owned(
       SETTINGS_TYPE_SITE_HEADER,
       validated.header,
       projected[SETTINGS_TYPE_SITE_HEADER],
-      scalarNames(SETTINGS_TYPE_SITE_HEADER),
+      scalarNames(SETTINGS_TYPE_SITE_HEADER, validated.header),
     ),
     owned(
       SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
       publishingDocument(validated.publishing),
       publishingDocument(projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]),
-      [...scalarNames(SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES), "footerSettings"],
+      [...scalarNames(SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, validated.publishing), "footerSettings"],
     ),
   ];
 }

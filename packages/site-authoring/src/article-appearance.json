@@ -1,0 +1,9 @@
+{
+  "articleInlineCodeBackground": { "values": ["subtle", "transparent", "layer1", "layer2"] },
+  "articleInlineCodePadding": { "values": ["none", "light", "regular"] },
+  "articleInlineCodeBorder": { "values": ["none", "dotted", "dashed", "solid"] },
+  "articleInlineCodeShadow": { "values": ["none", "1", "2", "3"] },
+  "articleTitleMobileSize": { "min": 1, "max": 6, "decimalPlaces": 3, "fallback": 1.625 },
+  "articleTitleDesktopSize": { "min": 1, "max": 6, "decimalPlaces": 3 },
+  "articleTitleDesktopAt": { "min": 640, "max": 1920, "decimalPlaces": 0, "fallback": 1200 }
+}

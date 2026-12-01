@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "0.62.0",
+      "note": "Article publication dates follow the byline, and article title sizing and inline code have their own appearance settings.",
+      "behavior": [
+        "An article with a displayDate emits that day in the site's time zone as BlogPosting.datePublished. Without displayDate it emits the recorded first publication. dateModified still tracks published content edits. Regenerate and publish the site to update its served article HTML.",
+        "Edit settings/taproot-styles.json to adjust article inline code fill, padding, border and shadow, or change the article title's mobile size, desktop size and scaling viewport. The fields are independent. Validate and save with theme push, then stage the Taproot styles and promote the release.",
+        "The help reference version is 86."
+      ],
+      "help": ["appearance", "settings"]
+    },
+    {
       "version": "0.61.0",
       "note": "Feedback from building jereme.net on 0.59.0: a deleted page's path can take a redirect, legal roles and keys are checked before a push, refused fields carry Taproot's reason, Espalier 7.9.0 and 7.10.0 add button, header and heading controls, and listing cards take a site default.",
       "behavior": [

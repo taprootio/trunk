@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { ARTICLE_APPEARANCE_CONTRACT } from "./article-appearance.js";
 import { APPEARANCE_SCALAR_FIELDS } from "./appearance-contract.js";
 import { BLOCK_SPACINGS, HEADING_SPACING_FIELDS } from "./block-flow.js";
 import { RECIPE_TAGS_BAR_COLOR_TOKENS } from "./brand-color.js";
@@ -141,7 +142,38 @@ export const PAGE_BACKGROUND_VERSUS_CANVAS = Object.freeze({
     + "published site copies the file the URL names into its own assets; it does not resize it.",
 });
 
+const ARTICLE_CODE_RENDERS = "Inline code in published article prose in both color schemes.";
+const ARTICLE_TITLE_RENDERS = "The published article title in both color schemes.";
+const ARTICLE_STYLE_LABEL = "Article appearance (CLI)";
+
+function articleTitleSize(name, description, unit) {
+  const { min, max, fallback, decimalPlaces } = ARTICLE_APPEARANCE_CONTRACT[name];
+  return entry(ARTICLE_STYLE_LABEL,
+    description + ` ${decimalPlaces ? "Decimal" : "Whole-number"} string, ${min}–${max} ${unit}.`
+      + (fallback === undefined ? "" : ` Default ${fallback}.`),
+    ARTICLE_TITLE_RENDERS);
+}
+
 const TAPROOT_STYLES_ENTRIES = {
+  articleInlineCodeBackground: entry(ARTICLE_STYLE_LABEL,
+    "Choose subtle (a tint from the current scheme's link color), transparent, layer1 or layer2. Empty uses the theme's regular inline code fill.",
+    ARTICLE_CODE_RENDERS),
+  articleInlineCodePadding: entry(ARTICLE_STYLE_LABEL,
+    "Choose none, light (0.05em block and 0.2em inline) or regular (0 block and 0.35em inline). Empty uses regular padding.",
+    ARTICLE_CODE_RENDERS),
+  articleInlineCodeBorder: entry(ARTICLE_STYLE_LABEL,
+    "Choose none, dotted, dashed or solid. Uses the theme border color. Empty follows the shared code border.",
+    ARTICLE_CODE_RENDERS),
+  articleInlineCodeShadow: entry(ARTICLE_STYLE_LABEL,
+    "Choose none or an elevation of 1, 2 or 3. Empty uses the theme's regular inline code shadow.",
+    ARTICLE_CODE_RENDERS),
+  articleTitleMobileSize: articleTitleSize("articleTitleMobileSize",
+    "Title size at 390 CSS pixels and below, capped at the desktop size.", "rem"),
+  articleTitleDesktopSize: articleTitleSize("articleTitleDesktopSize",
+    "Maximum size. Empty follows the theme’s large type.", "rem"),
+  articleTitleDesktopAt: articleTitleSize("articleTitleDesktopAt",
+    "Viewport width at which the title reaches its desktop size with a 16px root font. Between 390px and this width the title grows linearly.", "CSS pixels"),
+
   lightTheme: entry(
     "Brand & style (light scheme)",
     "The complete Espalier theme for the light scheme: colors, fonts, scales and the page background image.",

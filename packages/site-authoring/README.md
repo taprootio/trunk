@@ -1503,6 +1503,40 @@ fields beside the message, so the command to run after upgrading is in the
 refusal itself. Every release's notes live in one file, `src/changelog.json`,
 and a package test fails when the installed version has no entry there.
 
+### Article appearance
+
+Edit the `settings` object in the pulled `settings/taproot-styles.json` file.
+For jereme.net, this example gives inline code a light tint and padding.
+
+```json
+{
+  "articleInlineCodeBackground": "subtle",
+  "articleInlineCodePadding": "light",
+  "articleInlineCodeBorder": "none",
+  "articleInlineCodeShadow": "none"
+}
+```
+
+The tint uses each scheme's link color. The four fields affect only inline code
+in the article body. Fenced blocks, numbered-list markers, and code elsewhere
+have their own styles.
+
+Use separate fields to size article titles. For example, `"articleTitleMobileSize":
+"1.25"` sets 1.25rem at 390px and below, `"articleTitleDesktopSize": "3"`
+caps the title at 3rem, and `"articleTitleDesktopAt": "960"` reaches that
+cap at a 960px viewport with a 16px root font. The title scales between those
+points. The mobile default is 1.625rem. Taproot tests it at 390px with a
+70-character title, the point above which Site Health warns about title length.
+Leave the desktop size empty to keep the theme's existing large title size.
+These fields apply only to the article's title. The shared type scale
+continues to style the rest of the site.
+
+Omit an article field to preserve the saved value, or use `""` to reset it.
+Run `taproot-site validate` and `taproot-site theme push --dry-run`, then
+`taproot-site theme push`. Stage a release that includes Taproot styles,
+check the article in both schemes, then promote it. See `taproot-site help
+appearance` for all values and defaults.
+
 ### Staging verification and deployment evidence
 
 `deploy --staging` selects the same changed pages, settings groups and navigation

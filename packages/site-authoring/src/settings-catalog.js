@@ -1,5 +1,6 @@
 import { parseTheme } from "@taprootio/espalier/shared/theme";
 
+import { ARTICLE_APPEARANCE_FIELDS } from "./article-appearance.js";
 import { HEADING_SPACING_FIELDS, normalizeHeadingSpacing } from "./block-flow.js";
 import { BREADCRUMB_ARTWORK_FIELDS, decodeBreadcrumbArtwork } from "./breadcrumb-artwork.js";
 import { normalizeBreadcrumbSeparator, normalizeBreadcrumbTrailEnd } from "./breadcrumb-separators.js";
@@ -81,6 +82,7 @@ export const SETTINGS_GROUPS = Object.freeze([
         "darkCanvasImageId",
         "darkCanvasImageUrl",
       ),
+      ...ARTICLE_APPEARANCE_FIELDS.map(name => ({ name, wireType: "string", optional: true })),
       ...HEADING_SPACING_FIELDS.map(name => ({ name, wireType: "string", normalize: normalizeHeadingSpacing })),
       { name: "contentInset", wireType: "string", normalize: normalizeContentInset },
       { name: "breadcrumbSeparator", wireType: "string", normalize: normalizeBreadcrumbSeparator },

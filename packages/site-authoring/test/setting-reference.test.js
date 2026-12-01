@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { APPEARANCE_SCALAR_FIELDS } from "../src/appearance-contract.js";
+import { ARTICLE_APPEARANCE_FIELDS } from "../src/article-appearance.js";
 import { HEADING_SPACING_FIELDS } from "../src/block-flow.js";
 import { resolveHeaderHeightMultiplier } from "../src/header-presentation.js";
 import { getAppearanceReference, getFooterReference, getThemeReference } from "../src/presentation-reference.js";
@@ -230,6 +231,7 @@ function assertFooterResponse(service, messages) {
 const RESPONSE_CONVERSIONS = {
   styleSettings: {
     ...Object.fromEntries([
+      ...ARTICLE_APPEARANCE_FIELDS,
       "lightTheme", "darkTheme", "lightLogoId", "darkLogoId", "lightCompactLogoId",
       "darkCompactLogoId", "lightCanvasImageId", "darkCanvasImageId", "breadcrumbSeparatorArtwork", "breadcrumbTrailEndArtwork",
     ].map((name) => [name, `styleSettings.${upperInitial(name)} ?? ""`])),

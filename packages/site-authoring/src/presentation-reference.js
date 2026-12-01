@@ -660,7 +660,7 @@ export function getAppearanceReference() {
       + "fontMenu falls back to the body font, never to headings.",
     changeSet: [
       "the footer context and logo variant, saved alongside the theme and header presentation",
-      "default scheme, assets, favicon, breadcrumb marks, heading spacing and header scalars",
+      "default scheme, assets, favicon, breadcrumbs, heading spacing, article and header settings. Omit article fields to preserve them. Use an empty string to reset.",
       "recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings/site-publishing-preferences.json",
       "the complete light theme and the complete dark theme",
     ],

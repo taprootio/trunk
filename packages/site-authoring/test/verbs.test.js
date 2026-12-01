@@ -1585,6 +1585,22 @@ test("pull and theme push round-trip both schemes' root and context component pr
 
 const appearanceChoiceCases = [
   {
+    label: "article inline code",
+    file: "settings/taproot-styles.json",
+    settingsType: "SETTING_TYPE_TAPROOT_STYLES",
+    optional: true,
+    defaults: { articleInlineCodeBackground: "", articleInlineCodePadding: "", articleInlineCodeBorder: "", articleInlineCodeShadow: "" },
+    configured: { articleInlineCodeBackground: "subtle", articleInlineCodePadding: "light", articleInlineCodeBorder: "none", articleInlineCodeShadow: "none" },
+  },
+  {
+    label: "article title sizing",
+    file: "settings/taproot-styles.json",
+    settingsType: "SETTING_TYPE_TAPROOT_STYLES",
+    optional: true,
+    defaults: { articleTitleMobileSize: "", articleTitleDesktopSize: "", articleTitleDesktopAt: "" },
+    configured: { articleTitleMobileSize: "1.375", articleTitleDesktopSize: "3", articleTitleDesktopAt: "960" },
+  },
+  {
     label: "heading spacing",
     file: "settings/taproot-styles.json",
     settingsType: "SETTING_TYPE_TAPROOT_STYLES",
@@ -1621,7 +1637,7 @@ const appearanceChoiceCases = [
   },
 ];
 
-for (const { label, file, settingsType, defaults, configured } of appearanceChoiceCases) {
+for (const { label, file, settingsType, defaults, configured, optional } of appearanceChoiceCases) {
   test(`pull and theme push round-trip ${label} and reset empty values`, async (site) => {
     const stylesFile = "settings/taproot-styles.json";
     const publishingFile = "settings/site-publishing-preferences.json";
@@ -1637,7 +1653,7 @@ for (const { label, file, settingsType, defaults, configured } of appearanceChoi
       publishing: file === publishingFile ? savedChoices : {},
       styleSettings: {
         ...styles,
-        ...(file === stylesFile ? savedChoices : {}),
+        ...(file === stylesFile ? Object.fromEntries(Object.entries(savedChoices).filter(([, value]) => !optional || value !== "")) : {}),
         lightTheme: encodeTheme(styles.lightTheme),
         darkTheme: encodeTheme(styles.darkTheme),
       },
@@ -1675,7 +1691,8 @@ for (const { label, file, settingsType, defaults, configured } of appearanceChoi
     const reset = Object.fromEntries(keys.map((key) => [key, ""]));
     const changedPaths = keys.map((key) => `$.${key}`).sort();
 
-    assert.deepEqual(await pullSettings(), defaults);
+    const projectedDefaults = optional ? Object.fromEntries(keys.map(key => [key, undefined])) : defaults;
+    assert.deepEqual(await pullSettings(), projectedDefaults);
     await editSettings(reset);
     assert.deepEqual(await dryRun(), []);
     assert.equal(wire.matching("POST", PRESENTATION).length, 0);
@@ -1690,15 +1707,15 @@ for (const { label, file, settingsType, defaults, configured } of appearanceChoi
     assert.deepEqual(await dryRun(), changedPaths);
     assert.equal((await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation)).applied, true);
     assert.deepEqual(savedChoices, defaults);
-    assert.deepEqual(await pullSettings(), defaults);
+    assert.deepEqual(await pullSettings(), projectedDefaults);
   });
 }
 
 test("theme push reports invalid and missing appearance choices before exchanging a stored sign-in", async (site) => {
-  const choices = appearanceChoiceCases.flatMap(({ file, defaults }) =>
-    Object.keys(defaults).map((name) => ({ file, name })));
-  for (const { file, name } of choices) {
-    for (const missing of [false, true]) {
+  const choices = appearanceChoiceCases.flatMap(({ file, defaults, optional }) =>
+    Object.keys(defaults).map((name) => ({ file, name, optional })));
+  for (const { file, name, optional } of choices) {
+    for (const missing of optional ? [false] : [false, true]) {
       await site.test(`${name} is ${missing ? "missing" : "invalid"}`, async (context) => {
         const files = themeWorkspace();
         const { settings } = files[file];

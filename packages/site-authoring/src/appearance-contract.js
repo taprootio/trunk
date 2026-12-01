@@ -1,3 +1,4 @@
+import { ARTICLE_APPEARANCE_CONTRACT, ARTICLE_APPEARANCE_FIELDS, isArticleAppearanceValue } from "./article-appearance.js";
 import {
   BLOCK_SPACINGS,
   DEFAULT_BLOCK_SPACING,
@@ -70,6 +71,16 @@ export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
     values: Object.freeze(Object.keys(BLOCK_SPACINGS)),
     default: DEFAULT_BLOCK_SPACING,
   }),
+  ...ARTICLE_APPEARANCE_FIELDS.map(name => Object.freeze({
+    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
+    name,
+    path: `taproot-styles.${name}`,
+    type: "article-appearance",
+    ...ARTICLE_APPEARANCE_CONTRACT[name],
+    optional: true,
+    onlyIfPresent: true,
+    default: "",
+  })),
   ...HEADING_SPACING_FIELDS.map((name) => Object.freeze({
     settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
     name,
@@ -521,6 +532,13 @@ function validateScalar(definition, value, knownImageIds) {
       }
       return JSON.stringify(artwork);
     }
+    case "article-appearance":
+      if (!isArticleAppearanceValue(definition.name, value)) {
+        const choices = definition.values?.join(", ")
+          ?? `a numeric string from ${definition.min} through ${definition.max}${definition.decimalPlaces ? "" : " (whole numbers)"}`;
+        fail("theme.setting_invalid", `${definition.path} must be empty or one of these values: ${choices}.`, definition.path);
+      }
+      return value;
     case "heading-spacing":
       if (value !== "" && !isHeadingSpacing(value)) {
         fail(
