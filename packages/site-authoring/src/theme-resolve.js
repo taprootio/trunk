@@ -392,6 +392,31 @@ function surfaceName(context) {
   return context === null ? "page (root)" : `context ${context}`;
 }
 
+export const TEXT_CONTEXT_USAGE = Symbol("theme-resolve.textContextUsage");
+export const CONTEXT_USAGE_OMITTED_LINE = "Context usage was omitted from the JSON output.";
+
+function contextUsageLines(result) {
+  const report = result[TEXT_CONTEXT_USAGE] ?? result.contextUsage;
+  if (report === undefined) return result.contextUsageOmitted ? [CONTEXT_USAGE_OMITTED_LINE] : [];
+  const { scope, status, contexts, reason, omitted, narrowWith } = report;
+  const setting = (value) => value === null ? "unknown" : value ? "yes" : "no";
+  const lines = [`Context usage (${scope}, page evidence ${status}${reason === undefined ? "" : `: ${reason}`})`];
+  if (scope === "site") lines.push("Page sources were not read in site mode.");
+  if (status === "partial") lines.push("Counts cover the page sources that were read and validated.");
+  for (const { context, usedBy } of contexts) {
+    const { header, footer, listingCards, sections, ctas } = usedBy;
+    lines.push(`  ${context}: header ${setting(header)}, footer ${setting(footer)}, listing cards ${setting(listingCards)}, `
+      + `sections ${sections ?? "unknown"}, calls to action ${ctas ?? "unknown"}`);
+  }
+  if (omitted > 0) {
+    lines.push(result.contextUsage === undefined
+      ? CONTEXT_USAGE_OMITTED_LINE
+      : `${omitted} context usage row(s) omitted from the JSON output.`);
+    if (narrowWith !== undefined) lines.push(`Use '${narrowWith}' to request one context.`);
+  }
+  return lines;
+}
+
 /**
  * The human table for a result. Tokens keep Espalier's own order, so a
  * background and its layers read together; a pinned or inherited value is
@@ -487,6 +512,8 @@ export function formatThemeResolve(result) {
     }
   }
   if (result.contextUsageSkipped !== undefined) lines.push("", ...notCountedLine(result.contextUsageSkipped));
+  const usage = contextUsageLines(result);
+  if (usage.length > 0) lines.push("", ...usage);
   if (result.chromeUnavailable) lines.push("", CHROME_UNAVAILABLE_MESSAGE);
   if (result.chromeNavigationUnavailable) lines.push("", CHROME_NAVIGATION_UNAVAILABLE_MESSAGE);
   if (result.skippedNavigationLinks !== undefined) lines.push("", describeSkippedLinks(result.skippedNavigationLinks));

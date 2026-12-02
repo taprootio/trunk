@@ -1,5 +1,10 @@
+import { isCompactFormEligible } from "./field-validation.js";
+import { stableJson } from "./footer-draft-hash.js";
+import { readFormPlacementPresentation } from "./content/form-placement-presentation.js";
+import { recordedForm } from "./forms-workspace.js";
 import { listSiteForms } from "./forms-api.js";
 import { contentDocuments, parseComponentData } from "./typed-pages.js";
+import { workspaceContentHash } from "./workspace.js";
 
 /**
  * Where the workspace and the site spell a placed form differently (TR01216).
@@ -25,7 +30,7 @@ function formBlocks(document_) {
       if (value.type === "componentBlock" && value.attrs?.componentType === FORM_COMPONENT) {
         const data = typeof value.attrs.componentData === "string"
           ? parseComponentData(value.attrs.componentData)
-          : undefined;
+          : value.attrs.componentData;
         if (data !== null && typeof data === "object" && !Array.isArray(data)) found.push({ attrs: value.attrs, data });
         return;
       }
@@ -34,6 +39,29 @@ function formBlocks(document_) {
   };
   for (const { doc } of contentDocuments(document_)) visit(doc);
   return found;
+}
+
+/** A sorted multiset of direct Form copy, independent of block order and layout. */
+export function formPresentationHash(document_) {
+  const rows = [];
+  for (const { data } of formBlocks(document_)) {
+    const identity = data.formKey ?? data.formId;
+    if (typeof identity !== "string" || Object.hasOwn(data, "reusableKey")) continue;
+    const presentation = readFormPlacementPresentation(data);
+    if (Object.keys(presentation).length > 0) rows.push(stableJson([identity, presentation]));
+  }
+  return rows.length === 0 ? undefined : workspaceContentHash(JSON.stringify(rows.sort()));
+}
+
+/** Contexts of direct Form placements, in their first document order. */
+export function formPlacementContexts(document_) {
+  const contexts = new Set();
+  for (const { data } of formBlocks(document_)) {
+    if (Object.hasOwn(data, "reusableKey")) continue;
+    const { context } = readFormPlacementPresentation(data);
+    if (context !== undefined) contexts.add(context);
+  }
+  return [...contexts];
 }
 
 /** The distinct form keys a workspace document places, in document order. */
@@ -45,9 +73,38 @@ export function placedFormKeys(document_) {
   return keys;
 }
 
+/** Local definitions take precedence over version-matched catalog evidence. */
+export function compactFormEvidence(manifest, localForms) {
+  const definitions = new Map((localForms ?? []).map(({ key, document }) => [key, document.definition]));
+  const forms = manifest?.pageBlockCatalog?.forms;
+  const catalog = new Map((Array.isArray(forms) ? forms : []).map((row) => [row?.key, row]));
+  return (key, matchingCatalogRow) => {
+    if (definitions.has(key)) return { eligible: isCompactFormEligible(definitions.get(key)), source: "workspace" };
+    // A reusable Form and its options come from the same draft catalog read.
+    // Inline Form keys need the independent form version recorded at pull.
+    const row = matchingCatalogRow ?? catalog.get(key);
+    if (row?.archived !== false || typeof row.compactEligible !== "boolean") return undefined;
+    if (matchingCatalogRow === undefined) {
+      const baseline = recordedForm(manifest ?? {}, key);
+      if (!baseline || row.version !== baseline.version || row.formId !== baseline.id) return undefined;
+    }
+    return { eligible: row.compactEligible, source: "catalog" };
+  };
+}
+
+export function placedCompactFormKeys(document_) {
+  return [...new Set(formBlocks(document_).filter(({ data }) => data.layout === "compact" &&
+    typeof data.formKey === "string").map(({ data }) => data.formKey))];
+}
+
+/** Form ids in the stored body, before pull translates them to workspace keys. */
+export function placedFormIds(document_) {
+  return new Set(formBlocks(document_).map(({ data }) => data.formId).filter((id) => typeof id === "string"));
+}
+
 /** Whether a document read from the site places any form by id. */
 export function placesFormIds(document_) {
-  return formBlocks(document_).some(({ data }) => typeof data.formId === "string");
+  return placedFormIds(document_).size > 0;
 }
 
 /**
@@ -59,9 +116,8 @@ export function withFormIds(document_, idByKey) {
   return translate(document_, (data) => {
     const id = typeof data.formKey === "string" ? idByKey.get(data.formKey) : undefined;
     if (id === undefined) return undefined;
-    const rest = { ...data };
-    delete rest.formKey;
-    return { ...rest, formId: id };
+    const { layout } = data;
+    return { formId: id, ...(layout === undefined ? {} : { layout }), ...readFormPlacementPresentation(data) };
   });
 }
 
@@ -89,15 +145,21 @@ function translate(document_, convert) {
   return copy;
 }
 
+export function liveFormIndexReader(client, siteId) {
+  let index;
+  return () => index ??= readFormIndex(client, siteId);
+}
+
 /** The site's forms by key and by id, archived ones marked. One request serves a whole push or pull. */
-export async function readFormIndex(client, siteId) {
+export async function readFormIndex(client, siteId, catalogForms) {
   const idByKey = new Map();
   const keyById = new Map();
   const archivedKeys = new Set();
-  for (const form of await listSiteForms(client, siteId)) {
-    keyById.set(form.id, form.key);
+  for (const form of catalogForms ?? await listSiteForms(client, siteId)) {
+    const id = form.formId ?? form.id;
+    keyById.set(id, form.key);
     if (form.archived) archivedKeys.add(form.key);
-    else idByKey.set(form.key, form.id);
+    else idByKey.set(form.key, id);
   }
   return { idByKey, keyById, archivedKeys };
 }

@@ -1,0 +1,9 @@
+{
+  "name": "Bloc ☀️",
+  "heading": "Café 👋\n\"\\\u0001",
+  "imageId": "77777777-8888-4999-8aaa-bbbbbbbbbbbb",
+  "vectors": [
+    { "borderWidth": 1e19, "artScrim": 1e-7, "payloadBytes": 170, "eightBlocksBytes": 1713 },
+    { "borderWidth": 1e21, "artScrim": 1e-6, "payloadBytes": 159, "eightBlocksBytes": 1625 }
+  ]
+}

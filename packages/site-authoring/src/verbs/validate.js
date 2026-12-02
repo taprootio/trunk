@@ -1,3 +1,4 @@
+import { compactFormEvidence } from "../form-references.js";
 import { footerLinkWarnings } from "./footer-push.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -10,6 +11,7 @@ import {
   selectNameReportEligibility,
 } from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
+import { ctaArtworkWarnings } from "../cta-artwork-warnings.js";
 import { addUsageFields, fitChromeAdditions } from "../chrome-additions.js";
 import { buildContextUsage } from "../workspace-context-usage.js";
 import {
@@ -43,6 +45,8 @@ import { footerFitInputFromSettings } from "../footer-brand-inputs.js";
 import { appearanceManifestEntry, footerManifestEntry } from "../footer-workspace.js";
 import { FORMS_DIRECTORY } from "../forms-contract.js";
 import { authorWarnings, descriptionWarnings } from "../page-metadata.js";
+import { appendReusablePlacementReport, REUSABLE_CATALOG_UNAVAILABLE } from "../reusable-placements.js";
+import { appendReusableBlockReport } from "../reusable-blocks.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedFileCodes, refuseProblems } from "../problems.js";
 import { isRedirectMapRevision, REDIRECT_KIND_GONE, REDIRECTS_FILE_NAME } from "../redirects-contract.js";
 import { boundedList, openSession, storedPlatformLegalSite, successResult } from "../session.js";
@@ -730,12 +734,13 @@ async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, i
       footer,
     );
   const evaluated = evaluateOfflineSiteChecks({
-    planned: checked.settingsOnly ? [] : checked.pages?.planned,
+    planned: checked.settingsOnly ? [] : checked.reusablePlacements?.checkedPages ?? checked.pages?.planned,
     footerInput,
     footerOnly: checked.settingsOnly,
     pagePaths: checked.settingsOnly ? [] : manifest.pages.map((entry) => normalizePagePath(entry?.path)).filter((value) => value !== undefined),
     pagesComplete: manifest.pagesTruncated !== true,
     formKeysChecked: checked.formKeysChecked === true,
+    formEvidence: compactFormEvidence(manifest, checked.forms),
     imageCheck,
     onProgress,
   });
@@ -812,6 +817,9 @@ export function pageContextUsage(checked, problems) {
   for (const dropped of omittedFileCodes(problems)) {
     if (dropped.area === CHECK_AREA.pages && !codes.has(dropped.file)) codes.set(dropped.file, dropped.code);
   }
+  for (const file of checked.reusablePlacements?.unavailableFiles ?? []) {
+    if (!codes.has(file)) codes.set(file, REUSABLE_CATALOG_UNAVAILABLE);
+  }
   for (const file of checked.pages?.conflictedFiles ?? []) codes.set(file, "pages.path_conflict");
   // A walk that failed leaves no planning result, and its problem names no file.
   const walkFailure = checked.pages === undefined
@@ -822,7 +830,7 @@ export function pageContextUsage(checked, problems) {
     footerSettings: checked.footer?.footerSettings,
     listingCardContext: checked.presentation.publishing?.listingCardContext,
     contexts: contextScopedNames(checked.presentation.themes.warnings),
-    pages: (checked.pages?.planned ?? []).filter((page) => !codes.has(page.file)),
+    pages: (checked.reusablePlacements?.checkedPages ?? checked.pages?.planned ?? []).filter((page) => !codes.has(page.file)),
     skipped: [...codes].map(([file, code]) => ({ file, code })),
     ...(walkFailure === undefined ? {} : {
       unavailable: { code: walkFailure.code, ...(walkFailure.field === undefined ? {} : { field: walkFailure.field }) },
@@ -830,9 +838,26 @@ export function pageContextUsage(checked, problems) {
   });
 }
 
-/** The context-usage fields, added to a finished result from the bytes it has left. */
-function withContextUsage(result, checked) {
-  return addUsageFields(result, { usedIn: usedInOf(checked.statusWarningPaints), skipped: checked.contextUsage?.skipped });
+async function finishValidationResult(result, checked, onProgress, { loadLogoEngines }) {
+  const withUsage = appendReusableBlockReport(
+    appendReusablePlacementReport(
+      addUsageFields(result, { usedIn: usedInOf(checked.statusWarningPaints), skipped: checked.contextUsage?.skipped }),
+      checked.reusablePlacements?.report,
+      onProgress,
+    ),
+    checked.reusableBlocks,
+    onProgress,
+  );
+  const warnings = await ctaArtworkWarnings(
+    checked.reusablePlacements?.checkedPages ?? checked.pages?.planned, checked.presentation?.style, onProgress, loadLogoEngines,
+  );
+  if (warnings.ctaArtworkWarnings === undefined) return withUsage;
+
+  // Artwork advice uses the room left after every other field, including context usage and any site findings.
+  const fitted = { ...withUsage, ...fitPrecheckToBudget(withUsage, warnings, ["ctaArtworkWarnings"]) };
+  if (Buffer.byteLength(JSON.stringify(fitted), "utf8") <= LIMITS.githubOutputBytes) return fitted;
+  onProgress(`Warning: ${warnings.ctaArtworkWarnings.total} CTA artwork contrast finding(s). The JSON result has no room for their summary.`);
+  return withUsage;
 }
 
 /**
@@ -982,7 +1007,7 @@ export async function validateFixture(invocation = {}, {
   onProgress(
     `Validated ${validatedPages.length} page(s), ${checked.navigation.items} navigation item(s), two themes, appearance, and footer without credentials or mutation.`,
   );
-  return withContextUsage(fitChromeAdditions(successResult(VERB_VALIDATE, manifest.siteId, {
+  return finishValidationResult(fitChromeAdditions(successResult(VERB_VALIDATE, manifest.siteId, {
     offline: true,
     fixture: {
       contractVersion: FIXTURE_CONTRACT_VERSION,
@@ -1011,7 +1036,7 @@ export async function validateFixture(invocation = {}, {
       "preview or published rendering",
     ],
     nextStep: "Run a real pull and authorized preview before approval or deployment.",
-  })), checked);
+  })), checked, onProgress, options);
 }
 
 /**
@@ -1038,7 +1063,9 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
 
   // Only --site reads the site; without it the image rule is skipped with the reason (TR01371).
   const site = invocation.fromSite === true
-    ? await readSiteImages(checked, invocation, onProgress, config)
+    ? manifest.settingsOnly === true
+      ? { imageCheck: { ran: false, code: "settings_only_workspace", message: "Run a full pull to record the site's page inventory." } }
+      : await readSiteImages(checked, invocation, onProgress, config)
     : { imageCheck: imageCheckSkipped(directoryArgument ? IMAGE_CHECK_DIRECTORY_ARGUMENT : IMAGE_CHECK_NOT_REQUESTED) };
   const pages = checked.settingsOnly
     ? []
@@ -1055,7 +1082,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
   // The Docs settings checks do not own the skipped image reason reported by --site.
   if (checked.latestPostsWarnings?.count > 0) warnings.latestPostsWarnings = checked.latestPostsWarnings;
   if (checked.tagDestinationWarnings !== undefined) warnings.tagDestinationWarnings = checked.tagDestinationWarnings;
-  const docsReason = checked.settingsOnly && invocation.fromSite === true
+  const settingsOnlyReason = checked.settingsOnly && invocation.fromSite === true
     ? {
       imageCheckReason: {
         code: site.imageCheck.code,
@@ -1081,14 +1108,16 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     ...validatedSummary(checked, pages),
     hints,
     ...warnings,
-    ...docsReason,
+    ...settingsOnlyReason,
     proves: [
-      "every page source: metadata, Markdown conversion, media references, content vocabulary, and section contexts",
-      "page paths, templates, and system pages against the pages the pull recorded",
-      "navigation shape and page references the pull recorded",
-      "redirect-map shape, normalization, chains, loops, and workspace page paths",
+      ...(manifest.settingsOnly === true ? [] : [
+        "every page source: metadata, Markdown conversion, media references, content vocabulary, and section contexts",
+        "page paths, templates, and system pages against the pages the pull recorded",
+        "navigation shape and page references the pull recorded",
+        "redirect-map shape, normalization, chains, loops, and workspace page paths",
+      ]),
       "complete theme, appearance, header, brand, and footer semantics",
-      "form files against the shared field schema",
+      ...(manifest.settingsOnly === true ? [] : ["form files against the shared field schema"]),
       ...(site.block === undefined ? [] : [
         site.imageCheck.ran
           ? "which placed images have no default description, from the site's own image records (imageFindings)"
@@ -1103,7 +1132,9 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
       SITE_CHECKS_NOT_PROVEN,
       "preview or published rendering",
     ],
-    nextStep: "Run 'taproot-site plan' to check the workspace against the live site and see the ordered apply.",
+    nextStep: manifest.settingsOnly === true
+      ? "Run 'taproot-site theme push --dry-run' to compare the presentation with the live site."
+      : "Run 'taproot-site plan' to check the workspace against the live site and see the ordered apply.",
   }));
   // Footer links outside the release, fitted into the bytes the result has left (TR01433).
   const withFooterLinks = checked.footer?.footerSettings === undefined ? base : {
@@ -1111,11 +1142,11 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     ...footerLinkWarnings(manifest.pages, checked.footer.footerSettings, onProgress,
       LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(base), "utf8") - 2048 - 256),
   };
-  if (site.block === undefined) return withContextUsage(withFooterLinks, checked);
+  if (site.block === undefined) return finishValidationResult(withFooterLinks, checked, onProgress, options);
   const fitted = fitPrecheckToBudget(
     withFooterLinks,
     { imageFindings: site.block.imageFindings, notInSiteLibrary: site.block.notInSiteLibrary },
     ["notInSiteLibrary", "imageFindings"],
   );
-  return withContextUsage({ ...withFooterLinks, ...fitted }, checked);
+  return finishValidationResult({ ...withFooterLinks, ...fitted }, checked, onProgress, options);
 }

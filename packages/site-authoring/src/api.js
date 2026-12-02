@@ -8,6 +8,7 @@ import {
   CANONICAL_TIMESTAMP,
   CAPABILITY_REFUSAL_FIELD,
   changelogCommandSince,
+  CLI_BINARY_NAME,
   CLI_UPGRADE_COMMAND,
   CLI_UPGRADE_REFUSAL_FIELD,
   CLI_VERSION,
@@ -132,9 +133,11 @@ export const DEPLOYMENT_STATUSES = Object.freeze([
 // deployment or coalesced into an already-anchored one.
 export const DEPLOYMENT_REQUEST_OUTCOME_ACCEPTED = "DEPLOYMENT_REQUEST_OUTCOME_ACCEPTED";
 export const DEPLOYMENT_REQUEST_OUTCOME_COALESCED = "DEPLOYMENT_REQUEST_OUTCOME_COALESCED";
+export const DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED = "DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED";
 export const DEPLOYMENT_REQUEST_OUTCOMES = Object.freeze([
   DEPLOYMENT_REQUEST_OUTCOME_ACCEPTED,
   DEPLOYMENT_REQUEST_OUTCOME_COALESCED,
+  DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED,
 ]);
 
 export const IMAGE_PROCESSING_STATE_UNKNOWN = "IMAGE_PROCESSING_STATE_UNKNOWN";
@@ -551,6 +554,10 @@ export function showOnProfileOf(wire) {
   return wire?.excludeFromProfile !== true;
 }
 
+function articleEndOf(wire) {
+  return typeof wire.suppressArticleEnd === "boolean" ? { articleEnd: !wire.suppressArticleEnd } : {};
+}
+
 function displayAuthorOf(summary) {
   return typeof summary.displayAuthor === "string" ? normalizeAuthorHandle(summary.displayAuthor) ?? "" : "";
 }
@@ -589,6 +596,7 @@ export function normalizePageSummary(value) {
     displayAuthor: displayAuthorOf(summary),
     // Whether the page may appear on its author's Taproot profile (TR01403).
     showOnProfile: showOnProfileOf(summary),
+    ...articleEndOf(summary),
     // The name the page's author goes by in a write: a site author's handle or
     // a member's email address, folded. Empty for a page with no author, for a
     // former member's page, and against a Taproot that predates authors
@@ -650,6 +658,12 @@ export async function getSiteAuthoringCapabilities(client, siteId) {
   return {
     authoredTagWritesEnabled: response.authoredTagWritesEnabled,
     authoredTagWritesPermitted: response.authoredTagWritesPermitted,
+    ...(typeof response.articleEndOptOutWritesEnabled === "boolean"
+      ? { articleEndOptOutWritesEnabled: response.articleEndOptOutWritesEnabled }
+      : {}),
+    ...(typeof response.formPlacementPresentationWritesEnabled === "boolean"
+      ? { formPlacementPresentationWritesEnabled: response.formPlacementPresentationWritesEnabled }
+      : {}),
   };
 }
 
@@ -719,7 +733,14 @@ function withWireProfileFlag(body) {
 }
 
 function pageMutationBody(source, updating) {
-  const body = withWireProfileFlag(source);
+  const { articleEnd, ...otherFields } = source;
+  const body = withWireProfileFlag(otherFields);
+  if (articleEnd !== undefined) body.suppressArticleEnd = !articleEnd;
+  if (updating && body.formPlacementPresentationEdit === true && normalizePageBodyRevision(body.expectedBodyRevision) === undefined) {
+    throw new SiteAuthoringError("pages.form_presentation_pull_required",
+      "Pull this page before editing its Form presentation so the update can check the editable body revision.",
+      { field: "expectedBodyRevision" });
+  }
   if (body.authoredTags === undefined) return body;
   const wrapper = body.authoredTags;
   if (wrapper === null || typeof wrapper !== "object" || Array.isArray(wrapper)) {
@@ -769,14 +790,50 @@ export async function getPage(client, pageId, status) {
     "api.page_contract",
     "page",
   );
-  return { ...page, showOnProfile: showOnProfileOf(page) };
+  return { ...page, showOnProfile: showOnProfileOf(page), ...articleEndOf(page) };
+}
+
+const HTTP_METHOD_NOT_ALLOWED = 405;
+const HTTP_NOT_IMPLEMENTED = 501;
+
+async function writePage(client, path, method, body) {
+  const explicit = typeof body.articleEnd === "boolean";
+  let response;
+  try {
+    response = await client.request(explicit ? `${path}/with-article-end-preference` : path, {
+      method,
+      body: pageMutationBody(body, method === "PATCH"),
+    });
+  } catch (error) {
+    // Older replicas match the create route's suffix as a page ID, but have no POST for that path.
+    if (explicit && error instanceof ApiError && error.grpcCode === undefined &&
+      [HTTP_NOT_FOUND, HTTP_METHOD_NOT_ALLOWED, HTTP_NOT_IMPLEMENTED].includes(error.httpStatus)) {
+      throw new SiteAuthoringError(
+        "pages.article_end_unsupported",
+        "This Taproot instance cannot save the article-end preference yet. Retry after the site upgrades.",
+        { field: "articleEnd" },
+      );
+    }
+    throw error;
+  }
+  const summary = normalizePageMutation(response, body.authoredTags !== undefined);
+  if (body.formPlacementPresentationEdit === true && summary.bodyRevision === undefined) {
+    throw new SiteAuthoringError("api.page_contract",
+      "Taproot did not confirm the editable body revision. Pull the page to check the Form presentation write.",
+      { field: "bodyRevision" });
+  }
+  if (explicit && summary.articleEnd !== body.articleEnd) {
+    throw new SiteAuthoringError(
+      "api.page_contract",
+      "Taproot did not confirm the article-end preference. Pull the page to check the write.",
+      { field: "articleEnd" },
+    );
+  }
+  return summary;
 }
 
 export async function createPage(client, body) {
-  return normalizePageMutation(
-    await client.request("v1/pages", { method: "POST", body: pageMutationBody(body, false) }),
-    body.authoredTags !== undefined,
-  );
+  return await writePage(client, "v1/pages", "POST", body);
 }
 
 /**
@@ -789,13 +846,7 @@ export async function deletePage(client, pageId) {
 }
 
 export async function updatePage(client, pageId, body) {
-  return normalizePageMutation(
-    await client.request(`v1/pages/${encodeURIComponent(pageId)}`, {
-      method: "PATCH",
-      body: pageMutationBody(body, true),
-    }),
-    body.authoredTags !== undefined,
-  );
+  return await writePage(client, `v1/pages/${encodeURIComponent(pageId)}`, "PATCH", body);
 }
 
 /**
@@ -957,6 +1008,22 @@ export async function getSiteRedirectMap(client, siteId) {
   );
 }
 
+/** Reads the redirects frozen into the currently acknowledged staging release. */
+export async function getStagedSiteRedirectMap(client, siteId) {
+  const response = await client.request(sitePath(siteId, "redirects?staging=true"), {
+    maximumResponseBytes: LIMITS.redirectMapResponseBytes,
+  });
+  const map = requireRedirectMap(response, siteId);
+  const paths = response.pathsWaitingForMove ?? [];
+  if (!isCanonicalUuid(response.stagingDeploymentId) || !isCanonicalUuid(response.outputReleaseId)
+    || !Array.isArray(paths) || paths.some((path) => typeof path !== "string")) {
+    throw new SiteAuthoringError("api.redirects_contract", "Taproot did not return an acknowledged staging redirect map.");
+  }
+  return {
+    ...map, deploymentId: response.stagingDeploymentId, outputReleaseId: response.outputReleaseId, pathsWaitingForMove: paths,
+  };
+}
+
 /**
  * Replaces the whole map. `expectedRevision` is the revision the map was read
  * at; the site refuses the write rather than dropping an entry a rename
@@ -1097,8 +1164,13 @@ export async function getSitePresentation(client, siteId) {
  * committed, and applies it when it did not.
  */
 export async function saveSitePresentation(client, siteId, body) {
+  // Older servers accept unknown JSON fields on the scalar save. A structured
+  // change needs its own binding so an older server refuses the whole request.
+  const path = body.reusableBlockDefinitions !== undefined || body.articleEnd !== undefined
+    ? "structured-presentation"
+    : "presentation";
   const response = requireObject(
-    await client.replaceablePost(sitePath(siteId, "presentation"), { body: { siteId, ...body } }),
+    await client.replaceablePost(sitePath(siteId, path), { body: { siteId, ...body } }),
     "api.presentation_contract",
     "presentation save",
   );
@@ -1506,10 +1578,17 @@ export async function updateSiteImageDescription(client, siteId, imageId, body) 
  * stored when it was generated and never recomputes it, so it does not reflect edits made since. With no
  * `deploymentId` it is the acknowledged production release; with one, that staged release.
  */
-export async function getSiteHealth(client, siteId, { deploymentId: requestedDeploymentId } = {}) {
+export async function getSiteHealth(client, siteId, { deploymentId: requestedDeploymentId, includeImagePageResourceIds = false } = {}) {
   const code = "api.site_health_contract";
+  const healthQuery = query([
+    ["deploymentId", requestedDeploymentId],
+    ["includeImagePageResourceIds", includeImagePageResourceIds || undefined],
+  ]);
   const response = requireObject(
-    await client.request(sitePath(siteId, `health${query([["deploymentId", requestedDeploymentId]])}`)),
+    await client.request(
+      sitePath(siteId, `health${healthQuery}`),
+      includeImagePageResourceIds ? { maximumResponseBytes: LIMITS.siteHealthComparisonResponseBytes } : undefined,
+    ),
     code,
     "site-health report",
   );
@@ -1580,6 +1659,9 @@ export async function getSiteHealth(client, siteId, { deploymentId: requestedDep
       affectedPages: image.affectedPages.map(page => ({
         pageId: requireCanonicalUuid(page?.pageId, code, "affectedPages.pageId"),
         title: text(page?.title), path: text(page?.path),
+        ...(page?.resourceId === undefined ? {} : {
+          resourceId: requireCanonicalUuid(page.resourceId, code, "affectedPages.resourceId"),
+        }),
       })),
     };
   });
@@ -1622,7 +1704,11 @@ export async function getDeploySelection(client, siteId) {
     if (!CANDIDATE_SELECTABLE_SETTINGS_TYPES.includes(group.settingsType)) {
       throw new SiteAuthoringError(code, "Taproot returned an unsupported candidate settings group.");
     }
-    return repeated(group.changes, "settings changes").length > 0;
+    const settings = repeated(group.changes, "settings changes");
+    const reusableBlocks = repeated(group.reusableBlockChanges, "reusable block changes");
+    const articleEnd = group.articleEndChange === undefined
+      ? undefined : requireObject(group.articleEndChange, code, "article-end change");
+    return settings.length > 0 || reusableBlocks.length > 0 || articleEnd !== undefined;
   });
   if (review.navigationChanged !== undefined && typeof review.navigationChanged !== "boolean") {
     throw new SiteAuthoringError(code, "Taproot returned an invalid navigation change flag.");
@@ -1666,8 +1752,11 @@ export async function getPublishingReadiness(client, siteId, selection = {}) {
     approvedPageCount: safeCount(response.approvedPageCount),
     selectedPageCount: safeCount(response.selectedPageCount),
     blockedPageCount: safeCount(response.blockedPageCount),
+    protectedCarryCount: safeCount(response.protectedCarryCount),
     hasCandidateChanges: response.hasCandidateChanges === true,
     hasSuccessfulStagingDeployment: response.hasSuccessfulStagingDeployment === true,
+    stagedReleaseUpdateState: text(response.stagedReleaseUpdateState),
+    stagedReleaseUpdateMessage: text(response.stagedReleaseUpdateMessage),
     // Site-wide inputs frozen with every release that differ from production's.
     redirectsChanged: response.redirectsChanged === true,
     formsChanged: response.formsChanged === true,
@@ -1726,16 +1815,23 @@ export async function getStagingPreviewStatus(client, siteId) {
     "staging preview status",
   );
   const ready = response.ready === undefined ? false : response.ready;
+  const deploymentId = response.currentAcknowledgedStagingDeploymentId ?? "";
   if (
     response.siteId !== siteId || typeof ready !== "boolean"
     || (response.hasStagedRelease !== undefined && typeof response.hasStagedRelease !== "boolean")
+    || (deploymentId !== "" && !isCanonicalUuid(deploymentId))
+    || (response.suggestAuthoringPromotionRetry !== undefined && typeof response.suggestAuthoringPromotionRetry !== "boolean")
   ) {
     throw new SiteAuthoringError(
       "api.staging_preview_contract",
       "Taproot returned an invalid staging preview status response.",
     );
   }
-  const releaseStatus = response.hasStagedRelease === undefined ? {} : { hasStagedRelease: response.hasStagedRelease };
+  const releaseStatus = {
+    ...(response.hasStagedRelease === undefined ? {} : { hasStagedRelease: response.hasStagedRelease }),
+    ...(deploymentId === "" ? {} : { currentAcknowledgedStagingDeploymentId: deploymentId }),
+    ...(response.suggestAuthoringPromotionRetry === true ? { suggestAuthoringPromotionRetry: true } : {}),
+  };
   if (!ready) return { ready: false, stagingUrl: "", ...releaseStatus };
 
   let url;
@@ -1933,6 +2029,7 @@ export function normalizeDeployment(value) {
     startedAt: text(deployment.startedAt),
     completedAt: text(deployment.completedAt),
     errorMessage: text(deployment.errorMessage),
+    ...(deployment.stagingReset === true ? { stagingReset: true } : {}),
     pageCount: safeCount(deployment.pageCount),
     pagesGenerated: optionalCount(deployment.pagesGenerated),
     phaseTimings: normalizePhaseTimings(deployment.phaseHistory),
@@ -1977,14 +2074,45 @@ export async function listDeployments(
 }
 
 export async function deploySite(client, siteId, body) {
+  return await requestDeployment(client, siteId, "deploy", body);
+}
+
+export async function resetSiteStaging(client, siteId) {
+  return await requestDeployment(client, siteId, "deployments/staging/reset", { siteId });
+}
+
+async function requestDeployment(client, siteId, path, body) {
   let response;
   try {
     response = requireObject(
-      await client.request(sitePath(siteId, "deploy"), { method: "POST", body }),
+      await client.request(sitePath(siteId, path), { method: "POST", body }),
       "api.deployment_contract",
       "deploy",
     );
   } catch (error) {
+    if (error instanceof ApiError && error.stagingResetRefusal !== undefined) {
+      const reason = error.field === undefined ? undefined : error.readableReasonFor(error.field);
+      throw new SiteAuthoringError(error.stagingResetRefusal, reason || error.message, {
+        field: error.field, status: error.status, reason,
+      });
+    }
+    if (error instanceof ApiError && error.stagedReleasePromotion) {
+      const field = "StagingDeploymentId";
+      const { stageAgain, stageAgainReason } = error.stagedReleasePromotion;
+      const reason = error.readableReasonFor(field) || (stageAgain
+        ? "Taproot could not stage your changes again."
+        : "Taproot is updating your staged changes.");
+      const stageAndPromote = `Run '${CLI_BINARY_NAME} deploy --staging', review the staged changes, then run '${CLI_BINARY_NAME} deploy --production'.`;
+      const nextStep = stageAgain
+        ? stageAndPromote
+        : `Run '${CLI_BINARY_NAME} status' to check whether the update has finished. Review the current acknowledged stage before using the production command status reports. `
+          + `If there is no command after the update finishes, stage again. ${stageAndPromote}`;
+      throw new SiteAuthoringError(
+        stageAgain ? "deploy.stage_again" : "deploy.stage_updating",
+        `${reason} ${nextStep}`,
+        { field, status: error.status, reason, nextStep, stageAgainReason },
+      );
+    }
     if (error instanceof ApiError && error.hasField("AuthoringPreviewFailed")) {
       throw new SiteAuthoringError(
         "deploy.preview_failed",
@@ -1994,7 +2122,7 @@ export async function deploySite(client, siteId, body) {
       );
     }
     if (error instanceof ApiError && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.hasField("Hosting")) {
-      const staging = body.environment === DEPLOYMENT_ENVIRONMENT_STAGING;
+      const staging = path !== "deploy" || body.environment === DEPLOYMENT_ENVIRONMENT_STAGING;
       const detail = error.descriptionFor("Hosting") ?? "Taproot could not use the site's hosting configuration.";
       throw new SiteAuthoringError(
         "deploy.hosting_unavailable",
@@ -2159,7 +2287,7 @@ async function awaitDeployment(client, { siteId, deploymentId, environment, onPr
           deployment.errorMessage
             ? `The deployment failed: ${deployment.errorMessage}`
             : "The deployment failed.",
-          { status: deployment.status },
+          { status: deployment.status, reason: deployment.errorMessage },
         );
       }
       // The phase a reader sees is the latest one the server recorded, or the

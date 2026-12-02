@@ -15,6 +15,32 @@
       ]
     },
     {
+      "name": "a Form scans its safe fine print link and treats all other copy as plain text",
+      "currentPath": "news/start",
+      "templateData": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "form",
+              "componentData": "{\"formKey\":\"news\",\"heading\":\"<a href='/not-a-heading-link'>Title</a>\",\"introduction\":\"<a href='/not-an-intro-link'>Intro</a>\",\"finePrint\":{\"text\":\"<a href='/not-a-fine-print-link'>Text</a>\",\"linkLabel\":\"Privacy\",\"linkUrl\":\"/privacy\"}}"
+            }
+          },
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "form",
+              "componentData": {
+                "finePrint": { "linkLabel": "Invalid relative URL", "linkUrl": "relative" }
+              }
+            }
+          }
+        ]
+      },
+      "expected": ["/privacy"]
+    },
+    {
       "name": "an encoded query delimiter is cut after decoding",
       "currentPath": "home",
       "templateData": {

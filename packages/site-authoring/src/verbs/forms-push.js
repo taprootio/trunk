@@ -239,6 +239,15 @@ export async function formsPush(invocation) {
       let error = caught;
       if (caught instanceof ApiError && (caught.hasField("ExpectedVersion") || caught.hasField("ExpectedSettings"))) {
         error = changedOnTheSite(form.key, caught, applied);
+      } else if (
+        caught instanceof ApiError
+        && caught.descriptionFor("Definition.presentation.hideRequiredLegend") === "form_appearance_unavailable"
+      ) {
+        error = new SiteAuthoringError(
+          "forms.appearance_unavailable",
+          "This form appearance option is temporarily unavailable. Try again after the update finishes.",
+          { field: `${formFileName(form.key)}:presentation.hideRequiredLegend`, status: caught.status },
+        );
       } else if (caught instanceof ApiError && caught.descriptionFor("Sink") === "newsletter_disabled") {
         error = new SiteAuthoringError(
           "forms.newsletter_disabled",

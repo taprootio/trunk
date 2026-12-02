@@ -97,7 +97,15 @@ test("every catalogued rule has this surface's own words, and an unknown rule ne
 });
 
 test("validate offers the catalogue's offline rules, and names the rest as checked by the site", () => {
-  const { siteChecks } = evaluateOfflineSiteChecks({ planned: [], pagePaths: [] });
+  const compactForm = {
+    type: "componentBlock",
+    attrs: { componentType: "form", componentData: JSON.stringify({ formKey: "join", layout: "compact" }) },
+  };
+  const { siteChecks } = evaluateOfflineSiteChecks({
+    planned: [{ file: "pages/about.md", pagePath: "about", document: { type: "doc", content: [compactForm] } }],
+    pagePaths: ["about"],
+    formEvidence: () => ({ eligible: true }),
+  });
   assert.deepEqual(
     siteChecks.ranOffline,
     SITE_CHECK_RULES.filter((rule) => rule.runsAt.includes("validate")).map((rule) => rule.id),

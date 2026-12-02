@@ -121,8 +121,25 @@ export function productionKeys(production) {
   if (production?.status !== "complete" || production.truncated === true || !production.deploymentId) return undefined;
   return {
     pages: new Set(production.findingKeys),
-    images: new Set(production.images.map((image) => image.imageId)),
+    images: new Map(production.images.map(({ imageId, affectedPages }) => [
+      imageId,
+      {
+        resourceIds: new Set(affectedPages.flatMap(({ resourceId }) => resourceId === undefined ? [] : [resourceId])),
+        complete: affectedPages.every(({ resourceId }) => resourceId !== undefined),
+      },
+    ])),
   };
+}
+
+/** Undefined means missing identity evidence prevents deciding whether the group is new. */
+export function imageFindingNewSinceProduction({ imageId, affectedPages }, productionImages) {
+  const previous = productionImages?.get(imageId);
+  if (previous === undefined) return productionImages === undefined ? undefined : true;
+  if (previous.complete && affectedPages.some(({ resourceId }) =>
+    resourceId !== undefined && !previous.resourceIds.has(resourceId)
+  )) return true;
+  if (affectedPages.every(({ resourceId }) => previous.resourceIds.has(resourceId))) return false;
+  return undefined;
 }
 
 /** The stored page findings as the CLI reports them. `keys` is `productionKeys`, or undefined for "not compared". */
@@ -221,7 +238,10 @@ export function imageFindingLine(item) {
  * One summary line and a line for each warning that is new since production (each warning when production was not
  * compared), at most `MAXIMUM_PROGRESS_LINES`, each naming its fix.
  */
-export function reportHealthProgress(onProgress, { environment, checkedAt, status, findings, imageFindings, compared }) {
+export function reportHealthProgress(
+  onProgress,
+  { environment, checkedAt, status, findings, imageFindings, compared, imageIdentityComplete },
+) {
   const incomplete = status === "incomplete"
     ? " Coverage is incomplete, so this report is not a pass."
     : "";
@@ -229,13 +249,15 @@ export function reportHealthProgress(onProgress, { environment, checkedAt, statu
   // Every value here ends up on a terminal, and some come from the manifest or the server unchecked, so each is
   // cleaned for display. The JSON result keeps the original values.
   const safe = (value, fallback = "") => sanitizeDiagnostic(value, fallback);
-  const newFindings = [...findings, ...imageFindings].filter((item) => item.newSinceProduction !== false);
+  const allFindings = [...findings, ...imageFindings];
+  const newFindings = compared === true ? allFindings.filter((item) => item.newSinceProduction === true) : allFindings;
   const scope = environment === "staging" && compared === false
     ? "not compared with production, so every warning is listed"
     : environment === "staging"
     ? `${newFindings.length} new since production`
     : "production";
   onProgress(`Site health (${environment}, checked ${checkedAt}): ${total} finding(s), ${scope}.${incomplete}`);
+  if (imageIdentityComplete === false) onProgress("Some image uses could not be compared with production.");
   for (const item of siteFindingsForProgress(newFindings)) {
     if ("imageId" in item) {
       onProgress(imageFindingLine(item));

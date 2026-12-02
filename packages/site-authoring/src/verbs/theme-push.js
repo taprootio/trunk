@@ -1,3 +1,29 @@
+import {
+  ARTICLE_END_FILE,
+  articleEndChanges,
+  articleEndImageIds,
+  readArticleEndPresentation,
+  readArticleEndWorkspace,
+  reportArticleEndChanges,
+  requireSavedArticleEndBands,
+  resolveArticleEndWorkspace,
+} from "../article-end-settings.js";
+import {
+  appendReusableBlockReport,
+  checkReusableWorkspaceTargets,
+  readReusablePresentation,
+  readReusableWorkspace,
+  reportReusableChanges,
+  requireKnownReusableFormPresentation,
+  requireRetainedReusableContexts,
+  requireReusableSurface,
+  resolveReusableWorkspace,
+  reusableBlockChanges,
+  reusableFormPresentationChanged,
+  reusableWorkspaceEvidence,
+  reusableWorkspaceReport,
+  REUSABLE_BLOCKS_FILE,
+} from "../reusable-blocks.js";
 import { getSitePresentation, saveSitePresentation, withRefusalGuidance } from "../api.js";
 import {
   APPEARANCE_FOOTER_FIELDS,
@@ -25,7 +51,7 @@ import {
   usageUnavailableLine,
 } from "../status-warning-paints.js";
 import { sharedThemeContextNames } from "../content/free-form-sections.js";
-import { REFUSAL_UNCLASSIFIED, VERB_THEME_PUSH } from "../constants.js";
+import { REFUSAL_UNCLASSIFIED, SURFACE_STANDARD, VERB_THEME_PUSH } from "../constants.js";
 import { MISSING_SETTING_MESSAGE, SiteAuthoringError } from "../errors.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
 import {
@@ -142,13 +168,21 @@ export function requireNoMissingSettings(missing) {
   );
 }
 
+function requireCodeCopySurface(publishing, surface) {
+  if (publishing.codeCopyEnabled === true && surface !== undefined && surface !== SURFACE_STANDARD) {
+    throw new SiteAuthoringError("theme.code_copy_unsupported", "Code copy is available on Standard sites.", {
+      field: "site-publishing-preferences.codeCopyEnabled",
+    });
+  }
+}
+
 /** Offline callers validate context names here; push waits for the current state to classify removals. */
 export async function validateThemeWorkspace(
   workspaceDir,
   siteId,
   knownImageIds,
   expectedEntityIds,
-  { deferContextValidation = false, fixtureExport = false } = {},
+  { deferContextValidation = false, fixtureExport = false, authoringSurface, mediaManifest } = {},
 ) {
   const [style, brand, header, publishingDocument] = await Promise.all([
     readSettingsDocument(
@@ -177,6 +211,7 @@ export async function validateThemeWorkspace(
     ),
   ]);
   const { settings: publishing } = publishingDocument;
+  requireCodeCopySurface(publishing, authoringSurface);
   for (const name of ["tagDestinations", "recipeMetadataDestinations"]) {
     if (Object.hasOwn(publishing, name)) {
       publishing[name] = normalizeTagDestinations(publishing[name], `site-publishing-preferences.${name}`);
@@ -223,14 +258,16 @@ export async function validateThemeWorkspace(
     documents,
     knownImageIds,
   );
-  return { style, brand, header, publishing, publishingDocument, themes, scalarOperations, footerPresentation };
+  const reusableBlocks = await readReusableWorkspace(workspaceDir, { authoringSurface, knownImageIds, mediaManifest, style });
+  const articleEnd = await readArticleEndWorkspace(workspaceDir, authoringSurface, { knownImageIds, mediaManifest, style });
+  return { style, brand, header, publishing, publishingDocument, themes, scalarOperations, footerPresentation, reusableBlocks, articleEnd };
 }
 
 /**
  * The change set the atomic save receives: every appearance scalar in
  * registry order, then the two encoded themes, plus the footer presentation fields.
  */
-function buildChangeSet(validated) {
+function buildChangeSet(validated, reusableBlocks, articleEnd) {
   return {
     settings: [
       ...validated.scalarOperations.map((operation) => ({
@@ -246,6 +283,8 @@ function buildChangeSet(validated) {
     ],
     footerContext: validated.footerPresentation.context,
     footerLogoVariant: validated.footerPresentation.logoVariant,
+    ...(reusableBlocks === undefined ? {} : { reusableBlockDefinitions: { blocks: reusableBlocks } }),
+    ...(articleEnd === undefined ? {} : { articleEnd, articleEndBandEdit: true }),
   };
 }
 
@@ -383,7 +422,8 @@ function effectiveListingCardContext(validated, current) {
  * current, and whether a save whose response was lost would be replayed.
  * `theme push` and `plan` both decide from this (TR00823).
  */
-export async function comparePresentation(client, siteId, validated, manifest) {
+export async function comparePresentation(client, siteId, validated, manifest, surface, { plannedPages, onProgress = () => {} } = {}) {
+  requireCodeCopySurface(validated.publishing, surface);
   const baseline = readPresentationBaseline(manifest);
   let current;
   try {
@@ -407,9 +447,53 @@ export async function comparePresentation(client, siteId, validated, manifest) {
   // answer already-current, or apply it if it never committed; anything else
   // it refuses itself. A pending record for a different change set proves
   // nothing about the site and takes the ordinary path.
-  const changeSet = buildChangeSet(validated);
-  const changeSetHash = computePresentationChangeSetHash(changeSet);
+  const reusable = readReusablePresentation(current);
+  if (validated.reusableBlocks === undefined) requireRetainedReusableContexts(reusable.blocks, validated.style);
+  if (validated.reusableBlocks !== undefined) {
+    requireReusableSurface(surface);
+    if (reusable.blocks === undefined) {
+      throw new SiteAuthoringError("theme.reusable_blocks_unsupported", "This site did not supply editable reusable blocks.", {
+        field: REUSABLE_BLOCKS_FILE,
+      });
+    }
+  }
+  const reusableBlocks = resolveReusableWorkspace(validated.reusableBlocks, reusableWorkspaceEvidence(reusable));
+  const reusableChanges = reusableBlockChanges(reusableBlocks, reusable.blocks);
+  const reusableTargets = checkReusableWorkspaceTargets(validated.reusableBlocks, manifest, plannedPages);
+  const articleEndSnapshot = readArticleEndPresentation(current);
+  if (validated.articleEnd !== undefined && articleEndSnapshot === undefined) {
+    throw new SiteAuthoringError("theme.article_end_unsupported", "This site did not supply editable article-end settings.", {
+      field: ARTICLE_END_FILE,
+    });
+  }
+  const definitions = reusableBlocks ?? reusable.blocks;
+  const tags = articleEndSnapshot?.tags;
+  if (validated.articleEnd === undefined) {
+    resolveArticleEndWorkspace(articleEndSnapshot?.document, { definitions, style: validated.style });
+  }
+  const articleEnd = resolveArticleEndWorkspace(validated.articleEnd, { definitions, tags, onProgress });
+  const articleChanges = articleEnd === undefined ? undefined : articleEndChanges(
+    resolveArticleEndWorkspace(articleEndSnapshot.document),
+    articleEnd, reusable.blocks, definitions, tags,
+  );
   const pending = readPendingPresentationSave(manifest);
+  const formPresentationChanged = reusableFormPresentationChanged(reusableBlocks, reusable.blocks);
+  if (formPresentationChanged) {
+    requireKnownReusableFormPresentation(reusableBlocks, reusable.blocks, manifest.reusableBlocks?.formReferences);
+    if (current.formPlacementPresentationWritesEnabled !== true) {
+      throw new SiteAuthoringError("theme.form_presentation_writes_unavailable",
+        "This site is not ready to save reusable Form presentation. Retry after its publishing update finishes.", {
+          field: REUSABLE_BLOCKS_FILE,
+        });
+    }
+  }
+  const baseChangeSet = buildChangeSet(validated, reusableBlocks, articleEnd);
+  const markedChangeSet = { ...baseChangeSet, reusableFormPresentationEdit: true };
+  // A committed save may already hold the proposed copy while its response was lost.
+  const replayMarked = reusableBlocks !== undefined && pending !== undefined
+    && pending.changeSetHash === computePresentationChangeSetHash(markedChangeSet);
+  const changeSet = formPresentationChanged || replayMarked ? markedChangeSet : baseChangeSet;
+  const changeSetHash = computePresentationChangeSetHash(changeSet);
   const replayable = pending !== undefined && pending.changeSetHash === changeSetHash;
   const projected = Object.fromEntries(SETTINGS_GROUPS.map((group) => [
     group.settingsType, projectSettingsGroup(group, current),
@@ -434,6 +518,18 @@ export async function comparePresentation(client, siteId, validated, manifest) {
     );
   }
   const differences = describeDifferences(validated, projected);
+  if (reusableChanges !== undefined) {
+    const paths = Object.values(reusableChanges).flatMap((rows) => rows.map(({ key }) => `blocks.${key}`));
+    differences.push({ file: REUSABLE_BLOCKS_FILE, paths });
+  }
+  if (articleChanges !== undefined) {
+    const paths = [];
+    if (articleChanges.current.defaultCta !== articleChanges.proposed.defaultCta) paths.push("defaultCtaKey");
+    if (articleChanges.proposed.defaultBandChanged) paths.push("defaultBand");
+    if (JSON.stringify(articleChanges.current.rules) !== JSON.stringify(articleChanges.proposed.rules)) paths.push("rules");
+    if (paths.length === 0) paths.push("rules");
+    differences.push({ file: ARTICLE_END_FILE, paths });
+  }
   return {
     baseline,
     current,
@@ -445,6 +541,9 @@ export async function comparePresentation(client, siteId, validated, manifest) {
     replayable,
     replaying: stale && replayable,
     differences,
+    reusableChanges,
+    reusableTargets,
+    articleChanges,
     changed: differences.some((entry) => entry.paths.length > 0 || entry.truncated === true),
   };
 }
@@ -547,7 +646,33 @@ async function saveComparedPresentation(session, comparison) {
   return saved;
 }
 
-async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing) {
+async function pinSavedArticleEndRules(workspaceDir, source, submitted, saved, authoringSurface) {
+  const pins = new Map();
+  for (const [index, rule] of (source?.rules ?? []).entries()) {
+    if (rule.tag === undefined || rule.tagId !== undefined) continue;
+    const tagId = submitted?.rules[index]?.tagId;
+    if (tagId === undefined || !saved?.rules.some(row => row.template === rule.template && row.tagId === tagId)) {
+      throw new SiteAuthoringError("api.article_end_contract", "Taproot did not confirm an article-end rule’s tag.", {
+        field: ARTICLE_END_FILE,
+      });
+    }
+    pins.set(`${rule.template}/${rule.tag}`, tagId);
+  }
+  if (pins.size === 0) return;
+  const current = await readArticleEndWorkspace(workspaceDir, authoringSurface);
+  if (current === undefined) return;
+  let changed = false;
+  const rules = current.rules.map(rule => {
+    if (rule.tag === undefined || rule.tagId !== undefined) return rule;
+    const tagId = pins.get(`${rule.template}/${rule.tag}`);
+    if (tagId === undefined) return rule;
+    changed = true;
+    return { ...rule, tagId };
+  });
+  if (changed) await writeWorkspaceJson(workspaceDir, ARTICLE_END_FILE, { ...current, rules });
+}
+
+async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, articleEnd, changeSet, authoringSurface) {
   const savedFooter = presentation.sitePublishingPreferences?.footerSettings;
   if (!isPlainObject(savedFooter)) {
     throw new SiteAuthoringError(
@@ -561,7 +686,17 @@ async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing) 
   // from the same response. Committed remotely before either local write, so
   // a failure here leaves a stale baseline that refuses the next push rather
   // than one that overwrites the save.
+  const savedReusable = readReusablePresentation(presentation);
+  if (changeSet.reusableFormPresentationEdit === true && (savedReusable.blocks === undefined ||
+    reusableFormPresentationChanged(changeSet.reusableBlockDefinitions.blocks, savedReusable.blocks))) {
+    throw new SiteAuthoringError("api.reusable_blocks_contract",
+      "Taproot did not confirm the reusable Form presentation. Pull settings to check the saved definition.",
+      { field: REUSABLE_BLOCKS_FILE });
+  }
   const projectedFooter = projectFooterSettingsForWorkspace(savedFooter);
+  const savedArticleEnd = readArticleEndPresentation(presentation);
+  requireSavedArticleEndBands(changeSet.articleEnd, savedArticleEnd?.document);
+  await pinSavedArticleEndRules(workspaceDir, articleEnd, changeSet.articleEnd, savedArticleEnd?.document, authoringSurface);
   const { tagDestinations, recipeMetadataDestinations } = presentation.sitePublishingPreferences ?? {};
   const settings = { ...publishing, footerSettings: projectedFooter };
   for (const [name, destinations] of Object.entries({ tagDestinations, recipeMetadataDestinations })) {
@@ -581,6 +716,9 @@ async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing) 
     tagDestinations,
     recipeMetadataDestinations,
     authoredTagSlugs: tagDestinationCatalogSlugs(presentation.tagDestinationCatalog),
+    reusableBlocks: reusableWorkspaceEvidence(savedReusable),
+    articleEndTags: savedArticleEnd?.tags,
+    articleEndOwnedImages: savedArticleEnd === undefined ? undefined : articleEndImageIds(savedArticleEnd.document),
   });
   return projectedFooter;
 }
@@ -595,7 +733,11 @@ export async function themePush(invocation, chromeDependencies) {
     siteId,
     appearanceContext.knownImageIds,
     undefined,
-    { deferContextValidation: true },
+    {
+      deferContextValidation: true,
+      authoringSurface: config.authoringSurface ?? appearanceContext.manifest?.authoringSurface,
+      mediaManifest: appearanceContext.mediaManifest,
+    },
   );
   const { publishing, scalarOperations } = validated;
   // The save's response replaces the workspace footer document, so refuse
@@ -623,7 +765,7 @@ export async function themePush(invocation, chromeDependencies) {
     comparison = await withRefusalGuidance(
       onProgress,
       "theme push",
-      async () => await comparePresentation(client, siteId, validated, appearanceContext.manifest),
+      async () => await comparePresentation(client, siteId, validated, appearanceContext.manifest, session.surface, { onProgress }),
     );
     if (!dryRun && comparison.stale && !comparison.replaying) {
       // Report the paths that differ before sending a request that could write.
@@ -647,6 +789,7 @@ export async function themePush(invocation, chromeDependencies) {
       siteId,
       // The candidate theme's full shared list, so a page naming a context only the candidate defines still counts.
       themeContexts: sharedThemeContextNames(validated.style.lightTheme, validated.style.darkTheme),
+      reusableDefinitions: validated.reusableBlocks,
       manifest: appearanceContext.manifest,
       mediaManifest: resources.mediaManifest,
       header: validated.header,
@@ -660,7 +803,10 @@ export async function themePush(invocation, chromeDependencies) {
     reportPushWarnings(validated.themes, onProgress);
     throw error;
   }
-  const { current, stale, pending, replayable, replaying, differences, changed } = comparison;
+  const { current, stale, pending, replayable, replaying, differences, changed, reusableChanges, reusableTargets, articleChanges } = comparison;
+  reportReusableChanges(reusableChanges, onProgress);
+  const reusableBlocks = await reusableWorkspaceReport(validated.reusableBlocks, validated.style, reusableTargets, onProgress);
+
   const { manifest } = appearanceContext;
 
   if (dryRun) {
@@ -708,7 +854,7 @@ export async function themePush(invocation, chromeDependencies) {
       );
     }
     onProgress("Dry run: nothing was written.");
-    return fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
+    const result = fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
       dryRun: true,
       revision: {
         ...(baseline === undefined ? {} : { baseline: baseline.revision }),
@@ -727,10 +873,13 @@ export async function themePush(invocation, chromeDependencies) {
       ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
       ...pushWarnings,
     }));
+    return reportArticleEndChanges(appendReusableBlockReport(result, reusableBlocks, onProgress, reusableChanges), articleChanges, onProgress);
   }
 
   const { presentation, applied } = saved;
-  const projectedFooter = await adoptSavedFooter(config.workspaceDir, siteId, presentation, publishing).catch((error) => {
+  const projectedFooter = await adoptSavedFooter(
+    config.workspaceDir, siteId, presentation, publishing, validated.articleEnd, comparison.changeSet, session.surface,
+  ).catch((error) => {
     reportPushWarnings(validated.themes, onProgress);
     throw error;
   });
@@ -757,10 +906,11 @@ export async function themePush(invocation, chromeDependencies) {
     ...scalarOperations.map((operation) => `${operation.settingsType}.${operation.setting}`),
     ...THEME_SETTINGS.map((setting) => `${SETTINGS_TYPE_TAPROOT_STYLES}.${setting}`),
   ];
-  return fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
+  const result = fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
     applied,
     revision: presentation.revision,
     written: boundedList(written, 100),
     ...pushWarnings,
   }));
+  return reportArticleEndChanges(appendReusableBlockReport(result, reusableBlocks, onProgress, reusableChanges), articleChanges, onProgress);
 }

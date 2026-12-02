@@ -76,6 +76,13 @@ export function componentFixedHeadingLevel(type, data, state) {
         return 2;
     return undefined;
 }
+/** A block's own heading sits below the current heading without changing the page outline. */
+export function childComponentHeadingLevel(state) {
+    return Math.min(6, (state?.level ?? 1) + 1);
+}
+export function formPlacementHeadingLevel(heading, state) {
+    return nonBlank(heading) ? childComponentHeadingLevel(state) : undefined;
+}
 function nonBlank(value) {
     return typeof value === "string" && value.trim() !== "";
 }

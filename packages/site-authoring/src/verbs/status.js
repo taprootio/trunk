@@ -17,6 +17,7 @@ import { installedWhatsNew } from "../changelog.js";
 import { isBehindLatest } from "../cli-release.js";
 import {
   changelogCommandSince,
+  CLI_BINARY_NAME,
   CLI_UPGRADE_COMMAND,
   CLI_VERSION,
   EXTERNAL_WRITES_SETTING_KEY,
@@ -24,6 +25,7 @@ import {
   PUBLISH_KEY_ENVIRONMENT_VARIABLE,
   REFUSAL_CLI_OUTDATED,
   REFUSAL_PLATFORM_PAUSED,
+  STAGING_DEPLOYMENT_ID_OPTION,
   SURFACE_DOCS_PRESENTATION,
   VERB_STATUS,
 } from "../constants.js";
@@ -166,7 +168,7 @@ async function summarizeStagedHealth(client, siteId, stagedDeploymentId, onProgr
   };
 }
 
-async function reportStagingHosting(client, siteId, onProgress) {
+async function reportStagingHosting(client, siteId, stagedReleaseUpdateState, onProgress) {
   let hosting;
   try {
     hosting = await getStagingPreviewStatus(client, siteId);
@@ -176,6 +178,18 @@ async function reportStagingHosting(client, siteId, onProgress) {
     return { readyKnown: false, reason };
   }
   const releaseStatus = hosting.hasStagedRelease === undefined ? {} : { hasStagedRelease: hosting.hasStagedRelease };
+  const deploymentId = hosting.currentAcknowledgedStagingDeploymentId;
+  if (deploymentId !== undefined) {
+    releaseStatus.currentAcknowledgedStagingDeploymentId = deploymentId;
+    onProgress(`Current acknowledged stage: ${deploymentId}.`);
+    if (hosting.suggestAuthoringPromotionRetry === true
+      && (stagedReleaseUpdateState === "" || stagedReleaseUpdateState === "STAGED_RELEASE_UPDATE_STATE_UNSPECIFIED")) {
+      const command = `${CLI_BINARY_NAME} deploy --production ${STAGING_DEPLOYMENT_ID_OPTION} ${deploymentId}`;
+      releaseStatus.productionRetryCommand = command;
+      onProgress(`After reviewing the current acknowledged stage, you can promote it with '${command}'.`);
+      onProgress("Run it from the same workspace and reuse your leading --config if you supplied one.");
+    }
+  }
   if (!hosting.ready) {
     onProgress(`Staging hosting: no ready address. ${STAGING_HOSTING_SETUP_GUIDANCE}`);
     return { ready: false, guidance: STAGING_HOSTING_SETUP_GUIDANCE, ...releaseStatus };
@@ -205,7 +219,9 @@ export async function status(invocation) {
       ? { ...reviewed, stagedPageIds: [], includeNavigation: false }
       : reviewed;
     const readiness = await getPublishingReadiness(client, siteId, selection);
-    const stagingHosting = await reportStagingHosting(client, siteId, onProgress);
+    const { stagedReleaseUpdateState, stagedReleaseUpdateMessage } = readiness;
+    if (stagedReleaseUpdateMessage !== "") onProgress(stagedReleaseUpdateMessage);
+    const stagingHosting = await reportStagingHosting(client, siteId, stagedReleaseUpdateState, onProgress);
     onProgress("Reading the deployment log.");
     const {
       deployments,
@@ -289,6 +305,8 @@ export async function status(invocation) {
         blockedPageCount: readiness.blockedPageCount,
         hasCandidateChanges: readiness.hasCandidateChanges,
         hasSuccessfulStagingDeployment: readiness.hasSuccessfulStagingDeployment,
+        ...(stagedReleaseUpdateState === "" ? {} : { stagedReleaseUpdateState }),
+        ...(stagedReleaseUpdateMessage === "" ? {} : { stagedReleaseUpdateMessage }),
         redirectsChanged: readiness.redirectsChanged,
         formsChanged: readiness.formsChanged,
         videosChanged: readiness.videosChanged,

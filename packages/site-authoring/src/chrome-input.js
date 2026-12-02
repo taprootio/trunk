@@ -43,7 +43,7 @@ export function selectNameReportEligibility({ saved, current, manifest }) {
 }
 
 function isSettingsOnly(resources) {
-  return resources.settingsOnly === true || resources.manifest?.authoringSurface !== undefined;
+  return resources.settingsOnly === true || resources.manifest?.settingsOnly === true || resources.manifest?.authoringSurface !== undefined;
 }
 
 /** Take optional workspace evidence while the caller still owns its read snapshot. */

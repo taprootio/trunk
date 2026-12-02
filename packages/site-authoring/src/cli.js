@@ -9,13 +9,14 @@ import {
   CLI_VERSION,
   DEFAULT_LOGIN_KEY_NAME,
   DEPLOY_TARGET_PRODUCTION,
-  DEPLOY_TARGET_STAGING,
+  DEPLOY_TARGET_RESET_STAGING,
   LIMITS,
   LOGIN_KEY_NAME_MAXIMUM,
   PLAN_HASH,
   PUBLISH_KEY_ENVIRONMENT_VARIABLE,
   REFUSAL_CREDENTIAL_REJECTED,
   RESULT_SCHEMA_VERSION,
+  STAGING_DEPLOYMENT_ID_OPTION,
   STAGING_REVIEW_SESSION_NOTE,
   SURFACE_DOCS_PRESENTATION,
   SURFACE_STANDARD,
@@ -45,6 +46,7 @@ import {
   VERB_MEDIA_IMAGES_GET,
   VERB_MEDIA_IMAGES_DESCRIBE,
   VERB_NAV_PUSH,
+  VERB_PAGES_BLOCKS_PULL,
   VERB_PAGES_DELETE,
   VERB_PAGES_META_SET,
   VERB_PAGES_PUSH,
@@ -181,7 +183,9 @@ const VERBS = Object.freeze([
       + "describe' command for its fix (notInSiteLibrary lists placed ids that are not in the site's library: deleted, another site's, or owned media such as a copied video poster, on which no description can be set). Placement alt strings "
       + "never decide whether an image default is missing; they only suggest the text. --site needs a workspace and a "
       + "sign-in, so it is refused with a directory argument or --init (validate.site_needs_workspace), and a managed "
-      + "Docs site is not read. Known author-entered metadata also receives missing, "
+      + "Docs site is not read. Compact form findings (form.compact_unavailable) identify workspace or catalog evidence in detail. "
+      + "When evidence is unavailable, siteChecks.formCompactCheckReason gives form_definition_unavailable and a message. "
+      + "Known author-entered metadata also receives missing, "
       + "short, long and repeated-title description advice (title guidance 15–70 characters; description 50–160). "
       + "These are writing suggestions, never requirements. The terminal lists errors and publishing warnings "
       + "ahead of title and description advice. Generated custom values are checked; generated "
@@ -318,6 +322,7 @@ const VERBS = Object.freeze([
     // site.theme.manage — so a read-only snapshot still needs Design.
     capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN],
     tokens: ["pull"],
+    settingsOnly: true,
     summary: "Snapshot pages, navigation, and settings into the local workspace.",
     note: "Every page path keeps exactly one authoritative source. A page whose manifest entry names a source that is "
       + "still on disk keeps that file, so pull never writes a '.pm.json' beside a tracked '.md'. "
@@ -346,7 +351,19 @@ const VERBS = Object.freeze([
       + "(template 'generated'): you edit its custom title, breadcrumb title, custom description and introduction, "
       + "and the manifest keeps the title and description the site reports. "
       + "A form a page places is written back by its key, the name 'forms/<key>.json' uses, though the site stores "
-      + "the form's id.",
+      + "the form's id. Use --settings-only to refresh presentation files with Design access while keeping the "
+      + "workspace's content inventory. Standard site reusable blocks are written to settings/reusable-blocks.json.",
+  },
+  {
+    name: VERB_PAGES_BLOCKS_PULL,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["pages", "blocks", "pull"],
+    summary: "Refresh the site's page block catalog in the workspace manifest.",
+    note: "Use a workspace already bound to this site. The catalog records available forms and reusable block "
+      + "choices. Use a same-type key as the only reusableKey field of a CTA or Form block. Include publishing "
+      + "preferences in a release for a definition only in draft. An empty list means there are no choices; an "
+      + "omitted list means this Taproot did not supply it.",
   },
   {
     name: VERB_PAGES_META_SET,
@@ -631,9 +648,9 @@ const VERBS = Object.freeze([
   {
     name: VERB_REDIRECTS_CHECK,
     surface: SURFACE_STANDARD,
-    capabilities: [CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS],
+    capabilities: [CAPABILITY_DEPLOYMENTS],
     tokens: ["redirects", "check"],
-    summary: "Check the current redirect map through the authenticated staging edge.",
+    summary: "Check the acknowledged staging release’s redirects at the edge.",
     handoffOptions: true,
     note: "Reports each entry's path, HTTP status and Location in redirects.items, and redirects.verified, without "
       + "following redirects. A redirect is live only with the release that carries it, so this reads the staged release. "
@@ -756,6 +773,10 @@ const VERBS = Object.freeze([
     summary: "Validate and push the workspace's complete theme and appearance settings in one atomic save.",
     note: "Run pull first. Theme JSON stays decoded in the workspace; this command validates the complete light/dark"
       + " pair and encodes it only at the API boundary. Image settings reference site-owned image IDs from media upload. "
+      + "On Standard sites, edit settings/reusable-blocks.json to change the reusable CTA and Form definitions. "
+      + "An absent file preserves them. A blocks array with no entries requests to clear the list, subject to removal checks. "
+      + "The dry run lists removals. Run validate after a complete pull to find workspace placements. The real write also checks "
+      + "saved pages and retained releases and can refuse a definition that remains in use. "
       + "The complete change set — both themes, the appearance scalars, and the header/footer contexts and logo variants — is saved in "
       + "one transaction fenced by the presentation revision pull recorded: a concurrent change to any of those "
       + "fields refuses the whole push (theme.concurrent_modification) and nothing is written. A save whose response "
@@ -884,10 +905,11 @@ const VERBS = Object.freeze([
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_CONTENT],
     tokens: ["approve"],
-    summary: "Publish drafts. This stages the site; it does not deploy it.",
+    summary: "Approve drafts so they can be selected for staging.",
     positionals: "pagePaths",
     note: "Positional arguments narrow the selection to those page paths;"
-      + " with none, every draft the workspace manifest tracks is staged."
+      + " with none, approve the drafts tracked by the workspace manifest."
+      + " For a moved page, staging previews its automatic redirect. Production promotion makes it live and records history."
       + " The homepage is recorded with an empty path, so address it as '/'."
       + " A named page with no pending draft (already approved, or published with no new draft) is listed in"
       + " skipped { total, items: [{ pageId, path, status, reason }] } and the rest are approved; a path that names"
@@ -898,8 +920,8 @@ const VERBS = Object.freeze([
     surface: SURFACE_DOCS_PRESENTATION,
     // Deployments is the only capability this verb *writes* with; the other two
     // are for reads and re-reads the server makes on its behalf (TR00691).
-    // Content: staging redirect checks read the current redirect map;
-    // production also re-authorizes the stored candidate's pages.
+    // Staging view reads the acknowledged release’s frozen redirect map.
+    // Content lets the pipeline re-authorize the stored candidate’s pages.
     // Design: --production promotes a completed staging deployment, and the
     // pipeline re-authorizes that deployment's *stored* candidate — every
     // selected settings group and its navigation — against site.theme.manage,
@@ -908,7 +930,7 @@ const VERBS = Object.freeze([
     // Design is refused.
     capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS],
     tokens: ["deploy"],
-    summary: "Deploy to staging, or promote staging to production.",
+    summary: "Deploy a candidate, reset staging, or promote a reviewed stage.",
     target: true,
     handoffOptions: true,
     note: "If deploy.hosting_unavailable names Hosting, check stagingHosting in status. Activate the staging "
@@ -926,7 +948,9 @@ const VERBS = Object.freeze([
       + "propagating (still the previous release at the bound) or unverified (the change cannot be attributed to this deployment, or the last read did not name the previous release), "
       + "with the time to wait or the seconds waited. A Standard site's deploy --staging also reads the Site Health report "
       + "the staged release stored and returns it as siteHealth, the object 'health --staging' returns: each warning, the ones "
-      + "new since production marked newSinceProduction, with a fix. A warning never fails the deploy, and a report that cannot be "
+      + "new since production marked newSinceProduction, with a fix."
+      + " An image finding is new when it adds an affected page. imageIdentityComplete is false when a group cannot be compared."
+      + " A warning never fails the deploy, and a report that cannot be "
       + "read is siteHealth with available false; fix every new warning and stage again before handing the release to the owner. "
       + "The four page counts differ. deployment.pageCount is the authored pages the release publishes, the number "
       + "counted against the published-pages allowance; on a Standard site it leaves out the home page, the 404 page "
@@ -936,7 +960,12 @@ const VERBS = Object.freeze([
       + "deploy. readiness.pageEstimate.plannedPageCount is the pages staging would generate, the number charged "
       + "against the pages-generated allowance. deploy.page_not_stageable carries Taproot's reason a page in the release "
       + "cannot be staged, naming its title, path and ID, such as a folder index no page in the release is listed on "
-      + "(see 'help page generated'). "
+      + "(see 'help page generated'). deploy.stage_again means a new staging deployment is needed. "
+      + "deploy.stage_updating means Taproot is updating the staged release. Run 'status', review the current acknowledged "
+      + `stage after the update finishes, then pass its ID with ${STAGING_DEPLOYMENT_ID_OPTION} to promote that exact stage. `
+      + "deploy --reset-staging restores the current production release on Standard staging. It does not send a local "
+      + "selection and keeps your drafts and saved promotion selection. The reset cannot be promoted. "
+      + "If the releases already match, resetStatus is unchanged. Stage a later candidate normally. "
       + STAGING_REVIEW_SESSION_NOTE,
   },
   {
@@ -1015,7 +1044,10 @@ const VERBS = Object.freeze([
     summary:
       "Report the platform authoring switch, CLI release, deployments, readiness, image processing, and site health.",
     note: "stagingHosting reports staging host setup separately from candidate readiness. If the host is missing, "
-      + "check the site's Licence & domain settings and local staging host configuration. siteHealth summarizes the stored Site Health report of the last production release, with its findings (a rule id, severity, page, and the value found); stagedSiteHealth summarizes the staged release's report."
+      + "check the site's Licence & domain settings and local staging host configuration. readiness shows a staged "
+      + "release update's state and message when there is one. stagingHosting identifies the current acknowledged stage "
+      + "when available. Review the stage before using stagingHosting.productionRetryCommand from the same workspace or with the same --config. "
+      + "siteHealth summarizes the stored Site Health report of the last production release, with its findings (a rule id, severity, page, and the value found); stagedSiteHealth summarizes the staged release's report."
       + " Both read what a release stored when it was generated, so edits made since are outside them; run 'health --staging' or 'health --production' for each finding's file and fix."
       + " Content permission is required; a refused or failed production read fails status rather than reporting a clean site, and a failed staged read is reported as unavailable.",
   },
@@ -1040,8 +1072,9 @@ const VERBS = Object.freeze([
       + "imageFindings. Each finding names its file in the workspace and a fix; an image finding carries the exact "
       + "'media images describe' command with the image's description revision when the workspace's alt text "
       + "supplies a safe description, and otherwise needsDescription. With --staging each finding says "
-      + "newSinceProduction, and comparison says whether production had a report to compare with; without one "
-      + "every finding is listed as not compared. Both lists are bounded by size, with findingsTotal, "
+      + "newSinceProduction when it can be compared."
+      + " An image finding is new when it adds an affected page. imageIdentityComplete is false when a group cannot be compared."
+      + " Without a production report, every finding is listed as not compared. Both lists are bounded by size, with findingsTotal, "
       + "imageFindingsTotal and the truncation flags. The terminal output for health and deploy --staging lists errors "
       + "and publishing warnings ahead of title and description advice. A site with no stored report says available false and why. "
       + "A managed Docs site returns covered false. Content permission is required.",
@@ -1161,7 +1194,9 @@ ${COMMON_OPTIONS}
 `;
 
 function verbHelp(verb) {
-  const targetUsage = verb.target ? " (--staging | --production)" : "";
+  const targetUsage = verb.name === VERB_DEPLOY
+    ? " (--staging | --production | --reset-staging)"
+    : verb.target ? " (--staging | --production)" : "";
   const positionalUsage = verb.positionals === "fixturePath"
     ? " [<directory>]"
     : verb.positionals === "pageSelector"
@@ -1206,6 +1241,8 @@ function verbHelp(verb) {
     : verb.target && !verb.deliveryOptions
     ? `\n  --staging        Deploy the staged site to staging.
   --production     Promote the completed staging deployment to production.
+  --reset-staging  Restore Standard staging from the current production release.
+  ${STAGING_DEPLOYMENT_ID_OPTION} <id>  With --production, promote this reviewed staging deployment.
   --allow-failed-preview  Explicitly override the matching candidate's failed preview.`
     : "";
   const handoffOption = verb.handoffOptions
@@ -1256,6 +1293,7 @@ function verbHelp(verb) {
   --site                 Read the site's theme instead of the workspace's; needs a sign-in.
   --json                 Write the stable JSON result instead of the table.`
     : "";
+  const settingsOnlyOption = verb.settingsOnly ? "\n  --settings-only  Refresh presentation with Design access." : "";
   const dryRunOption = verb.dryRun
     ? "\n  --dry-run        Read the site and report what a push would change, without writing."
     : "";
@@ -1363,7 +1401,7 @@ function verbHelp(verb) {
 ${verb.summary}
 ${boundary}
 
-${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${jsonOption}${resolveOptions}${dryRunOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}
+${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${jsonOption}${resolveOptions}${dryRunOption}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}
 `;
 }
 
@@ -1522,7 +1560,13 @@ function referenceResult(parsed) {
     case "topics":
       return { ...result, topic: "topics", topics: REFERENCE_TOPICS };
     case "pages":
-      return { ...result, topic: "page-types", pageTypes: listPageTypeReferences(), sourceRule: PAGE_SOURCE_CONFLICT_RULE };
+      return {
+        ...result, topic: "page-types", pageTypes: listPageTypeReferences(), sourceRule: PAGE_SOURCE_CONFLICT_RULE,
+        pageBlockCatalog: {
+          command: `${CLI_BINARY_NAME} ${VERB_PAGES_BLOCKS_PULL}`,
+          description: "Refreshes Forms and reusable block choices in the site-bound workspace manifest using Content access.",
+        },
+      };
     case "sections":
       return { ...result, topic: "sections", sections: getSectionsReference() };
     case "components":
@@ -1813,6 +1857,7 @@ function parseArguments(arguments_) {
   let init = false;
   let quiet = false;
   let deployTarget;
+  let stagingDeploymentId;
   let deliveryUrl;
   let propagationWaitSeconds;
   let browser;
@@ -1821,6 +1866,7 @@ function parseArguments(arguments_) {
   let reviewPath;
   let since;
   let dryRun = false;
+  let settingsOnly = false;
   let describeMissingImages = false;
   let json = false;
   let themeScheme;
@@ -1858,18 +1904,33 @@ function parseArguments(arguments_) {
         field: "configPath",
       });
     }
-    if (verb.target && (argument === "--staging" || argument === "--production")) {
-      const candidate = argument === "--staging" ? DEPLOY_TARGET_STAGING : DEPLOY_TARGET_PRODUCTION;
+    if (verb.target && (argument === "--staging" || argument === "--production"
+      || (verb.name === VERB_DEPLOY && argument === "--reset-staging"))) {
+      const candidate = argument.slice(2);
       if (deployTarget === candidate) {
         throw usageError("cli.duplicate_option", `${argument} may be supplied only once.`);
       }
       if (deployTarget !== undefined) {
         throw usageError(
           "cli.deploy_target",
-          `${verb.tokens.join(" ")} accepts exactly one of --staging or --production.`,
+          `${verb.tokens.join(" ")} accepts only one target.`,
         );
       }
       deployTarget = candidate;
+      continue;
+    }
+    if (verb.name === VERB_DEPLOY && argument === STAGING_DEPLOYMENT_ID_OPTION) {
+      if (stagingDeploymentId !== undefined) {
+        throw usageError("cli.duplicate_option", `${STAGING_DEPLOYMENT_ID_OPTION} may be supplied only once.`);
+      }
+      const id = rest[index + 1];
+      if (!isCanonicalUuid(id)) {
+        throw usageError("cli.staging_deployment_id", `${STAGING_DEPLOYMENT_ID_OPTION} requires a canonical lowercase UUID.`, {
+          field: "stagingDeploymentId",
+        });
+      }
+      stagingDeploymentId = id;
+      index += 1;
       continue;
     }
     if (verb.deliveryOptions && argument === "--url") {
@@ -1945,6 +2006,11 @@ function parseArguments(arguments_) {
       }
       linkValues[field] = value;
       index += consumed;
+      continue;
+    }
+    if (verb.settingsOnly && argument === "--settings-only") {
+      if (settingsOnly) throw usageError("cli.duplicate_option", "--settings-only may be supplied only once.");
+      settingsOnly = true;
       continue;
     }
     if (verb.dryRun && argument === "--dry-run") {
@@ -2069,7 +2135,9 @@ function parseArguments(arguments_) {
   if (verb.target && deployTarget === undefined) {
     throw usageError(
       "cli.deploy_target",
-      `${verb.tokens.join(" ")} requires exactly one of --staging or --production.`,
+      verb.name === VERB_DEPLOY
+        ? "deploy requires --staging, --production or --reset-staging."
+        : `${verb.tokens.join(" ")} requires exactly one of --staging or --production.`,
     );
   }
   if (verb.handoffOptions && reviewPath !== undefined && handoff !== true) {
@@ -2079,8 +2147,16 @@ function parseArguments(arguments_) {
       { field: "reviewPath" },
     );
   }
+  if (stagingDeploymentId !== undefined && deployTarget !== DEPLOY_TARGET_PRODUCTION) {
+    throw usageError("cli.staging_deployment_id_target", `${STAGING_DEPLOYMENT_ID_OPTION} applies only to deploy --production.`, {
+      field: "stagingDeploymentId",
+    });
+  }
+  if (deployTarget === DEPLOY_TARGET_RESET_STAGING && allowFailedPreview) {
+    throw usageError("cli.reset_staging_options", "--allow-failed-preview cannot be used with --reset-staging.");
+  }
   if (handoff === true && verb.target && deployTarget === DEPLOY_TARGET_PRODUCTION) {
-    throw usageError("cli.handoff_target", "--handoff applies only to deploy --staging.", { field: "handoff" });
+    throw usageError("cli.handoff_target", "--handoff applies only to staging deployments.", { field: "handoff" });
   }
   // Before the path-arity check: --site with --init is refused for the combination, not for a missing directory.
   if (verb.siteOption && fromSite && (init || positionals.length > 0)) throw siteNeedsWorkspaceError(init);
@@ -2176,6 +2252,9 @@ function parseArguments(arguments_) {
   if (legalDrafts && !["login", "logout", "whoami", "pull", "pages push", "plan", "apply"].includes(verb.name)) {
     throw usageError("cli.legal_option", "--legal-drafts applies to login, logout, whoami, pull, pages push, plan, or apply.");
   }
+  if (settingsOnly && legalDrafts) {
+    throw usageError("cli.legal_option", "--settings-only cannot be combined with --legal-drafts.");
+  }
   if (quiet && verb.name === VERB_LOGIN) {
     // The approval URL and user code reach the operator only as progress
     // lines, and the JSON result is serialized only after polling ends — so a
@@ -2195,13 +2274,14 @@ function parseArguments(arguments_) {
     // the server resolves for them, not only the ones the verb's writes name.
     // It reaches the exchange so a content push never holds deploy, and a pull
     // never holds delete (TR00645). Two things count beyond the writes
-    // (TR00691): reads (nav push lists pages; deploy checks the redirect map),
-    // each gated on Content, and re-authorization
+    // (TR00691): reads (nav push lists pages through Content), and re-authorization
     // of server-held state (deploy --production re-checks the promoted
     // candidate's stored settings and navigation against a Design permission).
     // `VERB_CAPABILITIES` below is what the tests pin against the routes each
     // verb actually calls.
-    capabilities: verb.capabilities,
+    capabilities: deployTarget === DEPLOY_TARGET_RESET_STAGING
+      ? [CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS]
+      : settingsOnly ? [CAPABILITY_DESIGN] : verb.capabilities,
     // The narrowest site surface the verb applies to (TR00790). `openSession`
     // refuses a verb its site cannot take before any request; `VERB_SURFACES`
     // below is what the tests pin.
@@ -2211,6 +2291,7 @@ function parseArguments(arguments_) {
     legalDrafts,
     quiet,
     deployTarget,
+    ...(stagingDeploymentId === undefined ? {} : { stagingDeploymentId }),
     allowFailedPreview,
     ...(handoff === undefined ? {} : { handoff }),
     ...(reviewPath === undefined ? {} : { reviewPath }),
@@ -2220,6 +2301,7 @@ function parseArguments(arguments_) {
     ...(browser === undefined ? {} : { browser }),
     init,
     dryRun,
+    ...(settingsOnly ? { settingsOnly } : {}),
     ...(describeMissingImages ? { describeMissingImages } : {}),
     json,
     keyName,
@@ -2317,6 +2399,7 @@ export async function runCli({
       configPath: parsed.configPath,
       legalDrafts: parsed.legalDrafts,
       deployTarget: parsed.deployTarget,
+      ...(parsed.stagingDeploymentId === undefined ? {} : { stagingDeploymentId: parsed.stagingDeploymentId }),
       allowFailedPreview: parsed.allowFailedPreview,
       ...(parsed.handoff === undefined ? {} : { handoff: parsed.handoff }),
       ...(parsed.reviewPath === undefined ? {} : { reviewPath: parsed.reviewPath }),
@@ -2324,6 +2407,7 @@ export async function runCli({
       init: parsed.init,
       quiet: parsed.quiet,
       dryRun: parsed.dryRun,
+      ...(parsed.settingsOnly ? { settingsOnly: true } : {}),
       ...(parsed.describeMissingImages ? { describeMissingImages: true } : {}),
       keyName: parsed.keyName,
       ...(parsed.themeScheme === undefined ? {} : { themeScheme: parsed.themeScheme }),

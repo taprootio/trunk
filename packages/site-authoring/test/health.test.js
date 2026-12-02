@@ -436,6 +436,10 @@ const imageFinding = (imageId, pageIds = [PAGE_A], overrides = {}) => ({
   imageId, name: `${imageId.slice(0, 4)}.webp`, previewUrl: "https://static.test/preview.webp?sig=secret",
   affectedPages: pageIds.map((pageId, index) => ({ pageId, title: `Page ${index}`, path: `page-${index}` })), ...overrides,
 });
+const identifiedPage = (pageId, resourceId, path = "page") => ({
+  pageId, title: "Image page", path, ...(resourceId === undefined ? {} : { resourceId }),
+});
+const identifiedImage = (imageId, ...affectedPages) => imageFinding(imageId, [], { affectedPages });
 /** A report with consistent totals: every non-error finding and every image finding is one warning. */
 const withTotals = (value) => ({
   ...value,
@@ -636,13 +640,13 @@ test("health --staging reads production first, then the staged release, and mark
     files: FILES,
     production: withTotals(report({
       findings: [pageFinding(), pageFinding({ ruleId: "link.page_missing", subject: "/old" })],
-      images: [imageFinding(uuid(1), [PAGE_A])], stagedDeploymentId: STAGED_DEPLOYMENT,
+      images: [identifiedImage(uuid(1), identifiedPage(PAGE_A, uuid(301)))], stagedDeploymentId: STAGED_DEPLOYMENT,
     })),
     staged: withTotals(report({
       environment: "staging",
       // The first is unchanged since production; the second is a different subject; the third is another page.
       findings: [pageFinding(), pageFinding({ ruleId: "link.page_missing", subject: "/new" }), pageFinding({ pageId: PAGE_B, pageTitle: "Review", pagePath: "review" })],
-      images: [imageFinding(uuid(1), [PAGE_A]), imageFinding(uuid(2), [PAGE_B])],
+      images: [identifiedImage(uuid(1), identifiedPage(PAGE_A, uuid(301))), imageFinding(uuid(2), [PAGE_B])],
     })),
     images: new Map([[uuid(1), { descriptionRevision: "1" }], [uuid(2), { descriptionRevision: "2" }]]),
   });
@@ -659,6 +663,82 @@ test("health --staging reads production first, then the staged release, and mark
   const lines = stderr.split("\n").filter((line) => line.startsWith("Warning:"));
   assert.equal(lines.length, 3);
   assert.ok(lines.every((line) => line.includes("Fix:")));
+});
+
+test("staging health compares the stable affected resources of each image group", async (context) => {
+  const resourceA = uuid(301);
+  const resourceB = uuid(302);
+  const resourceC = uuid(303);
+  const [renameId, newWithPartialStageId, unresolvedId, missingInProductionId, newContentId] =
+    [11, 12, 13, 14, 15].map(uuid);
+  const { run } = await fixture(context, {
+    production: withTotals(report({
+      stagedDeploymentId: STAGED_DEPLOYMENT,
+      images: [
+        identifiedImage(renameId, identifiedPage(PAGE_A, resourceA, "old-path"), identifiedPage(PAGE_B)),
+        identifiedImage(newWithPartialStageId, identifiedPage(PAGE_A, resourceA)),
+        identifiedImage(unresolvedId, identifiedPage(PAGE_A, resourceA), identifiedPage(PAGE_C)),
+        identifiedImage(newContentId, identifiedPage(PAGE_A, resourceA)),
+      ],
+    })),
+    staged: withTotals(report({
+      environment: "staging",
+      images: [
+        identifiedImage(renameId, identifiedPage(PAGE_C, resourceA, "renamed-path")),
+        identifiedImage(newWithPartialStageId, identifiedPage(PAGE_B, resourceB), identifiedPage(PAGE_C)),
+        identifiedImage(unresolvedId, identifiedPage(PAGE_B, resourceB)),
+        identifiedImage(missingInProductionId, identifiedPage(PAGE_C)),
+        identifiedImage(newContentId, identifiedPage(PAGE_A, resourceA), identifiedPage(PAGE_C, resourceC)),
+      ],
+    })),
+  });
+  const { exit, stderr, result, calls } = await run(["health", "--staging"]);
+  assert.equal(exit, 0, stderr);
+  assert.deepEqual(calls.filter(({ pathname }) => pathname.endsWith("/health")).map(
+    ({ query }) => query.get("includeImagePageResourceIds"),
+  ), ["true", "true"]);
+  assert.equal(result.imageFindingsTotal, 5);
+  assert.deepEqual(result.imageFindings.map(({ newSinceProduction }) => newSinceProduction), [
+    false, true, undefined, true, true,
+  ]);
+  assert.equal(Object.hasOwn(result.imageFindings[2], "newSinceProduction"), false);
+  assert.deepEqual(result.comparison, {
+    comparedTo: "production", compared: true, newFindings: 0, newImageFindings: 3, imageIdentityComplete: false,
+  });
+  assert.match(stderr, /3 new since production/u);
+  assert.match(stderr, /Some image uses could not be compared with production/u);
+  for (const imageId of [newWithPartialStageId, missingInProductionId, newContentId]) assert.ok(stderr.includes(imageId));
+  assert.ok(!stderr.includes(unresolvedId));
+  assert.ok(!stderr.includes(renameId));
+});
+
+test("the opted-in staging health read allows a larger bounded image response", async (context) => {
+  const affectedPages = Array.from({ length: 12_000 }, (_, index) =>
+    identifiedPage(uuid(1000 + index), uuid(20_000 + index)));
+  const staged = withTotals(report({
+    environment: "staging", images: [imageFinding(uuid(1), [], { affectedPages })],
+  }));
+  assert.ok(Buffer.byteLength(JSON.stringify(staged)) > 1024 * 1024);
+  const { state, run } = await fixture(context, { production: report({ stagedDeploymentId: STAGED_DEPLOYMENT }), staged });
+  const accepted = await run(["health", "--staging"]);
+  assert.equal(accepted.exit, 0, accepted.stderr);
+  assert.equal(accepted.result.imageFindings[0].affectedPageCount, affectedPages.length);
+  assert.equal(accepted.result.imageFindings[0].newSinceProduction, true);
+  assert.equal(Object.hasOwn(accepted.result.comparison, "imageIdentityComplete"), false);
+
+  state.staged = { ...staged, oversized: "x".repeat(4 * 1024 * 1024) };
+  const refused = await run(["health", "--staging"]);
+  assert.notEqual(refused.exit, 0);
+  assert.equal(refused.result.error.code, "transport.response_too_large");
+});
+
+test("staging health and deployment help explain when an image finding is new", () => {
+  const cli = path.join(import.meta.dirname, "../bin/taproot-site.js");
+  for (const verb of ["health", "deploy"]) {
+    const help = execFileSync(process.execPath, [cli, verb, "--help"], { encoding: "utf8" });
+    assert.match(help, /An image finding is new when it adds an affected page/u);
+    assert.match(help, /imageIdentityComplete is false when a group cannot be compared/u);
+  }
 });
 
 test("findings are compared by their full subject, not the text cut for display", async (context) => {

@@ -30,8 +30,13 @@ import { SiteAuthoringError } from "../errors.js";
 import { computeFooterContentHash, computeFooterDraftHash, stableJson } from "../footer-draft-hash.js";
 import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
+import { appendReusablePlacementReport, checkLiveReusablePlacements } from "../reusable-placements.js";
+import { preflightArticleEndWrites } from "../page-article-end.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
+import { liveFormIndexReader } from "../form-references.js";
+import { preflightFormPresentationWrites } from "../page-form-presentation.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
+import { reusableWorkspaceReport } from "../reusable-blocks.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedAreas, omittedProblemDigest, problemTotal, problemsError, problemsOf, problemsWithinBudget, withFullProblems, withinByteBudget } from "../problems.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { IMAGE_IDENTIFIER, usedImageIds } from "../typed-pages.js";
@@ -180,6 +185,13 @@ async function preflight(session, invocation) {
   const { client, config, siteId, onProgress } = session;
   const workspaceDir = config.workspaceDir;
   const manifest = await readManifest(workspaceDir, siteId);
+  if (manifest.settingsOnly === true) {
+    throw new SiteAuthoringError(
+      "plan.pull_required",
+      "Run a full 'taproot-site pull' before planning changes to pages and navigation.",
+      { field: "settingsOnly", exitCode: 2 },
+    );
+  }
   if (manifest.authoringSurface !== undefined) {
     throw new SiteAuthoringError(
       "plan.surface_unsupported",
@@ -226,6 +238,7 @@ async function preflight(session, invocation) {
       },
       content: invocation.content,
       areas: PLANNED_AREAS,
+      deferReusableTargets: true,
       onProgress,
     });
     appendAll(problems, offline.problems);
@@ -272,6 +285,8 @@ async function preflight(session, invocation) {
       },
     };
 
+    const readEditablePage = (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status);
+    const readFormIndex = liveFormIndexReader(client, siteId);
     const pages = await planPages({
       workspaceDir,
       siteId,
@@ -283,7 +298,9 @@ async function preflight(session, invocation) {
       online: true,
       legalDrafts: session.legalDrafts === true,
       platformLegalSite: session.legalDraftPlatformSite === true,
-      readLegalPage: (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status),
+      readLegalPage: readEditablePage,
+      readFormPresentationPage: readEditablePage,
+      readFormIndex,
       // Asked of the site but never written down: `plan` leaves the workspace as it found it.
       refreshAuthors: liveAuthorsRefresher({ client, workspaceDir, siteId, write: false, onProgress }),
       // From the theme validated above, so a broken styles file is one problem, not one per page.
@@ -294,10 +311,14 @@ async function preflight(session, invocation) {
       onProgress,
     });
     const pageTagCapabilities = await preflightPageTagWrites(client, siteId, pages);
+    const pageArticleEndCapabilities = await preflightArticleEndWrites(client, siteId, pages, pageTagCapabilities);
+    const pageFormPresentationCapabilities = await preflightFormPresentationWrites(client, siteId, pages, pageArticleEndCapabilities ?? pageTagCapabilities);
     appendAll(problems, pages.problems);
+    const reusablePlacements = await checkLiveReusablePlacements(client, siteId, pages.planned, onProgress);
+    appendAll(problems, reusablePlacements.problems);
     appendAll(problems, latestPostsTagProblems(pages.planned, manifest, { sendingOnly: true }));
     appendAll(problems, await placedVideoProblems(client, siteId, pages.planned));
-    appendAll(problems, (await placedFormProblems(client, siteId, pages.planned, () => workspaceFormKeys(workspaceDir))).problems);
+    appendAll(problems, (await placedFormProblems(pages.planned, readFormIndex, () => workspaceFormKeys(workspaceDir))).problems);
     const sending = pages.planned.filter((page) => !page.unchanged);
 
     // An image a page names must be one the site holds; an image this plan
@@ -325,7 +346,10 @@ async function preflight(session, invocation) {
     onProgress("Reading the site's presentation.");
     let theme;
     if (offline.presentation !== undefined) {
-      theme = await comparePresentation(client, siteId, offline.presentation, manifest);
+      theme = await comparePresentation(client, siteId, offline.presentation, manifest, session.surface, {
+        onProgress, plannedPages: pages.planned,
+      });
+      await reusableWorkspaceReport(offline.presentation.reusableBlocks, offline.presentation.style, theme.reusableTargets, onProgress);
       // Only a theme step that would run can be refused.
       if (theme.changed && theme.baseline === undefined) {
         appendAll(problems, problemsOf(presentationPullRequired(), { area: CHECK_AREA.presentation }));
@@ -451,10 +475,13 @@ async function preflight(session, invocation) {
       problems,
       pendingMedia,
       planHash,
+      reusablePlacements: reusablePlacements.report,
       // The live state each step must still find: page revisions and the navigation tree, which the steps check
       // themselves (the theme and footer saves are fenced by the server, and the navigation save is as well).
       plannedPages: new Map(sending.map((page) => [page.file, stableJson(plannedPageWriteIdentity(page))])),
       pageTagCapabilities,
+      pageArticleEndCapabilities,
+      pageFormPresentationCapabilities,
       plannedLiveNavigation: stableJson(liveNavigation ?? null),
     };
   });
@@ -472,7 +499,7 @@ async function recordedPlan(session, invocation) {
 
 function planReport(planned) {
   const { steps, problems, planHash } = planned;
-  const report = {
+  const report = appendReusablePlacementReport({
     planHash,
     ready: problems.length === 0,
     steps,
@@ -489,7 +516,7 @@ function planReport(planned) {
       "rendering: preview pages before approving them",
       "approval, staging, and production, which stay separate commands",
     ],
-  };
+  }, planned.reusablePlacements);
   // The problems get whatever the rest of the report leaves of the result's
   // bound, so a long plan still serializes.
   const rest = Buffer.byteLength(JSON.stringify(report), "utf8");
@@ -535,6 +562,8 @@ const STEP_RUNNERS = Object.freeze({
     dryRun: false,
     plannedPages: planned.plannedPages,
     pageTagCapabilities: planned.pageTagCapabilities,
+    pageArticleEndCapabilities: planned.pageArticleEndCapabilities,
+    pageFormPresentationCapabilities: planned.pageFormPresentationCapabilities,
   }),
   [PLAN_STEP.footer]: (invocation) => footerPush({ ...invocation, verb: PLAN_STEP.footer }),
   [PLAN_STEP.theme]: (invocation) => themePush({ ...invocation, verb: PLAN_STEP.theme, dryRun: false }),

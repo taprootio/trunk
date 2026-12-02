@@ -535,6 +535,21 @@ test("replays only the operation-scoped replaceable POSTs", async (testContext) 
   });
 });
 
+test("replays the fenced structured presentation save with the identical request", async () => {
+  const siteId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const path = `v1/sites/${siteId}/structured-presentation`;
+  const body = { siteId, expectedRevision: "pulled-revision", reusableBlockDefinitions: { blocks: [] } };
+  const writes = [];
+  const client = makeClient(async (_, init) => {
+    writes.push({ method: init.method, body: init.body });
+    if (writes.length === 1) throw new Error("connection reset after save");
+    return jsonResponse({ applied: false });
+  });
+
+  assert.deepEqual(await client.replaceablePost(path, { body }), { applied: false });
+  assert.deepEqual(writes, Array(2).fill({ method: "POST", body: JSON.stringify(body) }));
+});
+
 test("an anonymous client is identical except that it can never carry a bearer", async (testContext) => {
   await testContext.test("sends no authorization header", async () => {
     let seen;

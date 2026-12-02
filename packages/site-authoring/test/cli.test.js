@@ -43,6 +43,8 @@ const ROUTES = [
   { arguments_: ["login", "--name", "Laptop CLI"], verb: "login", keyName: "Laptop CLI", credentialFree: true },
   { arguments_: ["logout"], verb: "logout", credentialFree: true },
   { arguments_: ["pull"], verb: "pull" },
+  { arguments_: ["pull", "--settings-only"], verb: "pull", settingsOnly: true },
+  { arguments_: ["pages", "blocks", "pull"], verb: "pages blocks pull" },
   { arguments_: ["pages", "push"], verb: "pages push" },
   { arguments_: ["nav", "push"], verb: "nav push" },
   { arguments_: ["redirects", "pull"], verb: "redirects pull" },
@@ -57,7 +59,14 @@ const ROUTES = [
   { arguments_: ["media", "images", "describe", PAGE_ID, "--description", "A bird", "--expected-revision", "0"], verb: "media images describe", imageId: PAGE_ID },
   { arguments_: ["approve"], verb: "approve" },
   { arguments_: ["deploy", "--staging"], verb: "deploy", deployTarget: "staging" },
+  { arguments_: ["deploy", "--reset-staging"], verb: "deploy", deployTarget: "reset-staging" },
   { arguments_: ["deploy", "--production"], verb: "deploy", deployTarget: "production" },
+  {
+    arguments_: ["deploy", "--staging-deployment-id", PAGE_ID, "--production"],
+    verb: "deploy",
+    deployTarget: "production",
+    stagingDeploymentId: PAGE_ID,
+  },
   { arguments_: ["deploy", "--staging", "--handoff"], verb: "deploy", deployTarget: "staging", handoff: true },
   { arguments_: ["deploy", "--no-handoff", "--staging"], verb: "deploy", deployTarget: "staging", handoff: false },
   { arguments_: ["redirects", "check", "--handoff"], verb: "redirects check", handoff: true },
@@ -108,7 +117,11 @@ test("routes every verb to its own handler with the parsed invocation", async (t
       assert.equal(invocations[0].cwd, "/workspace");
       assert.equal(invocations[0].configPath, "site config.json");
       assert.equal(invocations[0].quiet, quiet);
+      assert.equal(invocations[0].settingsOnly, route.settingsOnly);
+      if (route.settingsOnly) assert.deepEqual(invocations[0].capabilities, ["delegation.design"]);
+      if (route.verb === "pages blocks pull") assert.deepEqual(invocations[0].capabilities, ["delegation.content"]);
       assert.equal(invocations[0].deployTarget, route.deployTarget);
+      assert.equal(invocations[0].stagingDeploymentId, route.stagingDeploymentId);
       assert.equal(invocations[0].handoff, route.handoff);
       assert.equal(invocations[0].reviewPath, route.reviewPath);
       assert.equal(invocations[0].pageSelector, route.pageSelector);
@@ -317,6 +330,26 @@ test("usage faults exit 2 with stable codes", async (testContext) => {
     { arguments_: ["deploy"], code: "cli.deploy_target" },
     { arguments_: ["deploy", "--staging", "--production"], code: "cli.deploy_target" },
     { arguments_: ["deploy", "--staging", "--staging"], code: "cli.duplicate_option" },
+    {
+      arguments_: ["deploy", "--production", "--staging-deployment-id"],
+      code: "cli.staging_deployment_id",
+      field: "stagingDeploymentId",
+    },
+    {
+      arguments_: ["deploy", "--production", "--staging-deployment-id", "not-an-id"],
+      code: "cli.staging_deployment_id",
+      field: "stagingDeploymentId",
+    },
+    {
+      arguments_: ["deploy", "--staging", "--staging-deployment-id", PAGE_ID],
+      code: "cli.staging_deployment_id_target",
+      field: "stagingDeploymentId",
+    },
+    {
+      arguments_: ["deploy", "--production", "--staging-deployment-id", PAGE_ID, "--staging-deployment-id", SNAPSHOT_ID],
+      code: "cli.duplicate_option",
+    },
+    { arguments_: ["status", "--staging-deployment-id", PAGE_ID], code: "cli.unknown_option" },
     { arguments_: ["deploy", "--staging", "--handoff", "--handoff"], code: "cli.duplicate_option" },
     { arguments_: ["deploy", "--staging", "--handoff", "--no-handoff"], code: "cli.handoff_conflict" },
     { arguments_: ["redirects", "check", "--no-handoff", "--handoff"], code: "cli.handoff_conflict" },
@@ -930,6 +963,44 @@ test("free-form and sections help JSON stay within the output limit with headroo
   assert.ok(await size("help", "sections", "--json") <= LIMITS.githubOutputBytes);
 });
 
+test("deploy reset is a separate target with no promotion or preview override", async () => {
+  for (const [arguments_, expected] of [
+    [["deploy", "--reset-staging", "--production"], "cli.deploy_target"],
+    [["deploy", "--staging", "--reset-staging"], "cli.deploy_target"],
+    [["deploy", "--reset-staging", "--allow-failed-preview"], "cli.reset_staging_options"],
+    [["deploy", "--reset-staging", "--staging-deployment-id", PAGE_ID], "cli.staging_deployment_id_target"],
+  ]) {
+    const stdout = sink();
+    const code = await runCli({ arguments_, environment: {}, stdout, stderr: sink() });
+    assert.notEqual(code, 0);
+    assert.equal(JSON.parse(stdout.read()).error.code, expected);
+  }
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["deploy", "--help"], environment: {}, stdout, stderr: sink() }), 0);
+  assert.match(stdout.read(), /--reset-staging/u);
+  assert.match(stdout.read(), /resetStatus is unchanged/u);
+});
+
+test("deploy and status help explain recovery using the reviewed staging deployment ID", async () => {
+  for (const [verb, patterns] of [
+    ["deploy", [/--staging-deployment-id <id>/u, /deploy\.stage_again/u, /deploy\.stage_updating/u]],
+    ["status", [/current acknowledged stage/u, /stagingHosting\.productionRetryCommand/u]],
+  ]) {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_: [verb, "--help"], environment: {}, stdout, stderr: sink() }), 0);
+    const text = stdout.read();
+    for (const pattern of patterns) assert.match(text, pattern);
+  }
+});
+
+test("approve help separates approval, staging, and automatic redirect publication", async () => {
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["approve", "--help"], environment: {}, stdout, stderr: sink() }), 0);
+  assert.match(stdout.read(), /Approve drafts so they can be selected for staging/u);
+  assert.match(stdout.read(), /staging previews its automatic redirect/u);
+  assert.match(stdout.read(), /Production promotion makes it live and records history/u);
+});
+
 test("deploy help defines the four page counts it reports (TR01420)", async () => {
   const stdout = sink();
   assert.equal(await runCli({ arguments_: ["deploy", "--help"], environment: {}, stdout, stderr: sink() }), 0);
@@ -987,13 +1058,17 @@ test("validate and import help say which problems stop a file and how the proble
   assert.match(await output("validate", "--help"), /pages\/post\.pm\.json:data\.body/u);
 });
 
-test("help theme introduces usedBy, usedIn and contextUsageSkipped together with their bounds (TR01426)", async () => {
+test("help theme documents context usage and the warning usage fields with their bounds", async () => {
   const stdout = sink();
   assert.equal(await runCli({ arguments_: ["help", "theme", "--json"], environment: {}, stdout, stderr: sink() }), 0);
   const notes = JSON.parse(stdout.read()).reference.workflow;
   const note = notes.find((entry) => entry.includes("usedBy"));
   assert.ok(note !== undefined);
   for (const name of ["usedIn", "contextUsageSkipped", "at most 20", "kind", "position", "Not counted"]) assert.ok(note.includes(name), name);
+  for (const name of [
+    "contextUsage", "scope", "complete", "partial", "unavailable", "listingCards", "sections", "ctas", "omitted",
+    "narrowWith", "contextUsageOmitted",
+  ]) assert.ok(note.includes(name), name);
 });
 
 test("help says what delivery, deploy, validate, components and use report and write (TR01428)", async () => {

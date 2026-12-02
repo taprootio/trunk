@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 19,
 
   "imageDescription": {
     "fields": {
@@ -48,6 +48,15 @@
           "raised",
           "elevated"
         ]
+      },
+      "borderBlockStartWidth": {
+        "label": "Top border width",
+        "help": "Whole pixels from 0 to 20. The border uses the active theme context, and zero leaves it off.",
+        "type": "integer",
+        "required": false,
+        "default": 0,
+        "minimum": 0,
+        "maximum": 20
       },
       "entrance": {
         "label": "Entrance",
@@ -330,6 +339,15 @@
               "repeat",
               "repeat-x",
               "repeat-y"
+            ]
+          },
+          "sizeMode": {
+            "label": "Decoration size",
+            "help": "Use natural with a repeat keyword to keep the tile's intrinsic size. Leave both percentage sizes out.",
+            "type": "enum",
+            "required": false,
+            "values": [
+              "natural"
             ]
           },
           "opacity": {

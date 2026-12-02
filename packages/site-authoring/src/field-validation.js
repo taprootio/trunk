@@ -13,9 +13,8 @@
  * .NET agree. Keep `shared/field-schema.json` in step with the constants below;
  * a test compares them.
  *
- * The generator's client and the published site-authoring package cannot import
- * this file, so `node scripts/sync-field-validation.mjs` writes their copies;
- * edit only this file and re-run it.
+ * The generator and published site-authoring package carry copies written by
+ * `node scripts/sync-field-validation.mjs`. Edit this file and re-run it.
  */
 export const FIELD_TYPES = [
     "text",
@@ -105,6 +104,16 @@ export function contactFieldId(definition) {
         return definition.contact_field;
     const emails = definition.fields.filter((field) => field.type === "email");
     return emails.length === 1 ? emails[0].id : undefined;
+}
+/** A validated definition can capture newsletter consent when its contact email and a consent field are required. */
+export function hasRequiredContactEmailAndConsent(definition) {
+    const contact = contactFieldId(definition);
+    return definition.fields.some((field) => field.id === contact && field.type === "email" && field.required === true)
+        && definition.fields.some((field) => field.type === "consent");
+}
+/** Two fields leave room for exactly the required contact email and one consent field. */
+export function isCompactFormEligible(definition) {
+    return definition.fields.length === 2 && hasRequiredContactEmailAndConsent(definition);
 }
 const DEFINITION_KEYS = ["fields", "contact_field", "submit_label", "after_submit", "newsletter_audience_id", "presentation"];
 const BASE_FIELD_KEYS = ["id", "type", "label", "hint"];
@@ -425,7 +434,7 @@ export function validateDefinition(definition) {
     }
     return errors;
 }
-/** The button text and the after-submit choice, which sit beside the fields in a definition. */
+/** Optional settings that sit beside the fields in a definition. */
 function validateFormSettings(definition, errors) {
     if ("presentation" in definition) {
         const presentation = definition.presentation;
@@ -434,7 +443,7 @@ function validateFormSettings(definition, errors) {
         }
         else {
             for (const key of sortedKeys(presentation)) {
-                if (key !== "background" && key !== "border" && key !== "shadow") {
+                if (key !== "background" && key !== "border" && key !== "shadow" && key !== "hideRequiredLegend") {
                     errors.push({ path: `presentation.${key}`, code: "unknown_property" });
                 }
                 else if (typeof presentation[key] !== "boolean") {

@@ -24,6 +24,8 @@ import {
   REFUSAL_UNCLASSIFIED,
   ROLLOUT_REFUSAL_FIELD,
   SITE_DEPLOYMENT_REFUSAL_DOMAIN,
+  STAGED_RELEASE_STAGE_AGAIN_REFUSAL_REASON,
+  STAGED_RELEASE_UPDATING_REFUSAL_REASON,
 } from "./constants.js";
 import { Readable } from "node:stream";
 
@@ -184,7 +186,7 @@ const REPLACEABLE_POST_PATHS = Object.freeze([
     "u",
   ),
   /^v1\/site-authoring\/cli-authorizations\/claim$/u,
-  new RegExp(`^v1/sites/${UUID_PATH}/presentation$`, "u"),
+  new RegExp(`^v1/sites/${UUID_PATH}/(?:structured-)?presentation$`, "u"),
 ]);
 
 /**
@@ -470,6 +472,30 @@ export function planLimitRefusal(value) {
   });
 }
 
+function stagedReleasePromotionRefusal(value) {
+  return findErrorInfo(value, (detail) => {
+    const stageAgain = detail.reason === STAGED_RELEASE_STAGE_AGAIN_REFUSAL_REASON;
+    if (detail.domain !== SITE_DEPLOYMENT_REFUSAL_DOMAIN
+      || (!stageAgain && detail.reason !== STAGED_RELEASE_UPDATING_REFUSAL_REASON)) return undefined;
+
+    return { stageAgain, stageAgainReason: stageAgain ? detail.metadata?.stage_again_reason : undefined };
+  });
+}
+
+const STAGING_RESET_REFUSALS = Object.freeze({
+  STAGING_RESET_UNSUPPORTED: "deploy.reset_unsupported",
+  STAGING_RESET_NO_PRODUCTION: "deploy.reset_no_production",
+  STAGING_RESET_NOT_PROMOTABLE: "deploy.reset_not_promotable",
+  STAGING_RESET_ROLLOUT: "deploy.reset_unavailable",
+});
+
+function stagingResetRefusal(value) {
+  return findErrorInfo(value, (detail) => detail.domain === SITE_DEPLOYMENT_REFUSAL_DOMAIN
+    && Object.hasOwn(STAGING_RESET_REFUSALS, detail.reason)
+    ? STAGING_RESET_REFUSALS[detail.reason]
+    : undefined);
+}
+
 /** A page count the server reported as a decimal string, or undefined. */
 function pageCount(value) {
   const count = typeof value === "string" && /^[0-9]{1,9}$/u.test(value) ? Number(value) : undefined;
@@ -515,6 +541,12 @@ function parseRetryAfterHeader(headers) {
 // A site authoring key, or a URL with a query string (which is how a presigned URL carries its signature).
 const CREDENTIAL_SHAPED = /\btr_[a-z]+_|[a-z][a-z0-9+.-]*:\/\/[^\s]*\?/iu;
 
+function readableFieldReason(description) {
+  return typeof description === "string" && !CREDENTIAL_SHAPED.test(description)
+    ? sanitizeDiagnostic(description, "")
+    : "";
+}
+
 export class ApiError extends SiteAuthoringError {
   constructor(httpStatus, body, headers) {
     const grpcCode = Number.isSafeInteger(body?.code) ? body.code : undefined;
@@ -533,10 +565,7 @@ export class ApiError extends SiteAuthoringError {
     const descriptions = fieldDescriptions(body);
     // The site's own reason for the first refused field, already length-capped and control-free (TR01433). A reason
     // that looks like it carries a key or a signed URL is withheld, since results reach logs and Actions output.
-    const described = fields.length > 0 ? descriptions.get(fields[0]) : undefined;
-    const reason = typeof described === "string" && !CREDENTIAL_SHAPED.test(described)
-      ? sanitizeDiagnostic(described, "")
-      : "";
+    const reason = readableFieldReason(descriptions.get(fields[0]));
     super(
       "api.request_rejected",
       upgradeMessage || (fields.length > 0
@@ -568,6 +597,8 @@ export class ApiError extends SiteAuthoringError {
     if (reason !== "") this.reason = reason;
     this.capability = capability;
     this.planLimit = planLimit;
+    this.stagedReleasePromotion = stagedReleasePromotionRefusal(body);
+    this.stagingResetRefusal = stagingResetRefusal(body);
     // The `retry-after` trailer (TR00839's deployment throttle, or any other
     // ResourceExhausted refusal that sets it) transcodes to an ordinary
     // response header. Undefined when absent or unparseable — callers must
@@ -590,6 +621,11 @@ export class ApiError extends SiteAuthoringError {
       if (candidate.toLowerCase() === field.toLowerCase()) return description;
     }
     return undefined;
+  }
+
+  /** Bounded field text that can safely reach logs and machine-readable results. */
+  readableReasonFor(field) {
+    return readableFieldReason(this.descriptionFor(field));
   }
 
   /**

@@ -3,6 +3,7 @@ import { FOOTER_SETTINGS_FILE } from "./footer-workspace.js";
 import { sanitizeDiagnostic } from "./errors.js";
 import { boundedByBytes } from "./session.js";
 import rules from "./site-check-rules.json" with { type: "json" };
+import { placedCompactFormKeys } from "./form-references.js";
 import { isFormKey } from "./forms-contract.js";
 import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./page-structure-checks.js";
 import { missingPageLinkFindings, normalizedPathSet } from "./site-checks.js";
@@ -18,6 +19,7 @@ import { displayPagePath } from "./workspace.js";
  */
 export const SITE_CHECK_RULES = Object.freeze(rules.rules);
 export const SITE_FINDINGS_MAX_BYTES = 8 * 1024;
+const RULE_FORM_COMPACT_UNAVAILABLE = "form.compact_unavailable";
 
 /** Why `validate` did not run the image description rule, which needs the site's image records (TR01371). */
 export const IMAGE_CHECK_NOT_REQUESTED = "not_requested";
@@ -50,6 +52,9 @@ export const SITE_CHECK_WORDING = Object.freeze({
     isFormKey(finding.subject)
       ? `places the form '${finding.subject}', but the workspace has no forms/${finding.subject}.json (add that form file, run 'forms pull' if the site has it, or fix the key)`
       : `places the form '${finding.subject}', which is not a form key (lowercase letters, digits and single hyphens)`,
+  [RULE_FORM_COMPACT_UNAVAILABLE]: (finding) =>
+    `uses Compact layout for '${finding.subject}', but the ${finding.detail === "workspace" ? "workspace definition" : "recorded form version"} `
+    + "needs exactly a required contact email and one consent checkbox. The selected release’s form version determines its layout",
   "form.not_supported_on_site_type": () => "places a form, but forms are available on standard sites only",
   "form.after_submit_page_unpublished": (finding) =>
     `the form '${finding.detail}' sends visitors to ${finding.subject || "a page that no longer exists"}, which the release does not publish`,
@@ -224,6 +229,7 @@ export function evaluateOfflineSiteChecks({
   pagePaths,
   pagesComplete = true,
   formKeysChecked = true,
+  formEvidence,
   footerInput,
   footerOnly = false,
   // Whether `validate --site` ran the image description rule (TR01371), or why it did not.
@@ -235,11 +241,28 @@ export function evaluateOfflineSiteChecks({
   const hiddenFooter = footer.total - footer.findings.length;
 
   const found = [];
+  let compactEvaluated = false;
+  let compactEvidenceMissing = false;
   for (const page of footerOnly ? [] : planned ?? []) {
     if (page.document === null || typeof page.document !== "object") continue;
     // The link rule needs every page path; the structure rules read only the page itself.
     const linkFindings = pagesComplete ? missingPageLinkFindings(page.document, page.pagePath ?? "", known) : [];
     for (const finding of [...linkFindings, ...structureFindingsFor(page)]) found.push({ page, finding });
+    const compactForms = [
+      ...placedCompactFormKeys(page.document).map((key) => ({ key, formKey: key })),
+      ...(page.reusableCompactForms ?? []),
+    ];
+    for (const { key, formKey, row } of compactForms) {
+      const evidence = formKey === undefined ? undefined : formEvidence?.(formKey, row);
+      if (evidence === undefined) {
+        compactEvidenceMissing = true;
+        continue;
+      }
+      compactEvaluated = true;
+      if (!evidence.eligible) found.push({ page, finding: {
+        ruleId: RULE_FORM_COMPACT_UNAVAILABLE, severity: "warning", subject: key, detail: evidence.source,
+      } });
+    }
   }
   for (const finding of footer.findings) found.push({ finding });
   // Keep severity and catalogue order in the byte-capped JSON list.
@@ -287,7 +310,7 @@ export function evaluateOfflineSiteChecks({
       ranOffline: footerInput === undefined ? [] : ["footer.word_breaks"],
       ...(footerSkipped.length === 0 ? {} : { skipped: footerSkipped }),
     } : {
-      ranOffline: rulesRunningAt("validate"),
+      ranOffline: rulesRunningAt("validate").filter((id) => id !== RULE_FORM_COMPACT_UNAVAILABLE || compactEvaluated),
       // Local values are checked above; only a deployment knows every effective fallback.
       deferredToDeployment: [...METADATA_RULE_IDS],
       // Rules that need the site's own records; `taproot-site status` shows what the site finds.
@@ -304,16 +327,21 @@ export function evaluateOfflineSiteChecks({
       ).map((rule) => rule.id),
       // A rule that had nothing to read: a truncated page manifest, no site read for the images, or a workspace
       // with no form files, or a disabled footer. In catalogue order.
-      ...(pagesComplete && formKeysChecked && imageCheck.ran && footerSkipped.length === 0
+      ...(pagesComplete && formKeysChecked && imageCheck.ran && !compactEvidenceMissing && footerSkipped.length === 0
         ? {}
         : {
           skipped: [
             ...(pagesComplete ? [] : ["link.page_missing"]),
             ...(imageCheck.ran ? [] : [RULE_IMAGE_DEFAULT_MISSING]),
             ...(formKeysChecked ? [] : ["form.key_unknown"]),
+            ...(compactEvidenceMissing ? [RULE_FORM_COMPACT_UNAVAILABLE] : []),
             ...footerSkipped,
           ],
         }),
+      ...(compactEvidenceMissing ? { formCompactCheckReason: {
+        code: "form_definition_unavailable",
+        message: "Some compact placements have no local form definition or version-matched catalog evidence.",
+      } } : {}),
       ...(imageCheck.ran
         ? {}
         : { imageCheckReason: { code: imageCheck.code, ...(imageCheck.message === undefined ? {} : { message: imageCheck.message }) } }),

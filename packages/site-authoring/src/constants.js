@@ -82,6 +82,7 @@ export const VERB_HELP = "help";
 export const VERB_VALIDATE = "validate";
 export const VERB_LOGIN = "login";
 export const VERB_LOGOUT = "logout";
+export const VERB_PAGES_BLOCKS_PULL = "pages blocks pull";
 export const VERB_PAGES_PUSH = "pages push";
 export const VERB_PAGES_META_SET = "pages meta set";
 export const VERB_PAGES_DELETE = "pages delete";
@@ -158,7 +159,9 @@ export const SURFACE_NONE = "none";
 export const AUTHORING_SURFACES = Object.freeze([SURFACE_STANDARD, SURFACE_DOCS_PRESENTATION, SURFACE_NONE]);
 
 export const DEPLOY_TARGET_STAGING = "staging";
+export const DEPLOY_TARGET_RESET_STAGING = "reset-staging";
 export const DEPLOY_TARGET_PRODUCTION = "production";
+export const STAGING_DEPLOYMENT_ID_OPTION = "--staging-deployment-id";
 
 /**
  * The refusal vocabulary TR00602/TR00603/TR00691 speak, collapsed into the five
@@ -250,6 +253,8 @@ export const CAPABILITY_REFUSAL_FIELD = "GrantedCapabilities";
 export const DEPLOYMENT_ALLOWANCE_REFUSAL_REASON = "DEPLOYMENT_PERIOD_ALLOWANCE_EXCEEDED";
 export const BANDWIDTH_ALLOWANCE_REFUSAL_REASON = "BANDWIDTH_ALLOWANCE_EXCEEDED";
 export const SITE_DEPLOYMENT_REFUSAL_DOMAIN = "sites.taproot.io";
+export const STAGED_RELEASE_STAGE_AGAIN_REFUSAL_REASON = "STAGED_RELEASE_STAGE_AGAIN";
+export const STAGED_RELEASE_UPDATING_REFUSAL_REASON = "STAGED_RELEASE_UPDATING";
 
 // gRPC `ResourceExhausted`. Transcoded responses carry the numeric code in the
 // body; the HTTP mapping is 429.
@@ -282,6 +287,8 @@ export const LIMITS = Object.freeze({
   // Navigation replies include proto3 defaults that the workspace leaves out.
   navigationResponseBytes: 2 * NAVIGATION_WORKSPACE_BYTES,
   apiResponseBytes: 1024 * 1024,
+  // Opted-in health comparisons add up to 25,000 resource IDs to a 2 MiB report.
+  siteHealthComparisonResponseBytes: 4 * 1024 * 1024,
   // A redirect map also exceeds the ordinary response bound: two thousand
   // entries with long absolute targets. Sized with its workspace file
   // (WORKSPACE_LIMITS.redirectsBytes).

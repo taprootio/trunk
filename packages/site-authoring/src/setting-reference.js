@@ -21,6 +21,7 @@ import {
   SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "./settings-catalog.js";
+import { REUSABLE_BLOCKS_FILE, REUSABLE_BLOCK_LIMITS } from "./reusable-blocks.js";
 import { projectPulledTheme } from "./theme-projection.js";
 
 /**
@@ -430,6 +431,11 @@ const PREFERENCES_ENTRIES = {
       + "deployment.",
     false,
   ),
+  codeCopyEnabled: entry(
+    "Settings > Footer > Publishing preferences > Code copy",
+    "Whether readers can copy the text of a preformatted code block with one button.",
+    "Published pages on Standard sites, including member-only content after unlock. A change applies after deployment.",
+  ),
   albumSeamless: entry(
     `${FEATURES} > Album layout`,
     "Whether album images sit edge to edge (seamless) by default. An album can set its own seamless value.",
@@ -699,6 +705,23 @@ export function getSettingsReference() {
       paths: ["settings.lightTheme", "settings.darkTheme"],
     })),
     pageBackgroundVersusCanvas: PAGE_BACKGROUND_VERSUS_CANVAS,
+    reusableBlocks: {
+      file: REUSABLE_BLOCKS_FILE,
+      surface: "standard",
+      pull: "pull --settings-only",
+      push: "theme push",
+      limits: REUSABLE_BLOCK_LIMITS,
+      document: {
+        blocks: [
+          { key: "read-the-guide", name: "Read the guide", type: "cta", data: { heading: "Read the guide", buttonText: "Read it", buttonUrl: "/guide/" } },
+          { key: "newsletter", name: "Newsletter", type: "form", data: { formKey: "email-signup", layout: "compact" } },
+        ],
+      },
+      cta: "Use the inline CTA fields from help component cta. Use pageResourceId in place of buttonUrl for an existing page by resource ID.",
+      form: "Use formKey from the Design form options. layout is optional; compact requires an eligible newsletter form.",
+      presence: "An absent file preserves definitions. A present file replaces the entire list. An empty blocks array requests to clear the list, subject to removal checks.",
+      evidence: "theme push --dry-run previews removals. After a complete pull, validate checks workspace placements. The real write also checks saved pages and retained releases. For current page references it reports ReusableBlockDefinitions.<key>.pages. A selected-release check needs the theme and page inventory for that release.",
+    },
   };
 }
 
@@ -744,5 +767,6 @@ export function formatSettingsReference(reference) {
     }`
   ).join("\n");
   const contrast = reference.pageBackgroundVersusCanvas;
-  return `${reference.title}\nUsage: ${reference.usage}\n\nPage background image versus canvas image:\n  - ${contrast.pageBackground}\n  - ${contrast.canvas}\n  - ${contrast.shared}\n\nApp controls stored inside the theme (help theme describes each field):\n${controls}\n\n${groups}\n`;
+  const blocks = reference.reusableBlocks;
+  return `${reference.title}\nUsage: ${reference.usage}\n\n${blocks.file} (Standard sites)\n  Pull with '${blocks.pull}' and send changes with '${blocks.push}'.\n  ${blocks.cta}\n  ${blocks.form}\n  ${blocks.presence}\n  ${blocks.evidence}\n\nPage background image versus canvas image:\n  - ${contrast.pageBackground}\n  - ${contrast.canvas}\n  - ${contrast.shared}\n\nApp controls stored inside the theme (help theme describes each field):\n${controls}\n\n${groups}\n`;
 }

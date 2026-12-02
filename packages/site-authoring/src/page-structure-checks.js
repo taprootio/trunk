@@ -20,7 +20,7 @@
  * can carry copies. `node scripts/sync-field-validation.mjs` writes them; edit
  * only this file and re-run it.
  */
-import { bannerOpensPage, componentFixedHeadingLevel, createHeadingOutlineState, htmlOpensH1, nextHeadingLevel, recordFixedHeading, } from "./heading-outline.js";
+import { bannerOpensPage, componentFixedHeadingLevel, createHeadingOutlineState, formPlacementHeadingLevel, htmlOpensH1, nextHeadingLevel, recordFixedHeading, } from "./heading-outline.js";
 export const RULE_H1_MISSING = "seo.h1_missing";
 export const RULE_H1_DEMOTED = "seo.h1_demoted";
 export const RULE_HEADING_RENUMBERED = "seo.heading_renumbered";
@@ -219,6 +219,12 @@ function walkBody(body) {
                 }
                 else if (fixedLevel !== undefined) {
                     recordFixedHeading(outline, fixedLevel);
+                }
+                else if (type === "form") {
+                    const level = formPlacementHeadingLevel(data.heading, outline);
+                    if (level !== undefined) {
+                        headings.push({ path, text: clip(String(data.heading)), authored: level, level, role: "component" });
+                    }
                 }
                 seeContent();
                 return;

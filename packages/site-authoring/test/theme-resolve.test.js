@@ -15,7 +15,8 @@ import { withinByteBudget } from "../src/problems.js";
 import { TEXT_USED_IN } from "../src/status-warning-paints.js";
 import { formatThemeResolve, loadThemeEngines, resolveThemePair } from "../src/theme-resolve.js";
 import { decodeTokenPaint } from "../src/token-reach.js";
-import { themeResolve } from "../src/verbs/theme-resolve.js";
+import { themeResolve, withFittedContextUsage } from "../src/verbs/theme-resolve.js";
+import { readWorkspaceContextUsage } from "../src/workspace-context-usage.js";
 import defaultSiteTheme from "./fixtures/default-site-theme.json" with { type: "json" };
 
 const EXAMPLE = new URL("../examples/riverbend-wellness/", import.meta.url);
@@ -976,6 +977,43 @@ test("--site reads the site's presentation with a credential and compiles the sa
   assert.deepEqual(unsigned.calls, []);
 });
 
+test("--site reports verified context settings without reading page sources", async (context) => {
+  const site = await workspace(context);
+  const presentation = {
+    siteId: site.siteId,
+    revision: "c".repeat(64),
+    styleSettings: {
+      lightTheme: encodeTheme(site.settings.lightTheme),
+      darkTheme: encodeTheme(site.settings.darkTheme),
+    },
+    headerSettings: { context: "raised", headerHeightMultiplier: "invalid" },
+    sitePublishingPreferences: {
+      listingCardContext: "raised",
+      footerSettings: { context: "raised", enabled: true, showBrandText: "invalid" },
+    },
+  };
+  const options = {
+    environment: { TAPROOT_SITE_KEY: TOKEN },
+    fetch: async () => new Response(JSON.stringify(presentation), { headers: { "content-type": "application/json" } }),
+  };
+  const selection = ["--site", "--scheme", "light", "--context", "raised"];
+  const { exitCode, json, calls } = await resolveJson(site, selection, options);
+  assert.equal(exitCode, 0, JSON.stringify(json));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(json.contextUsage, {
+    scope: "site",
+    status: "unavailable",
+    contexts: [{ context: "raised", usedBy: { header: true, footer: true, listingCards: true, sections: null, ctas: null } }],
+    omitted: 0,
+  });
+  assert.equal(json.contextUsageSkipped, undefined);
+
+  const text = await run(site, ["theme", "resolve", ...selection], options);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /Context usage \(site, page evidence unavailable\)\nPage sources were not read in site mode/u);
+  assert.match(text.stdout, /raised: header yes, footer yes, listing cards yes, sections unknown, calls to action unknown/u);
+});
+
 test("indexed chrome shares identities across schemes, preserves provenance and decodes the text report", async (context) => {
   const site = await workspace(context, ({ lightTheme, darkTheme }) => {
     for (const theme of [lightTheme, darkTheme]) {
@@ -1240,7 +1278,7 @@ test("resolve publishes a paints record and text line for a status-color warning
 });
 
 /** A workspace whose default theme collides with a gold action in two contexts, so each raises a context warning. */
-async function collidingContextWorkspace(context) {
+async function collidingContextWorkspace(context, edit = () => {}) {
   const defaults = JSON.parse(await readFile(new URL("./fixtures/default-site-theme.json", import.meta.url), "utf8"));
   const colliding = (base) => ({
     ...structuredClone(base),
@@ -1259,6 +1297,7 @@ async function collidingContextWorkspace(context) {
   return await workspace(context, (settings) => {
     settings.lightTheme = colliding(defaults.light.theme);
     settings.darkTheme = colliding(defaults.dark.theme);
+    edit(settings);
   });
 }
 
@@ -1281,6 +1320,193 @@ const sectionNamed = (context) => ({
   content: [{ type: "paragraph", content: [{ type: "text", text: "Hi" }] }],
 });
 
+test("resolve scans all selected contexts once and reports unwarned listing-card use in JSON and text", async (context) => {
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.contexts = { raised: {}, subtle: {} };
+    darkTheme.contexts = { raised: {}, subtle: {} };
+  });
+  await chromeWorkspace(site, {
+    header: { context: "raised" },
+    publishing: { listingCardContext: "raised", recipeTagsIcon: [] },
+    footer: { context: "subtle" },
+  });
+  const cta = {
+    type: "componentBlock",
+    attrs: { componentType: "cta", componentData: JSON.stringify({
+      context: "raised", heading: "Details", buttonText: "Learn more", buttonUrl: "/details",
+    }) },
+  };
+  const home = { type: "doc", content: [sectionNamed("raised"), cta] };
+  await addPageSources(site, { "index.pm.json": home });
+  const scans = [];
+  const handlers = { "theme resolve": (invocation) => themeResolve(invocation, {
+    readWorkspaceUsage: async (input) => {
+      scans.push([...input.contexts].sort());
+      return await readWorkspaceContextUsage(input);
+    },
+  }) };
+
+  const raised = { header: true, footer: false, listingCards: true, sections: 1, ctas: 1 };
+  const subtle = { header: false, footer: true, listingCards: false, sections: 0, ctas: 0 };
+  for (const selection of [[], ["--context", "raised"]]) {
+    const expected = selection.length === 0 ? { raised, subtle } : { raised };
+    const result = await resolveJson(site, selection, { handlers });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(!result.json.statusWarningPaints?.some(({ warning }) => warning.includes("contexts.raised: ")));
+    const { scope, status, contexts, omitted, narrowWith } = result.json.contextUsage;
+    assert.deepEqual([scope, status, omitted, narrowWith], ["workspace", "complete", 0, undefined]);
+    assert.deepEqual(Object.fromEntries(contexts.map(({ context, usedBy }) => [context, usedBy])), expected);
+    const text = await run(site, ["theme", "resolve", ...selection], { handlers });
+    assert.equal(text.exitCode, 0, text.stderr);
+    assert.match(text.stdout, /Context usage \(workspace, page evidence complete\)/u);
+    assert.match(text.stdout, /raised: header yes, footer no, listing cards yes, sections 1, calls to action 1/u);
+    assert.equal(text.stdout.includes("subtle: header no, footer yes"), selection.length === 0);
+    assert.doesNotMatch(text.stdout, /taproot-site theme resolve --context <name>/u);
+  }
+  assert.deepEqual(scans, [["raised", "subtle"], ["raised", "subtle"], ["raised"], ["raised"]]);
+
+  await addPageSources(site, { "broken.pm.json": "{" });
+  const partial = await resolveJson(site, ["--context", "raised"]);
+  assert.equal(partial.exitCode, 0, partial.stderr);
+  assert.equal(partial.json.contextUsage.status, "partial");
+  assert.deepEqual(partial.json.contextUsage.contexts[0].usedBy, raised);
+  assert.equal(partial.json.contextUsageSkipped, undefined);
+  assert.doesNotMatch(partial.stderr, /Not counted:|Usage not counted:/u);
+  const partialText = await run(site, ["theme", "resolve", "--context", "raised"]);
+  assert.match(partialText.stdout, /Context usage \(workspace, page evidence partial\)/u);
+  assert.doesNotMatch(partialText.stdout, /Not counted:/u);
+});
+
+for (const [kind, settingsOnly] of [
+  ["Docs presentation", { authoringSurface: SURFACE_DOCS_PRESENTATION }],
+  ["Standard settings-only", { settingsOnly: true }],
+]) {
+  test(`resolve keeps settings evidence without counting pages in a ${kind} workspace`, async (context) => {
+    const site = await workspace(context);
+    await chromeWorkspace(site, { header: { context: "raised" }, footer: { context: "raised" } });
+    const manifestPath = path.join(site.root, "site", ".taproot-site-manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    Object.assign(manifest, settingsOnly);
+    manifest.pages = [];
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    const directory = path.join(site.root, "site", "pages");
+    await mkdir(directory);
+    await writeFile(path.join(directory, "leftover.pm.json"), JSON.stringify({ type: "doc", content: [sectionNamed("raised")] }));
+    await writeFile(path.join(directory, "broken.pm.json"), "{");
+    const readWorkspaceUsage = context.mock.fn();
+    const result = await resolveJson(site, ["--context", "raised"], {
+      handlers: { "theme resolve": (invocation) => themeResolve(invocation, { readWorkspaceUsage }) },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(readWorkspaceUsage.mock.callCount(), 0);
+    assert.equal(result.json.contextUsage.status, "unavailable");
+    assert.equal(result.json.contextUsage.reason, undefined);
+    assert.deepEqual(result.json.contextUsage.contexts[0].usedBy, {
+      header: true, footer: true, listingCards: false, sections: null, ctas: null,
+    });
+    assert.equal(result.json.contextUsageSkipped, undefined);
+  });
+}
+
+for (const [unavailable, reason] of [
+  ["the manifest is missing", "workspace.manifest_missing"],
+  ["the page walk fails", "workspace.name_unsupported"],
+  ["the reader throws unexpectedly", "site.failed"],
+]) {
+  test(`resolve keeps the settings context counts when ${unavailable}`, async (context) => {
+    const site = await workspace(context);
+    await chromeWorkspace(site, {
+      header: { context: "raised" },
+      publishing: { listingCardContext: "raised" },
+      footer: { context: "raised" },
+    });
+    let reads = 0;
+    if (reason === "workspace.manifest_missing") {
+      await rm(path.join(site.root, "site", ".taproot-site-manifest.json"));
+    } else if (reason === "workspace.name_unsupported") {
+      await addPageSources(site, { "Unsafe Name.md": "# Not walked" });
+    }
+    const handlers = { "theme resolve": (invocation) => themeResolve(invocation, {
+      readWorkspaceUsage: async (input) => {
+        reads += 1;
+        if (reason === "site.failed") throw new Error("scan failed unexpectedly");
+        return await readWorkspaceContextUsage(input);
+      },
+    }) };
+    const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light", "--context", "raised"], { handlers });
+    assert.equal(exitCode, 0, stderr);
+    assert.equal(reads, reason === "workspace.manifest_missing" ? 0 : 1);
+    assert.deepEqual(json.contextUsage, {
+      scope: "workspace",
+      status: "unavailable",
+      reason,
+      contexts: [{ context: "raised", usedBy: { header: true, footer: true, listingCards: true, sections: null, ctas: null } }],
+      omitted: 0,
+    });
+    assert.equal(json.contextUsageSkipped, undefined);
+    assert.doesNotMatch(stderr, /Not counted:|Usage not counted:/u);
+  });
+}
+
+test("context usage fits after the surfaces and preserves a filtered row for text", async (context) => {
+  const property = "--esp-header-brand-logo-max-width";
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.contexts.raised.componentProperties = { [property]: "20.0rem" };
+  });
+  const baseline = await resolveJson(site, ["--scheme", "light", "--context", "raised"]);
+  assert.equal(baseline.exitCode, 0, baseline.stderr);
+  const { contextUsage: report, ...base } = baseline.json;
+  const bytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
+  const markerSize = bytes({ contextUsageOmitted: true }) - 1;
+  const skeleton = { ...report, contexts: [], omitted: 1 };
+  const skeletonSize = bytes({ contextUsage: skeleton }) - 1;
+  for (const room of [skeletonSize, markerSize, markerSize - 1]) {
+    const nearLimit = structuredClone(base);
+    const width = surfaceFor(nearLimit, "light", "raised").componentProperties.find(({ name }) => name === property);
+    width.authored += "0".repeat(LIMITS.githubOutputBytes - room - bytes(nearLimit));
+    const progress = [];
+    const fitted = withFittedContextUsage(nearLimit, report, "raised", (line) => progress.push(line));
+    assert.deepEqual(fitted.schemes, nearLimit.schemes);
+    assert.deepEqual(fitted.contextUsage, room === skeletonSize ? skeleton : undefined);
+    assert.equal(fitted.contextUsageOmitted, room === markerSize ? true : undefined);
+    assert.equal(progress.length, room < markerSize ? 1 : 0);
+    assert.ok(bytes(fitted) <= LIMITS.githubOutputBytes);
+    const text = formatThemeResolve(fitted);
+    assert.match(text, /raised: header unknown, footer unknown, listing cards unknown, sections unknown, calls to action unknown/u);
+    assert.match(text, /omitted from the JSON output/u);
+    assert.doesNotMatch(text, /taproot-site theme resolve --context <name>/u);
+  }
+});
+
+test("unfiltered context usage counts omitted rows and offers the matching context-only command", () => {
+  const usedBy = { header: false, footer: false, listingCards: true, sections: null, ctas: null };
+  const short = { context: "cards", usedBy };
+  const report = {
+    scope: "site",
+    status: "unavailable",
+    contexts: [{ context: "a".repeat(1_000), usedBy }, short],
+    omitted: 0,
+  };
+  const narrowWith = "taproot-site theme resolve --site --context <name>";
+  const expected = { ...report, contexts: [short], omitted: 1, narrowWith };
+  const result = { schemes: [], contrast: { belowAa: 0, pairs: 0 }, flags: { items: [] }, padding: "" };
+  const bytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
+  const nearLimit = (budgeted) => ({
+    ...result,
+    padding: "0".repeat(LIMITS.githubOutputBytes - bytes({ ...result, contextUsage: budgeted })),
+  });
+  const progress = (line) => assert.fail(line);
+  const fitted = withFittedContextUsage(nearLimit(expected), report, undefined, progress);
+  assert.deepEqual(fitted.contextUsage, expected);
+  assert.equal(bytes(fitted), LIMITS.githubOutputBytes);
+  assert.match(formatThemeResolve(fitted), /Use 'taproot-site theme resolve --site --context <name>'/u);
+
+  const skeleton = { ...report, contexts: [], omitted: 2 };
+  const withoutHint = withFittedContextUsage(nearLimit(skeleton), report, undefined, progress);
+  assert.deepEqual(withoutHint.contextUsage, skeleton);
+  assert.match(formatThemeResolve(withoutHint), /Use 'taproot-site theme resolve --site --context <name>'/u);
+});
+
 test("resolve says what uses a context-scoped warning only when the workspace has pages (TR01419)", async (context) => {
   const site = await collidingContextWorkspace(context);
   const withoutPages = await resolveJson(site);
@@ -1299,6 +1525,17 @@ test("resolve says what uses a context-scoped warning only when the workspace ha
   assert.equal(unused.usedBy, null);
   assert.equal(unused.usedByNote, "no use found in this workspace");
   assert.match(formatThemeResolve(used.json), /Used by: 2 section/u);
+});
+
+test("a context warning keeps its raw footer use when an unrelated footer field is invalid", async (context) => {
+  const site = await collidingContextWorkspace(context);
+  await chromeWorkspace(site, { footer: { context: "highlight", showBrandText: "invalid" } });
+  await addPageSources(site, { "index.pm.json": { type: "doc", content: [sectionNamed("highlight")] } });
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light", "--context", "highlight"]);
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(json.chrome.light.every(({ role }) => role !== "footer"));
+  assert.equal(json.contextUsage.contexts[0].usedBy.footer, true);
+  assert.equal(json.statusWarningPaints.find(({ warning }) => warning.includes("contexts.highlight: ")).usedBy.footer, true);
 });
 
 test("resolve lists the pages and positions behind each count and the pages it could not count (TR01426)", async (context) => {
@@ -1348,7 +1585,12 @@ test("resolve lists the pages and positions behind each count and the pages it c
 });
 
 test("a whole-theme report that fills its bound loses nothing to the usage fields and still reports the skipped total (TR01426)", async (context) => {
-  const site = await collidingContextWorkspace(context);
+  const site = await collidingContextWorkspace(context, ({ lightTheme, darkTheme }) => {
+    const width = `20.${"0".repeat(8_000)}rem`;
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.componentProperties = { "--esp-header-brand-logo-max-width": width };
+    }
+  });
   await chromeWorkspace(site);
   const bad = { type: "doc", content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }] };
   await addPageSources(
@@ -1357,12 +1599,25 @@ test("a whole-theme report that fills its bound loses nothing to the usage field
     [{ file: "pages/bad.pm.json", title: "Bad", path: "bad", workspaceMode: "editable" }],
   );
   const full = await resolveJson(site);
+  assert.equal(full.exitCode, 0, full.stderr);
+  const size = Buffer.byteLength(full.stdout, "utf8");
+  assert.ok(size > LIMITS.githubOutputBytes - 2048 && size <= LIMITS.githubOutputBytes, `Report: ${size} bytes`);
+  const highlight = full.json.statusWarningPaints.find(({ warning }) => warning.includes("contexts.highlight: "));
+  assert.equal(highlight.usedBy.sections, 1);
+
+  const omittedContext = full.json.omittedSurfaces.items.find(({ context }) => context === "highlight");
+  assert.ok(omittedContext);
+  assert.equal(omittedContext.reason, undefined);
+  const narrowed = await resolveJson(site, ["--scheme", omittedContext.scheme, "--context", omittedContext.context]);
+  assert.equal(narrowed.exitCode, 0, narrowed.stderr);
+  assert.ok(surfaceFor(narrowed.json, omittedContext.scheme, omittedContext.context));
+  assert.equal(narrowed.json.statusWarningPaints[0].usedBy.sections, 1);
+
   // The default text view names the pages even when the JSON had to shed the lists to fit.
   const shown = await run(site, ["theme", "resolve"]);
   assert.match(shown.stdout, /Used by: .*pages\/index\.pm\.json section 1/u);
   await rm(path.join(site.root, "site", "pages"), { recursive: true });
   const bare = await resolveJson(site);
-  assert.ok(Buffer.byteLength(full.stdout, "utf8") <= LIMITS.githubOutputBytes);
   for (const field of ["schemes", "tokens", "paintCatalog", "omittedTokens", "omittedSurfaces", "chrome", "flags"]) {
     assert.deepEqual(full.json[field], bare.json[field], field);
   }

@@ -105,7 +105,9 @@ export async function footerPush(invocation) {
       knownImageIds: context.knownImageIds,
     },
   );
-  onProgress("Validated the complete footer document, stable page targets, and site-owned image references locally.");
+  onProgress(context.manifest.settingsOnly === true
+    ? "Validated the footer document and site-owned image references locally. Taproot will check page targets when saving."
+    : "Validated the complete footer document, stable page targets, and site-owned image references locally.");
 
   const footerChecks = {
     ...evaluateOfflineSiteChecks({
@@ -114,7 +116,7 @@ export async function footerPush(invocation) {
       footerInput: await readFooterFitInput(config.workspaceDir, footerSettings),
       onProgress,
     }),
-    ...footerLinkWarnings(context.manifest.pages, footerSettings, onProgress),
+    ...(context.manifest.settingsOnly === true ? {} : footerLinkWarnings(context.manifest.pages, footerSettings, onProgress)),
   };
 
   if (dryRun) {

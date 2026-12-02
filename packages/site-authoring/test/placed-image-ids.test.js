@@ -14,6 +14,9 @@ const doc = (...content) => ({ type: "doc", content });
 for (const testCase of corpus) {
   test(`corpus: ${testCase.name}`, () => {
     assert.deepEqual(placedImageIds(testCase.templateType, testCase.wire), testCase.ids);
+    if (testCase.decorativeIds) {
+      assert.deepEqual(decorationOnlyImageIds(testCase.templateType, testCase.wire), testCase.decorativeIds);
+    }
   });
 }
 

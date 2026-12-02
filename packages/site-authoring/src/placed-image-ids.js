@@ -2,11 +2,10 @@
 /**
  * The images a page places (TR01364), read from the wire form the CLI holds.
  *
- * `PageImageReferenceExtractor.Extract` in the API decides which images a page places, over its stored
- * `templateData`. The CLI holds the wire form (the proto-JSON data member of a page read or of
- * `wireTemplate(document)`), so this mirrors `Extract` over that shape, and C# is authoritative.
- * `shared/image-reference-corpus.json` holds the two together: the API test maps each case's wire twin to its stored
- * twin and runs `Extract` over it, and the CLI test runs this over the wire twin.
+ * `PageImageReferenceExtractor.ExtractWithRoles` in the API decides which images a page places and
+ * which uses are content. `placedImageIds` and `decorationOnlyImageIds` mirror it over the wire form
+ * (the proto-JSON data member of a page read or of `wireTemplate(document)`). The shared corpus tests
+ * the API on stored fixtures and the CLI on their wire equivalents.
  *
  * It does not validate, so it cannot reproduce `ColumnsBodyPolicy`: for a body `PageTemplateBodies.Read` would
  * reject, it returns every id its walk reaches. It never throws. Known gaps, all outside this file's reach:
@@ -16,10 +15,6 @@
  * - C# keeps duplicate property names in decoded component data where `JSON.parse` keeps the last one;
  * - the `Guid.TryParse` X format (`{0x...}`), and the numeric entities .NET also decodes with a sign or
  *   whitespace (`&#+34;`, `&# 34;`).
- *
- * It also reports which ids are placed only as a section decoration (`decorationOnlyImageIds`): C#'s `Extract` returns ids only, so the roles are a
- * TypeScript-only reading of the same walk, and an image placed only as a section decoration needs no description
- * (TR01421).
  *
  * It is dependency-free so the published site-authoring package can carry a compiled copy. The generator's Site
  * Health and the CLI use it, so `node scripts/sync-field-validation.mjs` writes both copies; edit only this file
@@ -132,14 +127,14 @@ function addNodeImages(ids, node) {
                     addGuid(ids, imageId);
     }
     else if (type === "componentBlock" && Object.hasOwn(attributes, "componentData")) {
-        addComponentImages(ids, own(attributes, "componentData"));
+        addComponentImages(ids, own(attributes, "componentData"), own(attributes, "componentType") === "cta");
     }
 }
 /**
  * `AddImageIdsFromJson`: every string-valued `imageId` property at any depth, and nothing else. It is iterative and
  * bounded, like the body walk.
  */
-function addGenericImageIds(ids, root) {
+function addGenericImageIds(ids, root, ctaDecoration) {
     const stack = [[root, 0]];
     for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
         const [value, depth] = next;
@@ -151,7 +146,10 @@ function addGenericImageIds(ids, root) {
         }
         else if (isDictionary(value)) {
             for (const [key, child] of Object.entries(value)) {
-                if (key === "imageId" && typeof child === "string")
+                if (value === ctaDecoration && (key === "image" || key === "darkImage")) {
+                    addProcessedImage(ids, value, key, "decoration");
+                }
+                else if (key === "imageId" && typeof child === "string")
                     addGuid(ids, child);
                 else
                     stack.push([child, depth + 1]);
@@ -164,7 +162,7 @@ function addGenericImageIds(ids, root) {
  * generic rule here too, and the body walk then also recurses into it, so a nested `integrationFragment` counts
  * inside an object but not inside a decoded string. Malformed component JSON reads as no ids, as in C#.
  */
-function addComponentImages(ids, componentData) {
+function addComponentImages(ids, componentData, isCta) {
     if (typeof componentData === "string") {
         let parsed;
         try {
@@ -173,11 +171,10 @@ function addComponentImages(ids, componentData) {
         catch {
             return;
         }
-        addGenericImageIds(ids, parsed);
+        componentData = parsed;
     }
-    else if (Array.isArray(componentData) || isDictionary(componentData)) {
-        addGenericImageIds(ids, componentData);
-    }
+    const decoration = isCta && isDictionary(componentData) ? own(componentData, "decoration") : undefined;
+    addGenericImageIds(ids, componentData, isDictionary(decoration) ? decoration : undefined);
 }
 /** Every node of a rich-text body, to the depth bound, so each one is read by `addNodeImages`. */
 function addBodyImageIds(ids, body) {
@@ -256,7 +253,7 @@ export function placedImageIds(templateType, data) {
     return [...readPlacements(templateType, data).keys()].sort();
 }
 /**
- * The ids `placedImageIds` returns that a page places only as a section decoration. An id also placed as content
+ * The ids `placedImageIds` returns that a page uses only as decoration. An id also placed as content
  * on the same page is not listed. The caller still has to remove an id the page also uses outside its body (the
  * cover, an integration), which this walk cannot see.
  */

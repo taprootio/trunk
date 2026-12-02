@@ -25,6 +25,7 @@ import {
   VERB_PULL,
 } from "../constants.js";
 import { tagDestinationCatalogSlugs } from "../appearance-contract.js";
+import { ARTICLE_END_FILE, articleEndImageIds, readArticleEndPresentation } from "../article-end-settings.js";
 import { validateAuthoredTagNames } from "../authored-tag-names.js";
 import {
   AUTHORS_FILE_NAME,
@@ -50,7 +51,15 @@ import {
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../settings-catalog.js";
 import { ApiError } from "../transport.js";
-import { placesFormIds, readFormIndex, withFormKeys } from "../form-references.js";
+import {
+  projectReusableBlocks,
+  readReusablePresentation,
+  REUSABLE_BLOCKS_FILE,
+  reusableWorkspaceEvidence,
+} from "../reusable-blocks.js";
+import { normalizeReusablePlacements } from "../reusable-placements.js";
+import { getSitePageBlockCatalog } from "../page-block-catalog.js";
+import { formPresentationHash, placesFormIds, readFormIndex, withFormKeys } from "../form-references.js";
 import { MARKETING_MANIFEST_KEY } from "../marketing-workspace.js";
 import {
   generatedIdentity,
@@ -102,6 +111,7 @@ import {
   workspacePageSourceBodyHash,
   readManifest,
   writeManifest,
+  serializeManifest,
   writeWorkspaceFile,
   writeWorkspaceJson,
 } from "../workspace.js";
@@ -332,6 +342,13 @@ function projectedPageTags(page, summary, onProgress) {
     return projection;
   }
   return { ...projection, revision: snapshot.revision };
+}
+
+function markdownSourceArticleEnd(sourceBytes, file) {
+  const { fields, candidates, fault } = parseFrontMatter(sourceBytes.toString("utf8"), file);
+  if (fault?.code === "pages.article_end_invalid" || candidates.has("articleEnd")) return undefined;
+  const stated = fields.get("articleEnd");
+  return stated === undefined || stated === "true" ? true : stated === "false" ? false : undefined;
 }
 
 function markdownSourceTags(sourceBytes, file) {
@@ -617,15 +634,16 @@ async function readSourceRegistry(workspaceDir, siteId) {
 }
 
 /** The manifest is read back under a byte bound, so a pull that would write a larger one is refused first. */
-export function requireManifestRoom(pending, live) {
+export function requireManifestRoom(pending, live, pageBlockCatalog) {
   const bytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
   // A pulled page entry also carries a baseline hash and authored fields; 512 bytes covers them.
   const estimate = pending.reduce((total, entry) => total + bytes(entry), 0)
-    + live.reduce((total, summary) => total + bytes(summary) + 512, 0);
+    + live.reduce((total, summary) => total + bytes(summary) + 512, 0)
+    + (pageBlockCatalog === undefined ? 0 : Buffer.byteLength(JSON.stringify({ pageBlockCatalog }, null, 2), "utf8"));
   if (estimate > WORKSPACE_LIMITS.manifestBytes) {
     throw new SiteAuthoringError(
       "pull.manifest_too_large",
-      `The pull manifest would exceed ${WORKSPACE_LIMITS.manifestBytes} bytes with the pending page entries it keeps. `
+      `The pull manifest would exceed ${WORKSPACE_LIMITS.manifestBytes} bytes. `
         + "Save or remove pending entries, then run 'taproot-site pull' again. Nothing was changed.",
     );
   }
@@ -929,20 +947,171 @@ async function requireWorkspaceBelongsToSite(workspaceDir, siteId) {
   }
 }
 
+async function readPullSettings(client, siteId, onProgress) {
+  // Project every settings response before the first workspace write. Theme
+  // decoding is a wire-contract check and can fail on malformed stored data;
+  // discovering that after page bodies were written would strand an
+  // unbound workspace that the next pull must refuse for safety.
+  //
+  // The four groups and the presentation revision `theme push` is fenced by
+  // (TR00807) come from one read: the presentation snapshot carries the
+  // groups' documents exactly as the revision covers them, so the baseline
+  // the manifest records is the revision of the documents the workspace
+  // holds. Four per-group reads followed by a revision read would pair
+  // whatever the groups held with whatever the revision had become by then,
+  // and a push fenced by that baseline could overwrite an edit the workspace
+  // never saw. The per-group reads remain for a Taproot that predates the
+  // snapshot (404) and for a credential that cannot read it (403): both
+  // record no baseline, and `theme push` refuses toward a pull that does.
+  let presentation;
+  onProgress("Reading the presentation snapshot.");
+  try {
+    presentation = await getSitePresentation(client, siteId);
+  } catch (error) {
+    if (
+      error instanceof ApiError
+      && error.refusalKind() === REFUSAL_UNCLASSIFIED
+      && error.httpStatus === 404
+    ) {
+      onProgress(
+        "This Taproot does not serve the atomic presentation save yet; the settings groups are read one at a "
+          + "time, the manifest records no presentation baseline, and 'theme push' will refuse until it is "
+          + "pulled from a Taproot that does.",
+      );
+    } else if (
+      error instanceof ApiError
+      && (error.refusalKind() === REFUSAL_UNCLASSIFIED
+        || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
+      && error.httpStatus === 403
+    ) {
+      onProgress(
+        "The presentation snapshot is not readable by this credential; the settings groups are read one at a "
+          + "time and the manifest records no presentation baseline.",
+      );
+    } else {
+      throw error;
+    }
+  }
+  const pulledSettings = [];
+  const skippedSettings = [];
+  const settingsDocuments = [];
+  let pulledFooter;
+  const pulledAppearance = {};
+  for (const group of SETTINGS_GROUPS) {
+    let response;
+    if (presentation !== undefined) {
+      response = presentation;
+    } else {
+      onProgress(`Reading settings group ${group.settingsType}.`);
+      try {
+        response = await getSettingsGroup(client, siteId, group.settingsType);
+      } catch (error) {
+        if (
+          error instanceof ApiError
+          && (error.refusalKind() === REFUSAL_UNCLASSIFIED
+            || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
+          && UNAVAILABLE_SETTINGS_STATUSES.has(error.httpStatus)
+        ) {
+          onProgress(`Settings group ${group.settingsType} is not readable by this credential; skipping it.`);
+          skippedSettings.push(group.settingsType);
+          continue;
+        }
+        throw error;
+      }
+    }
+    const file = `${SETTINGS_DIRECTORY}/${group.file}`;
+    const projected = projectSettingsGroup(group, response);
+    settingsDocuments.push({
+      file,
+      value: {
+        settingsType: group.settingsType,
+        entityId: siteId,
+        settings: projected,
+      },
+    });
+    if (group.settingsType === SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES) {
+      pulledFooter = projected.footerSettings;
+    }
+    if (APPEARANCE_SETTINGS_TYPES.includes(group.settingsType)) {
+      pulledAppearance[group.settingsType] = projected;
+    }
+    pulledSettings.push({ settingsType: group.settingsType, file });
+  }
+
+  const reusable = readReusablePresentation(presentation);
+  const reusableDocument = projectReusableBlocks(reusable.blocks, reusable.forms);
+  if (reusableDocument !== undefined) settingsDocuments.push({ file: REUSABLE_BLOCKS_FILE, value: reusableDocument });
+  const articleEnd = readArticleEndPresentation(presentation);
+  if (articleEnd !== undefined) settingsDocuments.push({ file: ARTICLE_END_FILE, value: articleEnd.document });
+  return { presentation, pulledSettings, skippedSettings, settingsDocuments, pulledFooter, pulledAppearance, reusable, articleEnd };
+}
+
+const pullSettingsResult = ({ pulledSettings, skippedSettings, settingsDocuments }) => ({
+  pulled: pulledSettings.map(({ settingsType }) => settingsType),
+  skipped: skippedSettings,
+  files: settingsDocuments.map(({ file }) => file),
+});
+
+function pulledSettingsBaselines({ presentation, pulledSettings, skippedSettings, pulledFooter, pulledAppearance, reusable, articleEnd }) {
+  const reusableBlocks = reusableWorkspaceEvidence(reusable);
+  const articleEndOwnedImages = articleEnd === undefined ? [] : articleEndImageIds(articleEnd.document);
+  return {
+    settings: pulledSettings,
+    settingsSkipped: skippedSettings,
+    ...(pulledFooter === undefined ? {} : { footer: footerManifestEntry(pulledFooter) }),
+    ...(APPEARANCE_SETTINGS_TYPES.every((type) => pulledAppearance[type] !== undefined)
+      ? { appearance: appearanceManifestEntry(pulledAppearance) } : {}),
+    ...(presentation === undefined ? {} : {
+      presentation: presentationManifestEntry(
+        presentation.revision, presentation.sitePublishingPreferences?.tagDestinations,
+        tagDestinationCatalogSlugs(presentation.tagDestinationCatalog),
+        presentation.sitePublishingPreferences?.recipeMetadataDestinations,
+      ),
+    }),
+    ...(reusableBlocks === undefined ? {} : { reusableBlocks }),
+    ...(articleEnd === undefined ? {} : { articleEndTags: articleEnd.tags }),
+    ...(articleEndOwnedImages.length === 0 ? {} : { articleEndOwnedImages }),
+  };
+}
+
+async function pullSettingsOnly({ client, config, siteId, surface, now, onProgress }) {
+  const previous = await readManifest(config.workspaceDir, siteId, { required: false });
+  const snapshot = await withRefusalGuidance(onProgress, "pull", () => readPullSettings(client, siteId, onProgress));
+  const baselines = pulledSettingsBaselines(snapshot);
+  const manifest = previous ?? {
+    manifestVersion: MANIFEST_VERSION,
+    siteId,
+    pages: [],
+    ...(surface === SURFACE_DOCS_PRESENTATION
+      ? { authoringSurface: SURFACE_DOCS_PRESENTATION, pagesTruncated: false }
+      : { settingsOnly: true, pagesTruncated: true }),
+  };
+  for (const key of ["footer", "appearance", "presentation", "reusableBlocks", "articleEndTags", "articleEndOwnedImages"]) delete manifest[key];
+  Object.assign(manifest, baselines, { settingsPulledAt: new Date(now()).toISOString() });
+  const manifestContents = serializeManifest(manifest);
+  for (const { file, value } of snapshot.settingsDocuments) await writeWorkspaceJson(config.workspaceDir, file, value);
+  await writeWorkspaceFile(config.workspaceDir, MANIFEST_FILE_NAME, manifestContents);
+  onProgress("Refreshed the workspace presentation and kept its content inventory.");
+  return successResult(VERB_PULL, siteId, { settingsOnly: true, settings: pullSettingsResult(snapshot) });
+}
+
 export async function pull(invocation) {
-  const { client, config, siteId, surface, now, onProgress } = await openSession(invocation);
+  const session = await openSession(invocation);
+  const { client, config, siteId, surface, now, onProgress } = session;
   // A page names its forms by id on the site and by key in the workspace (TR01216). The
-  // site's forms are read once, and only when a page body places one.
+  // catalog covers every page. Older sites only need a forms read if a page places one.
+  let pageBlockCatalog;
   let formKeys;
   const workspaceBodyFromPage = async (page, listedTemplateType) => {
-    const body = workspaceDocumentFromPage(page, listedTemplateType);
+    const body = normalizeReusablePlacements(workspaceDocumentFromPage(page, listedTemplateType));
     if (body === undefined || !placesFormIds(body)) return body;
-    formKeys ??= readFormIndex(client, siteId).then((index) => index.keyById);
+    formKeys ??= readFormIndex(client, siteId, pageBlockCatalog?.forms).then((index) => index.keyById);
     return withFormKeys(body, await formKeys);
   };
   await ensureWorkspaceRoot(config);
 
   await requireWorkspaceBelongsToSite(config.workspaceDir, siteId);
+  if (invocation.settingsOnly) return await pullSettingsOnly(session);
 
   const { registry, pending: pendingEntries } = await readSourceRegistry(config.workspaceDir, siteId);
   const pendingPaths = await requireCarriablePendingEntries(config.workspaceDir, pendingEntries);
@@ -965,6 +1134,8 @@ export async function pull(invocation) {
     } else {
       onProgress("Listing the site's pages.");
       ({ pages, truncated } = await listSitePages(client, siteId, { onProgress }));
+      const catalog = await getSitePageBlockCatalog(client, siteId);
+      if (catalog?.forms !== undefined || catalog?.definitions !== undefined) pageBlockCatalog = catalog;
     }
     const live = pages.filter((summary) => !isGonePage(summary));
     const authorable = live.filter((summary) => isAuthorableTemplateType(summary.templateType));
@@ -996,6 +1167,7 @@ export async function pull(invocation) {
       const remoteHash = canonicalDocumentHash(body);
       const sourceBodyHash = supportsAuthoredTagWireType(summary.templateType) ? remoteHash : undefined;
       const revision = normalizePageBodyRevision(page.bodyRevision);
+      const formHash = revision === undefined ? undefined : formPresentationHash(body);
       const displayDate = trackedDisplayDate(page, summary.templateType);
       const displayAuthor = trackedDisplayAuthor(page, summary.templateType);
       const showOnProfile = trackedShowOnProfile(page, summary.templateType);
@@ -1017,9 +1189,11 @@ export async function pull(invocation) {
             }),
             ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
             ...(revision === undefined ? {} : { revision }),
+            ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...(displayDate === undefined ? {} : { displayDate }),
             ...(displayAuthor === undefined ? {} : { displayAuthor }),
             ...(showOnProfile === undefined ? {} : { showOnProfile }),
+            ...(page.articleEnd === undefined ? {} : { articleEnd: page.articleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
             ...(confirmedTags === undefined ? {} : {
               authoredTagRevision: confirmedTags.revision,
@@ -1094,7 +1268,7 @@ export async function pull(invocation) {
     }
     const retiredFiles = retiredGeneratedSources.map((source) => source.file);
     requireNoPendingCollisions(pendingEntries, { live, tracked, truncated, retiredFiles, effectivePaths: pendingPaths });
-    requireManifestRoom(pendingEntries, live);
+    requireManifestRoom(pendingEntries, live, pageBlockCatalog);
     const keptPendingEntries = pendingEntries;
     const pageFiles = assignPageFiles(
       authorable,
@@ -1177,97 +1351,7 @@ export async function pull(invocation) {
       }
     }
 
-    // Project every settings response before the first workspace write. Theme
-    // decoding is a wire-contract check and can fail on malformed stored data;
-    // discovering that after page bodies were written would strand an
-    // unbound workspace that the next pull must refuse for safety.
-    //
-    // The four groups and the presentation revision `theme push` is fenced by
-    // (TR00807) come from one read: the presentation snapshot carries the
-    // groups' documents exactly as the revision covers them, so the baseline
-    // the manifest records is the revision of the documents the workspace
-    // holds. Four per-group reads followed by a revision read would pair
-    // whatever the groups held with whatever the revision had become by then,
-    // and a push fenced by that baseline could overwrite an edit the workspace
-    // never saw. The per-group reads remain for a Taproot that predates the
-    // snapshot (404) and for a credential that cannot read it (403): both
-    // record no baseline, and `theme push` refuses toward a pull that does.
-    let presentation;
-    onProgress("Reading the presentation snapshot.");
-    try {
-      presentation = await getSitePresentation(client, siteId);
-    } catch (error) {
-      if (
-        error instanceof ApiError
-        && error.refusalKind() === REFUSAL_UNCLASSIFIED
-        && error.httpStatus === 404
-      ) {
-        onProgress(
-          "This Taproot does not serve the atomic presentation save yet; the settings groups are read one at a "
-            + "time, the manifest records no presentation baseline, and 'theme push' will refuse until it is "
-            + "pulled from a Taproot that does.",
-        );
-      } else if (
-        error instanceof ApiError
-        && (error.refusalKind() === REFUSAL_UNCLASSIFIED
-          || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
-        && error.httpStatus === 403
-      ) {
-        onProgress(
-          "The presentation snapshot is not readable by this credential; the settings groups are read one at a "
-            + "time and the manifest records no presentation baseline.",
-        );
-      } else {
-        throw error;
-      }
-    }
-    const presentationRevision = presentation?.revision;
-
-    const pulledSettings = [];
-    const skippedSettings = [];
-    const settingsDocuments = [];
-    let pulledFooter;
-    const pulledAppearance = {};
-    for (const group of SETTINGS_GROUPS) {
-      let response;
-      if (presentation !== undefined) {
-        response = presentation;
-      } else {
-        onProgress(`Reading settings group ${group.settingsType}.`);
-        try {
-          response = await getSettingsGroup(client, siteId, group.settingsType);
-        } catch (error) {
-          if (
-            error instanceof ApiError
-            && (error.refusalKind() === REFUSAL_UNCLASSIFIED
-              || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
-            && UNAVAILABLE_SETTINGS_STATUSES.has(error.httpStatus)
-          ) {
-            onProgress(`Settings group ${group.settingsType} is not readable by this credential; skipping it.`);
-            skippedSettings.push(group.settingsType);
-            continue;
-          }
-          throw error;
-        }
-      }
-      const file = `${SETTINGS_DIRECTORY}/${group.file}`;
-      const projected = projectSettingsGroup(group, response);
-      settingsDocuments.push({
-        file,
-        value: {
-          settingsType: group.settingsType,
-          entityId: siteId,
-          settings: projected,
-        },
-      });
-      if (group.settingsType === SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES) {
-        pulledFooter = projected.footerSettings;
-      }
-      if (APPEARANCE_SETTINGS_TYPES.includes(group.settingsType)) {
-        pulledAppearance[group.settingsType] = projected;
-      }
-      pulledSettings.push({ settingsType: group.settingsType, file });
-    }
+    const settingsSnapshot = await readPullSettings(client, siteId, onProgress);
 
     // Phase one: the pages whose source this workspace already tracks. They are
     // the only ones a remote edit can collide with, and the collision has to be
@@ -1338,6 +1422,7 @@ export async function pull(invocation) {
       const sourceBytes = await readWorkspaceFile(config.workspaceDir, source.file, WORKSPACE_LIMITS.documentBytes);
       const sourceHash = workspaceContentHash(sourceBytes);
       const revision = normalizePageBodyRevision(page.bodyRevision);
+      const formHash = revision === undefined ? undefined : formPresentationHash(body);
       // The revision is the site's own statement about its stored state, so it
       // moves for a real edit to the body, title, path, or description and for
       // nothing else. The body hash cannot make that distinction: every read
@@ -1378,12 +1463,12 @@ export async function pull(invocation) {
       const showOnProfileChanged = remoteShowOnProfile !== undefined
         && source.baseline?.showOnProfile !== undefined
         && source.baseline.showOnProfile !== remoteShowOnProfile;
-      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged || showOnProfileChanged;
+      const markdown = source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN;
+      const remoteArticleEnd = page.articleEnd;
       // Markdown is one-way, so a Markdown source can never be rewritten from
       // the site's document and is always kept. A ProseMirror source can be
       // refreshed — but only over content the author has not edited since the
       // last pull, because that edit is work no push has sent yet.
-      const markdown = source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN;
       // With no recorded hash to compare against, "unchanged" is not a safe
       // default for a ProseMirror source: it schedules a refresh straight over
       // whatever the file actually holds, and three states reach here — a
@@ -1436,7 +1521,18 @@ export async function pull(invocation) {
       const generatedPage = isGeneratedTemplateType(summary.templateType);
       const metadataEdited = metadataEditedLocally(source, summary.templateType);
       const keepLocal = markdown || localChanged;
-      const conflicted = markdown ? remoteChanged : (localChanged || metadataEdited) && remoteChanged;
+      const localArticleEnd = () => markdown
+        ? markdownSourceArticleEnd(sourceBytes, source.file)
+        : localDocument !== undefined && (localDocument.articleEnd === undefined || typeof localDocument.articleEnd === "boolean")
+        ? localDocument.articleEnd !== false
+        : undefined;
+      const articleEndChanged = remoteArticleEnd !== undefined && (
+        source.baseline?.articleEnd === undefined
+          ? keepLocal && localArticleEnd() !== remoteArticleEnd
+          : source.baseline.articleEnd !== remoteArticleEnd
+      );
+      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged || showOnProfileChanged || articleEndChanged;
+      const conflicted = (keepLocal || metadataEdited) && remoteChanged;
       const reconciled = reconcileTrackedTags({
         source, projection: tagProjection, sourceBytes, localDocument, markdown,
         localChanged: localChanged || !localKnown, conflicted,
@@ -1513,9 +1609,12 @@ export async function pull(invocation) {
               }),
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
+            // A kept source saw the remote copy only if its previous baseline recorded it.
+            ...(formHash === undefined || formHash !== source.baseline?.formPresentationHash ? {} : { formPresentationHash: formHash }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
+            ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           }
           : {
@@ -1530,9 +1629,11 @@ export async function pull(invocation) {
             }),
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
+            ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
+            ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           },
         // A conflict preserves the site's version whatever kept the source: the
@@ -1567,6 +1668,7 @@ export async function pull(invocation) {
             || observed.displayAuthor === remoteDisplayAuthor)
           && (remoteShowOnProfile === undefined || observed.showOnProfile === undefined
             || observed.showOnProfile === remoteShowOnProfile)
+          && (remoteArticleEnd === undefined || observed.articleEnd === remoteArticleEnd)
           && (revision === undefined
             ? observed.revision === undefined && observed.remoteHash === remoteHash
             : observed.revision === revision);
@@ -1607,6 +1709,8 @@ export async function pull(invocation) {
             observedDisplayDate: remoteDisplayDate,
             observedDisplayAuthor: remoteDisplayAuthor,
             observedShowOnProfile: remoteShowOnProfile,
+            observedArticleEnd: remoteArticleEnd,
+            observedFormPresentationHash: revision === undefined ? undefined : formHash ?? null,
             observedRevisionFile: internalPageObservedRevisionFile(summary.pageId),
           });
         }
@@ -1676,6 +1780,8 @@ export async function pull(invocation) {
           ...(conflict.observedDisplayDate === undefined ? {} : { displayDate: conflict.observedDisplayDate }),
           ...(conflict.observedDisplayAuthor === undefined ? {} : { displayAuthor: conflict.observedDisplayAuthor }),
           ...(conflict.observedShowOnProfile === undefined ? {} : { showOnProfile: conflict.observedShowOnProfile }),
+          ...(conflict.observedArticleEnd === undefined ? {} : { articleEnd: conflict.observedArticleEnd }),
+          ...(conflict.observedFormPresentationHash === undefined ? {} : { formPresentationHash: conflict.observedFormPresentationHash }),
           ...(conflict.differences === undefined ? {} : { differences: conflict.differences }),
         });
       }
@@ -1783,7 +1889,7 @@ export async function pull(invocation) {
       );
     }
 
-    for (const document of settingsDocuments) {
+    for (const document of settingsSnapshot.settingsDocuments) {
       await writeWorkspaceJson(config.workspaceDir, document.file, document.value);
     }
 
@@ -1807,22 +1913,9 @@ export async function pull(invocation) {
       pagesTruncated: truncated,
       ...(navigation === undefined ? {} : { navigation: navigationManifestEntry(navigation) }),
       ...(redirectMap === undefined ? {} : { redirects: redirectsManifestEntry(redirectMap) }),
-      settings: pulledSettings,
-      settingsSkipped: skippedSettings,
-      ...(pulledFooter === undefined ? {} : { footer: footerManifestEntry(pulledFooter) }),
-      ...(
-        APPEARANCE_SETTINGS_TYPES.every((settingsType) => pulledAppearance[settingsType] !== undefined)
-          ? { appearance: appearanceManifestEntry(pulledAppearance) }
-          : {}
-      ),
-      ...(presentationRevision === undefined ? {} : {
-        presentation: presentationManifestEntry(
-          presentationRevision, presentation.sitePublishingPreferences?.tagDestinations,
-          tagDestinationCatalogSlugs(presentation.tagDestinationCatalog),
-          presentation.sitePublishingPreferences?.recipeMetadataDestinations,
-        ),
-      }),
+      ...pulledSettingsBaselines(settingsSnapshot),
       ...(formsBaseline === undefined ? {} : { forms: formsBaseline }),
+      ...(pageBlockCatalog === undefined ? {} : { pageBlockCatalog }),
       ...(marketingBaseline === undefined ? {} : { [MARKETING_MANIFEST_KEY]: marketingBaseline }),
       pages: [...manifestPages, ...keptPendingEntries],
       ...(retiredGeneratedSources.length === 0 ? {} : { retiredGeneratedSources }),
@@ -1896,11 +1989,7 @@ export async function pull(invocation) {
             members: authorListing.members.length,
           },
         }),
-      settings: {
-        pulled: pulledSettings.map((entry) => entry.settingsType),
-        skipped: skippedSettings,
-        files: pulledSettings.map((entry) => entry.file),
-      },
+      settings: pullSettingsResult(settingsSnapshot),
     });
     // Files left behind by generated pages the site no longer has, so an agent reading only JSON can delete them
     // (TR01433). Absent when there are none; fitted into the bytes the result has left, since the workspace was

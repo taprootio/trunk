@@ -52,7 +52,7 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   assert.deepEqual(packageJson.scripts, { test: "node --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
-  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.10.0", mediabunny: "1.61.1" });
+  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.12.0", mediabunny: "1.61.1" });
   assert.equal(packageJson.devDependencies, undefined);
   // The public release identity (TR00635). The Trunk stager refuses a package
   // without public access, provenance, and the public repository pointer, and
@@ -123,6 +123,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/appearance-contract.js",
     "src/article-appearance.js",
     "src/article-appearance.json",
+    "src/article-end-settings.js",
     // The one durable single-file write (TR00645), shared by the workspace and
     // the credential store so the fsync/rename discipline exists once.
     "src/atomic-file.js",
@@ -160,7 +161,10 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/content/button-styles.js",
     "src/content/component-urls.js",
     "src/content/components.js",
+    "src/content/cta-decoration-paint.js",
     "src/content/external-link.js",
+    "src/content/form-placement-presentation.js",
+    "src/content/form-placement-presentation.json",
     "src/content/free-form-columns.js",
     "src/content/free-form-section-registry.json",
     "src/content/free-form-sections.js",
@@ -182,6 +186,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // the credential store that lives outside every repository, and the verbs
     // that manage it and the site selection it enables.
     "src/credentials.js",
+    "src/cta-artwork-warnings.js",
     "src/delivery-browser.js",
     "src/delivery-check.js",
     "src/display-scale.js",
@@ -231,6 +236,9 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/navigation-readiness.js",
     "src/navigation-workspace.js",
     "src/output.js",
+    "src/page-article-end.js",
+    "src/page-block-catalog.js",
+    "src/page-form-presentation.js",
     "src/page-metadata.js",
     "src/page-structure-checks.js",
     "src/page-tag-badge-modes.js",
@@ -248,6 +256,8 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/redirects-workspace.js",
     "src/reference-help.js",
     "src/reserved-paths.js",
+    "src/reusable-blocks.js",
+    "src/reusable-placements.js",
     "src/session.js",
     "src/setting-reference.js",
     "src/settings-catalog.js",
@@ -300,6 +310,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/verbs/media-images.js",
     "src/verbs/media-upload.js",
     "src/verbs/nav-push.js",
+    "src/verbs/pages-blocks-pull.js",
     "src/verbs/pages-delete.js",
     "src/verbs/pages-meta-set.js",
     "src/verbs/pages-push.js",
@@ -372,6 +383,8 @@ test("an installed copy pruned of examples/ still runs every verb and degrades o
   // this case exists to catch; execFileSync throws on a non-zero exit.
   assert.equal(runPruned(root, ["--version"]).trim(), CLI_VERSION);
   assert.match(runPruned(root, ["help", "settings"]), /default seeded light theme/u);
+  assert.match(runPruned(root, ["help", "pages"]), /pages blocks pull/u);
+  assert.match(runPruned(root, ["pages", "blocks", "pull", "--help"]), /workspace manifest/u);
   // A second workflow topic, whose example is a literal in the source, renders
   // unchanged: the degradation is scoped to the shipped file.
   assert.ok(runPruned(root, ["help", "nav"]).includes("\n\nExample:\n"));

@@ -173,7 +173,7 @@ test("theme help publishes the installed settable properties, including shared h
       "--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color",
       ...(reference.espalierVersion !== "7.3.0"
         ? ["--esp-badge-link-color", "--esp-badge-link-focus-color", "--esp-badge-link-hover-color"] : []),
-      ...(["7.6.0", "7.7.0", "7.8.0", "7.9.0", "7.10.0"].includes(reference.espalierVersion) ? [
+      ...(["7.6.0", "7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.11.0", "7.12.0"].includes(reference.espalierVersion) ? [
         "--esp-badge-link-focus-ring-color",
         ...["link", "link-hover", "link-focus"].flatMap(state =>
           ["background", "border-color"].map(property => `--esp-badge-${state}-${property}`)
@@ -1175,6 +1175,18 @@ test("footer logoVariant is strict for authoring and tolerant only for stored re
   const reference = getFooterReference();
   assert.ok(reference.messages.find(message => message.name === "FooterSettings").fields.some(field => field.name === "logoVariant"));
   assert.match(formatPresentationReference(getAppearanceReference()), /Light-background logo/u);
+});
+
+test("theme help names the independent preformatted code properties and describes long lines", () => {
+  const reference = getThemeReference();
+  const entries = new Set(reference.componentProperties.map(property => property.name));
+  const guidance = reference.workflow.find(step => step.includes("--esp-pre-background"));
+  assert.ok(guidance);
+  for (const name of ["--esp-pre-background", "--esp-pre-color", "--esp-pre-shadow"]) {
+    assert.ok(entries.has(name), name);
+    assert.ok(guidance.includes(name), name);
+  }
+  assert.match(guidance, /Long lines scroll inside the code block/u);
 });
 
 test("theme help explains the status-color rule, the context limit and statusWarningPaints", async () => {

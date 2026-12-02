@@ -11,6 +11,7 @@ import { validateWorkspacePageDocument } from "../src/verbs/pages-push.js";
 const SITE_ID = "aaaa1111-bbbb-4111-8111-cccc11111111";
 const PAGE_ID = "bbbb2222-cccc-4222-8222-dddd22222222";
 const IMAGE_ID = "cccc3333-dddd-4333-8333-eeee33333333";
+const DARK_ART_IMAGE_ID = "dddd4444-eeee-4444-8444-ffff44444444";
 const KEY = "tr_fixture_image_description_roundtrip";
 const paragraph = text => ({ type: "paragraph", content: [{ type: "text", text }] });
 const component = (componentType, data) => ({ type: "componentBlock", attrs: { componentType, componentData: JSON.stringify(data) } });
@@ -30,7 +31,16 @@ function hydratedBody(defaultText = "Shared default", revision = "3") {
     component("image-banner", { image: image("inherit"), altText: defaultText, descriptionMode: "inherit",
       defaultDescription: defaultText, descriptionRevision: revision, overlayText: "Visible banner heading" }),
     component("hero-section", { title: "Hero", primaryAction: { label: "Read", url: "/story" }, media: image("decorative") }),
-    component("cta", { mediaImage: image("custom", "CTA context") }),
+    component("cta", {
+      mediaImage: image("custom", "CTA context"),
+      decoration: {
+        image: image("decorative"),
+        darkImage: { ...image("decorative"), imageId: DARK_ART_IMAGE_ID },
+        paint: "original",
+        artScrim: 0.7,
+        hideAtCompact: true,
+      },
+    }),
     component("feature-grid", { items: [{ title: "Feature", icon: image("inherit") }] }),
     component("testimonial", { items: [{ quote: "A review", authorName: "Reader", authorImage: image("custom", "Portrait context") }] }),
     component("card-grid", { cards: [{ title: "Card", image: image("inherit") }] }),
@@ -70,6 +80,7 @@ async function fixture(context) {
       state.writes.push(JSON.parse(options.body));
       return reply({ ...summary(), bodyRevision: `sha256:${"b".repeat(64)}` });
     }
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/page-block-catalog`) return reply({}, 404);
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/navigation`) return reply({ navItems: [], revision: "e".repeat(64) });
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authors`) return reply({ authors: [], members: [] });
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/redirects`) return reply({ code: 5 }, 404);
@@ -100,6 +111,9 @@ function assertAuthoredImages(document) {
   const images = [...inline, blocks["image-banner"].image, blocks["hero-section"].media, blocks.cta.mediaImage,
     blocks["feature-grid"].items[0].icon, blocks.testimonial.items[0].authorImage, blocks["card-grid"].cards[0].image];
   assert.equal(blocks.cta.mediaImage.alt, "CTA context");
+  assert.deepEqual([blocks.cta.decoration.image.imageId, blocks.cta.decoration.darkImage.imageId], [IMAGE_ID, DARK_ART_IMAGE_ID]);
+  assert.deepEqual([blocks.cta.decoration.paint, blocks.cta.decoration.artScrim, blocks.cta.decoration.hideAtCompact], ["original", 0.7, true]);
+  images.push(blocks.cta.decoration.image, blocks.cta.decoration.darkImage);
   assert.equal(blocks.testimonial.items[0].authorImage.alt, "Portrait context");
   assert.equal(blocks["hero-section"].media.alt, "");
   const section = document.content.find(node => node.type === "section");

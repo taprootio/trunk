@@ -23,6 +23,7 @@ import {
   VERB_MEDIA_IMAGES_GET,
   VERB_MEDIA_IMAGES_DESCRIBE,
   VERB_NAV_PUSH,
+  VERB_PAGES_BLOCKS_PULL,
   VERB_PAGES_DELETE,
   VERB_PAGES_META_SET,
   VERB_PAGES_PUSH,
@@ -66,6 +67,7 @@ import { marketingPush } from "./marketing-push.js";
 import { mediaUpload } from "./media-upload.js";
 import { mediaImagesDescribe, mediaImagesGet, mediaImagesList } from "./media-images.js";
 import { navPush } from "./nav-push.js";
+import { pagesBlocksPull } from "./pages-blocks-pull.js";
 import { pagesDelete } from "./pages-delete.js";
 import { pagesMetaSet } from "./pages-meta-set.js";
 import { pagesPush } from "./pages-push.js";
@@ -173,6 +175,7 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_PULL]: pull,
   [VERB_PAGES_PUSH]: pagesPush,
   [VERB_PAGES_META_SET]: pagesMetaSet,
+  [VERB_PAGES_BLOCKS_PULL]: pagesBlocksPull,
   [VERB_PAGES_DELETE]: pagesDelete,
   [VERB_AUTHORS_LIST]: authorsList,
   [VERB_AUTHORS_ADD]: authorsAdd,

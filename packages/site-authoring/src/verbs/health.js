@@ -13,6 +13,7 @@ import {
   buildImageFinding,
   buildPageFindings,
   filesByPageId,
+  imageFindingNewSinceProduction,
   mergeAlts,
   productionKeys,
   reportHealthProgress,
@@ -120,19 +121,19 @@ export async function readSiteHealthReport({
   stagedDeploymentId,
   budgets,
 }) {
-  const production = await getSiteHealth(client, siteId);
+  const staging = environment === DEPLOY_TARGET_STAGING;
+  const production = await getSiteHealth(client, siteId, { includeImagePageResourceIds: staging });
   let report = production;
-  if (environment === DEPLOY_TARGET_STAGING) {
+  if (staging) {
     const releaseId = stagedDeploymentId ?? production.stagedDeploymentId;
     if (releaseId === undefined) return unavailable("not_checked", environment);
-    report = await getSiteHealth(client, siteId, { deploymentId: releaseId });
+    report = await getSiteHealth(client, siteId, { deploymentId: releaseId, includeImagePageResourceIds: true });
   }
   const available = ["complete", "incomplete"].includes(report.status) && Boolean(report.deploymentId);
   if (!available) return unavailable(report.status, environment);
 
   const manifest = await readManifest(config.workspaceDir, siteId, { required: false });
   const fileByPageId = filesByPageId(manifest);
-  const staging = environment === DEPLOY_TARGET_STAGING;
   const keys = staging ? productionKeys(production) : undefined;
   const findings = buildPageFindings(report, { fileByPageId, keys, environment });
 
@@ -165,6 +166,7 @@ export async function readSiteHealthReport({
     imageFindings = report.images.map((stored) => {
       const record = records.get(stored.imageId);
       const isFailed = failed.has(stored.imageId);
+      const newSinceProduction = imageFindingNewSinceProduction(stored, keys?.images);
       return {
         ...buildImageFinding({
           imageId: stored.imageId,
@@ -176,12 +178,13 @@ export async function readSiteHealthReport({
           affectedPages: resolveAffectedPages(stored.affectedPages, fileByPageId),
           environment,
         }),
-        ...(keys === undefined ? {} : { newSinceProduction: !keys.images.has(stored.imageId) }),
+        ...(newSinceProduction === undefined ? {} : { newSinceProduction }),
       };
     });
   }
 
   const compared = keys !== undefined;
+  const imageIdentityComplete = !compared || imageFindings.every((item) => item.newSinceProduction !== undefined);
   reportHealthProgress(onProgress, {
     environment,
     checkedAt: report.checkedAt,
@@ -189,6 +192,7 @@ export async function readSiteHealthReport({
     findings,
     imageFindings,
     compared: staging ? compared : undefined,
+    imageIdentityComplete,
   });
   const keptFindings = boundedByBytes(findings, budgets.findings);
   const keptImages = boundedByBytes(imageFindings, budgets.imageFindings);
@@ -215,7 +219,8 @@ export async function readSiteHealthReport({
             comparedTo: "production",
             compared: true,
             newFindings: findings.filter((item) => item.newSinceProduction).length,
-            newImageFindings: imageFindings.filter((item) => item.newSinceProduction).length,
+            newImageFindings: imageFindings.filter((item) => item.newSinceProduction === true).length,
+            ...(imageIdentityComplete ? {} : { imageIdentityComplete: false }),
           }
           : {
             comparedTo: "production",

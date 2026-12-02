@@ -62,10 +62,10 @@ export async function readFooterWorkspaceContext(workspaceDir, siteId) {
 
 /** Collect the identities present in the available, site-bound inventory. */
 export function appearanceResourceIds(manifest, mediaManifest) {
-  const knownPageResourceIds = manifest === undefined
+  const knownPageResourceIds = manifest === undefined || manifest.settingsOnly === true
     ? undefined
     : new Set(manifest.pages.map((page) => page?.resourceId).filter(isCanonicalUuid));
-  const imageIds = [manifest?.footer?.imageIds, manifest?.appearance?.imageIds]
+  const imageIds = [manifest?.footer?.imageIds, manifest?.appearance?.imageIds, manifest?.reusableBlocks?.imageIds, manifest?.articleEndOwnedImages]
     .flatMap((ids) => Array.isArray(ids) ? ids : []);
   const knownImageIds = new Set([
     ...imageIds,
@@ -89,7 +89,7 @@ export async function advanceFooterManifest(
   siteId,
   footerSettings,
   expectedDraftHash,
-  { presentationRevision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations } = {},
+  { presentationRevision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations, reusableBlocks, articleEndTags, articleEndOwnedImages } = {},
 ) {
   const manifest = await readManifest(workspaceDir, siteId);
   const prior = requireFooterMetadata(manifest);
@@ -112,6 +112,10 @@ export async function advanceFooterManifest(
   if (presentationRevision !== undefined) {
     manifest.presentation = presentationManifestEntry(presentationRevision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations);
   }
+  if (reusableBlocks !== undefined) manifest.reusableBlocks = reusableBlocks;
+  if (articleEndTags !== undefined) manifest.articleEndTags = articleEndTags;
+  if (articleEndOwnedImages?.length === 0) delete manifest.articleEndOwnedImages;
+  else if (articleEndOwnedImages !== undefined) manifest.articleEndOwnedImages = articleEndOwnedImages;
   await writeManifest(workspaceDir, manifest);
   return hash;
 }

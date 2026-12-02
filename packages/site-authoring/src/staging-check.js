@@ -1,11 +1,57 @@
-import { getSiteRedirectMap, mintStagingPreviewHandoff } from "./api.js";
-import { CLI_BINARY_NAME } from "./constants.js";
-import { sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
+import { getStagedSiteRedirectMap, mintStagingPreviewHandoff } from "./api.js";
+import { boundedByBytes } from "./session.js";
+import { CLI_BINARY_NAME, LIMITS } from "./constants.js";
+import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 
 const COOKIE = "__Host-taproot_staging_preview";
 const CHECK = "__taproot_preview_check";
 const TIMEOUT = 5_000;
 const REPORT_BYTES = 28_000;
+const IDENTITY_ATTRIBUTE = /\sdata-review-identity="([^"]{1,200})"/u;
+
+/** The release a staged HTML document says it came from, or null when it names none. */
+export function parseServedStagingRelease(html) {
+  const attribute = IDENTITY_ATTRIBUTE.exec(html)?.[1];
+  if (attribute === undefined) return null;
+  try {
+    const identity = JSON.parse(attribute.replaceAll("&quot;", "\""));
+    if (Array.isArray(identity) && identity.length === 2 && identity[0] === "staging" && isCanonicalUuid(identity[1])) {
+      return identity[1];
+    }
+  } catch {
+    // An unreadable stamp is the same as no stamp.
+  }
+  return null;
+}
+
+/**
+ * The release a staged response names, reading at most `maximumBytes` of its body and
+ * stopping at the first stamp. A body past the bound is cut, which loses the stamp rather
+ * than memory.
+ */
+export async function readServedStagingRelease(response, maximumBytes = LIMITS.stagingServedPageBytes) {
+  return parseServedStagingRelease(await readBoundedText(response, maximumBytes));
+}
+
+async function readBoundedText(response, maximumBytes) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+      if (bytes >= maximumBytes || IDENTITY_ATTRIBUTE.test(text)) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return text;
+}
 
 async function send(client, url, cookie, signal, userAgent) {
   return await client.fetch(url, {
@@ -79,28 +125,51 @@ function safeLocation(value) {
   return sanitizeDiagnostic(value, "");
 }
 
-/** Check the current redirect-map revision at the real edge from the Node CLI. */
-export async function checkStagingRedirects(client, siteId, onProgress, now) {
-  const map = await getSiteRedirectMap(client, siteId);
+function stagingRoute(origin, route) {
+  if (
+    !route.startsWith("/") || route.startsWith("//") || route.includes("\\")
+    || /[?#\u0000-\u001f\u007f]/u.test(route)
+  ) throw unavailable();
+  const url = new URL(route, `${origin}/`);
+  if (
+    url.origin !== origin || url.pathname !== route || url.username || url.password || url.hash
+    || [...url.searchParams.keys()].some((key) => key.startsWith("__taproot_preview_"))
+  ) throw unavailable();
+  return url;
+}
+
+async function readRedirectCheckRelease(client, origin, path, cookie, signal, allowNotFound) {
+  const response = await send(client, stagingRoute(origin, path).href, cookie, signal, "taproot-site/staging-redirect-release-check");
+  if (response.status === 200 || (allowNotFound && response.status === 404)) return await readServedStagingRelease(response);
+  await response.body?.cancel().catch(() => {});
+  return null;
+}
+
+/** Check the acknowledged staging redirect map at the edge. */
+export async function checkStagingRedirects(client, siteId, onProgress, now, expectedDeploymentId) {
+  const map = await getStagedSiteRedirectMap(client, siteId);
+  if (expectedDeploymentId !== undefined && expectedDeploymentId !== map.deploymentId) {
+    throw new SiteAuthoringError("staging.release_changed", "A different staging deployment is acknowledged now. Review the current stage.");
+  }
   const handoff = await mintStagingPreviewHandoff(client, siteId, { now });
   const signal = client.timeoutSignal(90_000);
   const cookie = await authorize(client, handoff, signal);
   const origin = new URL(handoff.stagingUrl).origin;
+  const waitingPath = map.pathsWaitingForMove[0];
+  const allowNotFound = waitingPath === undefined;
+  let releasePath = waitingPath ?? "/";
+  let servedBefore = await readRedirectCheckRelease(client, origin, releasePath, cookie, signal, allowNotFound);
+  if (servedBefore === null && allowNotFound) {
+    releasePath = "/404.html";
+    servedBefore = await readRedirectCheckRelease(client, origin, releasePath, cookie, signal, allowNotFound);
+  }
   const rows = new Array(map.entries.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(8, map.entries.length) }, async () => {
     while (next < map.entries.length) {
       const index = next++;
       const entry = map.entries[index];
-      if (
-        !entry.path.startsWith("/") || entry.path.startsWith("//") || entry.path.includes("\\")
-        || /[?#\u0000-\u001f\u007f]/u.test(entry.path)
-      ) throw unavailable();
-      const url = new URL(entry.path, `${origin}/`);
-      if (
-        url.origin !== origin || url.pathname !== entry.path || url.username || url.password || url.hash
-        || [...url.searchParams.keys()].some((key) => key.startsWith("__taproot_preview_"))
-      ) throw unavailable();
+      const url = stagingRoute(origin, entry.path);
       let row;
       try {
         const response = await request(client, url.href, cookie, signal);
@@ -134,11 +203,19 @@ export async function checkStagingRedirects(client, siteId, onProgress, now) {
       );
     }
   }));
-  const latest = await getSiteRedirectMap(client, siteId);
-  const revisionUnchanged = latest.revision === map.revision;
+  const servedAfter = await readRedirectCheckRelease(client, origin, releasePath, cookie, signal, allowNotFound);
+  const stagingReleaseVerified = servedBefore === map.outputReleaseId && servedAfter === map.outputReleaseId;
+  const latest = await getStagedSiteRedirectMap(client, siteId);
+  const revisionUnchanged = latest.deploymentId === map.deploymentId && latest.outputReleaseId === map.outputReleaseId
+    && latest.revision === map.revision;
+  const waitingPaths = boundedByBytes(map.pathsWaitingForMove.map((path) => sanitizeDiagnostic(path, "")), 4096);
+  const waitingForMove = map.pathsWaitingForMove.length === 0 ? undefined : {
+    total: map.pathsWaitingForMove.length,
+    ...waitingPaths,
+  };
   const failed = rows.filter((row) => !row.matches).length;
   const items = [];
-  let bytes = 2;
+  let bytes = 2 + (waitingForMove === undefined ? 0 : Buffer.byteLength(JSON.stringify(waitingForMove), "utf8"));
   // Include failures first when a large map exceeds the JSON output budget.
   for (const row of [...rows.filter((row) => !row.matches), ...rows.filter((row) => row.matches)]) {
     const size = Buffer.byteLength(JSON.stringify(row), "utf8") + 1;
@@ -152,11 +229,13 @@ export async function checkStagingRedirects(client, siteId, onProgress, now) {
     redirects: {
       revision: map.revision,
       revisionUnchanged,
+      stagingReleaseVerified,
+      ...(waitingForMove === undefined ? {} : { waitingForMove }),
       total: rows.length,
       checked: rows.length,
       matched: rows.length - failed,
       failed,
-      verified: revisionUnchanged && failed === 0,
+      verified: stagingReleaseVerified && revisionUnchanged && failed === 0,
       items,
       ...(items.length < rows.length ? { itemsTruncated: true } : {}),
     },
@@ -192,13 +271,21 @@ export async function inspectStagingPreview(
   siteId,
   onProgress,
   now,
-  { handoff = false, returnPath = "/" } = {},
+  { handoff = false, returnPath = "/", expectedDeploymentId } = {},
 ) {
   let routeCheck;
   let redirects;
   let stagingUrl;
   try {
-    ({ routeCheck, redirects, stagingUrl } = await checkStagingRedirects(client, siteId, onProgress, now));
+    ({ routeCheck, redirects, stagingUrl } = await checkStagingRedirects(client, siteId, onProgress, now, expectedDeploymentId));
+    if (!redirects.stagingReleaseVerified) {
+      onProgress("Warning: staging did not show the acknowledged release. Run 'taproot-site redirects check' once the new release is served.");
+    }
+    if (redirects.waitingForMove !== undefined) {
+      onProgress(
+        `${redirects.waitingForMove.total} redirect source(s) still serve a folder index. Stage the page moves to activate them.`,
+      );
+    }
     if (!redirects.verified) {
       onProgress(
         "Warning: staging redirects are not all verified. Check the reported mismatches against the staged release; run 'taproot-site redirects check' again once the deployment has completed.",

@@ -1,4 +1,6 @@
+import { assessReusablePlacements, REUSABLE_CATALOG_UNAVAILABLE } from "./reusable-placements.js";
 import { FREE_FORM_SECTION_REGISTRY, namedContext } from "./content/free-form-sections.js";
+import { isPlainObject } from "./content/vocabulary.js";
 import { SiteAuthoringError } from "./errors.js";
 import { problemsOf } from "./problems.js";
 import { contentDocuments } from "./typed-pages.js";
@@ -103,6 +105,50 @@ function skippedReport(skipped) {
   };
 }
 
+function contextSetting(settings, field, declaredContexts) {
+  if (!isPlainObject(settings)) return null;
+  const value = settings[field] === undefined ? "" : settings[field];
+  return typeof value === "string" && (value === "" || declaredContexts.has(value)) ? value : null;
+}
+
+/** Read only the fields needed for usage so an unrelated invalid setting cannot hide a context. */
+export function contextUsageSettings({ header, publishing }, declaredContexts) {
+  const footer = publishing?.footerSettings;
+  const footerContext = contextSetting(footer, "context", declaredContexts);
+  const enabled = footer?.enabled === undefined ? false : footer.enabled;
+  return {
+    header: contextSetting(header, "context", declaredContexts),
+    footer: footerContext === null || typeof enabled !== "boolean" ? null : enabled ? footerContext : "",
+    listingCards: contextSetting(publishing, "listingCardContext", declaredContexts),
+  };
+}
+
+/** Project the inventory for every selected context, including those with no uses or warnings. */
+export function projectContextUsage({ scope, contexts, settings, usage, skipped, reason, settingsOnly = false }) {
+  if (contexts.size === 0) return undefined;
+  const available = scope === "workspace" && !settingsOnly && reason === undefined;
+  const usedBySetting = (name, context) => name === null ? null : name === context;
+  return {
+    scope,
+    status: !available ? "unavailable" : skipped === undefined ? "complete" : "partial",
+    contexts: [...contexts].map((context) => {
+      const used = usage?.get(context);
+      return {
+        context,
+        usedBy: {
+          header: usedBySetting(settings.header, context),
+          footer: usedBySetting(settings.footer, context),
+          listingCards: usedBySetting(settings.listingCards, context),
+          sections: available ? used?.sections ?? 0 : null,
+          ctas: available ? used?.ctas ?? 0 : null,
+        },
+      };
+    }),
+    omitted: 0,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
 /**
  * The one builder of the context usage every verb reports: the counts and positions, the pages that could not be
  * counted with their first problem code, and, when the page inventory itself could not be read, why (TR01426).
@@ -148,6 +194,7 @@ export async function readWorkspaceContextUsage({
   content,
   contexts,
   themeContexts,
+  reusableDefinitions,
 }) {
   const counter = createContextUsageCounter({ header, footerSettings, listingCardContext, contexts });
   const manifestByFile = new Map(
@@ -178,7 +225,13 @@ export async function readWorkspaceContextUsage({
         content,
         getSharedThemeContexts: async () => themeContexts,
       });
-      counter.add(document, file);
+      const evaluated = assessReusablePlacements([{ file, document }], {
+        catalog: manifest?.pageBlockCatalog, workspaceDefinitions: reusableDefinitions,
+      });
+      const code = evaluated.problems[0]?.code
+        ?? (evaluated.unavailableFiles.length > 0 ? REUSABLE_CATALOG_UNAVAILABLE : undefined);
+      if (code === undefined) counter.add(evaluated.checkedPages[0].document, file);
+      else skipped.push({ file, code });
     } catch (error) {
       skipped.push({ file, code: firstProblemCode(error) });
     }

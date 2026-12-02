@@ -83,6 +83,13 @@ const FIELD_HELP = Object.freeze({
       + "the site's setting alone. Only true and false are accepted (pages.show_on_profile_invalid). The profile "
       + "changes after the page is published and its release goes live. A displayAuthor keeps a page apart entirely.",
   },
+  articleEnd: {
+    type: "true or false",
+    required: false,
+    description:
+      "Use false to hide the site's article-end call to action for this page. Omit the value or use true to follow the site rules. "
+      + "If the page already exists, pull its current preference before changing it.",
+  },
   coverImage: {
     type: "media reference",
     required: false,
@@ -127,6 +134,16 @@ const FIELD_HELP = Object.freeze({
   },
 });
 
+const ARTICLE_INTRO = "We parked at the end of the gravel road and walked the last mile.";
+const ARTICLE_TRANSITION = "The path forks just past the first footbridge.";
+const ARTICLE_CLOSE = "We reached the trailhead just as the sun cleared the ridge.";
+const ARTICLE_FORM = JSON.stringify({ formKey: "newsletter", layout: "compact" });
+const ARTICLE_CTA = JSON.stringify({
+  heading: "Plan your hike",
+  buttonText: "See the trail guide",
+  buttonUrl: "/trail-guide",
+});
+
 const ARTICLE_EXAMPLE = `---
 title: How we found the trailhead
 path: journal/how-we-found-the-trailhead
@@ -136,7 +153,19 @@ displayDate: 2023-06-18
 coverImage: media/trailhead.jpg
 ---
 
-We parked at the end of the gravel road and walked the last mile.
+${ARTICLE_INTRO}
+
+\`\`\`component:form
+${ARTICLE_FORM}
+\`\`\`
+
+${ARTICLE_TRANSITION}
+
+\`\`\`component:cta
+${ARTICLE_CTA}
+\`\`\`
+
+${ARTICLE_CLOSE}
 
 ![The trailhead at dawn](media/trailhead.jpg)
 `;
@@ -209,7 +238,8 @@ The espresso is excellent and the pastries sell out by ten.
 // The id `media upload` records for a file, shown here as a stand-in.
 const EXAMPLE_IMAGE_ID = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
 
-const PARAGRAPH = (text) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+const paragraphNode = (text) => ({ type: "paragraph", content: [{ type: "text", text }] });
+const PARAGRAPH = (text) => ({ type: "doc", content: [paragraphNode(text)] });
 
 function documentExample(template, extra, data) {
   return { template, ...extra, data };
@@ -219,12 +249,32 @@ const TYPE_DETAILS = Object.freeze({
   [TEMPLATE_ARTICLE]: {
     displayName: "Article",
     summary: "A dated post: a title, an optional cover image, and a rich-text body. The template for blog posts.",
-    body: "Everything after the front matter is the article body, in the same Markdown subset as a free-form page.",
+    body: "Everything after the front matter is the article body, in the same Markdown subset as a free-form page. "
+      + "Between paragraphs, open a Markdown fence with component:form and put {\"formKey\":\"newsletter\",\"layout\":\"compact\"} inside it. "
+      + "Use component:cta the same way for a call to action. Either component renders as a block at that position. "
+      + "See 'help component form', 'help component cta' and 'help forms'.",
+    note: "In .pm.json, put a componentBlock node in data.body.content between paragraphs. Set attrs.componentType "
+      + "to form or cta and attrs.componentData to the JSON string for its component fields. A compact Form block needs a required email and one consent field.",
     markdownExample: ARTICLE_EXAMPLE,
     documentExample: documentExample(
       TEMPLATE_ARTICLE,
       { displayDate: "2023-06-18", coverImageId: EXAMPLE_IMAGE_ID },
-      { body: PARAGRAPH("We parked at the end of the gravel road and walked the last mile.") },
+      {
+        body: {
+          type: "doc",
+          content: [
+            paragraphNode(ARTICLE_INTRO),
+            { type: "componentBlock", attrs: { componentType: "form", componentData: ARTICLE_FORM } },
+            paragraphNode(ARTICLE_TRANSITION),
+            { type: "componentBlock", attrs: { componentType: "cta", componentData: ARTICLE_CTA } },
+            paragraphNode(ARTICLE_CLOSE),
+            {
+              type: "taprootImage",
+              attrs: { imageId: EXAMPLE_IMAGE_ID, src: "", urls: [], alt: "The trailhead at dawn", width: 1600, height: 900 },
+            },
+          ],
+        },
+      },
     ),
     dataFields: ["body: ProseMirror document (required, not empty)", "place: UUID of a Taproot place (optional; \"\" clears it)"],
   },
@@ -542,7 +592,7 @@ function typedReference(type) {
           purpose: generated
             ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
               + "are the custom ones in data."
-            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, coverImageId?, tags?, data }. tags is "
+            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, articleEnd?, coverImageId?, tags?, data }. tags is "
               + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
               + "writes now. Title, path and description come from the manifest.",
           dataFields: Object.freeze(details.dataFields),

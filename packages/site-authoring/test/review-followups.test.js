@@ -10,7 +10,12 @@ import { SiteAuthoringError } from "../src/errors.js";
 import { appendAll, omittedAreas, omittedFileCodes, omittedProblemDigest, problemTotal, problemsError, problemsOf, withFullProblems } from "../src/problems.js";
 import { validateAndEncodeThemePair } from "../src/theme-validation.js";
 import { pageContextUsage } from "../src/verbs/validate.js";
-import { createContextUsageCounter, readWorkspaceContextUsage } from "../src/workspace-context-usage.js";
+import {
+  contextUsageSettings,
+  createContextUsageCounter,
+  projectContextUsage,
+  readWorkspaceContextUsage,
+} from "../src/workspace-context-usage.js";
 
 test("a skipped link's page path is made terminal-safe in the summary", () => {
   const text = describeSkippedLinks({
@@ -105,6 +110,99 @@ test("the reader counts against the theme it is given, not the styles file on di
     await rm(workspaceDir, { recursive: true, force: true });
   }
 });
+
+test("context usage projects complete, partial and unavailable workspace inventories", async (testContext) => {
+  const workspaceDir = await mkdtemp(path.join(tmpdir(), "usage-evidence-"));
+  testContext.after(() => rm(workspaceDir, { recursive: true, force: true }));
+  const pagesDir = path.join(workspaceDir, "pages");
+  await mkdir(pagesDir);
+  const contexts = new Set(["band", "empty"]);
+  const header = { context: "band" };
+  const footerSettings = { enabled: false, context: "band" };
+  const listingCardContext = "band";
+  const settings = contextUsageSettings({ header, publishing: { footerSettings, listingCardContext } }, contexts);
+  const read = async () => {
+    const scan = await readWorkspaceContextUsage({
+      workspaceDir,
+      siteId: "0198a3f2-7c4e-7a10-9b2d-3f6e5d4c3b2a",
+      manifest: { pages: [] },
+      mediaManifest: { media: {} },
+      content: { markdownToProseMirror, validateDocument },
+      contexts,
+      themeContexts: [...contexts],
+      header,
+      footerSettings,
+      listingCardContext,
+    });
+    return projectContextUsage({ scope: "workspace", contexts, settings, ...scan, reason: scan.unavailable?.code });
+  };
+
+  const complete = await read();
+  assert.deepEqual(complete, {
+    scope: "workspace",
+    status: "complete",
+    contexts: [
+      { context: "band", usedBy: { header: true, footer: false, listingCards: true, sections: 0, ctas: 0 } },
+      { context: "empty", usedBy: { header: false, footer: false, listingCards: false, sections: 0, ctas: 0 } },
+    ],
+    omitted: 0,
+  });
+
+  await writeFile(path.join(pagesDir, "good.md"),
+    '---\ntitle: Good\npath: good\n---\n\n:::section {"context":"band"}\nHello\n:::\n');
+  await writeFile(path.join(pagesDir, "bad.pm.json"), "{");
+  const partial = await read();
+  assert.deepEqual(partial, {
+    ...complete,
+    status: "partial",
+    contexts: [
+      { context: "band", usedBy: { ...complete.contexts[0].usedBy, sections: 1 } },
+      complete.contexts[1],
+    ],
+  });
+
+  await writeFile(path.join(pagesDir, "Unsafe Name.md"), "# An invalid file name");
+  const unavailable = await read();
+  assert.deepEqual(unavailable, {
+    ...complete,
+    status: "unavailable",
+    reason: "workspace.name_unsupported",
+    contexts: complete.contexts.map(({ context, usedBy }) =>
+      ({ context, usedBy: { ...usedBy, sections: null, ctas: null } })),
+  });
+});
+
+for (const { label, header, publishing, expected } of [
+  {
+    label: "absent settings groups",
+    expected: { header: null, footer: null, listingCards: null },
+  },
+  {
+    label: "verified fields with default values",
+    header: {},
+    publishing: { footerSettings: {} },
+    expected: { header: false, footer: false, listingCards: false },
+  },
+  {
+    label: "malformed context and footer flag alongside a valid listing context",
+    header: { context: 4 },
+    publishing: { footerSettings: { enabled: "true", context: "band" }, listingCardContext: "band" },
+    expected: { header: null, footer: null, listingCards: true },
+  },
+  {
+    label: "an undeclared listing context and malformed footer context alongside a valid header",
+    header: { context: "band" },
+    publishing: { footerSettings: { enabled: true, context: null }, listingCardContext: "undeclared" },
+    expected: { header: true, footer: null, listingCards: null },
+  },
+]) {
+  test(`context usage resolves ${label} independently`, () => {
+    const contexts = new Set(["band"]);
+    const settings = contextUsageSettings({ header, publishing }, contexts);
+    const report = projectContextUsage({ scope: "site", contexts, settings });
+    assert.deepEqual(report.contexts[0].usedBy, { ...expected, sections: null, ctas: null });
+  });
+}
 
 test("validate lists every page with a pages-area problem, with path conflicts naming both claimants", () => {
   const page = (file) => ({ file, document: { type: "doc", content: [{ type: "section", attrs: { context: "band" }, content: [] }] } });

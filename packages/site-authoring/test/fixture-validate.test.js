@@ -44,6 +44,7 @@ const SHY_RESOURCE_ID = "00000000-0000-4000-8000-000000000792";
 const SHY_IMAGE_ID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
 // The image-row wordmark the composition fixture carries (TR01322).
 const SHY_WORDMARK_IMAGE_ID = "88888888-9999-4aaa-8bbb-cccccccccccc";
+const SHY_GRAPH_PAPER_IMAGE_ID = "ceaa30c1-1cd9-4541-bde6-9c711babe0f8";
 const ROOT_CHROME_WARNING = /^chrome: theme\.contrast_text_below_aa; (?:lightTheme|darkTheme); ((?:light|dark) (?:header|footer) [a-z-]+\/[a-z-]+); \d+\.\d{2}:1 < \d+\.\d{2}:1\. .+ over .+\. See taproot-site theme resolve\.$/u;
 
 function chromeWarningStates(warnings) {
@@ -615,7 +616,7 @@ test("the canonical SHY composition document executes through the same quiet off
   // This case owns the SHY document, so it asserts against the fixture's own
   // baseline rather than a literal total an unrelated fixture edit would break.
   const basePageCount = manifest.pages.length;
-  manifest.fixture.imageIds.push(SHY_IMAGE_ID, SHY_WORDMARK_IMAGE_ID);
+  manifest.fixture.imageIds.push(SHY_IMAGE_ID, SHY_WORDMARK_IMAGE_ID, SHY_GRAPH_PAPER_IMAGE_ID);
   manifest.pages.push({
     pageId: SHY_PAGE_ID,
     resourceId: SHY_RESOURCE_ID,
@@ -631,6 +632,13 @@ test("the canonical SHY composition document executes through the same quiet off
   });
   await writeFile(manifestPath, `${JSON.stringify(manifest, undefined, 2)}\n`);
   await writeFile(path.join(fixture, "pages/shy-composition.pm.json"), await readFile(SHY_COMPOSITION));
+  const stylesPath = path.join(fixture, "settings/taproot-styles.json");
+  const styles = JSON.parse(await readFile(stylesPath, "utf8"));
+  for (const [theme, border] of [[styles.settings.lightTheme, "#111111"], [styles.settings.darkTheme, "#4a6dff"]]) {
+    theme.anchors["section-band-border"] = border;
+    theme.contexts["riso-pink"] = { structure: "anchor:section-band-border" };
+  }
+  await writeFile(stylesPath, `${JSON.stringify(styles, undefined, 2)}\n`);
 
   const relativeFixture = path.relative(temporary, fixture);
   const result = await runValidation(path.join(temporary, relativeFixture));

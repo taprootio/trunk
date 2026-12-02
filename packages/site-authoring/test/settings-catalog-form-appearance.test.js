@@ -17,6 +17,12 @@ test("sparse settings preserve default-on form background and shadow", () => {
   }
 });
 
+test("projects Code copy as an off-by-default boolean", () => {
+  assert.equal(project({}).codeCopyEnabled, false);
+  assert.equal(project({ codeCopyEnabled: false }).codeCopyEnabled, false);
+  assert.equal(project({ codeCopyEnabled: true }).codeCopyEnabled, true);
+});
+
 test("explicit form appearance booleans survive a settings snapshot round trip", () => {
   const settings = project({ formBoxBackground: false, formBoxBorder: true, formBoxShadow: false });
   assert.equal(settings.formBoxBackground, false);

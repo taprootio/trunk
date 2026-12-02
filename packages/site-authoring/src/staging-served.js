@@ -8,8 +8,9 @@ import {
   poll,
 } from "./api.js";
 import { LIMITS } from "./constants.js";
-import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
-import { authorizeStagingHandoff, fetchStagingPage } from "./staging-check.js";
+import { SiteAuthoringError } from "./errors.js";
+import { authorizeStagingHandoff, fetchStagingPage, readServedStagingRelease } from "./staging-check.js";
+export { parseServedStagingRelease, readServedStagingRelease } from "./staging-check.js";
 import { ApiError } from "./transport.js";
 
 /**
@@ -24,61 +25,16 @@ import { ApiError } from "./transport.js";
  * that stamp and waits until it changes, instead of letting a reviewer open the
  * previous version.
  *
- * The CLI cannot learn the new deployment's release id (the public deployment
- * record does not carry a Standard site's), so it compares against what staging
+ * The deployment record does not carry the new output's release id, so this
+ * wait compares against what staging
  * served before the deployment was sent. That comparison is only sound when the
  * edge had settled on the previous release, which the caller checks.
  */
 
-const IDENTITY_ATTRIBUTE = /\sdata-review-identity="([^"]{1,200})"/u;
 // The read before the deploy is bounded so a slow host cannot hold up sending it.
 const BEFORE_READ_MILLISECONDS = 15_000;
 // The deployments listing that tells whether the previous deployment has settled has its own budget.
 const PREVIOUS_DEPLOYMENT_MILLISECONDS = 10_000;
-
-/** The release a staged HTML document says it came from, or null when it names none. */
-export function parseServedStagingRelease(html) {
-  const attribute = IDENTITY_ATTRIBUTE.exec(html)?.[1];
-  if (attribute === undefined) return null;
-  try {
-    const identity = JSON.parse(attribute.replaceAll("&quot;", "\""));
-    if (Array.isArray(identity) && identity.length === 2 && identity[0] === "staging" && isCanonicalUuid(identity[1])) {
-      return identity[1];
-    }
-  } catch {
-    // An unreadable stamp is the same as no stamp.
-  }
-  return null;
-}
-
-/**
- * The release a staged response names, reading at most `maximumBytes` of its body and
- * stopping at the first stamp. A body past the bound is cut, which loses the stamp rather
- * than memory.
- */
-export async function readServedStagingRelease(response, maximumBytes = LIMITS.stagingServedPageBytes) {
-  return parseServedStagingRelease(await readBoundedText(response, maximumBytes));
-}
-
-async function readBoundedText(response, maximumBytes) {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  let bytes = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      text += decoder.decode(value, { stream: true });
-      if (bytes >= maximumBytes || IDENTITY_ATTRIBUTE.test(text)) break;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  return text;
-}
 
 // Every network step of a read ends by the read's deadline, not only the API call.
 function deadlineSignal(client, now, deadline) {

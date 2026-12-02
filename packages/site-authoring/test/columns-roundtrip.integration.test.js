@@ -109,6 +109,7 @@ async function fixture(context, pages = [record()]) {
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/forms`) {
       return reply({ forms: [{ id: FORM_ID, key: "contact", name: "Contact", status: "SITE_FORM_STATUS_ACTIVE", currentVersion: 1 }] });
     }
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/page-block-catalog`) return reply({}, 404);
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/navigation`) return reply({ navItems: [], revision: "e".repeat(64) });
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authors`) return reply({ authors: [], members: [] });
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/redirects`) return reply({ code: 5 }, 404);

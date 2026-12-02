@@ -211,6 +211,10 @@ site's library (deleted, another site's, or owned media such as a copied video p
 in `notInSiteLibrary`; `siteChecks.imageCheckReason` says `read_failed` or
 `read_partly_failed` when the read did not complete. After staging, the stored
 deployment report (`health --staging`) is the authority, using frozen image defaults.
+Compact form findings (`form.compact_unavailable`) identify `workspace` or
+`catalog` evidence in `detail`. If the evidence is unavailable,
+`siteChecks.formCompactCheckReason` carries `form_definition_unavailable` and
+a message.
 Without `--describe-missing-images`, placement alt strings and decorative choices never fill a
 missing reusable default: alt text only suggests the text for the command. Besides `media images describe` and the
 app, `pages push --describe-missing-images` is the only path that fills one, and only when
@@ -437,6 +441,18 @@ each step names the reference it relies on.
    inspect the artwork in both schemes on staging. Offline workspaces have no
    profile fallback metadata, and unknown image dimensions retain conservative
    footer-fit estimates.
+
+   On Standard sites, `taproot-site pull --settings-only` uses Design access to
+   refresh presentation files while keeping any existing content inventory.
+   Edit `settings/reusable-blocks.json`, then run `taproot-site theme push --dry-run`
+   to review the changes. An absent file preserves definitions. An empty
+   `blocks` array requests to clear them, subject to the site's removal checks.
+   Run `taproot-site help settings` for the source schema.
+
+   Use `taproot-site pages blocks pull` with Content access in a workspace
+   already bound to the site. It refreshes form and reusable placement choices
+   in `.taproot-site-manifest.json`.
+
 6. **Review on staging in both schemes.** `staging review` (or
    `deploy --staging --handoff`) returns a single-use handoff in
    `stagingPreview.url`, on a managed Docs site too; open it once and use the
@@ -463,10 +479,11 @@ taproot-site deploy --production
 
 After `deploy --staging`, `health --staging` reads the Site Health warnings the
 staged release stored, and `deploy --staging` returns the same report as
-`siteHealth`. Fix every warning marked `newSinceProduction` before handing the
-release over, then stage again: the report belongs to a release, so a fix
-changes it only after another `deploy --staging` (and `approve`, for a page
-edit). See [Site Health from the CLI in 0.37.0](#site-health-from-the-cli-in-0370).
+`siteHealth`. Fix every warning marked `newSinceProduction: true` and review
+any image findings whose comparison is incomplete before handing the release
+over. The report belongs to a release, so a fix appears after another
+`deploy --staging` (and `approve`, for a page edit). See
+[Site Health from the CLI in 0.37.0](#site-health-from-the-cli-in-0370).
 
 `pull` snapshots pages, navigation, redirects, and settings into the
 workspace: `pages/`, `nav.json`, `redirects.json`, `settings/`, `media/`, and
@@ -504,9 +521,9 @@ that would be replaced by a new remote page.
 Pages are not only free-form. A source chooses its template with `template:` in
 its front matter — `article`, `recipe`, `album` or `place-review`; free-form is
 the default — and `pull` writes the other four as a `.pm.json` wrapper
-(`{ "template", "displayDate", "displayAuthor", "showOnProfile", "coverImageId", "data" }`) that `pages push`
+(`{ "template", "displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImageId", "data" }`) that `pages push`
 sends back unchanged. Typed pages also carry `displayDate` (so an import keeps
-its original publication date), `displayAuthor` and `showOnProfile` (below) and `coverImage`, which the site requires to be an
+its original publication date), `displayAuthor`, `showOnProfile`, `articleEnd` (below) and `coverImage`, which the site requires to be an
 image the page itself uses (place it in the body too; `pages.cover_image_unused`). A page's template is fixed when
 it is created: a source for another template is refused with
 `pages.template_immutable`. `taproot-site help page <type>` gives each
@@ -691,6 +708,14 @@ it is left alone when the key is absent, a pulled `.pm.json` document carries
 it only when it is `false`, `pull` refreshes an unedited document and keeps a
 Markdown source, and a push that would overwrite a value that changed on the
 site since the last pull is refused with `pages.push_conflict`.
+
+On a Standard site, set `articleEnd: false` in an article, recipe, album or
+place review to omit the site's article-end call to action. Use `true` or omit
+the field to follow the site's rules. Markdown front matter and the `.pm.json`
+wrapper accept only booleans (`pages.article_end_invalid`). Before changing an
+existing page's preference, pull its current revision. A stale baseline is
+refused with `pages.push_conflict`. A server that cannot save the change yet
+reports `pages.article_end_unsupported`.
 
 The CLI only fills a page that has no author: a page that already has a
 different one is refused (`pages.author_conflict`), by the CLI from what the
@@ -1211,8 +1236,9 @@ once).
   Taproot account; `author:` front matter or `pages meta set --author` credits
   one on a page that has none, and an author is never replaced from the CLI.
 - `redirects check` and `deploy --staging` report `routeCheck`, `redirects` and
-  `stagingPreview` at the top level; result paths spell the home page `/`;
-  `approve` skips a page with nothing to approve instead of failing the batch.
+  `stagingPreview` at the top level. The checks use the acknowledged stage
+  and show folder sources waiting for their child move. Result paths spell
+  the home page `/`; `approve` skips a page with nothing to approve.
 - `validate` checks a real pulled workspace offline (`validate --init` keeps the
   generated pages navigation links to), and `validate` and `pages push` warn on
   links that look made by autolinking (`content.link_autolinked`).
@@ -1357,9 +1383,12 @@ exits 0 whenever it reads the report, whatever the findings.
   description yourself. An image the site has since described says
   `currentlyDescribed: true`, and one the site no longer has says
   `imageAvailable: false`.
-- With `--staging`, each finding says `newSinceProduction`, and `comparison`
-  says whether production had a complete, untruncated report to compare with.
-  Without one, every finding is listed as not compared.
+- With `--staging`, comparable findings say `newSinceProduction`. An image
+  finding is new when it adds an affected page. If an image group cannot be
+  compared, that finding omits the flag and `comparison.imageIdentityComplete`
+  is `false`. If production lacks a complete, untruncated report, `comparison`
+  records that the reports could not be compared. The terminal summarizes all
+  findings and shows as many individually as its output limit allows.
 - Findings are bounded by size (`findingsTotal`, `imageFindingsTotal`,
   `findingsTruncated`, `imageFindingsTruncated`). A site with no stored report
   returns `available: false` with the reason. A managed Docs site returns
@@ -1556,6 +1585,13 @@ without the leading slash, and a query is allowed. When a requested handoff cann
 next; `staging review` mints another on any surface. `status` checks that exact current candidate, so a
 completed CLI stage counts as successful until that candidate changes.
 
+Use `taproot-site deploy --reset-staging` to put the current production release
+back on Standard staging. This uses the site’s acknowledged production release,
+including its published settings, and leaves drafts and approvals available.
+If staging already serves the same release, the command reports
+`resetStatus: unchanged`. A reset cannot be promoted. Use `deploy --staging`
+for your next candidate, then review it before promoting.
+
 A page Taproot cannot stage, such as a folder index no page in the release is
 listed on, refuses deployment as `deploy.page_not_stageable` with Taproot's
 reason, naming the page's title, path and ID.
@@ -1568,18 +1604,22 @@ snapshots removed by normal cleanup and legacy snapshots without a candidate
 fingerprint supply no gating evidence. Typed preview failure diagnostics contain
 only error class and known page/node/attribute labels, never renderer messages.
 
-Staging deploys check the current redirect map through the real staging edge.
-Run `taproot-site redirects check` to repeat once the deployment has completed; a redirect is a file inside the release, so it is live exactly when its release is served.
-The Node CLI consumes a separate handoff, retains its short staging cookie in
-memory, and requests each map path without following redirects. Both
-`redirects check` and `deploy --staging` report `routeCheck` and `redirects` at
-the top level of their result: `redirects.items` lists each path, HTTP status
-and Location, and `redirects.verified` requires all entries to match and the
-map revision to remain unchanged. A mismatch is evidence to investigate, not a
-failed deployment. Checks describe the current map, not a historical release.
-Requests have a 90-second deadline with eight concurrent requests; large JSON
-lists have explicit truncation, prioritizing failures. Progress output reports
-each entry. A gate/transport failure never counts as verified.
+Staging deploys check the acknowledged release’s frozen redirect map through
+its staging host. Run `taproot-site redirects check` to repeat the check. The
+CLI authenticates with a separate handoff, keeps its short staging cookie in
+memory and requests each map path without following redirects.
+
+Both commands report `routeCheck` and `redirects`. `redirects.items` lists the
+path, HTTP status and Location. `redirects.stagingReleaseVerified` records
+whether the edge served the acknowledged release before and after the check.
+`redirects.verified` also requires every redirect to match and the acknowledged
+map revision to stay unchanged. `redirects.waitingForMove` lists authored
+folder redirects held back because this stage still serves those folders.
+Include the child moves in a later stage to activate them.
+
+A mismatch leaves the deployment result available for review. Requests share
+a 90-second deadline and run up to eight at a time. Progress shows each checked
+entry. Large JSON lists prioritize failures and report truncation.
 
 With `--handoff`, `stagingPreview.url` is a fresh single-use two-minute handoff
 minted **after** checks; without it the check still authenticates with its own

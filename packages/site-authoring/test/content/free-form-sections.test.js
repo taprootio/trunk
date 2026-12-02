@@ -10,8 +10,14 @@ import {
   sharedThemeContextNames,
   validateFreeFormSectionContexts,
 } from "../../src/content/free-form-sections.js";
+import { normalizeCtaDecoration } from "../../src/content/cta-decoration-paint.js";
+import { markdownToProseMirror } from "../../src/content/markdown.js";
+import { validateDocument } from "../../src/content/validate-document.js";
 import { CONTENT_LIMITS } from "../../src/content/vocabulary.js";
 import { declaredEncodedThemeContextNames, declaredThemeContextNames } from "../../src/theme-contexts.js";
+import { TEMPLATE_FREE_FORM, wireTemplate, workspaceDocumentFromPage } from "../../src/typed-pages.js";
+import { convertWorkspacePageSource } from "../../src/verbs/pages-push.js";
+import { PAGE_SOURCE_FORMAT_PROSEMIRROR } from "../../src/workspace.js";
 import contextVectors from "../fixtures/theme-context-vectors.json" with { type: "json" };
 
 const IMAGE_ID = "3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607";
@@ -112,6 +118,98 @@ test("decoration normalization leaves repeat absent unless an author sets it", (
     const refused = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat });
     assert.deepEqual(refused.errors.map((error) => error.path), ["/attrs/decoration/repeat"]);
     assert.match(refused.errors[0].message, /"repeat", "repeat-x", "repeat-y"/u);
+  }
+});
+
+test("natural section decoration keeps the tile's original sizing on each repeat axis", () => {
+  for (const repeat of ["repeat", "repeat-x", "repeat-y"]) {
+    const { decoration, errors } = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat, sizeMode: "natural" });
+    assert.deepEqual(errors, []);
+    assert.equal(decoration.repeat, repeat);
+    assert.equal(decoration.sizeMode, "natural");
+    assert.equal(Object.hasOwn(decoration, "inlineSizePercent"), false);
+    assert.equal(Object.hasOwn(decoration, "blockSizePercent"), false);
+  }
+
+  const legacy = normalizeFreeFormSectionDecoration({ image: processedImage(), repeat: "repeat-x" }).decoration;
+  assert.equal(Object.hasOwn(legacy, "sizeMode"), false);
+  assert.equal(legacy.inlineSizePercent, 40);
+});
+
+test("natural sizing refuses missing repeat, unknown modes and each percentage", () => {
+  const cases = [
+    [{ sizeMode: "natural" }, "sizeMode"],
+    [{ sizeMode: "auto", repeat: "repeat-x" }, "sizeMode"],
+    [{ sizeMode: null, repeat: "repeat-y" }, "sizeMode"],
+    [{ sizeMode: "natural", repeat: "repeat-x", inlineSizePercent: 40 }, "inlineSizePercent"],
+    [{ sizeMode: "natural", repeat: "repeat-y", blockSizePercent: 115 }, "blockSizePercent"],
+  ];
+  for (const [fields, invalid] of cases) {
+    const result = normalizeFreeFormSectionDecoration({ image: processedImage(), ...fields });
+    assert.equal(result.decoration, undefined);
+    assert.deepEqual(result.errors.map((error) => [error.code, error.path]), [
+      ["content.attr_invalid", `/attrs/decoration/${invalid}`],
+    ]);
+  }
+});
+
+test("natural section sizing does not join the CTA decoration vocabulary", () => {
+  const art = { image: processedImage(), repeat: "repeat-x" };
+  assert.deepEqual(normalizeCtaDecoration(art).issues, []);
+  assert.deepEqual(normalizeCtaDecoration({ ...art, sizeMode: "natural" }).issues.map((issue) => issue.path), [
+    "/decoration/sizeMode",
+  ]);
+});
+
+const markdownSection = (attrs) => `:::section ${JSON.stringify(attrs)}\nBody\n:::`;
+
+test("Markdown and raw .pm.json retain natural tiles, explicit border widths and omission", async () => {
+  const tile = { width: 200, height: 1400, alt: "" };
+  const attrs = [
+    { borderBlockStartWidth: 0, decoration: { image: "media/graph-paper.webp", repeat: "repeat-x", sizeMode: "natural" } },
+    { borderBlockStartWidth: 6 },
+    {},
+  ];
+  const { doc } = await markdownToProseMirror(attrs.map(markdownSection).join("\n\n"), {
+    resolveImage(reference) {
+      assert.equal(reference, "media/graph-paper.webp");
+      return { imageId: IMAGE_ID, ...tile };
+    },
+  });
+  const [zero, six, omitted] = doc.content.map((section) => section.attrs);
+  assert.equal(zero.borderBlockStartWidth, 0);
+  assert.equal(six.borderBlockStartWidth, 6);
+  assert.equal(Object.hasOwn(omitted, "borderBlockStartWidth"), false);
+  assert.equal(zero.decoration.sizeMode, "natural");
+  assert.equal(Object.hasOwn(zero.decoration, "inlineSizePercent"), false);
+  assert.deepEqual(zero.decoration.image, { imageId: IMAGE_ID, src: "", urls: [], ...tile });
+
+  const template = wireTemplate(doc);
+  const pulled = workspaceDocumentFromPage({ template });
+  const pushed = await convertWorkspacePageSource({
+    source: {
+      sourceFormat: PAGE_SOURCE_FORMAT_PROSEMIRROR,
+      template: TEMPLATE_FREE_FORM,
+      file: "pages/section.pm.json",
+      text: JSON.stringify(pulled),
+    },
+  });
+  assert.deepEqual(validateDocument(pushed).errors, []);
+  assert.deepEqual(wireTemplate(pushed), template);
+});
+
+test("Markdown and raw ProseMirror reject invalid explicit top border widths", async () => {
+  for (const borderBlockStartWidth of [-1, 1.5, 21, "6", null]) {
+    const attrs = { borderBlockStartWidth };
+    await assert.rejects(
+      markdownToProseMirror(markdownSection(attrs), { resolveImage() {} }),
+      { code: "content.attr_invalid", field: "/attrs/borderBlockStartWidth" },
+    );
+
+    const raw = { type: "doc", content: [{ type: "section", attrs, content: [{ type: "paragraph" }] }] };
+    assert.ok(validateDocument(raw).errors.some(({ code, path }) =>
+      code === "content.attr_invalid" && path === "/content/0/attrs/borderBlockStartWidth"
+    ));
   }
 });
 

@@ -28,6 +28,7 @@ import {
   getDesignBlueprint,
   getPageTypeReference,
   getSectionsReference,
+  getThemeReference,
   getWorkflowReference,
   listComponentTypeReferences,
   listDesignBlueprints,
@@ -60,7 +61,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 86);
+  assert.equal(REFERENCE_VERSION, 89);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -69,6 +70,14 @@ test("the free-form and component indexes are derived from the executable regist
   assert.deepEqual(getPageTypeReference("free-form").components.map((component) => component.type), COMPONENT_TYPES);
   assert.equal(getPageTypeReference("poem"), undefined);
   assert.equal(getComponentReference("hero"), undefined);
+});
+
+test("redirect help distinguishes a folder move from the automatic page redirect", () => {
+  const output = getWorkflowReference("redirects").details.join("\n");
+  assert.match(output, /add the old folder redirect yourself/iu);
+  assert.match(output, /staging previews the page's automatic redirect/iu);
+  assert.match(output, /production promotion makes it live and records its path history/iu);
+  assert.match(output, /redirects\.waitingForMove/u);
 });
 
 test("every design blueprint is structured, discoverable, and references executable authoring controls", () => {
@@ -112,6 +121,18 @@ test("every design blueprint is structured, discoverable, and references executa
     assert.match(human, /Accessibility cautions:/u);
   }
   assert.equal(getDesignBlueprint("award-winning-clone"), undefined);
+});
+
+test("CTA component and theme help describe the two schemes, repeat, compact breakpoint and readability scrim", () => {
+  const artwork = getComponentReference("cta").properties.find((property) => property.name === "decoration");
+  assert.equal(artwork.schema.additionalProperties, false);
+  assert.match(artwork.schema.description, /Omit darkImage to use image in both schemes/u);
+  assert.match(artwork.schema.description, /natural-size tile/u);
+  assert.match(artwork.schema.properties.find((property) => property.name === "hideAtCompact").schema.description, /768px/u);
+  assert.ok(getThemeReference().workflow.some((step) =>
+    /scrim uses the panel's effective background.*full panel/u.test(step)));
+  assert.match(artwork.schema.description, /scrimEnabled false.*true to mute the full panel/u);
+  assert.match(artwork.schema.description, /legacy artScrim 0 is off.*Explicit true uses 0.65/u);
 });
 
 test("every component reference exposes its validator schema and validates its editor initial data and examples", async (context) => {
@@ -214,6 +235,7 @@ test("the free-form reference exposes the production document vocabulary and aut
     context: null,
     contentPadding: "standard",
     surface: "none",
+    borderBlockStartWidth: 0,
     entrance: "none",
     entranceStagger: "none",
     background: null,
@@ -300,7 +322,14 @@ test("the free-form reference exposes the production document vocabulary and aut
   assert.deepEqual([repeat.type, repeat.required, Object.hasOwn(repeat, "default")], ["enum", false, false]);
   assert.deepEqual(repeat.values, ["repeat", "repeat-x", "repeat-y"]);
   assert.match(sections.decoration.sizeGuidance, /"repeat" tiles both ways at its natural size/u);
-  assert.match(sections.decoration.sizeGuidance, /"repeat-x" and "repeat-y" tile along one axis and take either size/u);
+  const mode = sections.decoration.fields.find((field) => field.name === "sizeMode");
+  assert.deepEqual(mode.values, ["natural"]);
+  assert.match(mode.help, /repeat/u);
+  const border = sections.node.attrs.find((field) => field.name === "borderBlockStartWidth");
+  assert.deepEqual([border.minimum, border.maximum, border.default], [0, 20, 0]);
+  assert.match(border.help, /border/iu);
+  assert.match(sections.decoration.sizeGuidance, /"repeat-x" and "repeat-y" tile along one axis/u);
+  assert.match(sections.decoration.sizeGuidance, /sizeMode to "natural" with no percentage/u);
   assert.match(sections.decoration.opaqueWarning, /opaque rectangle/u);
   assert.match(sections.decoration.markdownExample, /"anchor":"top-end"/u);
   assert.equal(Object.hasOwn(page.document, "rawHtml"), false);
@@ -1124,6 +1153,13 @@ test("site workflow help explains scroll-linked tall fixed headers and first-shr
   const output = formatReferenceResult({ topic: "workflow", reference });
   assert.match(output, /visible height follows scroll distance down to the minimum height/u);
   assert.match(output, /compact logo switches at the first actual shrink/u);
+});
+
+test("the design walkthrough explains independent article-end bands and owned artwork", () => {
+  const output = formatReferenceResult({ topic: "workflow", reference: getWorkflowReference("walkthrough") });
+  assert.match(output, /defaultBand beside defaultCtaKey or band on an individual rule/u);
+  assert.match(output, /keep its placement inline, even when the default has a band/u);
+  assert.match(output, /decoration\.image to a workspace media path/u);
 });
 
 test("help component lists the call-to-action context and the media border options (TR01413)", () => {

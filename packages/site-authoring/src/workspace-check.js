@@ -1,4 +1,5 @@
 import { checkTagDestinationTargets } from "./appearance-contract.js";
+import { ARTICLE_END_FILE, resolveArticleEndWorkspace } from "./article-end-settings.js";
 import { sharedThemeContextNames } from "./content/free-form-sections.js";
 import { readAppearanceWorkspaceContext, FOOTER_SETTINGS_FILE } from "./footer-workspace.js";
 import { placedFormKeys } from "./form-references.js";
@@ -8,6 +9,13 @@ import { readWorkspaceForms } from "./forms-workspace.js";
 import { describeSiteFinding } from "./site-check-findings.js";
 import { unknownFormKeyFindings } from "./site-checks.js";
 import { CHECK_AREA, appendAll, collectProblems, problemsOf } from "./problems.js";
+import {
+  checkReusableWorkspaceTargets,
+  resolveReusableWorkspace,
+  reusableWorkspaceReport,
+  REUSABLE_BLOCKS_FILE,
+} from "./reusable-blocks.js";
+import { assessReusablePlacements } from "./reusable-placements.js";
 import { normalizeRedirectPath, REDIRECTS_FILE_NAME, validateRedirectsDocument } from "./redirects-contract.js";
 import { boundedByBytes } from "./session.js";
 import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
@@ -56,12 +64,13 @@ export async function checkWorkspace({
   binding = {},
   content,
   areas = ALL_AREAS,
+  deferReusableTargets = false,
   platformLegalSite = false,
   onProgress = () => {},
 }) {
   const problems = [];
   // A managed Docs site's workspace holds its settings only (TR00790).
-  const settingsOnly = manifest.authoringSurface !== undefined;
+  const settingsOnly = manifest.authoringSurface !== undefined || manifest.settingsOnly === true;
   const pageIds = binding.pageIds
     ?? new Set(manifest.pages.map((entry) => entry?.pageId).filter((value) => typeof value === "string"));
   const resourceIds = binding.resourceIds
@@ -78,7 +87,9 @@ export async function checkWorkspace({
   const presentation = knownImageIds === undefined
     ? undefined
     : await collectProblems(problems, { area: CHECK_AREA.presentation }, async () => {
-      const validated = await validateThemeWorkspace(workspaceDir, siteId, knownImageIds, binding.settingsEntityIds);
+      const validated = await validateThemeWorkspace(
+        workspaceDir, siteId, knownImageIds, binding.settingsEntityIds, { authoringSurface: manifest.authoringSurface, mediaManifest },
+      );
       if (validated.publishing.tagDestinations !== undefined) {
         // A fixture declares its own tag names and has no live tag catalog.
         const fixtureTagSlugs = binding.fixture ? Object.keys(validated.publishing.tagDestinations) : undefined;
@@ -92,6 +103,14 @@ export async function checkWorkspace({
           validated.publishing.recipeMetadataDestinations, manifest.presentation?.recipeMetadataDestinations,
           manifest, undefined, undefined, true,
         );
+      }
+      if (validated.articleEnd !== undefined) {
+        await collectProblems(problems, { area: CHECK_AREA.presentation, file: ARTICLE_END_FILE }, async () =>
+          resolveArticleEndWorkspace(validated.articleEnd, {
+            definitions: validated.reusableBlocks,
+            tags: Array.isArray(manifest.articleEndTags) ? manifest.articleEndTags : undefined,
+            onProgress,
+          }));
       }
       return validated;
     });
@@ -109,12 +128,23 @@ export async function checkWorkspace({
         siteId,
         {
           expectedEntityId: binding.settingsEntityIds?.get(SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES),
-          knownPageResourceIds: resourceIds,
+          knownPageResourceIds: manifest.settingsOnly === true ? undefined : resourceIds,
           knownImageIds,
         },
       ));
 
-  if (settingsOnly) return { problems, settingsOnly, presentation, footer };
+  const checkReusable = async (plannedPages) => {
+    if (presentation?.reusableBlocks === undefined) return undefined;
+    return await collectProblems(problems, { area: CHECK_AREA.presentation, file: REUSABLE_BLOCKS_FILE }, async () => {
+      resolveReusableWorkspace(presentation.reusableBlocks, manifest.reusableBlocks);
+      if (deferReusableTargets) return undefined;
+      const targets = checkReusableWorkspaceTargets(presentation.reusableBlocks, manifest, plannedPages);
+      return await reusableWorkspaceReport(presentation.reusableBlocks, presentation.style, targets, onProgress);
+    });
+  };
+  if (settingsOnly) {
+    return { problems, settingsOnly, presentation, footer, reusableBlocks: await checkReusable() };
+  }
 
   onProgress("Validating navigation shape and its page targets.");
   const navigation = await collectProblems(problems, { area: CHECK_AREA.navigation, file: NAVIGATION_FILE_NAME }, async () =>
@@ -150,6 +180,13 @@ export async function checkWorkspace({
       onProgress,
     }));
   if (pages !== undefined) appendAll(problems, pages.problems);
+  const reusablePlacements = pages === undefined ? undefined : assessReusablePlacements(pages.planned, {
+    catalog: manifest.pageBlockCatalog,
+    workspaceDefinitions: presentation?.reusableBlocks,
+    manifest,
+    onProgress,
+  });
+  if (reusablePlacements !== undefined) appendAll(problems, reusablePlacements.problems);
   const listingTagProblems = pages === undefined ? [] : latestPostsTagProblems(pages.planned, manifest);
   const latestPostsWarnings = { count: listingTagProblems.length, ...boundedByBytes(listingTagProblems, 8 * 1024) };
   for (const { message } of latestPostsWarnings.items) onProgress("Warning: " + message);
@@ -195,7 +232,7 @@ export async function checkWorkspace({
 
   return {
     problems, settingsOnly, presentation, footer, navigation, pages, redirects, forms, formKeysChecked,
-    tagDestinationWarnings, latestPostsWarnings,
+    tagDestinationWarnings, latestPostsWarnings, reusablePlacements, reusableBlocks: await checkReusable(pages?.planned),
   };
 }
 

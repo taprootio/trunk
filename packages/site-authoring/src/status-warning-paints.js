@@ -30,6 +30,23 @@ function familiesIn(warning) {
 const CONTEXT_SCOPE = /^(?:light|dark): contexts\.([^:]+): /u;
 export const UNUSED_CONTEXT_NOTE = "no use found in this workspace";
 
+const longestUsageCounts = {
+  header: false,
+  footer: false,
+  listingCards: false,
+  sections: Number.MAX_SAFE_INTEGER,
+  ctas: Number.MAX_SAFE_INTEGER,
+};
+const warningUsageBytes = Math.max(
+  Buffer.byteLength(JSON.stringify({ usedBy: longestUsageCounts })),
+  Buffer.byteLength(JSON.stringify({ usedBy: null, usedByNote: UNUSED_CONTEXT_NOTE })),
+) - 1;
+
+/** Hold the same room for counts before fitting a theme report with or without page evidence. */
+export function warningUsageByteReserve(records) {
+  return records.filter(({ warning }) => CONTEXT_SCOPE.test(warning)).length * warningUsageBytes;
+}
+
 /**
  * The warnings whose record groups fit the bound, each with its families. A warning keeps all of its records or
  * none: once a group would pass the bound, it and every later one are left out.

@@ -1,5 +1,148 @@
 [
   {
+    "name": "free-form: CTA artwork in serialized component data",
+    "templateType": "free-form",
+    "wire": {
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "cta",
+              "componentData": "{\"decoration\":{\"image\":{\"imageId\":\"11111111-1111-4111-8111-111111111111\"},\"darkImage\":{\"imageId\":\"22222222-2222-4222-8222-222222222222\"}}}"
+            }
+          }
+        ]
+      }
+    },
+    "stored": {
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "cta",
+              "componentData": "{\"decoration\":{\"image\":{\"imageId\":\"11111111-1111-4111-8111-111111111111\"},\"darkImage\":{\"imageId\":\"22222222-2222-4222-8222-222222222222\"}}}"
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222"
+    ],
+    "decorativeIds": [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222"
+    ],
+    "firstId": null
+  },
+  {
+    "name": "free-form: object CTA artwork alongside ordinary media using the same image",
+    "templateType": "free-form",
+    "wire": {
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "cta",
+              "componentData": {
+                "decoration": {
+                  "image": {
+                    "imageId": "11111111-1111-4111-8111-111111111111"
+                  },
+                  "darkImage": {
+                    "imageId": "22222222-2222-4222-8222-222222222222"
+                  }
+                },
+                "mediaImage": {
+                  "imageId": "11111111-1111-4111-8111-111111111111"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "stored": {
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "cta",
+              "componentData": {
+                "decoration": {
+                  "image": {
+                    "imageId": "11111111-1111-4111-8111-111111111111"
+                  },
+                  "darkImage": {
+                    "imageId": "22222222-2222-4222-8222-222222222222"
+                  }
+                },
+                "mediaImage": {
+                  "imageId": "11111111-1111-4111-8111-111111111111"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222"
+    ],
+    "decorativeIds": [
+      "22222222-2222-4222-8222-222222222222"
+    ],
+    "firstId": "11111111-1111-4111-8111-111111111111"
+  },
+  {
+    "name": "free-form: CTA artwork paths on another component stay ordinary",
+    "templateType": "free-form",
+    "wire": {
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "feature-grid",
+              "componentData": "{\"decoration\":{\"image\":{\"imageId\":\"11111111-1111-4111-8111-111111111111\"},\"darkImage\":{\"imageId\":\"22222222-2222-4222-8222-222222222222\"}}}"
+            }
+          }
+        ]
+      }
+    },
+    "stored": {
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "componentBlock",
+            "attrs": {
+              "componentType": "feature-grid",
+              "componentData": "{\"decoration\":{\"image\":{\"imageId\":\"11111111-1111-4111-8111-111111111111\"},\"darkImage\":{\"imageId\":\"22222222-2222-4222-8222-222222222222\"}}}"
+            }
+          }
+        ]
+      }
+    },
+    "ids": [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222"
+    ],
+    "decorativeIds": [],
+    "firstId": "11111111-1111-4111-8111-111111111111"
+  },
+  {
     "name": "article: a body image",
     "templateType": "article",
     "wire": {
@@ -613,6 +756,9 @@
       "11111111-1111-4111-8111-111111111111",
       "22222222-2222-4222-8222-222222222222",
       "33333333-3333-4333-8333-333333333333"
+    ],
+    "decorativeIds": [
+      "33333333-3333-4333-8333-333333333333"
     ]
   },
   {
@@ -660,7 +806,8 @@
         ]
       }
     },
-    "ids": []
+    "ids": [],
+    "decorativeIds": []
   },
   {
     "name": "integration fragment: the ids it declares",

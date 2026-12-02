@@ -3,24 +3,29 @@ import {
   DEPLOYMENT_ENVIRONMENT_PRODUCTION,
   DEPLOYMENT_ENVIRONMENT_STAGING,
   DEPLOYMENT_REQUEST_OUTCOME_COALESCED,
+  DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED,
   DEPLOYMENT_STATUS_COMPLETED,
   deploySite,
   describePageEstimate,
   getDeploySelection,
   getPublishingReadiness,
+  getStagingPreviewStatus,
   listDeployments,
   mintStagingPreviewHandoff,
+  resetSiteStaging,
   waitForDeployment,
   withRefusalGuidance,
 } from "../api.js";
 import {
   DEPLOY_TARGET_PRODUCTION,
+  DEPLOY_TARGET_RESET_STAGING,
   DEPLOY_TARGET_STAGING,
   LIMITS,
   REFUSAL_CAPABILITY_MISSING,
   REFUSAL_CREDENTIAL_REJECTED,
   REFUSAL_UNCLASSIFIED,
   SURFACE_DOCS_PRESENTATION,
+  SURFACE_NONE,
   VERB_DEPLOY,
 } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
@@ -129,6 +134,13 @@ async function resolveStagingDeploymentId(client, siteId, invocation, manifest, 
   onProgress("Looking for the most recent completed staging deployment to promote.");
   const { deployments } = await listDeployments(client, siteId, { environment: DEPLOYMENT_ENVIRONMENT_STAGING });
   const completed = deployments.find((deployment) => deployment.status === DEPLOYMENT_STATUS_COMPLETED);
+  if (completed?.stagingReset === true) {
+    throw new SiteAuthoringError(
+      "deploy.reset_not_promotable",
+      "The current stage was reset from production. Run 'taproot-site deploy --staging' with your next candidate before promoting.",
+      { field: "stagingDeploymentId" },
+    );
+  }
   if (completed === undefined) {
     throw new SiteAuthoringError(
       "deploy.staging_required",
@@ -161,6 +173,7 @@ function reportReadiness(readiness) {
     approvedPageCount: readiness.approvedPageCount,
     selectedPageCount: readiness.selectedPageCount,
     blockedPageCount: readiness.blockedPageCount,
+    ...(readiness.protectedCarryCount > 0 ? { protectedCarryCount: readiness.protectedCarryCount } : {}),
     hasCandidateChanges: readiness.hasCandidateChanges,
     hasSuccessfulStagingDeployment: readiness.hasSuccessfulStagingDeployment,
     redirectsChanged: readiness.redirectsChanged,
@@ -205,24 +218,34 @@ function presentationHandoffUnavailable(error) {
   }
   return {
     reason: "staging.handoff_unavailable",
-    recovery: "Run 'taproot-site staging review' to mint a fresh review handoff; the staged presentation is "
-      + "already deployed and waits for review.",
+    recovery: "Run 'taproot-site staging review' to mint a fresh handoff for the completed staging release.",
   };
 }
 
 /**
- * A managed Docs site deploys settings only, so there are no page drafts or
- * redirects to inspect on staging; the review handoff is the whole handoff.
- * It is minted after the deployment completed, bound by the server to the
- * site's exact acknowledged staging host, and single-use like every other.
+ * Managed Docs deploys and Standard resets use a single-use review handoff.
+ * The handoff is host-bound. After a reset, confirm the expected release still
+ * holds that host before returning the link.
  */
-async function mintPresentationStagingHandoff(client, siteId, onProgress, now, returnPath) {
+async function mintDeploymentStagingHandoff(client, siteId, onProgress, now, { returnPath, expectedDeploymentId }) {
   try {
     const handoff = await mintStagingPreviewHandoff(client, siteId, { now, returnPath });
+    if (expectedDeploymentId !== undefined) {
+      const current = await getStagingPreviewStatus(client, siteId).catch((error) => {
+        if (client.signal?.aborted) throw error;
+        return undefined;
+      });
+      if (current?.ready !== true || current.currentAcknowledgedStagingDeploymentId !== expectedDeploymentId ||
+        current.stagingUrl !== handoff.stagingUrl) {
+        const recovery = "Run 'taproot-site staging review' to open the current staging release.";
+        onProgress("Warning: staging changed before the review handoff was confirmed. " + recovery);
+        return { url: "", reason: "staging.release_changed", recovery };
+      }
+    }
     onProgress(`Staging review handoff minted for ${handoff.stagingUrl}. ${STAGING_REVIEW_GUIDANCE}`);
     return { ...handoff, review: STAGING_REVIEW_GUIDANCE };
   } catch (error) {
-    if (error instanceof SiteAuthoringError && !(error instanceof ApiError)) throw error;
+    if (client.signal?.aborted || error instanceof SiteAuthoringError && !(error instanceof ApiError)) throw error;
     const unavailable = presentationHandoffUnavailable(error);
     onProgress(`Warning: the deployment completed, but a staging review handoff could not be minted (${unavailable.reason}). ${unavailable.recovery}`);
     return { url: "", stagingUrl: "", ...unavailable };
@@ -249,16 +272,67 @@ async function readStagedSiteHealth({ client, config, siteId, onProgress, deploy
   }
 }
 
+function stagingResetUnsupported() {
+  return new SiteAuthoringError("deploy.reset_unsupported", "Resetting staging to production is available on Standard sites.");
+}
+
+async function openDeploySession(invocation) {
+  try {
+    return await openSession(invocation);
+  } catch (error) {
+    if (invocation.deployTarget === DEPLOY_TARGET_RESET_STAGING &&
+      error instanceof SiteAuthoringError && error.code === "surface.none") throw stagingResetUnsupported();
+    throw error;
+  }
+}
+
+async function resetStaging(invocation, { client, siteId, surface, now, onProgress }) {
+  if (surface === SURFACE_DOCS_PRESENTATION || surface === SURFACE_NONE) throw stagingResetUnsupported();
+  if (explicitSelection(invocation).present || invocation.stagingDeploymentId !== undefined || invocation.allowFailedPreview === true) {
+    throw usageError("deploy.reset_selection", "Resetting staging cannot carry a page, settings or navigation selection or a preview override.", "Candidate");
+  }
+  return await withRefusalGuidance(onProgress, "reset staging", async () => {
+    const before = await readStagingReleaseBefore(client, siteId, now);
+    const created = await resetSiteStaging(client, siteId);
+    const unchanged = created.outcome === DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED;
+    const deployment = unchanged ? created : await waitForDeployment(client, {
+      siteId, deploymentId: created.id, environment: DEPLOYMENT_ENVIRONMENT_STAGING, onProgress, now,
+    });
+    const stagingServed = unchanged ? undefined : await confirmStagingServed(client, siteId, {
+      before, deploymentId: deployment.id, coalesced: created.outcome === DEPLOYMENT_REQUEST_OUTCOME_COALESCED, onProgress, now,
+    });
+    if (stagingServed && stagingServed.state !== "served") onProgress(`Warning: ${stagingServed.message}`);
+    if (invocation.handoff !== true) onProgress(HANDOFF_NOT_REQUESTED_PROGRESS);
+    const stagingPreview = invocation.handoff === true
+      ? await mintDeploymentStagingHandoff(client, siteId, onProgress, now, {
+        returnPath: invocation.reviewPath,
+        expectedDeploymentId: deployment.id,
+      })
+      : handoffNotRequested();
+    onProgress(unchanged ? "Staging already matches production." : "Staging was reset from production. Stage the next candidate normally.");
+    return successResult(VERB_DEPLOY, siteId, {
+      target: DEPLOY_TARGET_RESET_STAGING,
+      environment: DEPLOYMENT_ENVIRONMENT_STAGING,
+      deployment,
+      outcome: created.outcome,
+      resetStatus: unchanged ? "unchanged" : "reset",
+      ...(stagingServed === undefined ? {} : { stagingServed }),
+      stagingPreview,
+      nextStep: "staging review",
+    });
+  });
+}
+
 export async function deploy(invocation) {
   const target = invocation.deployTarget;
-  if (target !== DEPLOY_TARGET_STAGING && target !== DEPLOY_TARGET_PRODUCTION) {
+  if (target !== DEPLOY_TARGET_STAGING && target !== DEPLOY_TARGET_PRODUCTION && target !== DEPLOY_TARGET_RESET_STAGING) {
     throw usageError(
       "deploy.target_missing",
-      "deploy requires exactly one of --staging or --production.",
+      "deploy requires --staging, --production or --reset-staging.",
       "deployTarget",
     );
   }
-  const session = await openSession(invocation);
+  const session = await openDeploySession(invocation);
   const { client, config, siteId, surface, now, onProgress } = session;
   // A managed Docs site deploys its settings and nothing else (TR00790): the
   // Docs shell takes pages, navigation, and redirects from the artifact, so
@@ -269,6 +343,7 @@ export async function deploy(invocation) {
   // exchange said the platform is paused. It changes nothing else: the write
   // still runs and its refusal still classifies as platform_paused (TR00692).
   warnIfExternalWritesPaused(session, VERB_DEPLOY);
+  if (target === DEPLOY_TARGET_RESET_STAGING) return await resetStaging(invocation, session);
   const manifest = await readManifest(config.workspaceDir, siteId, { required: false });
   const selection = explicitSelection(invocation);
   const tagDestinationWarnings = presentationOnly ? undefined : reportTagDestinationWarnings(
@@ -354,8 +429,8 @@ export async function deploy(invocation) {
             + "only. Change a theme, brand, header, or footer setting first."
           : "A staging deployment needs at least one approved page, settings group, or navigation change, or an "
             + "edited redirect map, form, or video caption or poster. Run 'taproot-site approve' or change "
-            + "staged settings/navigation first.",
-        { field: "Candidate" },
+            + "staged settings/navigation first. To restore production on staging, run 'taproot-site deploy --reset-staging'.",
+        { field: "Candidate", ...(!presentationOnly ? { nextStep: "taproot-site deploy --reset-staging" } : {}) },
       );
     if (nothingSelected && presentationOnly) {
       throw emptySelectionError();
@@ -467,7 +542,7 @@ export async function deploy(invocation) {
       // The review URL is a live credential, so it is minted only when asked for (TR01233).
       if (invocation.handoff !== true) onProgress(HANDOFF_NOT_REQUESTED_PROGRESS);
       const stagingPreview = invocation.handoff === true
-        ? await mintPresentationStagingHandoff(client, siteId, onProgress, now, invocation.reviewPath)
+        ? await mintDeploymentStagingHandoff(client, siteId, onProgress, now, { returnPath: invocation.reviewPath })
         : handoffNotRequested();
       return successResult(VERB_DEPLOY, siteId, {
         target,
@@ -488,6 +563,7 @@ export async function deploy(invocation) {
       });
     }
     const { routeCheck, redirects, stagingPreview } = await inspectStagingPreview(client, siteId, onProgress, now, {
+      expectedDeploymentId: completed.id,
       handoff: invocation.handoff === true,
       returnPath: invocation.reviewPath,
     });
@@ -509,7 +585,9 @@ export async function deploy(invocation) {
       routeCheck,
       redirects,
       stagingPreview,
-      nextStep: redirects.verified === true ? "deploy --production" : "redirects check",
+      nextStep: redirects.verified !== true ? "redirects check"
+        : redirects.waitingForMove !== undefined ? "deploy --staging"
+        : "deploy --production",
     });
   });
 }

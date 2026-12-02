@@ -47,6 +47,7 @@ import {
 import {
   FORM_FILE_EXTENSION,
   FORM_KEY_MAXIMUM_LENGTH,
+  FORM_KEY_PATTERN,
   FORM_LIMITS,
   FORM_RETENTION_DAYS,
   FORM_SINKS,
@@ -99,7 +100,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 86;
+export const REFERENCE_VERSION = 89;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -400,7 +401,7 @@ export function getDesignBlueprint(type) {
   return DESIGN_BLUEPRINTS.find((blueprint) => blueprint.type === type);
 }
 export const REFERENCE_TOPICS = Object.freeze([
-  Object.freeze({ name: "pages", usage: `${CLI_BINARY_NAME} help pages`, summary: "List page types: free-form, article, recipe, album, place-review, generated, and legal draft pages." }),
+  Object.freeze({ name: "pages", usage: `${CLI_BINARY_NAME} help pages`, summary: "List page types and the command that refreshes page block choices." }),
   Object.freeze({
     name: "page",
     usage: `${CLI_BINARY_NAME} help page <page-type>`,
@@ -661,6 +662,16 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "site-publishing-preferences.json also carries timeZone, the site's IANA zone (UTC until the owner sets it), "
       + "which decides what \"today\" means for relative form date bounds; it is read-only here, so ask the owner to set "
       + "it in the editor under Site settings.",
+      "Set Article end on a Standard site: Design pull --settings-only writes settings/article-end.json. Set "
+      + "defaultCtaKey to a reusable CTA key and list rules in priority order. Each rule pairs template (article, recipe, album or place-review) "
+      + "with ctaKey and an optional tag slug. Preserve each tagId recorded by pull. The first matching rule wins. Use {} to clear the settings "
+      + "or omit the file to preserve them. Review the readable theme push --dry-run diff, then stage publishing preferences. "
+      + "Individual pages can set articleEnd: false.",
+      "Add defaultBand beside defaultCtaKey or band on an individual rule to wrap that CTA in a full-width Section. "
+      + "Use {} for a band with defaults. Omit band on a rule to keep its placement inline, even when the default has a band. "
+      + "A band accepts context from both themes, surface, borderBlockStartWidth, and decoration with an owned image. "
+      + "Set decoration.image to a workspace media path such as media/graph-paper.png or the pulled {imageId} object. "
+      + "Use the same repeat, sizeMode, opacity and tint fields as a placed Section. See help sections.",
       "Edit both schemes: settings.lightTheme and settings.darkTheme are separate documents. Declare anchors, then roles "
       + "(help theme lists the role slots and how anchor references resolve), tune typography per scheme, and keep "
       + "contexts and intents paired across schemes. Set appearance scalars (default scheme, header, logos, favicon) "
@@ -706,8 +717,9 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "see 'help preview' for what ends it. A page draft is "
       + "not needed to review a presentation change; preview page renders one persisted draft and is a different tool. "
       + `On a standard site ${CLI_BINARY_NAME} health --staging then reads the staged release's stored Site Health report: `
-      + "every finding with its workspace file and a fix, the ones new since production marked newSinceProduction. deploy "
-      + "--staging returns the same report as siteHealth. A fix reaches the report only after another deploy --staging.",
+      + "findings with a fix, newSinceProduction when known. A new affected page makes an image finding new. "
+      + "imageIdentityComplete is false when a group cannot be compared. deploy --staging returns the same report "
+      + "as siteHealth. Stage again after a fix.",
       `Promote only after review: ${CLI_BINARY_NAME} deploy --production promotes the completed staging deployment. `
       + "Never use production to discover what staging should have shown.",
     ]),
@@ -792,18 +804,18 @@ const WORKFLOW_REFERENCES = Object.freeze({
     usage: `${CLI_BINARY_NAME} redirects pull | ${CLI_BINARY_NAME} redirects push | ${CLI_BINARY_NAME} redirects check`,
     details: Object.freeze([
       "Run 'redirects check' after staging, or read deploy --staging's automatic check. The Node CLI consumes "
-      + "a separate staging handoff and checks the current map at the real edge, using an in-memory cookie and "
-      + "manual redirects. It reports each path, HTTP status and Location without following targets.",
-      "The result carries routeCheck (resolved or unresolved) and redirects: { revision, revisionUnchanged, "
+      + "a separate staging handoff and checks the acknowledged staging release's frozen map at the edge. "
+      + "It reports each path, HTTP status and Location without following targets.",
+      "The result carries routeCheck (resolved or unresolved) and redirects: { revision, revisionUnchanged, stagingReleaseVerified, "
       + "verified, total, checked, matched, failed, items: [{ path, status, location, expectedStatus, matches, "
       + "error? }], itemsTruncated? }, at the top level of both redirects check and deploy --staging. An entry "
       + "whose request failed carries error: \"request_failed\". A check that cannot finish at all reports "
       + "verified: false, an empty items list and redirects.error { code, message }.",
-      "verified is true only if every entry matched and the map revision stayed unchanged during the check. "
-      + "The check proves the current map at staging, not a historical deployment. A mismatch means the staged "
-      + "release does not carry the entry (yet); re-run redirects check after the deployment completes, before promoting. Requests are bounded to 90 seconds, eight at a time; "
-      + "large JSON lists are truncated explicitly with failed entries first (redirects.itemsTruncated). Progress "
-      + "output reports every entry on stderr; --quiet hides it.",
+      "verified is true when the edge showed the acknowledged output before and after the checks, every frozen entry matched, and the stage stayed the same. "
+      + "redirects.waitingForMove lists authored sources whose folder indexes still serve in this stage. "
+      + "Stage the page moves to activate those redirects. They are outside the mismatch count. "
+      + "Requests are bounded to 90 seconds, eight at a time. Large lists are truncated explicitly, "
+      + "with failed entries first. Progress output reports every entry on stderr; --quiet hides it.",
       "redirects check and deploy --staging report no review URL unless you pass --handoff; the check "
       + "authenticates with its own handoff either way. With --handoff, stagingPreview.url is a fresh, single-use "
       + "two-minute handoff, minted after checks. It is emitted only in final JSON, excluded from progress and "
@@ -845,7 +857,10 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "usable source once the home page has moved, which is the entry a home-page rename records. A page you "
       + "deleted ('pages delete', which stages a live page's removal) no longer occupies its path, and neither "
       + "does a folder index once every page under it is deleted, so the redirect goes live in the release that "
-      + "removes the page. If the page is kept or restored, it takes its path back and the redirect is dropped.",
+      + "removes the page. If the page is kept or restored, it takes its path back and the redirect is dropped. "
+      + "An approved move can also empty a folder. Add the old folder redirect yourself and stage the move in "
+      + "the same selection. Approving a rename does not publish its redirect. Staging previews the page's "
+      + "automatic redirect, and production promotion makes it live and records its path history.",
       "Moving pages to another site: on the old site, point navigation items at the new site's URLs (kind "
       + "NAV_ITEM_KIND_EXTERNAL_URL with externalUrl, and no resourceId) and 'nav push', which the next staging deploy "
       + "carries; change links in pages that stay, 'pages push' and 'approve' them; 'pages "
@@ -925,6 +940,25 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "submissions are deleted that many days after they arrive. Leave it out and the site chooses on creation (its "
       + "plan's default, usually 365) and keeps the current value on an update. Shortening it deletes the submissions that fall outside it, "
       + "so a key cannot do it; the site refuses it, and an owner or admin must make that change.",
+      "For a newsletter signup, the site needs a license that includes newsletters, a saved physical mailing address "
+      + "and an enabled Newsletter. Place the form on a published page. On the live site, a visitor submits the "
+      + "contact email and consent, then follows the confirmation link in their inbox. Staging test submissions "
+      + "send no confirmation email and do not add subscribers. In Newsletter → Subscribers "
+      + "the address stays pending until it confirms. To route confirmed readers to a specific manual audience, "
+      + "choose an active audience in the form editor or set definition.newsletter_audience_id to that audience's ID. "
+      + "The confirmation adds the reader to the chosen audience. For a Newsletter form, set the custom after-submit message "
+      + "to tell visitors what to do, for example 'If your subscription still needs confirmation, check your inbox for a confirmation link.' "
+      + "A staging test also shows that message, beside the staging notice.",
+      "For a reusable newsletter signup, put heading, introduction, context and finePrint beside formKey in the reusable Form definition in settings/reusable-blocks.json. "
+      + "Place the block with just reusableKey. Edit the definition once, then include publishing preferences in the next stage. "
+      + "The privacy link uses finePrint.linkLabel and finePrint.linkUrl together. See help component form for the inline fields.",
+      "In Newsletter → Templates, publish an email template version. In Campaigns, create a draft, choose that "
+      + "version and a saved audience or all eligible subscribers, write the issue, preview it and send a test. "
+      + "Then send or schedule the campaign. Every campaign includes unsubscribe links for that site's newsletter.",
+      "Use Newsletter → Subscribers → Export subscribers to download addresses, subscription status and consent "
+      + "history as CSV. Form submission retention controls the Forms inbox separately from newsletter consent "
+      + "and subscription history. Unsubscribing stops this site's newsletter sends. Subscription erasure removes identifying "
+      + "newsletter records while keeping anonymous delivery counts.",
       "notify_owner is an optional top-level boolean, independent of the sink. New forms default to false; omitting it "
       + "on an existing form preserves the site's preference. It opts into hourly counts-only email to the current site "
       + "account owner, never visitor answers or addresses. This setting takes effect without a new version or publishing. "
@@ -932,7 +966,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       `definition is { fields, contact_field?, submit_label?, after_submit? } (contact_field only with several email fields). Each field is { id, type, label, hint?, ...constraints }; the closed `
       + `field types are ${FIELD_TYPES.join(", ")}. hint is optional helper text of up to ${MAX_HINT_LENGTH} `
       + "characters, drawn under the field on the published form. The published form marks a required field itself: its label "
-      + "ends with ' *' and a '* Required' legend sits above the fields, so do not write 'required' into a label or hint; the "
+      + "ends with ' *' and the form shows a '* Required' legend by default. Use the field label or hint for the visitor's instructions. The "
       + "stored label stays exactly as written. "
       + `At most ${MAX_FIELDS} fields and ${MAX_SUBMISSION_BYTES} bytes `
       + "per submission. There are no author-supplied regular expressions: use 'format' from its closed list. "
@@ -967,7 +1001,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "each release is the one the page has in that release, so the published form never asks the site where "
       + "to go. The page must be one you created, the home page included: a generated page (a folder index or "
       + "the published archive), the 404 page, a legal page (help page legal), a profile home and an integration-managed page are refused as forms.page_not_allowed. The button text and the confirmation belong to the form, not to the page that places it: "
-      + "the 'form' component takes only formKey.",
+      + "the form block takes formKey and optional layout: compact. Compact needs a required contact email and one consent checkbox, with no other fields.",
       "A form's contact address is the value of one email field, stored with each submission. That is what lets the "
       + "owner find and delete every row for a visitor who asks. With exactly one email field, that field is the "
       + "contact address and the file leaves contact_field out (a file that names it anyway is accepted, and a pull "
@@ -982,9 +1016,11 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "version it was published with until the next deploy, and a rollback restores the form it shipped with.",
       "definition.presentation optionally overrides the site's form appearance: background, border and shadow are "
       + "optional booleans. Omit a property to inherit the corresponding site preference (formBoxBackground, "
-      + "formBoxBorder, formBoxShadow); false turns that choice off. Omit presentation when all three inherit: an empty "
-      + "object is refused. Site defaults are background on, border off and shadow on. Background can be off while border "
-      + "and shadow remain on. The release freezes both the form choices and the site defaults.",
+      + "formBoxBorder, formBoxShadow). False turns that surface choice off. Site defaults are background on, "
+      + "border off and shadow on. Set presentation.hideRequiredLegend to true to hide the '* Required' legend. "
+      + "Omission or false shows the legend when the form has required fields. Required indicators and validation stay in place. "
+      + "Omit presentation when it has no choices. The release freezes the form choices and the site defaults. "
+      + "If forms push reports forms.appearance_unavailable, retry after the rollout finishes.",
       "Both verbs write the file in one canonical key order, so a pulled file pushed back unchanged reports "
       + "'unchanged' and leaves the bytes as they were. Write your own files in that order and a push rewrites "
       + "nothing you did not change.",
@@ -997,7 +1033,8 @@ const WORKFLOW_REFERENCES = Object.freeze({
       "To show a form, place the free-form component 'form' on a page (a component:form block) with formKey set "
       + "to the form's key ('help component form' lists its properties). Push the form first: 'pages push' turns the "
       + "key into the form's id for the site and refuses a key the site does not have or has archived, and 'pages pull' "
-      + "turns the id back into the key. Then deploy: the release freezes the form it was built with.",
+      + "turns the id back into the key. Use the same block between paragraphs of an article ('help page article'). "
+      + "Then deploy: the release freezes the form it was built with.",
       "The delegation.content capability carries site.forms.manage, which every forms verb needs: it covers "
       + "definitions, settings and status. Visitors' submissions are in no capability: reading them "
       + "(site.forms.submissions.read) belongs to the site's owners, admins and moderators, and finding, marking or "
@@ -1160,6 +1197,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "opens the review on that page instead of the home page. Handoffs never go to GITHUB_OUTPUT.",
       `Review session: ${STAGING_REVIEW_SESSION_NOTE} Once the session has ended, run staging review again for a `
       + "fresh link, or stay signed in to the Taproot app in a browser whose account can preview the site, to review longer.",
+      "For a Standard site, deploy --reset-staging restores the current production release on staging without making it eligible for promotion. Use deploy --staging for your later candidate.",
       "On a managed Docs site deploy --staging stages settings only: run staging review (or deploy --staging "
       + "--handoff) and open the URL once, then use the site's theme toggle to review both schemes; no page draft is "
       + "needed to preview a presentation change. When a requested handoff can't be minted the result carries "
@@ -1317,6 +1355,30 @@ export function listComponentTypeReferences() {
 
 const EXAMPLE_MEDIA_PATH = "media/photo.webp";
 
+const REUSABLE_BLOCK_CATALOG_COMMAND = `${CLI_BINARY_NAME} pages blocks pull`;
+const REUSABLE_BLOCK_RELEASE_GUIDANCE =
+  "Include publishing preferences in the release when the definition exists only in draft. "
+  + "The draft catalog cannot identify a selected release's definitions.";
+
+function reusablePlacementReference(type) {
+  const key = type === "cta" ? "open-house" : "newsletter";
+  const data = { reusableKey: key };
+  return {
+    data,
+    schema: {
+      type: "object", required: ["reusableKey"], additionalProperties: false,
+      properties: { reusableKey: { type: "string", pattern: FORM_KEY_PATTERN.source, maxLength: FORM_KEY_MAXIMUM_LENGTH } },
+    },
+    markdown: "```component:" + type + "\n" + JSON.stringify(data) + "\n```",
+    componentBlock: {
+      type: "componentBlock",
+      attrs: { componentType: type, componentData: canonicalizeComponentData(type, data) },
+    },
+    catalog: REUSABLE_BLOCK_CATALOG_COMMAND,
+    release: REUSABLE_BLOCK_RELEASE_GUIDANCE,
+  };
+}
+
 export function getComponentReference(type) {
   const definition = getComponentDefinition(type);
   if (!definition) return undefined;
@@ -1329,7 +1391,9 @@ export function getComponentReference(type) {
     displayName: definition.displayName,
     summary: definition.summary,
     dataEncoding:
-      "componentData is a JSON string containing an object; do not place an object directly in the attribute.",
+      type === "cta" || type === "form"
+        ? "Use a JSON string in componentData. A reusable reference also accepts an object, which the CLI sends as the canonical JSON string."
+        : "componentData is a JSON string containing an object.",
     componentDataMaxUtf8Bytes: CONTENT_LIMITS.componentDataBytes,
     additionalProperties: false,
     properties: getComponentPropertyReference(type),
@@ -1343,6 +1407,7 @@ export function getComponentReference(type) {
         authoringMarkdownExample: definition.authoring.markdownExample,
       }
       : {}),
+    ...(type === "cta" || type === "form" ? { reusablePlacement: reusablePlacementReference(type) } : {}),
     componentBlockExample: {
       type: "componentBlock",
       attrs: {
@@ -1395,6 +1460,8 @@ function registryFieldReference(name, definition) {
           Object.entries(definition.fields).map(([fieldName, field]) =>
             Object.freeze({
               ...registryFieldReference(fieldName, field),
+              ...(field.label === undefined ? {} : { label: field.label }),
+              ...(field.help === undefined ? {} : { help: field.help }),
               ...(field.requiredKeys ? { requiredKeys: [...field.requiredKeys] } : {}),
               ...(field.optionalKeys ? { optionalKeys: [...field.optionalKeys] } : {}),
               ...(field.tokenByValue ? { tokenByValue: { ...field.tokenByValue } } : {}),
@@ -1504,7 +1571,7 @@ function decorationReference() {
     maskGuidance:
       "Use a transparent PNG or WebP whose alpha channel holds only the mark; the section context tints it in both schemes.",
     sizeGuidance:
-      "Set inlineSizePercent to size the art by the section's width, or blockSizePercent by its height; the two cannot be combined. Or set repeat to tile a small seamless image: \"repeat\" tiles both ways at its natural size, with neither size; \"repeat-x\" and \"repeat-y\" tile along one axis and take either size. Leave repeat out for no tiling; true and false are refused.",
+      "Set inlineSizePercent to size the art by the section's width, or blockSizePercent by its height; the two cannot be combined. Or set repeat to tile a small seamless image: \"repeat\" tiles both ways at its natural size, with neither size; \"repeat-x\" and \"repeat-y\" tile along one axis. Use either percentage size or set sizeMode to \"natural\" with no percentage. Leave repeat out for no tiling.",
     opaqueWarning:
       "An opaque rectangle renders as a tinted rectangle, not a cut-out mark.",
   });
@@ -2031,11 +2098,11 @@ const FREE_FORM_REFERENCE = Object.freeze({
     Object.freeze({ command: `${CLI_BINARY_NAME} pages push`, result: "Create or update an unapproved draft." }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} approve [page-path...]`,
-      result: "Approve drafts and build the staged site.",
+      result: "Approve drafts so they can be selected for staging.",
     }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} deploy --staging`,
-      result: "Deploy the staged build to the staging site; the result's siteHealth reports its stored Site Health warnings.",
+      result: "Build the staging release and preview automatic redirects for selected page moves. siteHealth reports stored Site Health warnings.",
     }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} health --staging`,
@@ -2043,7 +2110,7 @@ const FREE_FORM_REFERENCE = Object.freeze({
     }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} deploy --production`,
-      result: "Promote the completed staging deployment to production.",
+      result: "Promote the staged release. Automatic page redirects go live and become path history.",
     }),
   ]),
 });
@@ -2116,6 +2183,7 @@ export function getPageTypeReference(type) {
   if (!page) return undefined;
   return Object.freeze({
     ...page,
+    ...(type === "article" ? { reusableBlocks: ["cta", "form"].map(reusablePlacementReference) } : {}),
     ...(BADGE_PAGE_TYPES.has(type) ? { tagBadges: pageBadgeReference(type) } : {}),
     contentInset: PAGE_INSET,
     fixedValues: Object.freeze(type === "recipe" ? [RECIPE_ANCHOR] : []),
@@ -2331,7 +2399,7 @@ export function formatReferenceResult(result) {
         result.pageTypes.map((page) =>
           `  ${page.type.padEnd(16)} ${page.summary}\n${" ".repeat(19)}Help: ${page.helpCommand}`
         ).join("\n")
-      }\n\n${result.sourceRule}\n`;
+      }\n\n${result.sourceRule}\n\nPage blocks: ${result.pageBlockCatalog.command}\n${result.pageBlockCatalog.description}\n`;
     case "component-types":
       return `Free-form components:\n${
         result.components.map((component) =>
@@ -2366,7 +2434,8 @@ export function formatReferenceResult(result) {
             + [badges.renders, badges.visibility, badges.preview, badges.destinations, badges.recipeMetadata, badges.focusRing].filter(Boolean).join(" ")
             + "\n  Theme properties: " + badges.componentProperties.join(", ")
           : "";
-        return `${formatTypedPageReference(page).trimEnd()}${badgeText}${styling}`;
+        const reusable = page.reusableBlocks === undefined ? "" : `\n\nReusable CTA and Form blocks:\nRun '${REUSABLE_BLOCK_CATALOG_COMMAND}' to read the site's draft keys. Use reusableKey as the only field.\n${REUSABLE_BLOCK_RELEASE_GUIDANCE}\n\n${page.reusableBlocks.map(({ markdown }) => markdown).join("\n\n")}`;
+        return `${formatTypedPageReference(page).trimEnd()}${badgeText}${reusable}${styling}`;
       }
       const markdownFormat = page.workspace.formats.find((format) => format.extension === ".md");
       const sourceRule = page.workspace.sourceRule;
@@ -2406,6 +2475,7 @@ export function formatReferenceResult(result) {
     }
     case "component": {
       const component = result.component;
+      const reusable = component.reusablePlacement === undefined ? "" : `\n\nReusable placement:\nRun '${component.reusablePlacement.catalog}' for the site's draft keys. Use reusableKey as the only field.\n${component.reusablePlacement.release}\n\n${component.reusablePlacement.markdown}`;
       return `${component.displayName} (${component.type})\n${component.summary}\n\nProperties:\n${
         component.properties.map(formatComponentProperty).join("\n")
       }\n\nUnlisted properties are rejected at every object level.\ncomponentData maximum: ${component.componentDataMaxUtf8Bytes} UTF-8 bytes.\n\nAccessibility:\n${
@@ -2416,7 +2486,7 @@ export function formatReferenceResult(result) {
         component.authoringNotes === undefined
           ? ""
           : `\n\nAuthoring by link:\n${component.authoringNotes.map((note) => `  - ${note}`).join("\n")}\n${component.authoringMarkdownExample}`
-      }\n\nRemember: componentData stores JSON.stringify(the object), not the object itself. Use --json for the exact nested schema and a complete componentBlock example.\n`;
+      }${reusable}\n\nRemember: componentData stores the JSON string. Use --json for the exact nested schema and a complete componentBlock example.\n`;
     }
     case "workflow": {
       const reference = result.reference;

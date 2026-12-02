@@ -13,6 +13,22 @@ import { CONTENT_LIMITS } from "../../src/content/vocabulary.js";
 // named error. Silent narrowing — a malformed table flattened into paragraphs,
 // an <h5> clamped to an <h4> — is the failure this package exists to prevent.
 
+test("Form fences keep newsletter copy and refuse copy on reusable references", async () => {
+  const data = { formKey: "newsletter", layout: "compact", heading: "Gardens 🌿", introduction: "One note a month.",
+    context: "newsletter", finePrint: { text: "Unsubscribe any time.", linkLabel: "Privacy", linkUrl: "/privacy" } };
+  const fence = (value) => "```component:form\n" + JSON.stringify(value) + "\n```\n";
+  const projected = await markdownToProseMirror(fence(data), { resolveImage });
+  assert.deepEqual(JSON.parse(projected.doc.content[0].attrs.componentData), data);
+  assert.equal(validateDocument(projected.doc).errors.length, 0);
+  const direct = structuredClone(projected.doc);
+  direct.content[0].attrs.componentData = JSON.stringify({ ...data, finePrint: { linkLabel: "Private", linkUrl: "http://example.test/" } });
+  assert.ok(validateDocument(direct).errors.some(({ path }) => path.endsWith("/finePrint/linkUrl")));
+  await assert.rejects(() => markdownToProseMirror(fence({ reusableKey: "signup", heading: "Competing copy" }), { resolveImage }),
+    /only field of a CTA or Form reference/u);
+  const reference = await markdownToProseMirror(fence({ reusableKey: "signup" }), { resolveImage });
+  assert.deepEqual(JSON.parse(reference.doc.content[0].attrs.componentData), { reusableKey: "signup" });
+});
+
 const IMAGE_ID = "3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607";
 
 // Media paths with their own recorded uploads; any other path resolves to a
@@ -25,6 +41,12 @@ const AUTHORED_MEDIA = {
     alt: "A welcoming hot yoga class",
   },
   "media/starburst.webp": { imageId: IMAGE_ID, width: 1200, height: 1200, alt: "" },
+  "media/graph-paper.webp": {
+    imageId: "ceaa30c1-1cd9-4541-bde6-9c711babe0f8",
+    width: 200,
+    height: 1400,
+    alt: "",
+  },
   "media/wordmark.webp": {
     imageId: "88888888-9999-4aaa-8bbb-cccccccccccc",
     width: 2000,
@@ -55,6 +77,7 @@ const resolveImage = async (reference) => ({
 function withoutDeliveryUrls(document) {
   const blank = (image) => (image !== null && typeof image === "object" ? { ...image, src: "", urls: [] } : image);
   return JSON.parse(JSON.stringify(document), (key, value) => {
+    if (key === "decoration" && value?.image) return { ...value, image: blank(value.image) };
     if (key !== "componentData" || typeof value !== "string") return value;
     const data = JSON.parse(value);
     const next = { ...data };
@@ -93,6 +116,38 @@ const bold = [{ type: "bold" }];
 const DECORATION_IMAGE = storedImage("media/starburst.webp");
 const BACKGROUND_IMAGE = storedImage("media/class.webp");
 const PORTRAIT_BACKGROUND_IMAGE = storedImage("media/class-portrait.webp");
+
+test("CTA artwork resolves light and dark media paths and refuses a missing asset", async () => {
+  const fence = (darkImage) => '~~~component:cta\n' + JSON.stringify({
+    heading: "Launch",
+    mediaImage: "media/hero-media.webp",
+    decoration: {
+      image: "media/starburst.webp",
+      darkImage,
+      paint: "original",
+      anchor: "top-end",
+      artScrim: 0.8,
+      hideAtCompact: true,
+    },
+  }) + '\n~~~\n';
+  const { doc: body } = await convert(fence("media/class-portrait.webp"));
+  const data = JSON.parse(body.content[0].attrs.componentData);
+  assert.deepEqual(data.decoration, {
+    image: DECORATION_IMAGE,
+    darkImage: PORTRAIT_BACKGROUND_IMAGE,
+    anchor: "top-end",
+    paint: "original",
+    artScrim: 0.8,
+    hideAtCompact: true,
+  });
+  assert.equal(data.mediaImage.imageId, storedImage("media/hero-media.webp").imageId);
+  await assert.rejects(() => convert(fence("media/missing.webp"), {
+    resolveImage: async (reference) => {
+      if (!Object.hasOwn(AUTHORED_MEDIA, reference)) throw new Error("Unknown workspace media");
+      return resolveImage(reference);
+    },
+  }), /missing\.webp/u);
+});
 const INLINE_FACT_ITEMS = [
   { value: "4.9 ★", label: "Community rating" },
   { value: "(555) 013-7788", label: "Call the studio", url: "tel:+15550137788" },
@@ -628,7 +683,11 @@ const GOLDENS = [
       + "```component:social-links\n"
       + "{\"items\":[{\"platform\":\"instagram\",\"url\":\"https://www.instagram.com/shywellness\"},{\"platform\":\"facebook\",\"url\":\"https://www.facebook.com/shywellness\",\"label\":\"SHY Wellness on Facebook\"},{\"platform\":\"other\",\"url\":\"https://shywellness.example/book\",\"label\":\"Book online\"}],\"size\":\"medium\",\"align\":\"start\",\"showLabels\":false}\n"
       + "```\n"
-      + ":::",
+      + ":::\n\n"
+      + ':::section {"context":"riso-pink","borderBlockStartWidth":6,"decoration":{"image":"media/graph-paper.webp","anchor":"top-start","repeat":"repeat-x","sizeMode":"natural","opacity":0.16,"tint":"border"}}\n'
+      + "Natural graph-paper tile\n:::\n\n"
+      + ':::section {"decoration":{"image":"media/graph-paper.webp","anchor":"top-start","repeat":"repeat-x","inlineSizePercent":40,"opacity":0.16,"tint":"border"}}\n'
+      + "Percentage graph-paper tile\n:::",
     doc: withoutDeliveryUrls(representativeSectionDocument),
   },
   {

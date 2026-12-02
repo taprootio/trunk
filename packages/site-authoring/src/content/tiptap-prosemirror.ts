@@ -8,6 +8,11 @@
  */
 
 import { blockquoteCaptionParts, readBlockquoteMetadata } from "./blockquote-metadata.js";
+import {
+  decorationPosition,
+  escapeCssString,
+  isSafeDecorationUrl as isSafeSectionImageUrl,
+} from "./cta-decoration-paint.js";
 import { columnsAttributes, isColumnEligibleBlock } from "./free-form-columns.js";
 import freeFormSectionRegistry from "./free-form-section-registry.json" with { type: "json" };
 import { imageDescriptionIssues } from "./image-description-validation.js";
@@ -90,9 +95,12 @@ export interface RenderProseMirrorOptions {
     maxHeightVh?: TiptapImageMaxHeightVh | number | null;
   };
   headingSpacing?: { imagePlacement: unknown };
+  /** The published shell makes the preformatted region scroll and keeps its action in view. */
+  codeScrollRegion?: boolean;
   /** Generator-only render hooks for structured nodes that need page context. */
   nodeRenderers?: {
     componentBlock?: (node: ProseMirrorNode, headingFlow: boolean) => string | undefined;
+    codeBlockDecoration?: (node: ProseMirrorNode) => string;
     taprootImage?: (
       node: ProseMirrorNode,
       context: { groupColumns?: number; fullWidth: boolean },
@@ -502,9 +510,19 @@ function renderCodeBlock(node: ProseMirrorNode, options: RenderProseMirrorOption
   const text = (node.content ?? [])
     .map((child) => child.text ?? "")
     .join("");
-  return `<pre${
-    serializeAttributes(withProseMeasure(headingNeighborAttrs("code", headingFlow), node.type, options))
-  }><code${serializeAttributes(attrs)}>${escapeHtml(text)}</code></pre>`;
+  const preAttributes = withProseMeasure(
+    {
+      ...headingNeighborAttrs("code", headingFlow),
+      ...(options.codeScrollRegion
+        ? { "data-code-scroll": "", role: "region", "aria-label": "Code block", tabindex: "0" }
+        : {}),
+    },
+    node.type,
+    options,
+  );
+  return `<pre${serializeAttributes(preAttributes)}><code${serializeAttributes(attrs)}>${escapeHtml(text)}</code>${
+    options.nodeRenderers?.codeBlockDecoration?.(node) ?? ""
+  }</pre>`;
 }
 
 type NormalizedTable = {
@@ -875,6 +893,19 @@ function renderSection(
     ? contextValue
     : undefined;
   const sectionStyleParts: string[] = [];
+  const borderWidth = attrs.borderBlockStartWidth;
+  if (
+    kind === "explicit"
+    && isBoundedNumber(
+      borderWidth,
+      definitions.borderBlockStartWidth.minimum,
+      definitions.borderBlockStartWidth.maximum,
+    )
+    && Number.isInteger(borderWidth)
+    && borderWidth > 0
+  ) {
+    sectionStyleParts.push(`border-block-start: ${borderWidth}px solid var(--esp-color-border)`);
+  }
   if (contentPadding === "none") {
     sectionStyleParts.push(
       "--esp-section-max-width: none",
@@ -1146,21 +1177,6 @@ function sectionImageSrcset(image: NormalizedSectionImage): string {
   return image.urls.map((candidate) => `${candidate.url} ${candidate.minWidth}w`).join(", ");
 }
 
-function isSafeSectionImageUrl(value: string): boolean {
-  if (value === "" || /[\u0000-\u0020\u007f]/u.test(value) || value.includes("\\")) return false;
-  if (value.startsWith("/")) return !value.startsWith("//");
-  if (!/^https:\/\//iu.test(value)) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "https:"
-      && parsed.hostname !== ""
-      && parsed.username === ""
-      && parsed.password === "";
-  } catch {
-    return false;
-  }
-}
-
 type NormalizedSectionDecoration = {
   imageUrl: string;
   anchor: string;
@@ -1178,7 +1194,9 @@ function normalizedSectionDecorationStyle(value: unknown): string[] | undefined 
   return [
     `--esp-section-decoration-image: url("${escapeCssString(decoration.imageUrl)}")`,
     `--esp-section-decoration-color: var(${decoration.tintToken})`,
-    `--esp-section-decoration-position: ${sectionDecorationPosition(decoration)}`,
+    `--esp-section-decoration-position: ${
+      decorationPosition(decoration.anchor, decoration.inlineOffsetPercent, decoration.blockOffsetPercent)
+    }`,
     `--esp-section-decoration-size: ${decoration.size}`,
     // Espalier's default is no-repeat, so only a tiling decoration emits the hook (TR01416, TR01421).
     ...(decoration.repeat ? [`--esp-section-decoration-repeat: ${decoration.repeat}`] : []),
@@ -1206,15 +1224,15 @@ function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration
   // TR01329: width and height sizes are exclusive. Read the raw keys, because
   // the width default is filled in below.
   if (value.inlineSizePercent !== undefined && value.blockSizePercent !== undefined) return undefined;
-  // TR01416: a `repeat` tile keeps the image's natural size, so a size beside it is a conflict. A one-axis tile
-  // (`repeat-x`, `repeat-y`) takes a size like any decoration (TR01421).
   if (
     value.repeat !== undefined
     && (typeof value.repeat !== "string" || !(fields.repeat.values as readonly string[]).includes(value.repeat))
   ) return undefined;
   const repeatKeyword = value.repeat as string | undefined;
-  const repeat = repeatKeyword === "repeat";
-  if (repeat && (value.inlineSizePercent !== undefined || value.blockSizePercent !== undefined)) return undefined;
+  if (value.sizeMode !== undefined && (value.sizeMode !== "natural" || repeatKeyword === undefined)) return undefined;
+  // Two-axis repeat has always used the image's natural size.
+  const naturalSize = repeatKeyword === "repeat" || value.sizeMode === "natural";
+  if (naturalSize && (value.inlineSizePercent !== undefined || value.blockSizePercent !== undefined)) return undefined;
   const blockSizePercent = value.blockSizePercent;
   const inlineSizePercent = value.inlineSizePercent ?? fields.inlineSizePercent.default;
   const opacity = value.opacity ?? fields.opacity.default;
@@ -1227,7 +1245,7 @@ function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration
     return undefined;
   }
   // A tile has no size to check: it paints at the image's natural size.
-  if (!repeat) {
+  if (!naturalSize) {
     if (blockSizePercent !== undefined) {
       if (
         !isBoundedNumber(blockSizePercent, fields.blockSizePercent.minimum, fields.blockSizePercent.maximum)
@@ -1248,44 +1266,15 @@ function normalizeSectionDecoration(value: unknown): NormalizedSectionDecoration
     anchor,
     inlineOffsetPercent,
     blockOffsetPercent,
-    size: repeat ? "auto" : blockSizePercent !== undefined ? `auto ${blockSizePercent}%` : `${inlineSizePercent}% auto`,
+    size: naturalSize
+      ? "auto"
+      : blockSizePercent !== undefined
+      ? `auto ${blockSizePercent}%`
+      : `${inlineSizePercent}% auto`,
     repeat: repeatKeyword,
     opacity,
     tintToken,
   };
-}
-
-function sectionDecorationPosition(decoration: NormalizedSectionDecoration): string {
-  const [inlineBase, blockBase] = (() => {
-    switch (decoration.anchor) {
-      case "top-start":
-        return [0, 0];
-      case "top-end":
-        return [100, 0];
-      case "bottom-start":
-        return [0, 100];
-      case "bottom-end":
-        return [100, 100];
-      case "center":
-      default:
-        return [50, 50];
-    }
-  })();
-  return `${positionAxis(inlineBase, decoration.inlineOffsetPercent)} ${
-    positionAxis(blockBase, decoration.blockOffsetPercent)
-  }`;
-}
-
-function positionAxis(base: number, offset: number): string {
-  if (offset === 0) return `${base}%`;
-  return `calc(${base}% ${offset < 0 ? "-" : "+"} ${Math.abs(offset)}%)`;
-}
-
-function escapeCssString(value: string): string {
-  return value.replace(/(["\\])/gu, "\\$1").replace(
-    /[\u0000-\u001f\u007f]/gu,
-    (character) => `\\${character.codePointAt(0)?.toString(16)} `,
-  );
 }
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -1309,9 +1298,33 @@ function isBoundedNumber(value: unknown, minimum: number, maximum: number): valu
   return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum;
 }
 
+/** A reusable reference carries only its key. The type continues to name its renderer. */
+export function reusableReferenceKey(type: unknown, source: unknown): string | undefined {
+  if (type !== "cta" && type !== "form") return;
+  let data = source;
+  if (typeof source === "string") {
+    try {
+      data = JSON.parse(source);
+    } catch {
+      return;
+    }
+  }
+  if (!isRecord(data) || !hasOnlyKeys(data, ["reusableKey"])) return;
+  const key = data.reusableKey;
+  return typeof key === "string" && key.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(key) ? key : undefined;
+}
+
+export function componentRenderData(componentType: string, raw: unknown): string {
+  if (typeof raw === "string") return raw || "{}";
+  if (isRecord(raw) && (componentType === "cta" || reusableReferenceKey(componentType, raw))) {
+    return JSON.stringify(raw);
+  }
+  return "{}";
+}
+
 function renderComponentBlock(node: ProseMirrorNode, headingFlow: boolean): string {
   const componentType = stringAttr(node.attrs?.componentType) || "placeholder";
-  const componentData = stringAttr(node.attrs?.componentData) || "{}";
+  const componentData = componentRenderData(componentType, node.attrs?.componentData);
   return renderElement(
     "div",
     {

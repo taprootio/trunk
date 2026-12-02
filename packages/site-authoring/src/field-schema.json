@@ -23,14 +23,18 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "presentation": {
-      "description": "Sparse embedded-form appearance choices. Omitted properties inherit the site's staged defaults; explicit false disables a choice. Omit the object when all choices inherit.",
+      "description": "Sparse embedded-form appearance choices. Background, border, and shadow inherit the site's staged defaults when omitted. Explicit false disables each surface choice. The required-field legend is a per-form choice. Omit the object when no choices are set.",
       "type": "object",
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
         "background": { "type": "boolean" },
         "border": { "type": "boolean" },
-        "shadow": { "type": "boolean" }
+        "shadow": { "type": "boolean" },
+        "hideRequiredLegend": {
+          "description": "True hides the required-field legend. False or omission shows it when there are required fields. Required fields keep their indicators and validation.",
+          "type": "boolean"
+        }
       }
     },
     "submit_label": {

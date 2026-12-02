@@ -9,11 +9,12 @@
  * `shared/site-check-corpus.json`. Results carry rule ids and values, never
  * wording: each surface writes its own words.
  *
- * It is dependency-free so the published site-authoring package can carry a
- * compiled copy. The package cannot import this file, so
+ * The published site-authoring package carries a compiled copy. It cannot
+ * import this file, so
  * `node scripts/sync-field-validation.mjs` writes that copy; edit only this file
  * and re-run it.
  */
+import { readFormPlacementPresentation } from "./content/form-placement-presentation.js";
 export const RULE_LINK_PAGE_MISSING = "link.page_missing";
 export const RULE_FORM_KEY_UNKNOWN = "form.key_unknown";
 export const RULE_REDIRECT_SOURCE_INVALID = "redirect.source_invalid";
@@ -176,6 +177,25 @@ function addEncodedComponentLinks(links, value, currentPagePath) {
     }
     addLinks(links, parsed, currentPagePath);
 }
+function addFormLink(links, value, currentPagePath) {
+    let data = value;
+    if (typeof value === "string") {
+        try {
+            data = JSON.parse(value);
+        }
+        catch {
+            try {
+                data = JSON.parse(htmlDecodeRepeatedly(value));
+            }
+            catch {
+                return;
+            }
+        }
+    }
+    const link = readFormPlacementPresentation(data).finePrint?.linkUrl;
+    if (link !== undefined)
+        addCandidate(links, link, currentPagePath);
+}
 function addLinks(links, element, currentPagePath) {
     if (Array.isArray(element)) {
         for (const item of element)
@@ -185,6 +205,10 @@ function addLinks(links, element, currentPagePath) {
     if (element === null || typeof element !== "object")
         return;
     for (const [name, value] of Object.entries(element)) {
+        if (name === "componentData" && "componentType" in element && element.componentType === "form") {
+            addFormLink(links, value, currentPagePath);
+            continue;
+        }
         if (typeof value === "string") {
             if (isUrlProperty(name))
                 addCandidate(links, value, currentPagePath);

@@ -2,15 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import registry from "../../src/content/free-form-section-registry.json" with { type: "json" };
+import placements from "../fixtures/reusable-block-placements.json" with { type: "json" };
 import {
   canonicalizeComponentData,
   getComponentDefinition,
   isComponentType,
+  reusablePlacementKey,
   validateComponentBlock,
 } from "../../src/content/components.js";
 import { stripImageDescriptionHydration } from "../../src/content/image-description-document.js";
 import { validateDocument } from "../../src/content/validate-document.js";
+import { markdownToProseMirror } from "../../src/content/markdown.js";
 import { CONTENT_LIMITS } from "../../src/content/vocabulary.js";
+
+test("reusable placements follow the shared Markdown and ProseMirror contract", async () => {
+  for (const row of placements) {
+    assert.equal(reusablePlacementKey(row.type, row.data), row.key, row.name);
+    assert.equal(validateComponentBlock(row.type, row.data, "/attrs").length > 0, row.invalid === true, row.name);
+    if (row.key === undefined) continue;
+    const json = JSON.stringify({ reusableKey: row.key });
+    const document = await markdownToProseMirror(["```component:" + row.type, json, "```"].join("\n"), {
+      resolveImage: async () => assert.fail("A reusable key does not resolve a media path."),
+    });
+    assert.deepEqual(document.doc.content[0].attrs, { componentType: row.type, componentData: json }, row.name);
+  }
+});
 
 test("all page action fields share the contact URL authoring policy", () => {
   const blocks = (url) => [
@@ -53,6 +69,26 @@ test("all page action fields share the contact URL authoring policy", () => {
 // the author's content. These tables are the only thing that catches either.
 
 const IMAGE_ID = "3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607";
+test("CTA decoration keeps authoring placeholders and validates the closed shape in a document", () => {
+  const placeholder = { imageId: IMAGE_ID, src: "", urls: [] };
+  const valid = { image: placeholder, darkImage: placeholder, repeat: "repeat", tint: "heading" };
+  const validate = (decoration) => validateDocument({
+    type: "doc",
+    content: [{ type: "componentBlock", attrs: { componentType: "cta", componentData: JSON.stringify({ decoration }) } }],
+  }).errors;
+  assert.deepEqual(validate(valid), []);
+  for (const decoration of [valid, { ...valid, artScrim: 0.4, scrimEnabled: false }, { ...valid, scrimEnabled: true }]) {
+    assert.deepEqual(validate(decoration), []);
+    assert.deepEqual(JSON.parse(canonicalizeComponentData("cta", { decoration })).decoration, decoration);
+  }
+  for (const [field, value] of [
+    ["inlineSizePercent", 25], ["opacity", 1.01], ["artScrim", -0.1], ["scrimEnabled", "true"], ["hideAtCompact", "true"],
+    ["darkImage", { ...placeholder, src: "javascript:bad" }], ["darkTint", "text"],
+  ]) {
+    assert.ok(validate({ ...valid, [field]: value }).some((error) =>
+      error.path.includes(`/decoration/${field}`)), field);
+  }
+});
 const IMAGE = Object.freeze({
   imageId: IMAGE_ID,
   src: "",

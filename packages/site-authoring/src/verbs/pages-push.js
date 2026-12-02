@@ -34,7 +34,8 @@ import {
 import { VERB_PAGES_PUSH } from "../constants.js";
 import { normalizeColumnsBody, validateColumnsBody } from "../content/free-form-columns.js";
 import { autolinkWarnings } from "../content/link-warnings.js";
-import { placedFormKeys, readFormIndex, withFormIds } from "../form-references.js";
+import { appendReusablePlacementReport, checkLiveReusablePlacements, normalizeReusablePlacements, requireSupportedReusablePlacements } from "../reusable-placements.js";
+import { formPresentationHash, liveFormIndexReader, placedFormKeys, withFormIds } from "../form-references.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { ApiError } from "../transport.js";
@@ -42,7 +43,9 @@ import { waitForProcessing } from "./media-upload.js";
 import { outcomeUnknown, SiteAuthoringError } from "../errors.js";
 import { DESCRIPTION_MAXIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, descriptionWarnings } from "../page-metadata.js";
 import { stableJson } from "../footer-draft-hash.js";
+import { articleEndBaselineAfterWrite, articleEndWriteIntent, preflightArticleEndWrites, translateArticleEndRefusal } from "../page-article-end.js";
 import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
+import { formPresentationWriteIntent, preflightFormPresentationWrites, translateFormPresentationRefusal } from "../page-form-presentation.js";
 import { CHECK_AREA, appendAll, attachProblemsFile, collectProblems, planStale, problemsOf, refuseProblems, withFullProblems } from "../problems.js";
 import { RUNTIME_MIRROR_PATH_REASON, isRuntimeMirrorPath } from "../reserved-paths.js";
 import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
@@ -65,6 +68,7 @@ import {
   posterlessVideoEmbeds,
   FRONT_MATTER_KEYS,
   PAGE_TEMPLATES,
+  requireArticleEnd,
   requireTemplateName,
   RETIRED_GENERATED_PAGE_KINDS,
   sentDisplayAuthor,
@@ -121,7 +125,7 @@ import {
   workspacePageSourceBodyHash,
   writeManifest,
   writeWorkspaceJson,
-  mediaReferenceCandidates,
+  workspaceImageFromReference,
   retiredSourcesByFile,
 } from "../workspace.js";
 
@@ -288,10 +292,11 @@ export function parseFrontMatter(source, file) {
       ));
       continue;
     }
+    const value = key === "articleEnd" ? rawValue.trim() : unquote(rawValue);
     const seen = values.get(key);
     if (seen === undefined) {
       if (key === "tags") tagsLine = index + 1;
-      values.set(key, [unquote(rawValue)]);
+      values.set(key, [value]);
       continue;
     }
     record(documentError(
@@ -299,7 +304,7 @@ export function parseFrontMatter(source, file) {
       `'${file}' declares front-matter field '${key}' twice.`,
       key,
     ));
-    seen.push(unquote(rawValue));
+    seen.push(value);
   }
   // A repeated key is always a fault, but it is not always an *ambiguity*:
   // the same value written twice says exactly one thing. Only genuinely
@@ -320,8 +325,17 @@ export function parseFrontMatter(source, file) {
   if (fields.has("template")) {
     try {
       template = requireTemplateName(fields.get("template"), file);
-      if (template === TEMPLATE_GENERATED) record(generatedMarkdownFault(file));
-      if (template === TEMPLATE_LEGAL) record(legalMarkdownFault(file));
+      if (!fields.has("articleEnd")) {
+        if (template === TEMPLATE_GENERATED) record(generatedMarkdownFault(file));
+        if (template === TEMPLATE_LEGAL) record(legalMarkdownFault(file));
+      }
+    } catch (error) {
+      record(error);
+    }
+  }
+  if (fields.has("articleEnd")) {
+    try {
+      requireArticleEnd(template, fields.get("articleEnd"), file, { fromText: true });
     } catch (error) {
       record(error);
     }
@@ -387,22 +401,17 @@ function unwrapProseMirrorDocument(parsed, file) {
 
 function makeResolveImage(mediaManifest, file) {
   return async (reference) => {
-    for (const candidate of mediaReferenceCandidates(reference)) {
-      const entry = mediaManifest.media[candidate];
-      if (entry !== null && typeof entry === "object" && typeof entry.imageId === "string" && entry.imageId !== "") {
-        return {
-          imageId: entry.imageId,
-          // `PageImageDeliveryRewriter` only replaces keys that are already
-          // present, so a `taprootImage` node missing `src` or `urls` is
-          // rewritten into nothing and renders blank. Both are handed back
-          // empty and present.
-          src: typeof entry.src === "string" ? entry.src : "",
-          urls: Array.isArray(entry.urls) ? entry.urls : [],
-          width: Number.isSafeInteger(entry.width) ? entry.width : 0,
-          height: Number.isSafeInteger(entry.height) ? entry.height : 0,
-          alt: typeof entry.alt === "string" ? entry.alt : "",
-        };
-      }
+    const entry = workspaceImageFromReference(mediaManifest, reference);
+    if (entry !== undefined) {
+      return {
+        imageId: entry.imageId,
+        // Page delivery rewriting fills the existing src and urls keys.
+        src: typeof entry.src === "string" ? entry.src : "",
+        urls: Array.isArray(entry.urls) ? entry.urls : [],
+        width: Number.isSafeInteger(entry.width) ? entry.width : 0,
+        height: Number.isSafeInteger(entry.height) ? entry.height : 0,
+        alt: typeof entry.alt === "string" ? entry.alt : "",
+      };
     }
     throw documentError(
       "media.unresolved_reference",
@@ -808,7 +817,7 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
           firstLine: source.markdownFirstLine,
           resolveImage,
         });
-      return { document };
+      return { document: normalizeReusablePlacements(document) };
     } catch (error) {
       // A lone refusal is rethrown as raised, so the file is attached to its problems here.
       throw attachProblemsFile(error, file);
@@ -823,7 +832,10 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
   if (source.template !== TEMPLATE_FREE_FORM) {
     const document = typedDocumentFromJson(parsed, file);
     const sourceBodyHash = supportsAuthoredTags(source.template) ? workspacePageSourceBodyHash(parsed) : undefined;
-    return { document, sourceBodyHash };
+    return { document: normalizeReusablePlacements(document), sourceBodyHash };
+  }
+  if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "articleEnd")) {
+    requireArticleEnd(TEMPLATE_FREE_FORM, parsed.articleEnd, file);
   }
   if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "tags")) {
     throw documentError("pages.tags_unsupported", `'${file}' declares tags, which the free-form template does not accept.`, "tags");
@@ -834,7 +846,7 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
       throw documentError("pages.document_shape", `'${file}' declares ${key}, which the free-form template does not accept.`, key);
     }
   }
-  return { document: normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body };
+  return { document: normalizeReusablePlacements(normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body) };
 }
 
 /**
@@ -879,6 +891,7 @@ export async function validateWorkspacePageDocument({
   if (documentTemplate(document_) === TEMPLATE_RECIPE) {
     requireRecipeStepDocuments(document_.data.instructionSections ?? [], file);
   }
+  requireSupportedReusablePlacements(document_, file);
   const unusedCover = unusedCoverImageId(document_);
   if (unusedCover !== undefined) {
     throw documentError(
@@ -974,7 +987,7 @@ export async function placedVideoProblems(client, siteId, planned) {
  * reads the workspace's own form files (TR01081), only once a key turns out to be one the site lacks, so the
  * refusal can say whether the key's file is there to push.
  */
-export async function placedFormProblems(client, siteId, planned, readLocalFormKeys) {
+export async function placedFormProblems(planned, readFormIndex, readLocalFormKeys) {
   const placements = new Map();
   for (const page of planned) {
     if (page.unchanged) continue;
@@ -984,7 +997,7 @@ export async function placedFormProblems(client, siteId, planned, readLocalFormK
   }
   if (placements.size === 0) return { problems: [], idByKey: new Map() };
 
-  const index = await readFormIndex(client, siteId);
+  const index = await readFormIndex();
   const problems = [];
   let localFormKeys;
   let localRead = false;
@@ -1214,6 +1227,8 @@ export async function planPages({
   legalDrafts = false,
   platformLegalSite = false,
   readLegalPage,
+  readFormPresentationPage,
+  readFormIndex,
   onProgress = () => {},
 }) {
   const problems = [];
@@ -1567,6 +1582,10 @@ export async function planPages({
         }
       }
 
+      const articleEndWrite = online ? articleEndWriteIntent({
+        file, document: document_, target, baseline, observed: observedRecord,
+      }) : undefined;
+
       // The duplicate-source check above only catches two workspace files
       // fighting over one path. This catches the other half: a path some *live*
       // page already holds. Renaming onto it, or creating at it, is a duplicate
@@ -1594,6 +1613,11 @@ export async function planPages({
           return sharedThemeContexts;
         }),
       });
+
+      const formHash = formPresentationHash(document_);
+      const formPresentationWrite = online ? await formPresentationWriteIntent({
+        file, hash: formHash, target, baseline, observed: observedRecord, readEditablePage: readFormPresentationPage, readFormIndex,
+      }) : undefined;
 
       // Online, the listing says whom the site credits now; the baseline is
       // only whom it credited at the last reconcile. Discarding a draft in the
@@ -1628,6 +1652,7 @@ export async function planPages({
       // An author the site no longer holds is a change to send, however the
       // source compares with the record.
       const unchanged = isUnchanged(observedRecord, authorship.author)
+        && articleEndWrite === undefined && formPresentationWrite === undefined
         && !(online && target !== undefined && authorship.sendAuthor);
       if (documentTemplate(document_) === TEMPLATE_LEGAL && !unchanged && online) {
         if (legalRevisionGuard !== undefined) requireReconciledRevision(legalRevisionGuard);
@@ -1697,10 +1722,14 @@ export async function planPages({
         sourceHash: source.sourceHash,
         sourceBodyHash,
         tagIntent,
+        ...(articleEndWrite === undefined ? {} : { articleEndWrite }),
+        ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
+        ...(formPresentationWrite === undefined ? {} : { formPresentationWrite }),
         ...(tagIntent === undefined || target === undefined ? {} : {
           tagUpdate: { target, tagBaseline, bodyRevision: baseline?.revision },
         }),
         pageId: target?.pageId,
+        storedStatus: target?.hasDraft ? PAGE_STATUS_DRAFT : target?.status,
         // The live revision this page would be sent against; `plan` binds it
         // into its hash so a concurrent edit invalidates the plan.
         revision: target?.bodyRevision,
@@ -1740,6 +1769,8 @@ export function plannedPageWriteIdentity(page) {
     page.pageId ?? "",
     page.revision ?? "",
     page.action,
+    ...(page.articleEndWrite === undefined ? [] : [page.articleEndWrite]),
+    ...(page.formPresentationWrite === undefined ? [] : [page.formPresentationWrite]),
     ...(page.tagIntent === undefined ? [] : [
       page.tagIntent.names,
       page.tagFields?.expectedAuthoredTagRevision ?? "",
@@ -1818,6 +1849,13 @@ export async function pagesPush(invocation) {
   // every id in them is site-scoped, and a workspace pulled from another site
   // reads as entirely valid until phase two is already writing.
   const manifest = await readManifest(config.workspaceDir, siteId);
+  if (manifest.settingsOnly === true) {
+    throw new SiteAuthoringError(
+      "pages.pull_required",
+      "Run a full 'taproot-site pull' before pushing pages.",
+      { field: "settingsOnly", exitCode: 2 },
+    );
+  }
   const mediaManifest = await readMediaManifest(config.workspaceDir, siteId);
   const content = requireContentFunctions(await loadContentModule(invocation.content));
   const requestedPaths = Array.isArray(invocation.pagePaths)
@@ -1864,6 +1902,8 @@ export async function pagesPush(invocation) {
         { field: PAGES_DIRECTORY },
       );
     }
+    const readEditablePage = (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status);
+    const readFormIndex = liveFormIndexReader(client, siteId);
     const plan = await planPages({
       workspaceDir: config.workspaceDir,
       siteId,
@@ -1875,7 +1915,9 @@ export async function pagesPush(invocation) {
       online: true,
       legalDrafts: session.legalDrafts === true,
       platformLegalSite: session.legalDraftPlatformSite === true,
-      readLegalPage: (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status),
+      readLegalPage: readEditablePage,
+      readFormPresentationPage: readEditablePage,
+      readFormIndex,
       requestedPaths,
       refreshAuthors: liveAuthorsRefresher({
         client,
@@ -1888,7 +1930,11 @@ export async function pagesPush(invocation) {
       onProgress,
     });
     const { planned, targeted, unresolved, staleGenerated } = plan;
-    await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
+    const reusablePlacements = await checkLiveReusablePlacements(client, siteId, planned, onProgress);
+    appendAll(plan.problems, reusablePlacements.problems);
+    const tagCapabilities = await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
+    const articleEndCapabilities = await preflightArticleEndWrites(client, siteId, plan, invocation.pageArticleEndCapabilities ?? tagCapabilities);
+    await preflightFormPresentationWrites(client, siteId, plan, invocation.pageFormPresentationCapabilities ?? articleEndCapabilities ?? tagCapabilities);
     appendAll(plan.problems, latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
     // A page that places a video names it by id, and only the library knows
     // whether that id is one of this site's videos. Asked once for the whole
@@ -1896,7 +1942,7 @@ export async function pagesPush(invocation) {
     // publishing would then refuse.
     appendAll(plan.problems, await placedVideoProblems(client, siteId, planned));
     // Likewise a form: pages store its id, which only the site's own forms can supply.
-    const placedForms = await placedFormProblems(client, siteId, planned, () => workspaceFormKeys(config.workspaceDir));
+    const placedForms = await placedFormProblems(planned, readFormIndex, () => workspaceFormKeys(config.workspaceDir));
     appendAll(plan.problems, placedForms.problems);
 
     // Under apply, the workspace read ledger has already held every source and
@@ -1936,7 +1982,7 @@ export async function pagesPush(invocation) {
         ? describedImagesFor(precheck, planImageDescriptions(precheck.state, precheck.pages), undefined, onProgress)
         : undefined;
       onProgress("Dry run: nothing was sent.");
-      return withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
+      const result = withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
         dryRun: true,
         pages: {
           total: planned.length,
@@ -1951,6 +1997,7 @@ export async function pagesPush(invocation) {
         ...warnings,
         ...(describedImages === undefined ? {} : { describedImages }),
       }), precheck, onProgress);
+      return appendReusablePlacementReport(result, reusablePlacements.report, onProgress);
     }
     refuseProblems(plan.problems, "pages push sent nothing");
     // Before the video posters are copied, so a poster this push places is outside the check; the stored report
@@ -1978,6 +2025,8 @@ export async function pagesPush(invocation) {
           template: wireTemplate(withFormIds(page.document, placedForms.idByKey)),
           ...wirePageFields(page.document),
           ...page.tagFields,
+          ...page.articleEndWrite,
+          ...page.formPresentationWrite,
           // Only a name the site has not been told: repeating the author a page
           // already has would let a later change of that person's permissions
           // refuse a push that changes nothing about authorship.
@@ -1997,7 +2046,8 @@ export async function pagesPush(invocation) {
             ? await createPage(client, { siteId, ...fields })
             : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields });
         } catch (error) {
-          throw translateAuthorRefusal(translatePageTagRefusal(error, page), page.file);
+          const formError = translateFormPresentationRefusal(error, page);
+          throw translateAuthorRefusal(translatePageTagRefusal(translateArticleEndRefusal(formError, page), page), page.file);
         }
         attempting = undefined;
         manifestDirty = true;
@@ -2025,6 +2075,9 @@ export async function pagesPush(invocation) {
         // accepted, else what this workspace already knew it held.
         const heldAuthor = summary.authorRef
           || (page.sendAuthor ? page.author : parseAuthorReference(record.baseline?.author)?.value ?? "");
+        const bodyBaseline = articleEndBaselineAfterWrite(record.baseline, page, summary);
+        const formHash = bodyBaseline.revision === undefined ? undefined
+          : bodyBaseline.revision === summary.bodyRevision ? page.formPresentationHash : record.baseline?.formPresentationHash;
         Object.assign(record, {
           pageId: summary.pageId,
           resourceId: summary.resourceId || record.resourceId || "",
@@ -2061,7 +2114,8 @@ export async function pagesPush(invocation) {
             ...(page.sourceBodyHash === undefined ? {} : { sourceBodyHash: page.sourceBodyHash }),
             contentKey: page.contentKey,
             ...tagBaselineAfterWrite(record.baseline, page, summary),
-            ...(summary.bodyRevision === undefined ? {} : { revision: summary.bodyRevision }),
+            ...bodyBaseline,
+            ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             // Recorded for the pages whose push sends a date, so the next push
             // can tell a date the site changed from one it already holds.
             ...(sentDisplayDate(page.templateType) ? { displayDate: summary.displayDate } : {}),
@@ -2164,7 +2218,7 @@ export async function pagesPush(invocation) {
           + "<handle or email>', then push again; 'taproot-site authors list' shows who can be named.",
       );
     }
-    return withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
+    const result = withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
       pages: {
         total: planned.length,
         unchanged: planned.filter((page) => page.unchanged).length,
@@ -2193,5 +2247,6 @@ export async function pagesPush(invocation) {
       ...(nextStep === undefined ? {} : { nextStep }),
       ...(describedImages === undefined ? {} : { describedImages }),
     }), precheck, onProgress);
+    return appendReusablePlacementReport(result, reusablePlacements.report, onProgress);
   });
 }

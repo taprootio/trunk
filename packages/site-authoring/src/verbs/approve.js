@@ -188,7 +188,8 @@ export async function approve(invocation) {
     }
 
     const reported = boundedList(approved, MAXIMUM_REPORTED);
-    onProgress(`Approved ${approved.length} page(s). Nothing is published until 'taproot-site deploy' runs.`);
+    onProgress(`Approved ${approved.length} page(s). Stage the selection, then promote it to publish.`);
+    onProgress("If a page moved, staging previews its automatic redirect and production promotion makes it live.");
     return successResult(VERB_APPROVE, siteId, {
       approved: {
         total: approved.length,

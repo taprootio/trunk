@@ -1,5 +1,5 @@
 import { SiteAuthoringError } from "./errors.js";
-import { contactFieldId, validateDefinition } from "./field-validation.js";
+import { contactFieldId, hasRequiredContactEmailAndConsent, validateDefinition } from "./field-validation.js";
 
 /**
  * The workspace contract for a form (TR01061).
@@ -87,7 +87,7 @@ function hasUnstorableCharacters(text) {
   return /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text);
 }
 
-function anyUnstorableString(value) {
+export function anyUnstorableString(value) {
   if (typeof value === "string") return hasUnstorableCharacters(value);
   if (Array.isArray(value)) return value.some(anyUnstorableString);
   if (value !== null && typeof value === "object") {
@@ -104,9 +104,7 @@ function describeDefinitionErrors(errors) {
 
 /** Checks newsletter admission after the definition has passed shared validation. */
 export function validateNewsletterDefinition(file, definition) {
-  const fields = definition.fields;
-  const contact = fields.find((field) => field.id === contactFieldId(definition));
-  if (contact?.type !== "email" || contact.required !== true || !fields.some((field) => field.type === "consent")) {
+  if (!hasRequiredContactEmailAndConsent(definition)) {
     throw invalid(file, "a newsletter sink requires a required email contact field and at least one consent checkbox.", "definition");
   }
 }

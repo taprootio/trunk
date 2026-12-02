@@ -6,10 +6,12 @@
 import { BUILT_IN_IMAGE_TEXTURES } from "@taprootio/espalier/shared/image-texture-registry";
 import registry from "./free-form-section-registry.json" with { type: "json" };
 import { hasAsciiControl } from "../errors.js";
+import { isFormKey } from "../forms-contract.js";
 import { validateAuthoredTagNames } from "../authored-tag-names.js";
 import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "../social-link-url.js";
 import socialPlatforms from "../social-platforms.json" with { type: "json" };
 import { IMAGE_DESCRIPTION_MODES } from "./image-description-validation.js";
+import { FORM_PLACEMENT_TEXT_LIMITS, formPlacementPresentationIssues, readFormPlacementPresentation } from "./form-placement-presentation.js";
 import { stripImageDescriptionHydration } from "./image-description-document.js";
 import {
   CONTENT_ERROR_CODES as CODES,
@@ -28,6 +30,13 @@ import {
   HERO_SECONDARY_ACTION_STYLE_DEFAULT,
 } from "./button-styles.js";
 import { normalizeCssLengthOverride } from "./media-presentation.js";
+import {
+  CTA_ART_COMPACT_MAX,
+  CTA_ART_GUIDANCE,
+  CTA_ART_OPACITY,
+  CTA_DECORATION_FIELDS,
+  normalizeCtaDecoration,
+} from "./cta-decoration-paint.js";
 import { isVideoEmbedId, parseVideoEmbedUrl, VIDEO_EMBED_REFUSAL } from "./video-embed-url.js";
 import {
   REVIEW_ID_PATTERN,
@@ -43,10 +52,8 @@ import {
  * pre-adoption replacement owned here and by the published renderer.
  *
  * `componentBlock.attrs.componentData` is a JSON **string**, not an object.
- * Nothing on the server looks inside it: the renderer copies it verbatim into a
- * `data-component-data` attribute and the generator's component renderer reads
- * whatever fields it finds, defaulting anything missing and ignoring anything
- * unknown. A typo'd enum value therefore publishes as a component silently
+ * The generator's component renderer reads the known fields and applies the
+ * component defaults to omitted values. A typo'd enum value therefore publishes as a component silently
  * rendered with the wrong layout, and a typo'd field name publishes as a
  * component silently rendered with none of the author's content — which is why
  * these tables exist and why unknown fields are refused.
@@ -216,13 +223,29 @@ const HERO_SECTION = Object.freeze({
  * silently rewriting a value the author never touched; the fix is to set a
  * current value, which is also what the editor does on its next save.
  */
+const CTA_ART_FIELDS = Object.freeze(Object.fromEntries(Object.entries(CTA_DECORATION_FIELDS).map(([name, field]) => {
+  if (field.type === "processed-image") {
+    return [name, image({ required: field.required, nonNullable: true, decorationImage: field })];
+  }
+  let spec = field.type === "enum" ? enumOf(...field.values)
+    : field.type === "boolean" ? bool()
+    : num({ minimum: field.minimum, maximum: field.maximum, integer: field.type === "integer" });
+  if (name === "opacity") {
+    spec = described(spec, `Defaults to ${CTA_ART_OPACITY.mask} for mask and ${CTA_ART_OPACITY.original} for original colors.`);
+  }
+  if (name === "hideAtCompact") {
+    spec = described(spec, `Hide the art and its scrim when the panel is at most ${CTA_ART_COMPACT_MAX} wide.`);
+  }
+  return [name, field.default === undefined ? spec : withOmission(spec, { kind: "value", value: field.default })];
+})));
+
 const CTA = Object.freeze({
   context: str({
     maximumLength: registry.section.attrs.context.maximumLength,
     pattern: new RegExp(registry.section.attrs.context.pattern, "u"),
     patternDescription: "a theme context name: a letter, then letters, digits, hyphens or underscores, at most 64 characters",
     description:
-      "A theme context declared by both the light and dark themes. It gives the panel that context's background and border, with its text and button colors; run 'theme resolve' to see the context's colors. Omit it to leave the panel unfilled.",
+      "A theme context declared by both the light and dark themes. It gives the panel that context's background and border, with its text and button colors. Run 'theme resolve' to see those colors. Without a context the panel uses the surrounding colors, filling its background when it has artwork.",
   }),
   heading: str(),
   description: str(),
@@ -238,6 +261,16 @@ const CTA = Object.freeze({
   imagePosition: enumOf("top", "left", "right"),
   mediaImage: image(),
   mediaBorderWidth: borderLength({ description: MEDIA_BORDER_HELP }),
+  decoration: Object.freeze({
+    kind: "cta-decoration",
+    fields: CTA_ART_FIELDS,
+    description: CTA_ART_GUIDANCE
+      + " Use owned Markdown media paths for image and darkImage. Omit darkImage to use image in both schemes."
+      + " Original keeps the artwork colors, and mask colors the silhouette with tint. Use repeat without a size for a natural-size tile."
+      + ` Otherwise set either inlineSizePercent or blockSizePercent. Set hideAtCompact to true to hide artwork at ${CTA_ART_COMPACT_MAX} or less.`
+      + " Set scrimEnabled false to show the artwork at its configured opacity or true to mute the full panel."
+      + ` Without scrimEnabled, legacy artScrim 0 is off and values above 0 keep their assigned strength. Explicit true uses ${CTA_DECORATION_FIELDS.artScrim.default} when artScrim is missing or zero.`,
+  }),
 });
 
 /** `FeatureGridData`. */
@@ -533,9 +566,19 @@ const SPACER = Object.freeze({
  * two (TR01216). The key is checked against the site's forms when the page is
  * pushed, not here: this table only knows the shape.
  */
+const optionalFormText = (max) => str({ nullable: true, description: `Optional plain text limited to ${max} Unicode characters.` });
 const FORM = Object.freeze({
   // Required: a placement with no form chosen can never publish, so it is refused here, not at deploy.
   formKey: str({ required: true, nonWhitespace: true }),
+  layout: enumOf("compact"),
+  heading: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.headingMaxScalars),
+  introduction: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.introductionMaxScalars),
+  context: str({ nullable: true, description: "A name declared by both site themes. Omit it to inherit the surrounding context." }),
+  finePrint: shape({
+    text: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.finePrintTextMaxScalars),
+    linkLabel: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.finePrintLinkLabelMaxScalars),
+    linkUrl: str({ nullable: true, description: "An HTTPS URL or root-relative site path. Supply linkLabel with it." }),
+  }, { nullable: true }),
 });
 
 /**
@@ -739,7 +782,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
   "cta": component(
     CTA,
     "Call to Action",
-    "Focused prompt with supporting copy, a button, and optional media.",
+    "Focused prompt with supporting copy, a button, and optional media and panel artwork.",
     {
       heading: "",
       description: "",
@@ -753,6 +796,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
     [
       "Button text must describe its action or destination.",
       "Give meaningful media a descriptive alt value and decorative media an empty alt value.",
+      CTA_ART_GUIDANCE,
     ],
     {
       heading: "Ready to begin?",
@@ -760,6 +804,17 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       buttonText: "Reserve a class",
       buttonUrl: "/classes/intro",
       variant: "primary",
+      decoration: {
+        image: {
+          imageId: "80380269-2d94-4d2a-aabc-e21e18b9beb0",
+          src: "https://static.example.test/rocket.webp",
+          urls: [{ minWidth: 640, url: "https://static.example.test/rocket.webp" }],
+        },
+        paint: "original",
+        anchor: "bottom-end",
+        inlineSizePercent: 42,
+        hideAtCompact: true,
+      },
     },
   ),
   "testimonial": component(
@@ -995,9 +1050,12 @@ const COMPONENT_DEFINITIONS = Object.freeze({
     [
       "Set formKey to the key of an existing form ('forms push' creates it); 'pages push' refuses an unknown or archived key, and the site stores the form's id, not the key.",
       "The button text and what happens after a response is sent belong to the form, not the page: set submit_label and after_submit in the form's file (see 'help forms').",
+      "Use layout: compact inside an article for a required contact email and one consent checkbox, with no other fields. Omit layout for the standard arrangement. If the selected form version no longer fits, it uses the standard layout.",
       "The form's field labels are its accessible names; write each so it makes sense out of context.",
+      "Use heading and introduction for text above the form, and finePrint below Submit. Fine print can contain text, linkLabel with linkUrl, or both. Choose context from both site themes.",
+      "To reuse the presentation, edit it in settings/reusable-blocks.json and place only reusableKey on each page. Pull an existing page before adding, editing or removing its inline form presentation.",
     ],
-    { formKey: "contact" },
+    { formKey: "newsletter", layout: "compact" },
   ),
   "video": component(
     VIDEO,
@@ -1178,7 +1236,9 @@ function mapImageFields(fields, value, path, mapImage) {
 
 function mapImageValue(spec, value, path, mapImage) {
   if (spec.kind === "image") return mapImage(value, path);
-  if (spec.kind === "object" && isPlainObject(value)) return mapImageFields(spec.fields, value, path, mapImage);
+  if ((spec.kind === "object" || spec.kind === "cta-decoration") && isPlainObject(value)) {
+    return mapImageFields(spec.fields, value, path, mapImage);
+  }
   if (spec.kind === "array" && Array.isArray(value)) {
     return value.map((item, index) => mapImageValue(spec.item, item, `${path}/${index}`, mapImage));
   }
@@ -1236,7 +1296,7 @@ function referenceSchema(spec) {
           "Names outside the built-in list render with no texture until the application registers them with Espalier.",
       };
     case "boolean":
-      return { type: "boolean" };
+      return { type: "boolean", ...(spec.description ? { description: spec.description } : {}) };
     case "uuid":
       return { type: "string", format: "lowercase-uuid" };
     case "enum":
@@ -1268,6 +1328,13 @@ function referenceSchema(spec) {
         maxItems: spec.maxItems ?? MAX_ITEMS,
         items: referenceSchema(spec.item),
       };
+    case "cta-decoration":
+      return {
+        type: "object",
+        additionalProperties: false,
+        description: spec.description,
+        properties: referenceProperties(spec.fields, {}),
+      };
     case "object":
       return {
         type: spec.nullable ? ["object", "null"] : "object",
@@ -1277,16 +1344,23 @@ function referenceSchema(spec) {
       };
     case "image":
       return {
-        type: spec.required ? "object" : ["object", "null"],
+        type: spec.required || spec.nonNullable ? "object" : ["object", "null"],
         // What a Markdown component fence takes instead (TR01187).
-        markdownType: spec.required ? "string" : ["string", "null"],
+        markdownType: spec.required || spec.nonNullable ? "string" : ["string", "null"],
         description: `In Markdown, a media path recorded by media upload (such as "media/photo.webp")${
-          spec.required ? "" : ", or null"
+          spec.required || spec.nonNullable ? "" : ", or null"
         }; pages push stores the image record. A .pm.json document carries that record: keep imageId, src, and urls keys so the server can rewrite delivery URLs.${
           spec.altRequired ? " Alt text is required unless descriptionMode is inherit; inherited text must resolve before deployment." : ""
         }${spec.dimensionsRequired ? " Width and height are required." : ""}`,
         additionalProperties: false,
-        properties: referenceProperties(imageFieldsFor(spec)),
+        properties: referenceProperties(spec.decorationImage ? {
+          ...COMPONENT_IMAGE_FIELDS,
+          urls: list(shape({ minWidth: num({ integer: true, minimum: 1 }), url: str(), type: enumOf("image/webp") }), {
+            required: true, minItems: spec.decorationImage.urls.minItems, maxItems: spec.decorationImage.urls.maxItems,
+          }),
+          width: num({ integer: true, minimum: 1 }),
+          height: num({ integer: true, minimum: 1 }),
+        } : imageFieldsFor(spec)),
       };
     default:
       throw new TypeError(`Unknown component schema kind '${spec.kind}'.`);
@@ -1478,6 +1552,16 @@ function validateValue(spec, value, path, errors) {
       validateFields(spec.fields, value, path, errors);
       return;
     }
+    case "cta-decoration": {
+      for (const issue of normalizeCtaDecoration(value, path).issues) {
+        errors.push(contentError(
+          issue.path,
+          issue.kind === "imageKeys" ? CODES.imageKeys : CODES.componentData,
+          `CTA artwork at '${issue.path}' must ${issue.expected}.`,
+        ));
+      }
+      return;
+    }
     case "image": {
       // `ComponentImageData | null` — null is the documented "no image" value
       // unless the component's images are its content.
@@ -1590,6 +1674,17 @@ function validateCardImageFit(parsed, dataPath, errors) {
   }
 }
 
+/** A page reference can carry its key in a JSON string or a structured ProseMirror value. */
+export function reusablePlacementKey(componentType, value) {
+  if (componentType !== "cta" && componentType !== "form") return undefined;
+  let data = value;
+  if (typeof value === "string") {
+    try { data = JSON.parse(value); } catch { return undefined; }
+  }
+  return isPlainObject(data) && Object.hasOwn(data, "reusableKey") && Object.keys(data).length === 1 && isFormKey(data.reusableKey)
+    ? data.reusableKey : undefined;
+}
+
 /**
  * Validates a `componentBlock`'s `componentType` and `componentData` pair.
  *
@@ -1608,6 +1703,7 @@ export function validateComponentBlock(componentType, componentData, basePath) {
     ));
   }
   if (typeof componentData !== "string") {
+    if (reusablePlacementKey(componentType, componentData) !== undefined) return errors;
     errors.push(contentError(
       dataPath,
       CODES.componentData,
@@ -1640,7 +1736,19 @@ export function validateComponentBlock(componentType, componentData, basePath) {
   // `toString` this module does not control.
   const fields = isComponentType(componentType) ? COMPONENT_SHAPES[componentType] : undefined;
   if (!fields) return errors;
+  if (Object.hasOwn(parsed, "reusableKey")) {
+    if (reusablePlacementKey(componentType, parsed) === undefined) {
+      errors.push(contentError(`${dataPath}/reusableKey`, CODES.componentData,
+        "Use a reusable key defined under Footer settings as the only field of a CTA or Form reference."));
+    }
+    return errors;
+  }
   validateFields(fields, parsed, dataPath, errors);
+  if (componentType === "form" && errors.length === 0) {
+    for (const issue of formPlacementPresentationIssues(parsed)) {
+      errors.push(contentError(`${dataPath}/${issue.field.replaceAll(".", "/")}`, CODES.componentData, issue.message));
+    }
+  }
   if (componentType === "card-grid") validateCardImageFit(parsed, dataPath, errors);
   if (componentType === "card-grid" && Array.isArray(parsed.cards)) {
     for (const [index, card] of parsed.cards.entries()) {
@@ -1757,7 +1865,11 @@ export function canonicalizeComponentData(componentType, data) {
   const fields = isComponentType(componentType) ? COMPONENT_SHAPES[componentType] : undefined;
   if (!fields) throw new TypeError("canonicalizeComponentData requires a known component type.");
   if (!isPlainObject(data)) throw new TypeError("canonicalizeComponentData requires an object.");
-  const authored = stripImageDescriptionHydration(data);
+  const reusableKey = reusablePlacementKey(componentType, data);
+  if (reusableKey !== undefined) return JSON.stringify({ reusableKey });
+  const authored = componentType === "form"
+    ? { formKey: data.formKey, ...(data.layout === undefined ? {} : { layout: data.layout }), ...readFormPlacementPresentation(data) }
+    : stripImageDescriptionHydration(data);
   const ordered = {};
   for (const key of Object.keys(fields)) {
     if (Object.hasOwn(authored, key)) ordered[key] = orderValue(fields[key], authored[key]);
@@ -1769,6 +1881,10 @@ export function canonicalizeComponentData(componentType, data) {
 }
 
 function orderValue(spec, value) {
+  if (spec.kind === "cta-decoration" && isPlainObject(value)) {
+    return Object.fromEntries(Object.keys(spec.fields).filter((key) => Object.hasOwn(value, key))
+      .map((key) => [key, value[key]]));
+  }
   if (spec.kind === "array" && Array.isArray(value)) {
     return value.map((entry) => orderValue(spec.item, entry));
   }

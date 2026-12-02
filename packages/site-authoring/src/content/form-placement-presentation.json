@@ -1,0 +1,6 @@
+{
+  "headingMaxScalars": 200,
+  "introductionMaxScalars": 1000,
+  "finePrintTextMaxScalars": 400,
+  "finePrintLinkLabelMaxScalars": 120
+}

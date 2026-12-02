@@ -89,6 +89,7 @@ async function fixture(
       calls.push(target.pathname);
       assert.equal(init.method ?? "GET", "GET");
       if (target.pathname.includes("/pages/by_site/")) return jsonResponse({ pages });
+      if (target.pathname.endsWith("/page-block-catalog")) return jsonResponse({}, 404);
       if (target.pathname.endsWith("/authoring-capabilities")) {
         const response = authoringCapabilities?.(pages);
         return response === undefined ? jsonResponse({}, 404) : jsonResponse(response);

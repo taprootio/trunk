@@ -288,6 +288,15 @@ export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
   ),
   Object.freeze({
     settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+    name: "codeCopyEnabled",
+    path: "site-publishing-preferences.codeCopyEnabled",
+    type: "boolean",
+    default: false,
+    optional: true,
+    onlyIfPresent: true,
+  }),
+  Object.freeze({
+    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
     name: "recipeJumpControl",
     path: "site-publishing-preferences.recipeJumpControl",
     type: "enum",

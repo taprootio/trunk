@@ -184,6 +184,90 @@
           }
         }
       ]
+    },
+    {
+      "type": "section",
+      "attrs": {
+        "context": "riso-pink",
+        "contentPadding": "standard",
+        "surface": "none",
+        "borderBlockStartWidth": 6,
+        "decoration": {
+          "image": {
+            "imageId": "ceaa30c1-1cd9-4541-bde6-9c711babe0f8",
+            "src": "/graph-paper.webp",
+            "urls": [
+              {
+                "minWidth": 200,
+                "url": "/graph-paper.webp",
+                "type": "image/webp"
+              }
+            ],
+            "width": 200,
+            "height": 1400,
+            "alt": ""
+          },
+          "anchor": "top-start",
+          "inlineOffsetPercent": 0,
+          "blockOffsetPercent": 0,
+          "repeat": "repeat-x",
+          "opacity": 0.16,
+          "tint": "border",
+          "sizeMode": "natural"
+        }
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Natural graph-paper tile"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "attrs": {
+        "contentPadding": "standard",
+        "surface": "none",
+        "decoration": {
+          "image": {
+            "imageId": "ceaa30c1-1cd9-4541-bde6-9c711babe0f8",
+            "src": "/graph-paper.webp",
+            "urls": [
+              {
+                "minWidth": 200,
+                "url": "/graph-paper.webp",
+                "type": "image/webp"
+              }
+            ],
+            "width": 200,
+            "height": 1400,
+            "alt": ""
+          },
+          "anchor": "top-start",
+          "inlineOffsetPercent": 0,
+          "blockOffsetPercent": 0,
+          "repeat": "repeat-x",
+          "opacity": 0.16,
+          "tint": "border",
+          "inlineSizePercent": 40
+        }
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Percentage graph-paper tile"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { FOOTER_DRAFT_VERSION } from "./footer-content.js";
 import { FOOTER_CTA_STYLES } from "./footer-cta-styles.js";
+import { CTA_ART_GUIDANCE } from "./content/cta-decoration-paint.js";
 
 import { computeThemeProperties } from "@taprootio/espalier/shared/theme-properties";
 
@@ -469,35 +470,22 @@ export function getThemeReference() {
     },
     roleResolution: ROLE_RESOLUTION,
     workflow: [
-      "Run taproot-site pull and edit the complete light/dark pair it writes; never build a sparse theme from memory. pull resolves the stored theme over the same defaults every consumer renders, so a fresh workspace validates and every group carries its effective value.",
-      "Define brand anchors first, then assign canvas, ink, accent, action, and structure roles in both schemes. Give the canvas anchor as much chroma as the design's saturation calls for: it sets the chroma of the background, every layer and every border, so a near-white paper anchor produces a grey page that no other setting can rescue.",
-      "Check the filled action before anything else looks finished. Its ramp stop is chosen by the engine near a mid-band target rather than named by the theme, so seating the ramp — the remedy for every other anchored token — cannot move it, and declaring an action role does not either. The only lever is pinning semanticMappings.actionBackground.",
-      "A brand colour between roughly L 0.55 and L 0.83 cannot be a button surface at its own lightness: across that band no ink, not even pure black, reaches the Lc 75 APCA asks of a button label. Espalier then walks the label to the far end of the ramp and the button renders inverted — a dark surface carrying a pale label where the swatch wanted the opposite. Pin the stop just past the band instead. A gold at L 0.81 pinned to a tone at L 0.85 carries a dark label at Lc 76; the same gold left to the engine compiles to a brown one.",
-      "Name a tone as a lowercase slug — gold-band, not goldBand. theme push refuses any other name, and refuses a mapping that names a tone its theme or context never declares.",
-      "Run taproot-site theme resolve (offline; add --scheme, --context, or --json) after every edit to see what the theme compiles to: for the root page and each context in both schemes, every semantic color as oklch and hex, whether it is compiled from the roles or pinned (origin compiled, pinned, inherited_pin), and the WCAG ratios for semantic and site-chrome pairs against AA (4.5:1 text, 3:1 large text and UI). Paired component properties show Espalier's APCA measurements and adjustment. A pair under AA is listed in flags as theme.contrast_text_below_aa with the field to edit; it never fails the run, so decide whether it is a deliberate choice. theme resolve --site shows the site's stored theme for comparison.",
-      "theme push runs Espalier's fit report over the root and every context in both schemes and lists each finding as a warning reading 'fit lint <id>'; theme push --dry-run does the same and writes nothing, and validate does it for an offline fixture. Read the lints before calling a theme done: action-anchor-inversion names a filled action that rendered the opposite way round from the swatches it declares, apca-target-unmet names a pair enforcement could not rescue, and action-canvas-separation and link-hover-ordering cover an action lost in its canvas and a hover weaker than its link. A lint is a warning, not a refusal, so a push still goes through with one — the lints are what tell an agent the design did not survive the compile. Contrast and status-color warnings end with 'Nearest passing value: …' when the CLI finds one: it applied that value to a copy of the theme and checked that the warning clears without raising another, so start there and check again. validate and theme push refuse a font weight a catalog family has no face for (theme.font_weight_unavailable), because the publish would fail, and name the nearest weight it has.",
-      "Add named contexts for whole zones, including inverted zones, and rebind lightness when the zone changes brightness. A context that declares its own action needs its own actionBackground pin: without one it compiles at the engine's mid-band stop, and where the root is pinned it carries the root's pin instead, whatever action colour the context declares.",
-      "Tune typography, type/space ratios, radii, and viewport interpolation as one layout system.",
-      "Typography is per scheme on purpose: light and dark set their own moods, so a heading, body, or brand face that differs between them is a design choice, and theme push never warns about it.",
-      "Retune danger/success/warning/info through intents without changing their meanings; design data palettes separately. "
-      + "Espalier compares the four statuses and the action color as action fills: each is re-rendered at the action color's lightness stop and "
-      + "the actionBackground chroma band, and two that land closer than 0.045 apart in OKLab (ΔE-OK) raise a 'Status colors' warning. "
-      + "Intents are set once per scheme and every context inherits them; a context cannot set its own, so a warning that starts with "
-      + "'contexts.<name>:' and involves action is fixed by that context's action color (the advice names the field), or left alone; one "
-      + "between two statuses is retuned through root intents and applies to every zone. A context that "
-      + "renders no status UI, such as a decorative band, can keep its warning: it is advisory, and each status warning lists the "
-      + "components that paint that color in statusWarningPaints (statusWarningPaintsOmitted counts warnings left out). A proposal keeps a status within 16 degrees of its hue; when none "
-      + "clears the warning it says so and names the action lightness stop, the chroma band and the other family as the levers.",
-      "A status warning for a named context also says what in the workspace uses that context. usedBy counts the header, "
-      + "the footer, the listing cards (the boolean listingCards, set when the site's listingCardContext names it), and the sections and calls to action that name it (usedBy: null means nothing was found). The first record of "
-      + "each warning adds usedIn: { items: [{ file, kind, position }], total, truncated }, where kind is section or cta and position is "
-      + "the 1-based ordinal among all of the page's sections (or calls to action), with or without a context, in document order. "
-      + "items holds at most 20 rows, in page-walk order, and total is the full count. A page counts only when it reads, converts and passes "
-      + "the same content checks validate runs, against the theme being evaluated; any other page is listed in contextUsageSkipped: "
-      + "{ items: [{ file, code }], total, truncated }, also at most 20, and the text output adds a 'Not counted' line. When the pages "
-      + "folder cannot be listed, no usage is claimed and the text says why. theme push and theme resolve add these fields last, "
-      + "from the bytes the result has left, so a full result can omit usedIn or contextUsageSkipped (the text still reports the total). "
-      + "validate prints the skipped sources in its progress text and returns its error envelope without contextUsageSkipped.",
+      "Run taproot-site pull and edit its complete light/dark pair. It resolves stored values over the same defaults used to render the site.",
+      "Define brand anchors, then canvas, ink, accent, action and structure roles in both schemes. Canvas chroma applies to the background, layers and borders, so use the saturation you want on those surfaces.",
+      "Check filled actions early. The engine picks a mid-band stop independently of ramp seating and the action role. Set semanticMappings.actionBackground to pin it. Around L 0.55–0.83 no ink reaches APCA Lc 75 for a button label. An L 0.81 gold may compile to a brown fill with a pale label. Pinning L 0.85 instead reached Lc 76 with a dark label.",
+      "Name custom tones with lowercase slugs such as gold-band. theme push refuses a mapping to an undeclared tone.",
+      "Run taproot-site theme resolve offline after editing. Use --scheme, --context, --json or --site for stored values. It reports oklch and hex, origin (compiled, pinned, inherited_pin), and WCAG AA ratios (4.5:1 text, 3:1 large text and UI) for semantic and site-chrome pairs. Paired component properties include APCA measurements and adjustment. theme.contrast_text_below_aa flags the field without failing the run.",
+      "theme push, its --dry-run, and offline validate report each Espalier fit lint <id> in both schemes and all contexts. Read action-anchor-inversion (a flipped fill), apca-target-unmet (an unresolved pair), action-canvas-separation and link-hover-ordering. Where available, 'Nearest passing value: …' was checked against the theme for new warnings. validate and theme push refuse missing font faces with theme.font_weight_unavailable and name the nearest weight.",
+      "Use contexts for whole zones. When brightness changes, rebind lightness. A context's own action needs its own actionBackground pin to avoid the compiled mid-band or inherited root pin.",
+      "Tune type, space ratios, radii and viewport interpolation together. Each scheme can use different heading, body and brand faces.",
+      "For published preformatted code, set --esp-pre-background and --esp-pre-color together. Espalier checks "
+      + "the pair for contrast. --esp-pre-shadow chooses an elevation using the theme’s shadow geometry. Set these "
+      + "properties per scheme or context. Long lines scroll inside the code block. Inline code keeps its existing styling. "
+      + "On Standard sites, enable codeCopyEnabled in site publishing preferences to add a keyboard-accessible Copy button.",
+      `For call-to-action panels, the artwork's mask uses the tint token from the panel context. ${CTA_ART_GUIDANCE} Run validate for possible low contrast in each scheme, and see help component cta for the Markdown fields.`,
+      "Retune status intents at the root and data palettes separately. Statuses and action are re-rendered at the action color's lightness stop and chroma. Fills closer than 0.045 apart in OKLab raise an advisory warning. Intents are set per scheme at the root; a context cannot set its own. For a context warning involving action, adjust that context's action color. For a warning between two statuses, adjust the root intents. statusWarningPaints shows which components paint the color and statusWarningPaintsOmitted counts dropped warnings. A proposal stays within 16 degrees of its hue. When none passes, adjust the action stop, chroma or other hue family.",
+      "theme resolve reports contextUsage for every named context. scope is workspace or site, status is complete, partial or unavailable, and contexts holds { context, usedBy } rows. usedBy gives header, footer and listingCards booleans (null if unknown), plus sections and ctas counts (null without page evidence, including --site and settings-only Docs workspaces). Partial counts cover valid readable sources. Inventory errors supply reason. omitted counts rows left out of JSON. Use narrowWith or --context to narrow. An omitted report sets contextUsageOmitted if it fits, or prints progress. The text view prints usage rows. "
+      + "Context warnings retain usedBy (null when no uses were found). The first paint record for each warning can include usedIn: { items: [{ file, kind, position }], total, truncated }, at most 20 in document order. position is the one-based ordinal among all sections or CTAs of that kind. contextUsageSkipped has the same limit and { file, code } rows for sources that fail the offline content checks. Text shows 'Not counted' and explains an unreadable inventory. JSON may omit these bounded details. validate reports skipped sources in progress.",
       "Use semanticMappings only for meanings roles and contexts cannot express; scattered pins shadow the coherent model. pull keeps only authored pins there and lists them in explicitMappingTokens; a mapping the marker does not name is never applied, so a hand-added pin at the root needs its token added to the marker or theme push reports it as inert. A pin inside a context needs no marker.",
       "Run theme push --dry-run and clear its warnings, fit lints included (a status-color warning in a context that renders no status UI may stay); then run theme push and verify text, actions, focus states, and both schemes in authoring previews.",
     ],
@@ -578,20 +566,14 @@ export function getAppearanceReference() {
     imageReferences:
       "Use site-owned image ids retained from pull or returned by media upload. URLs are server projections, never authored inputs.",
     logoContract:
-      "lightLogoId and darkLogoId are the expanded scheme logos; optional lightCompactLogoId and darkCompactLogoId "
-      + "supply compact logos for Fixed headers above 1.0 when a regular logo resolves. A ready compact logo appears when shrinking starts; pending or failed artwork keeps the regular logo. Inactive choices are retained. "
-      + "Each takes one image id: upload the highest-resolution file you have and assign it. An @2x or @3x suffix is only "
-      + "part of a filename, nothing pairs it with another file, and the platform generates the sizes. "
-      + "Prefer transparent PNG or WebP artwork with genuine alpha so the header background shows through, including "
-      + "inside letter counters. Avoid baked-in background rectangles unless the brand intentionally uses a badge. "
-      + "Keep padding tight and verify the delivered image preserves transparency. Logo style and coloration are "
-      + "project-specific: choose monochrome, an accent, or multiple colors to suit the brand, not a universal recipe. "
-      + "Keep the lettering readable and test the visible artwork against each header scheme.",
+      "lightLogoId and darkLogoId are the expanded logos. lightCompactLogoId and darkCompactLogoId supply compact "
+      + "art for Fixed headers above 1.0 when a regular logo resolves. Shrinking uses ready compact art or keeps "
+      + "the regular logo while it is pending or failed. Inactive choices are retained. For each slot, upload the highest-resolution file you have and assign it. "
+      + "Taproot generates sizes from one image id. An @2x or @3x suffix is just a filename, and nothing pairs it with another file. Prefer PNG or WebP with genuine alpha, "
+      + "including inside letter counters. Trim padding and verify the delivered artwork and its contrast in both schemes.",
     faviconContract:
-      "Include a favicon when designing a site: upload a square, simplified brand mark and set brand.faviconId "
-      + "in settings/brand.json, then run theme push; faviconUrl is a read-only projection. Do not shrink a full wordmark into a favicon. "
-      + "Inspect at 16 and 32 pixels in light and dark browser tabs; a deliberate contrasting badge can help a favicon "
-      + "remain recognizable independently of the header theme. Verify the published icon loads, not just the setting.",
+      "Upload a square, simplified brand mark and set brand.faviconId in settings/brand.json, then run theme push. "
+      + "faviconUrl is read-only. Check that the published icon loads and reads at 16 and 32 pixels in light and dark tabs.",
     logoContrastContract:
       "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo); auto is refused. Header and footer choose independently. Deleting the key clears a forced choice on theme push. Footer artwork is chosen after its per-scheme overrides and keeps its own scale. validate reports brand.logo_on_surface when a changeable artwork slot appears on the opposite layer2 brightness; it is a heuristic, not a pixel test, and ignores footer background art. Offline workspaces do not know profile fallback metadata; unknown fallback slots are unchecked. "
       + "Evaluate lightLogoId against the rendered light-scheme header and darkLogoId against the rendered dark-scheme "
@@ -666,16 +648,12 @@ export function getAppearanceReference() {
     ],
     atomic: true,
     revision:
-      "pull reads the four settings documents and the site's presentation revision — a server hash over exactly "
-      + "the fields theme push writes — from one snapshot, so the recorded baseline is the revision of the "
-      + "documents the workspace holds; theme push sends it back as the baseline. The whole change set commits in "
-      + "one transaction or none of it does; a change to any of those fields since the pull refuses the push "
-      + "(theme.concurrent_modification) and nothing is written. The revision includes recipeJumpControl, recipeTagsIcon and pageTagBadges "
-      + "when they differ from their defaults, and so do the listing card interaction, border width and context. The same holds for breadcrumbSeparator and breadcrumbTrailEnd. "
-      + "The revision includes each nonempty heading spacing override, including zero, the tag bar overrides and both destination maps. "
-      + "Footer prose, links and imagery and the other publishing scalars are "
-      + "outside the revision, so concurrent edits to those values are preserved. Footer content saves retain the "
-      + "stored context and cannot adopt an unrelated newer presentation baseline.",
+      "pull reads the settings and revision together. theme push saves atomically against that baseline or refuses with "
+      + "theme.concurrent_modification. The revision covers writable appearance and includes recipeJumpControl, recipeTagsIcon "
+      + "and pageTagBadges when they differ from their defaults, as well as nondefault listing card and breadcrumb settings, "
+      + "nonempty heading spacing overrides (including zero), tag bar overrides, destination maps, reusable blocks and article-end rules. "
+      + "Nondefault recipeTagsContent and enabled codeCopyEnabled also affect the revision. "
+      + "Footer prose, links, images and other publishing scalars are outside the revision. Footer saves retain the theme context and baseline.",
     dryRun: CLI_BINARY_NAME + " theme push --dry-run reads the site, lists the JSON paths at which each settings file "
       + "differs from it, and says whether the recorded baseline is still current or a pending save of the same "
       + "change set would be replayed; it writes nothing.",

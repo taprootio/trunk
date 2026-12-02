@@ -64,7 +64,7 @@ export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "descrip
  * its bare document, which has nowhere to carry them, so it does not accept
  * them.
  */
-const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "displayAuthor", "showOnProfile", "coverImage", "tags"]);
+const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImage", "tags"]);
 
 /** Front-matter fields only one template accepts. Others are refused for it. */
 const TEMPLATE_FRONT_MATTER_KEYS = Object.freeze({
@@ -179,6 +179,20 @@ export function isAuthorableTemplateType(wireType) {
 /** Whether the workspace template accepts an authored tag list. */
 export function supportsAuthoredTags(template) {
   return Object.hasOwn(TEMPLATE_FRONT_MATTER_KEYS, template) && TEMPLATE_FRONT_MATTER_KEYS[template].includes("tags");
+}
+
+/** Which workspace templates support the site’s article-end placement. */
+export function supportsArticleEnd(template) {
+  return TEMPLATE_FRONT_MATTER_KEYS[template]?.includes("articleEnd") === true;
+}
+
+export function requireArticleEnd(template, value, file, { fromText = false } = {}) {
+  if (!supportsArticleEnd(template)) {
+    throw fail("pages.article_end_invalid", `'${file}' is a ${template} page, which does not accept articleEnd.`, "articleEnd");
+  }
+  if (typeof value === "boolean") return value;
+  if (fromText && (value === "true" || value === "false")) return value === "true";
+  throw fail("pages.article_end_invalid", `'${file}' needs a boolean articleEnd value of true or false.`, "articleEnd");
 }
 
 /** Whether a site's wire template supports authored tags. */
@@ -675,12 +689,13 @@ function canonicalSourceData(template, data, file) {
  * The canonical workspace document for a typed page, with keys in one fixed
  * order. The order is part of the byte-stability contract.
  */
-function typedDocument(template, { displayDate, displayAuthor, showOnProfile, coverImageId, tags, data }) {
+function typedDocument(template, { displayDate, displayAuthor, showOnProfile, articleEnd, coverImageId, tags, data }) {
   return {
     template,
     ...(displayDate === undefined ? {} : { displayDate }),
     ...(displayAuthor === undefined ? {} : { displayAuthor }),
     ...(showOnProfile === undefined ? {} : { showOnProfile }),
+    ...(articleEnd === undefined ? {} : { articleEnd }),
     ...(coverImageId === undefined ? {} : { coverImageId }),
     ...(tags === undefined ? {} : { tags }),
     data,
@@ -689,8 +704,11 @@ function typedDocument(template, { displayDate, displayAuthor, showOnProfile, co
 
 /** Validates a parsed `.pm.json` that declares a template, and returns its canonical form. */
 export function typedDocumentFromJson(parsed, file) {
-  requireKeys(parsed, ["template", "displayDate", "displayAuthor", "showOnProfile", "coverImageId", "tags", "data"], file, "document");
+  requireKeys(parsed, ["template", "displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImageId", "tags", "data"], file, "document");
   const template = requireTemplateName(parsed.template, file);
+  const articleEnd = Object.hasOwn(parsed, "articleEnd")
+    ? requireArticleEnd(template, parsed.articleEnd, file)
+    : undefined;
   const tags = Object.hasOwn(parsed, "tags") ? requireSourceTags(template, parsed.tags, file).names : undefined;
   if (template === TEMPLATE_FREE_FORM) {
     throw fail(
@@ -719,6 +737,7 @@ export function typedDocumentFromJson(parsed, file) {
     displayDate,
     displayAuthor,
     showOnProfile,
+    articleEnd,
     coverImageId,
     tags,
     data: canonicalSourceData(template, parsed.data, file),
@@ -835,6 +854,7 @@ export function workspaceDocumentFromPage(page, listedTemplateType) {
       : undefined,
     // Written only when the page is kept off its author's profile, as the date is written only when there is one.
     showOnProfile: !generated && page.showOnProfile === false ? false : undefined,
+    articleEnd: supportsArticleEnd(name) && page.articleEnd === false ? false : undefined,
     coverImageId: !generated && typeof page.coverImageId === "string" && page.coverImageId !== ""
       ? page.coverImageId
       : undefined,
@@ -1336,6 +1356,9 @@ export async function typedDocumentFromMarkdown({
 }) {
   if (template === TEMPLATE_GENERATED) throw generatedMarkdownFault(file);
   if (template === TEMPLATE_LEGAL) throw legalMarkdownFault(file);
+  const articleEnd = fields.has("articleEnd")
+    ? requireArticleEnd(template, fields.get("articleEnd"), file, { fromText: true })
+    : undefined;
   const tags = fields.has("tags") ? parseMarkdownTags(fields.get("tags"), file) : undefined;
   const displayDate = fields.has("displayDate") ? requireDisplayDate(fields.get("displayDate"), file) : undefined;
   const displayAuthor = fields.has("displayAuthor") ? requireDisplayAuthor(fields.get("displayAuthor"), file) : undefined;
@@ -1385,7 +1408,7 @@ export async function typedDocumentFromMarkdown({
   return typedDocumentFromJson(
     {
       template,
-      ...definedEntries([["displayDate", displayDate], ["displayAuthor", displayAuthor], ["showOnProfile", showOnProfile], ["coverImageId", coverImageId], ["tags", tags]]),
+      ...definedEntries([["displayDate", displayDate], ["displayAuthor", displayAuthor], ["showOnProfile", showOnProfile], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["tags", tags]]),
       data: withoutUndefined(data),
     },
     file,

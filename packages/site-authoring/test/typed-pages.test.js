@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { runCli } from "../src/cli.js";
 import { markdownToProseMirror, validateDocument } from "../src/content/index.js";
 import { getPageTypeReference } from "../src/reference-help.js";
 import { RECIPE_STEP_CONTRACT } from "../src/recipe-step-contract.js";
@@ -365,7 +366,16 @@ test("a .pm.json source is held to the same shape, and unknown fields are refuse
 
 test("every worked example in the page-type reference is a valid source, and its two forms agree", async (context) => {
   for (const type of ["article", "recipe", "album", "place-review"]) {
-    const reference = getPageTypeReference(type);
+    let output = "";
+    let errors = "";
+    const exitCode = await runCli({
+      arguments_: ["help", "page", type, "--json"],
+      environment: {},
+      stdout: { write: (chunk) => { output += chunk; } },
+      stderr: { write: (chunk) => { errors += chunk; } },
+    });
+    assert.equal(exitCode, 0, errors || output);
+    const { page: reference } = JSON.parse(output);
     assert.equal(reference.type, type);
     const workspaceDir = await workspaceWith(context, { [`${type}.md`]: reference.markdown.example });
     const fromMarkdown = await validateWorkspacePageSource({
@@ -394,6 +404,24 @@ test("every worked example in the page-type reference is a valid source, and its
     const json = typedDocumentFromJson(reference.document.example, `${type}.pm.json`);
     assert.equal(documentTemplate(json), type);
     for (const { doc } of contentDocuments(json)) assert.deepEqual(CONTENT.validateDocument(doc).errors, []);
+    if (type === "article") {
+      for (const { data: { body } } of [fromMarkdown.document, json]) {
+        const opening = body.content.slice(0, 5);
+        assert.deepEqual(opening.map(({ type }) => type), [
+          "paragraph", "componentBlock", "paragraph", "componentBlock", "paragraph",
+        ]);
+        assert.deepEqual(opening.filter(({ type }) => type === "componentBlock").map(({ attrs }) => ({
+          type: attrs.componentType,
+          data: JSON.parse(attrs.componentData),
+        })), [
+          { type: "form", data: { formKey: "newsletter", layout: "compact" } },
+          {
+            type: "cta",
+            data: { heading: "Plan your hike", buttonText: "See the trail guide", buttonUrl: "/trail-guide" },
+          },
+        ]);
+      }
+    }
     // Every front-matter field the reference lists is one the parser accepts.
     const listed = reference.workspace.formats[0].metadata.map((field) => field.name);
     assert.deepEqual(listed, frontMatterKeysFor(type));

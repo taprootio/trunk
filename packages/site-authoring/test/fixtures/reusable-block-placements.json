@@ -1,0 +1,10 @@
+[
+  {"name":"CTA string","type":"cta","data":"{\"reusableKey\":\"contact\"}","key":"contact"},
+  {"name":"Form object","type":"form","data":{"reusableKey":"newsletter-signup"},"key":"newsletter-signup","renderData":"{\"formId\":\"0b5c6f7e-0000-4000-8000-000000000001\",\"layout\":\"compact\"}"},
+  {"name":"ordinary CTA","type":"cta","data":"{\"heading\":\"Contact\"}"},
+  {"name":"ordinary Form","type":"form","data":"{\"formKey\":\"newsletter\"}"},
+  {"name":"mixed CTA data","type":"cta","data":"{\"reusableKey\":\"contact\",\"heading\":\"New heading\"}","invalid":true},
+  {"name":"mixed Form data","type":"form","data":{"reusableKey":"newsletter","layout":"compact"},"invalid":true},
+  {"name":"noncanonical key","type":"form","data":"{\"reusableKey\":\"News--letter\"}","invalid":true},
+  {"name":"unsupported component type","type":"spacer","data":"{\"reusableKey\":\"spacer\"}","invalid":true}
+]

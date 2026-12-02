@@ -13,6 +13,8 @@ import test from "node:test";
 
 import { APPEARANCE_SCALAR_FIELDS } from "../src/appearance-contract.js";
 import { normalizeImage, normalizeStagingReviewPath } from "../src/api.js";
+import { getSitePageBlockCatalog } from "../src/page-block-catalog.js";
+import { ApiError } from "../src/transport.js";
 import { HEADING_SPACING_FIELDS, readHeadingSpacing } from "../src/block-flow.js";
 import {
   CAPABILITY_CONTENT,
@@ -53,6 +55,7 @@ import { linkBuild } from "../src/verbs/link-build.js";
 import { marketingPull } from "../src/verbs/marketing-pull.js";
 import { marketingPush } from "../src/verbs/marketing-push.js";
 import { pull } from "../src/verbs/pull.js";
+import { pagesBlocksPull } from "../src/verbs/pages-blocks-pull.js";
 import { redirectsPull } from "../src/verbs/redirects-pull.js";
 import { redirectsPush } from "../src/verbs/redirects-push.js";
 import { stagingReview } from "../src/verbs/staging-review.js";
@@ -268,7 +271,13 @@ function api(routes) {
   // first entry.
   const withRedirects = routes.some((route) => route.method === "GET" && route.pattern === REDIRECT_MAP)
     ? [...routes]
-    : [...routes, { method: "GET", pattern: REDIRECT_MAP, reply: emptyRedirectMap() }];
+    : [...routes, {
+      method: "GET",
+      pattern: REDIRECT_MAP,
+      reply: (call) => call.query.get("staging") === "true"
+        ? { ...emptyRedirectMap(), stagingDeploymentId: DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE }
+        : emptyRedirectMap(),
+    }];
   // `pull` also reads who a page can be credited to (TR01196), so a test that
   // is not about authors gets the answer of a site with nobody to name.
   const withAuthors = withRedirects.some((route) => route.method === "GET" && route.pattern === AUTHORS)
@@ -328,6 +337,7 @@ function api(routes) {
     },
   });
   // Tests that do not supply the authored-tag capability describe an older server.
+  effectiveRoutes.push({ method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: () => jsonResponse({}, 404) });
   effectiveRoutes.push({
     method: "GET",
     pattern: /\/authoring-capabilities$/u,
@@ -507,10 +517,13 @@ function freeFormPageDetail(pageId, text) {
 }
 
 const PAGES_LIST = /^\/api\/v1\/pages\/by_site\//u;
+const PAGE_BLOCK_CATALOG = /^\/api\/v1\/sites\/[^/]+\/page-block-catalog$/u;
 const PAGE_BY_ID = /^\/api\/v1\/pages\/[^/]+$/u;
 const TAG_CAPABILITIES_PATH = /^\/api\/v1\/sites\/[^/]+\/authoring-capabilities$/u;
 const PUBLISH_DRAFTS = /^\/api\/v1\/pages\/publish_drafts$/u;
 const PAGES_COLLECTION = /^\/api\/v1\/pages$/u;
+const ARTICLE_END_CREATE = /^\/api\/v1\/pages\/with-article-end-preference$/u;
+const ARTICLE_END_UPDATE = /^\/api\/v1\/pages\/[^/]+\/with-article-end-preference$/u;
 const NAVIGATION = /\/navigation$/u;
 const REDIRECT_MAP = /\/redirects$/u;
 const AUTHORS = /\/authors$/u;
@@ -530,6 +543,7 @@ const SETTINGS = /^\/api\/v1\/settings\//u;
 const SETTING = /^\/api\/v1\/setting$/u;
 const FOOTER_SETTINGS = /\/footer-settings$/u;
 const PRESENTATION = /\/presentation$/u;
+const STRUCTURED_PRESENTATION = /\/structured-presentation$/u;
 // Two stand-ins for the server's presentation revision (TR00807): 64 lowercase
 // hex characters because that is what the CLI accepts; stable across a test's
 // pull and its push, and different from each other so a moved baseline reads.
@@ -540,6 +554,7 @@ const DEPLOY_REVIEW = /\/deploy\/review$/u;
 const STAGING_MINT = /\/staging-preview:mint-handoff$/u;
 const STAGING_HANDOFF_URL = `https://${STAGING_HOST}/?__taproot_preview_handoff=${HANDOFF_TOKEN}`;
 const DEPLOY = /\/deploy$/u;
+const RESET_STAGING = /\/deployments\/staging\/reset$/u;
 const DEPLOYMENTS = /\/deployments$/u;
 const STAGING_PREVIEW_STATUS = /\/staging-preview\/status$/u;
 const STAGING_PREVIEW_ROOT = /^\/$/u;
@@ -610,16 +625,19 @@ const PERMISSION_CAPABILITIES = Object.freeze({
  */
 const ROUTE_PERMISSIONS = Object.freeze([
   { method: "GET", pattern: PAGES_LIST, permission: "site.pages.edit_any" },
+  { method: "GET", pattern: PAGE_BLOCK_CATALOG, permission: "site.pages.edit_any" },
   { method: "GET", pattern: TAG_CAPABILITIES_PATH, permission: "site.pages.edit_any" },
   { method: "POST", pattern: PUBLISH_DRAFTS, permission: "site.pages.publish_any" },
   { method: "POST", pattern: PAGES_COLLECTION, permission: "site.pages.create" },
+  { method: "POST", pattern: ARTICLE_END_CREATE, permission: "site.pages.create" },
   { method: "GET", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
   { method: "PATCH", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
+  { method: "PATCH", pattern: ARTICLE_END_UPDATE, permission: "site.pages.edit_any" },
   { method: "DELETE", pattern: PAGE_BY_ID, permission: "site.pages.delete_any" },
   { method: "GET", pattern: NAVIGATION, permission: "site.theme.manage" },
   { method: "PUT", pattern: NAVIGATION, permission: "site.theme.manage" },
-  // A redirect is a content path, so both halves of the map resolve the
-  // permission that governs page paths (TR00702).
+  // Staging reads the frozen release. Editing the authored map uses page-path permission.
+  { method: "GET", pattern: REDIRECT_MAP, when: url => url.searchParams.get("staging") === "true", permission: "site.staging.view" },
   { method: "GET", pattern: REDIRECT_MAP, permission: "site.pages.edit_any" },
   { method: "PUT", pattern: REDIRECT_MAP, permission: "site.pages.edit_any" },
   // Naming an author is part of creating a page, so both halves resolve the
@@ -632,10 +650,12 @@ const ROUTE_PERMISSIONS = Object.freeze([
   { method: "POST", pattern: FOOTER_SETTINGS, permission: "site.theme.manage" },
   { method: "GET", pattern: PRESENTATION, permission: "site.theme.manage" },
   { method: "POST", pattern: PRESENTATION, permission: "site.theme.manage" },
+  { method: "POST", pattern: STRUCTURED_PRESENTATION, permission: "site.theme.manage" },
   { method: "GET", pattern: DEPLOY_REVIEW, permission: "site.deploy" },
   { method: "POST", pattern: STAGING_MINT, permission: "site.staging.view" },
   { method: "POST", pattern: READINESS, permission: "site.deploy" },
   { method: "POST", pattern: DEPLOY, permission: "site.deploy" },
+  { method: "POST", pattern: RESET_STAGING, permission: "site.deploy", alsoRequires: ["site.theme.manage"] },
   { method: "GET", pattern: DEPLOYMENTS, permission: "site.deployments.view_any" },
   { method: "GET", pattern: STAGING_PREVIEW_STATUS, permission: "site.staging.view" },
   { method: "GET", pattern: SITE_IMAGES, permission: "site.media.manage" },
@@ -755,7 +775,7 @@ function capabilityGatedFetch(verbName, fetchImpl) {
     const target = new URL(url);
     const method = init.method ?? "GET";
     const route = ROUTE_PERMISSIONS.find(
-      (candidate) => candidate.method === method && candidate.pattern.test(target.pathname),
+      (candidate) => candidate.method === method && candidate.pattern.test(target.pathname) && (candidate.when?.(target) ?? true),
     );
     if (route === undefined) {
       if (target.pathname.startsWith("/api/v1/") && !UNGATED_API_PATH.test(target.pathname)) {
@@ -1401,6 +1421,7 @@ test("the settings catalog materializes only real enum members", async (site) =>
       commentsMode: "SITE_COMMENTS_MODE_UNSPECIFIED",
       allowSearch: false,
       showFollowButton: false,
+      codeCopyEnabled: false,
       albumSeamless: false,
       hideLightboxComments: false,
       analyticsConsentPrompt: false,
@@ -2335,6 +2356,19 @@ test("theme push reports only the same legacy warnings once on comparison, fence
   }
 });
 
+test("theme push refuses enabling code copy on a managed Docs site before reading or saving settings", async (site) => {
+  const files = themeWorkspace();
+  files["settings/site-publishing-preferences.json"].settings.codeCopyEnabled = true;
+  const workspace = await fixture(site, files, { config: { authoringSurface: "docs-presentation" } });
+  const wire = api([]);
+
+  for (const dryRun of [true, false]) {
+    const { invocation } = invoke(workspace, wire, { verb: "theme push", surface: "docs-presentation", dryRun });
+    await assert.rejects(themePush(invocation), (error) => error.code === "theme.code_copy_unsupported");
+  }
+  assert.deepEqual(wire.calls, []);
+});
+
 test("theme push --dry-run reads the site, names the paths that differ per file, and writes nothing", async (site) => {
   const workspace = await fixture(site, themeWorkspace());
   const before = {};
@@ -3170,6 +3204,184 @@ test("theme push succeeds when the same fonts live only inside the per-scheme th
   assert.equal(result.ok, true);
 });
 
+test("theme push dry run rejects removing the CTA retained by saved article-end settings", async (site) => {
+  const workspace = await fixture(site, { ...themeWorkspace(), "settings/reusable-blocks.json": { blocks: [] } });
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: {
+    ...presentationReply(),
+    reusableBlockDefinitions: { blocks: [{ key: "welcome", name: "Welcome", cta: { data: { heading: "Welcome" } } }] },
+    articleEnd: { defaultCtaKey: "welcome", rules: [] },
+  } }]);
+
+  await assert.rejects(themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation),
+    (error) => error.code === "theme.article_end_invalid" && error.field === "settings/article-end.json:/defaultCtaKey");
+  assert.equal(wire.calls.length, 1);
+});
+
+test("theme push pins a saved article-end rule before another tag can reuse its slug", async (site) => {
+  const file = "settings/article-end.json";
+  const rule = { template: "article", ctaKey: "welcome", tag: "garden" };
+  const originalTag = { id: "09ce5a21-b91e-4b15-afc4-f0c9ebe2a599", name: "Garden", slug: "garden" };
+  const workspace = await fixture(site, { ...themeWorkspace(), [file]: { rules: [rule] } });
+  const definitions = { blocks: [{ key: "welcome", name: "Welcome", cta: { data: { heading: "Welcome" } } }] };
+  let current = {
+    ...presentationReply(), reusableBlockDefinitions: definitions,
+    articleEnd: { rules: [] }, tagDestinationCatalog: { authoredTags: [originalTag] },
+  };
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "POST", pattern: STRUCTURED_PRESENTATION, reply: async (call) => {
+      await writeFile(workspacePath(workspace, file), JSON.stringify({ defaultCtaKey: "welcome", rules: [rule] }));
+      const saved = presentationSaveReply(call);
+      current = { ...current, ...saved.presentation, articleEnd: call.body.articleEnd };
+      return { ...saved, presentation: current };
+    } },
+  ]);
+  const run = () => themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+
+  assert.equal((await run()).ok, true);
+  assert.deepEqual(await readWorkspaceJson(workspace, file), {
+    defaultCtaKey: "welcome", rules: [{ ...rule, tagId: originalTag.id }],
+  });
+  current.tagDestinationCatalog.authoredTags = [
+    { ...originalTag, slug: "raised-beds" },
+    { id: "12fb3c09-c7f4-48d5-b5c8-ec24bf8f96c9", name: "New garden", slug: "garden" },
+  ];
+
+  await assert.rejects(run(), (error) =>
+    error.code === "theme.article_end_invalid" && error.field === "settings/article-end.json:/rules/0/tag");
+  assert.equal(wire.matching("POST", STRUCTURED_PRESENTATION).length, 1);
+});
+
+test("article-end bands survive settings pull and structured push, with a readable dry run", async (site) => {
+  const file = "settings/article-end.json";
+  const manifestFile = ".taproot-site-manifest.json";
+  const files = themeWorkspace();
+  const style = files["settings/taproot-styles.json"].settings;
+  const publishing = files["settings/site-publishing-preferences.json"].settings;
+  const defaultBand = { context: "feature", borderBlockStartWidth: 6, decoration: { imageId: IMAGE_ID, repeat: "repeat-x", sizeMode: "natural" } };
+  const rules = [{ template: "article", ctaKey: "welcome" }, { template: "recipe", ctaKey: "welcome", band: {} }];
+  let current = {
+    ...presentationReply({
+      styleSettings: { ...style, lightTheme: encodeTheme(style.lightTheme), darkTheme: encodeTheme(style.darkTheme) },
+      brandSettings: files["settings/brand.json"].settings,
+      headerSettings: files["settings/site-header.json"].settings,
+      publishing,
+      footerSettings: publishing.footerSettings,
+    }),
+    articleEnd: { defaultCtaKey: "welcome", defaultBand, rules },
+    reusableBlockDefinitions: { blocks: [{ key: "welcome", name: "Welcome", cta: { data: { heading: "Welcome" } } }] },
+  };
+  let confirmBand = false;
+  const workspace = await fixture(site);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "POST", pattern: STRUCTURED_PRESENTATION, reply: (call) => {
+      const saved = presentationSaveReply(call);
+      if (confirmBand) current = { ...current, revision: saved.presentation.revision, articleEnd: call.body.articleEnd };
+      return { ...saved, presentation: current };
+    } },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] }).invocation);
+  const readManifest = () => readWorkspaceJson(workspace, manifestFile);
+  const recorded = await readWorkspaceJson(workspace, file);
+  assert.deepEqual(recorded.defaultBand.decoration.image, { imageId: IMAGE_ID });
+  assert.deepEqual((await readManifest()).articleEndOwnedImages, [IMAGE_ID]);
+  assert.deepEqual(recorded.rules, rules);
+  recorded.defaultBand.borderBlockStartWidth = 12;
+  await writeFile(workspacePath(workspace, file), JSON.stringify(recorded));
+
+  const dryRun = invoke(workspace, wire, { verb: "theme push", dryRun: true });
+  const dry = await themePush(dryRun.invocation);
+  assert.equal(wire.matching("POST", STRUCTURED_PRESENTATION).length, 0);
+  assert.match(dry.articleEndChanges.current.defaultBand, /6px top border/u);
+  assert.match(dry.articleEndChanges.proposed.defaultBand, /12px top border/u);
+  assert.deepEqual(dry.differences.find((entry) => entry.file === file).paths, ["defaultBand"]);
+  assert.match(dryRun.progress.join("\n"), /default band changes from .*6px.* to .*12px/u);
+
+  const apply = () => themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+  await assert.rejects(apply, (error) => error.code === "api.article_end_contract");
+  assert.equal((await readManifest()).presentation.revision, PRESENTATION_REVISION);
+  confirmBand = true;
+  assert.equal((await apply()).ok, true);
+  const saves = wire.matching("POST", STRUCTURED_PRESENTATION);
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].body.articleEndBandEdit, true);
+  assert.deepEqual(saves[1].body.articleEnd, { defaultCtaKey: "welcome", defaultBand: { ...defaultBand, borderBlockStartWidth: 12 }, rules });
+  assert.equal((await readManifest()).presentation.revision, NEXT_PRESENTATION_REVISION);
+  assert.deepEqual((await readManifest()).articleEndOwnedImages, [IMAGE_ID]);
+});
+
+test("article-end band ownership and context errors agree in offline validate and theme push", async (site) => {
+  const file = "settings/article-end.json";
+  const files = wholeWorkspace({ uploaded: true });
+  const workspace = await fixture(site, { ...files, [file]: {} });
+  const wire = api([]);
+  for (const [band, path] of [
+    [{ context: "missing-band-context" }, "/rules/0/band/context"],
+    [{ decoration: { image: { imageId: "0b5c6f7e-0000-4000-8000-000000000004" } } }, "/rules/0/band/decoration/image"],
+  ]) {
+    await writeFile(workspacePath(workspace, file), JSON.stringify({ rules: [{ template: "article", ctaKey: "welcome", band }] }));
+    const checked = await cliRun(workspace, ["validate"]);
+    assert.equal(checked.exitCode, 1);
+    assert.equal(checked.result.error.code, "theme.article_end_invalid");
+    assert.equal(checked.result.error.field, `${file}:${path}`);
+    await assert.rejects(themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation),
+      (error) => error.code === "theme.article_end_invalid" && error.field === `${file}:${path}`);
+  }
+  assert.equal(wire.calls.length, 0);
+});
+
+test("reusable newsletter copy reports its definition edit and deliberately confirms the structured save", async (site) => {
+  const file = "settings/reusable-blocks.json";
+  const manifestFile = ".taproot-site-manifest.json";
+  const files = themeWorkspace();
+  const style = files["settings/taproot-styles.json"].settings;
+  const publishing = files["settings/site-publishing-preferences.json"].settings;
+  const form = { formId: CONTACT_FORM_ID, key: "contact", name: "Signup", version: 1, compactEligible: true };
+  const copy = { heading: "Subscribe", context: "feature", finePrint: { linkLabel: "Privacy", linkUrl: "/privacy" } };
+  const block = { key: "signup", name: "Newsletter signup", form: { formId: form.formId, layout: "compact", ...copy } };
+  let confirm = false;
+  let enabled = false;
+  let current = {
+    ...presentationReply({ styleSettings: { ...style, lightTheme: encodeTheme(style.lightTheme), darkTheme: encodeTheme(style.darkTheme) },
+      publishing, footerSettings: publishing.footerSettings, brandSettings: files["settings/brand.json"].settings,
+      headerSettings: files["settings/site-header.json"].settings }),
+    reusableBlockDefinitions: { blocks: [block] }, reusableBlockForms: { rows: [form] },
+  };
+  const workspace = await fixture(site, files);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => ({ ...current, formPlacementPresentationWritesEnabled: enabled }) },
+    { method: "POST", pattern: STRUCTURED_PRESENTATION, reply: ({ body }) => {
+      if (confirm) current = { ...current, revision: NEXT_PRESENTATION_REVISION, reusableBlockDefinitions: body.reusableBlockDefinitions };
+      return { applied: true, presentation: current };
+    } },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] }).invocation);
+  const local = await readWorkspaceJson(workspace, file);
+  assert.deepEqual(local.blocks[0].data, { formKey: "contact", layout: "compact", ...copy });
+  local.blocks[0].data.heading = "Subscribe to the garden digest";
+  await writeFile(workspacePath(workspace, file), JSON.stringify(local));
+  const apply = (dryRun = false) => themePush(invoke(workspace, wire, { verb: "theme push", dryRun }).invocation);
+  await assert.rejects(() => apply(), { code: "theme.form_presentation_writes_unavailable" });
+  assert.equal(wire.matching("POST", STRUCTURED_PRESENTATION).length, 0);
+  enabled = true;
+  const dry = await apply(true);
+  assert.equal(dry.reusableBlocks.changes.edited.count, 1);
+  assert.deepEqual(dry.reusableBlocks.workspace.unresolvedLinks.items, [{ key: "signup", path: "/privacy", type: "form" }]);
+  await assert.rejects(() => apply(), { code: "api.reusable_blocks_contract" });
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).presentation.revision, PRESENTATION_REVISION);
+  const first = wire.matching("POST", STRUCTURED_PRESENTATION)[0].body;
+  current = { ...current, revision: NEXT_PRESENTATION_REVISION, reusableBlockDefinitions: first.reusableBlockDefinitions };
+  enabled = false;
+  confirm = true;
+  assert.equal((await apply()).ok, true);
+  const posted = wire.matching("POST", STRUCTURED_PRESENTATION).at(-1).body;
+  assert.equal(posted.expectedRevision, PRESENTATION_REVISION);
+  assert.equal(posted.reusableFormPresentationEdit, true);
+  assert.deepEqual(posted.reusableBlockDefinitions.blocks[0].form, { ...block.form, heading: local.blocks[0].data.heading });
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).presentation.revision, NEXT_PRESENTATION_REVISION);
+});
+
 for (const numeric of ["1.8", "1e0"]) {
   test(`theme push refuses numeric header height ${numeric} before any request`, async (site) => {
     const workspace = await fixture(site, themeWorkspace());
@@ -3605,6 +3817,27 @@ test("footer push replaces the complete validated document and advances its loca
       footer.featureImage.imageId,
     ].sort(),
   );
+});
+
+test("footer push leaves linked-page validation to the site after a settings-only pull", async (site) => {
+  const workspace = await fixture(site);
+  const footerSettings = authorableFooter();
+  const target = footerSettings.linkColumns[0].groups[0].links[0].pageResourceId;
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply({ footerSettings }) },
+    { method: "GET", pattern: SETTINGS, reply: { sitePublishingPreferences: { footerSettings } } },
+    { method: "POST", pattern: FOOTER_SETTINGS, reply: (call) => ({ footerSettings: call.body.footerSettings }) },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] }).invocation);
+  const dryRun = await footerPush(invoke(workspace, wire, { verb: "footer push", dryRun: true }).invocation);
+  assert.equal(dryRun.footerLinkWarnings, undefined);
+  assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 0);
+
+  const saved = await footerPush(invoke(workspace, wire, { verb: "footer push" }).invocation);
+  assert.equal(saved.footerLinkWarnings, undefined);
+  const [write] = wire.matching("POST", FOOTER_SETTINGS);
+  assert.equal(write.body.footerSettings.linkColumns[0].groups[0].links[0].pageResourceId, target);
+  assert.equal(wire.matching("GET", PAGES_LIST).length, 0);
 });
 
 test("footer push migrates old Large scale before sending and records the explicit scale", async context => {
@@ -8893,6 +9126,367 @@ test("a place review with a display author raises no missing-reviewer warning of
   assert.deepEqual(findings.map(({ file }) => file), ["pages/cafe.md"]);
 });
 
+const articleEndRevision = (mark) => `v2:${mark.repeat(64)}`;
+
+function articleEndSite(state) {
+  const details = {
+    pageId: STORY_PAGE_ID,
+    title: "Story",
+    path: "blog/story",
+    templateType: "TEMPLATE_TYPE_ARTICLE",
+  };
+  const values = () => ({
+    bodyRevision: articleEndRevision(state.mark),
+    ...(state.legacy ? {} : { suppressArticleEnd: state.suppressed }),
+  });
+  const write = ({ body }) => {
+    state.created = true;
+    if (body.suppressArticleEnd !== undefined) state.suppressed = body.suppressArticleEnd;
+    else if (state.concurrentOptOut) state.suppressed = true;
+    state.mark = state.mark === "a" ? "b" : "c";
+    return draftSummary(STORY_PAGE_ID, details.path, { ...details, ...values() });
+  };
+  return [
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => state.legacy
+      ? jsonResponse({}, 404)
+      : { authoredTagWritesEnabled: false, authoredTagWritesPermitted: false, articleEndOptOutWritesEnabled: true } },
+    { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: [
+      ...(state.withHome ? [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" })] : []),
+      ...(state.created ? [pageSummary({ ...details, ...values() })] : []),
+    ] }) },
+    { method: "GET", pattern: PAGE_BY_ID, reply: () => ({
+      ...details, ...values(),
+      authoredTagSnapshot: { revision: SAVED_ARTICLE_TAG_REVISION, entries: [] },
+      template: { templateType: details.templateType, articleData: { body: paragraphDocument("Once.") } },
+    }) },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "POST", pattern: ARTICLE_END_CREATE, reply: (call) => state.createRefusal ?? write(call) },
+    { method: "POST", pattern: PAGES_COLLECTION, reply: write },
+    { method: "PATCH", pattern: ARTICLE_END_UPDATE, reply: (call) => state.updateRefusal ?? (state.staleWrite
+      ? jsonResponse(violation("ExpectedBodyRevision"), 400)
+      : write(call)) },
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: write },
+  ];
+}
+
+test("articleEnd Markdown can opt out and clear by omission using fenced routes", async (site) => {
+  const input = "pages/story.md";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    [input]: displayAuthorSource("articleEnd: false\n"),
+  });
+  const state = { created: false, suppressed: false, mark: "a" };
+  const wire = api(articleEndSite(state));
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  const baseline = async () => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline;
+
+  await push();
+  const [created] = wire.matching("POST", ARTICLE_END_CREATE);
+  assert.equal(created.body.suppressArticleEnd, true);
+  assert.equal(Object.hasOwn(created.body, "articleEnd"), false);
+  assert.equal((await baseline()).articleEnd, false);
+
+  await writeWorkspaceFile(workspace.workspaceDir, input, Buffer.from(displayAuthorSource("")));
+  await push();
+  const [updated] = wire.matching("PATCH", ARTICLE_END_UPDATE);
+  assert.equal(updated.body.suppressArticleEnd, false);
+  assert.equal(updated.body.expectedBodyRevision, articleEndRevision("b"));
+  assert.equal(Object.hasOwn(updated.body, "authoredTags"), false);
+  assert.equal((await baseline()).articleEnd, true);
+  assert.deepEqual(wire.matching("POST", PAGES_COLLECTION), []);
+  assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
+});
+
+test("articleEnd ProseMirror pulls the saved preference and refuses a legacy baseline toggle", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { created: true, suppressed: true, mark: "a" };
+  const wire = api(articleEndSite(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const { file, baseline } = manifest.pages[0];
+  const document = await readWorkspaceJson(workspace, file);
+  assert.equal(document.articleEnd, false);
+  assert.equal(baseline.articleEnd, false);
+  delete document.articleEnd;
+  delete baseline.articleEnd;
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(JSON.stringify(document)));
+  await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify(manifest)));
+
+  for (const dryRun of [false, true]) {
+    const error = await pagesPush(invoke(workspace, wire, { verb: "pages push", dryRun, content: REAL_CONTENT }).invocation)
+      .then(() => undefined, (caught) => caught);
+    assert.equal(error?.code, "pages.push_conflict");
+  }
+  assert.deepEqual(wire.matching("PATCH", ARTICLE_END_UPDATE), []);
+
+  baseline.articleEnd = false;
+  await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify(manifest)));
+  state.staleWrite = true;
+  const lateRefusal = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(lateRefusal.result.error?.code, "pages.push_conflict", lateRefusal.stderr);
+  assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE)[0].body.expectedBodyRevision, articleEndRevision("a"));
+});
+
+test("articleEnd explicit creates distinguish old servers from gRPC refusals and never fall back", async (site) => {
+  for (const [createRefusal, code, status] of [
+    [undefined, "pages.article_end_unsupported"],
+    [new Response(null, { status: 404 }), "pages.article_end_unsupported"],
+    [new Response(null, { status: 405, headers: { allow: "GET, PATCH, DELETE" } }), "pages.article_end_unsupported"],
+    [new Response(null, { status: 501 }), "pages.article_end_unsupported"],
+    [jsonResponse({ code: 5 }, 404), "api.request_rejected", "grpc:5"],
+    [jsonResponse({ code: 12 }, 501), "api.request_rejected", "grpc:12"],
+  ]) {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([]),
+      "pages/story.md": displayAuthorSource("articleEnd: false\n"),
+    });
+    const wire = api(articleEndSite({ created: false, suppressed: false, mark: "a",
+      legacy: createRefusal === undefined, createRefusal }));
+    const refused = await cliRun(workspace, ["pages", "push"], wire);
+    assert.equal(refused.result.error?.code, code, refused.stderr);
+    assert.equal(refused.result.error?.status, status, refused.stderr);
+    assert.equal(wire.matching("POST", ARTICLE_END_CREATE).length, createRefusal === undefined ? 0 : 1);
+    assert.deepEqual(wire.matching("POST", PAGES_COLLECTION), []);
+  }
+});
+
+test("articleEnd capability is required before plan or apply can write", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace({ files: {
+    "pages/story.md": displayAuthorSource("articleEnd: false\n"),
+  } }));
+  const state = { created: false, suppressed: false, mark: "a", withHome: true };
+  const wire = api([...articleEndSite(state), ...siteRoutes()]);
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.equal(planned.result.ready, true, planned.stderr);
+
+  state.legacy = true;
+  const dryRun = await cliRun(workspace, ["pages", "push", "blog/story", "--dry-run"], wire);
+  assert.equal(dryRun.result.error?.code, "pages.article_end_unsupported", dryRun.stderr);
+  const blocked = await cliRun(workspace, ["plan"], wire);
+  assert.equal(blocked.result.ready, false);
+  assert.ok(blocked.result.problems.some((problem) => problem.code === "pages.article_end_unsupported"));
+  const replay = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+  assert.equal(replay.result.error?.code, "apply.plan_stale", replay.stderr);
+  assert.deepEqual(writes(wire), []);
+});
+
+async function pulledArticleEndEdit(site) {
+  const workspace = await fixture(site);
+  const settings = themeWorkspace();
+  const styles = settings["settings/taproot-styles.json"].settings;
+  const publishing = settings["settings/site-publishing-preferences.json"].settings;
+  const presentation = presentationReply({
+    styleSettings: { ...styles, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
+    brandSettings: settings["settings/brand.json"].settings,
+    headerSettings: settings["settings/site-header.json"].settings,
+    publishing,
+    footerSettings: publishing.footerSettings,
+  });
+  const state = { created: true, suppressed: false, mark: "a" };
+  const wire = api([
+    ...articleEndSite(state),
+    { method: "GET", pattern: PRESENTATION, reply: presentation },
+  ]);
+  const pulled = await cliRun(workspace, ["pull"], wire);
+  assert.equal(pulled.exitCode, 0, pulled.stderr);
+  const { file, baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(baseline.articleEnd, true);
+  assert.equal(baseline.revision, articleEndRevision("a"));
+  const document = await readWorkspaceJson(workspace, file);
+  document.articleEnd = false;
+  await writeWorkspaceJson(workspace.workspaceDir, file, document);
+  return { workspace, wire, state, file };
+}
+
+test("articleEnd explicit updates distinguish old servers from gRPC refusals and never fall back", async (site) => {
+  for (const [updateRefusal, code, status] of [
+    [new Response(null, { status: 404 }), "pages.article_end_unsupported"],
+    [new Response(null, { status: 405 }), "pages.article_end_unsupported"],
+    [new Response(null, { status: 501 }), "pages.article_end_unsupported"],
+    [jsonResponse({ code: 5 }, 404), "api.request_rejected", "grpc:5"],
+  ]) {
+    const { workspace, wire, state } = await pulledArticleEndEdit(site);
+    state.updateRefusal = updateRefusal;
+    const refused = await cliRun(workspace, ["pages", "push", "blog/story"], wire);
+    assert.equal(refused.result.error?.code, code, refused.stderr);
+    assert.equal(refused.result.error?.status, status, refused.stderr);
+    assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE).length, 1);
+    assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
+  }
+});
+
+test("articleEnd change from another writer blocks dry-run, plan and apply before a write", async (site) => {
+  const { workspace, wire, state, file } = await pulledArticleEndEdit(site);
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.equal(planned.result.ready, true, planned.stderr);
+  assert.equal(planned.result.steps.find((step) => step.step === "pages push").update, 1);
+
+  state.suppressed = true;
+  state.mark = "b";
+  const dryRun = await cliRun(workspace, ["pages", "push", "blog/story", "--dry-run"], wire);
+  assert.equal(dryRun.result.error?.code, "pages.push_conflict", dryRun.stderr);
+  assert.equal(dryRun.result.error?.field, file);
+
+  const blocked = await cliRun(workspace, ["plan"], wire);
+  const isPageConflict = (problem) => problem.file === file && problem.code === "pages.push_conflict";
+  assert.equal(blocked.result.ready, false, blocked.stderr);
+  assert.ok(blocked.result.problems.some(isPageConflict), blocked.stderr);
+
+  const applied = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+  assert.equal(applied.result.error?.code, "apply.plan_stale", applied.stderr);
+  assert.ok(applied.result.error?.problems?.some(isPageConflict), applied.stderr);
+  assert.deepEqual(writes(wire), []);
+});
+
+test("articleEnd plan and apply send the pulled revision on the dedicated update", async (site) => {
+  const { workspace, wire } = await pulledArticleEndEdit(site);
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.equal(planned.result.ready, true, planned.stderr);
+  assert.deepEqual(writes(wire), []);
+  const capabilitiesBeforeApply = wire.matching("GET", TAG_CAPABILITIES_PATH).length;
+
+  const applied = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+  assert.equal(applied.exitCode, 0, applied.stderr);
+  const updates = wire.matching("PATCH", ARTICLE_END_UPDATE);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].body.pageId, STORY_PAGE_ID);
+  assert.equal(updates[0].body.suppressArticleEnd, true);
+  assert.equal(updates[0].body.expectedBodyRevision, articleEndRevision("a"));
+  assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
+  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, capabilitiesBeforeApply + 1);
+});
+
+test("articleEnd ordinary PATCH does not adopt a concurrent opt-out as the source baseline", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { created: true, suppressed: false, mark: "a", concurrentOptOut: true };
+  const wire = api(articleEndSite(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const manifest = () => readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const { file } = (await manifest()).pages[0];
+  const document = await readWorkspaceJson(workspace, file);
+  document.data.body = paragraphDocument("A body edit.");
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(JSON.stringify(document)));
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  assert.equal(Object.hasOwn(wire.matching("PATCH", PAGE_BY_ID)[0].body, "suppressArticleEnd"), false);
+  assert.equal((await manifest()).pages[0].baseline.articleEnd, true);
+  assert.equal((await manifest()).pages[0].baseline.revision, articleEndRevision("a"));
+  const followUp = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(followUp.result.error?.code, "pages.push_conflict", followUp.stderr);
+  assert.deepEqual(wire.matching("PATCH", ARTICLE_END_UPDATE), []);
+});
+
+test("articleEnd Markdown pull preserves the source and records the observed remote choice", async (site) => {
+  const input = "pages/story.md";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    [input]: displayAuthorSource("articleEnd: false\n"),
+  });
+  const state = { created: false, suppressed: false, mark: "a" };
+  const wire = api(articleEndSite(state));
+  const created = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(created.exitCode, 0, created.stderr);
+  state.suppressed = false;
+  state.mark = "c";
+  const refreshed = await cliRun(workspace, ["pull"], wire);
+  assert.equal(refreshed.result.error?.code, "pages.pull_conflict", refreshed.stderr);
+  assert.equal(await readWorkspaceText(workspace, input), displayAuthorSource("articleEnd: false\n"));
+  const observed = await readWorkspaceJson(workspace, internalPageObservedRevisionFile(STORY_PAGE_ID));
+  assert.equal(observed.articleEnd, true);
+  assert.equal(observed.revision, articleEndRevision("c"));
+});
+
+test("articleEnd refuses non-booleans and free-form source in push and validate", async (site) => {
+  for (const [file, source] of [
+    ["pages/story.md", displayAuthorSource("articleEnd: maybe\n")],
+    ["pages/story.md", displayAuthorSource('articleEnd: "false"\n')],
+    ["pages/story.md", displayAuthorSource("articleEnd: 'false'\n")],
+    ["pages/story.md", "---\ntitle: Story\npath: blog/story\narticleEnd: false\n---\n\nOnce.\n"],
+    ["pages/index.pm.json", { ...paragraphDocument("A home page."), articleEnd: false }],
+  ]) {
+    const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: { [file]: source } }));
+    const wire = api(siteRoutes());
+    const refused = await cliRun(workspace, ["validate"]);
+    const validation = [refused.result.error, ...(refused.result.error?.problems ?? [])];
+    assert.ok(validation.some((finding) => finding?.code === "pages.article_end_invalid"), refused.stderr);
+    const dryRun = await cliRun(workspace, ["pages", "push", "--dry-run"], wire);
+    const push = [dryRun.result.error, ...(dryRun.result.error?.problems ?? [])];
+    assert.ok(push.some((finding) => finding?.code === "pages.article_end_invalid"), dryRun.stderr);
+    assert.deepEqual(writes(wire), []);
+  }
+});
+
+test("articleEnd first pull of a known revision preserves a conflicting legacy Markdown source", async (site) => {
+  const input = "pages/story.md";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    [input]: displayAuthorSource("articleEnd: false\n"),
+  });
+  const state = { created: false, suppressed: false, mark: "a" };
+  const wire = api(articleEndSite(state));
+  const created = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(created.exitCode, 0, created.stderr);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  delete manifest.pages[0].baseline.articleEnd;
+  await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify(manifest)));
+  await writeWorkspaceFile(workspace.workspaceDir, input, Buffer.from(displayAuthorSource("")));
+
+  const pulled = await cliRun(workspace, ["pull"], wire);
+  assert.equal(pulled.result.error?.code, "pages.pull_conflict", pulled.stderr);
+  const observed = await readWorkspaceJson(workspace, internalPageObservedRevisionFile(STORY_PAGE_ID));
+  assert.equal(observed.revision, articleEndRevision("b"));
+  assert.equal(observed.articleEnd, false);
+  assert.equal(await readWorkspaceText(workspace, input), displayAuthorSource(""));
+  assert.equal((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.articleEnd, undefined);
+});
+
+test("articleEnd first pull of a known revision preserves an edited legacy ProseMirror source", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { created: true, suppressed: true, mark: "a", legacy: true };
+  const wire = api(articleEndSite(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const { file, baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(baseline.articleEnd, undefined);
+  const document = await readWorkspaceJson(workspace, file);
+  assert.equal(document.articleEnd, undefined);
+  document.data.body = paragraphDocument("An unrelated local edit.");
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(JSON.stringify(document)));
+  state.legacy = false;
+
+  const pulled = await cliRun(workspace, ["pull"], wire);
+  assert.equal(pulled.result.error?.code, "pages.pull_conflict", pulled.stderr);
+  assert.deepEqual(await readWorkspaceJson(workspace, file), document);
+  const observed = await readWorkspaceJson(workspace, internalPageObservedRevisionFile(STORY_PAGE_ID));
+  assert.equal(observed.revision, articleEndRevision("a"));
+  assert.equal(observed.articleEnd, false);
+});
+
+test("articleEnd true agrees with omission on older servers while clear of a known opt-out is fenced", async (site) => {
+  const input = "pages/story.md";
+  for (const configured of [false, true]) {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([]),
+      [input]: displayAuthorSource(`articleEnd: ${configured ? "false" : "true"}\n`),
+    });
+    const state = { created: false, suppressed: false, mark: "a", legacy: !configured };
+    const wire = api(articleEndSite(state));
+    const created = await cliRun(workspace, ["pages", "push"], wire);
+    assert.equal(created.exitCode, 0, created.stderr);
+    state.legacy = true;
+    await writeWorkspaceFile(workspace.workspaceDir, input, Buffer.from(displayAuthorSource("", "A new body.")));
+    const update = await cliRun(workspace, ["pages", "push"], wire);
+    if (configured) {
+      assert.equal(update.result.error?.code, "pages.article_end_unsupported", update.stderr);
+      assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+    } else {
+      assert.equal(update.exitCode, 0, update.stderr);
+      assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+      assert.equal(Object.hasOwn(wire.matching("PATCH", PAGE_BY_ID)[0].body, "suppressArticleEnd"), false);
+    }
+  }
+});
+
 // ── showOnProfile (TR01403) ──────────────────────────────────────────────
 
 const profileSource = (line, body = "Once.") =>
@@ -12153,11 +12747,11 @@ function formsRoute(forms = [siteForm(CONTACT_FORM_ID, "contact"), siteForm(ARCH
   return { method: "GET", pattern: SITE_FORMS, reply: { forms } };
 }
 
-function formPage(formKey) {
+function formPage(formKey, layout) {
   return {
     ...PUSH_WORKSPACE,
     "pages/about.md": "---\ntitle: About us\npath: about\ndescription: Who we are\n---\n\nHello.\n\n"
-      + `\`\`\`component:form\n${JSON.stringify({ formKey })}\n\`\`\`\n`,
+      + `\`\`\`component:form\n${JSON.stringify({ formKey, layout })}\n\`\`\`\n`,
   };
 }
 
@@ -12175,6 +12769,134 @@ test("pages push sends the id of a form the workspace names by key", async (site
   assert.deepEqual(JSON.parse(block.attrs.componentData), { formId: CONTACT_FORM_ID });
   // The workspace file keeps the key, so it still pushes to a site whose ids differ.
   assert.match(await readWorkspaceText(workspace, "pages/about.md"), /"formKey":"contact"/u);
+});
+
+test("direct Form presentation writes require the observed body revision and leave layout-only updates compatible", async (site) => {
+  const workspace = await fixture(site);
+  const manifestFile = ".taproot-site-manifest.json";
+  let current = { ...formBodyPage(ABOUT_PAGE_ID, CONTACT_FORM_ID, "compact"), bodyRevision: articleEndRevision("a") };
+  let enabled = false;
+  const nextMarks = ["b", "c", "d"];
+  const wire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: [pageSummary({ bodyRevision: current.bodyRevision })] }) },
+    { method: "GET", pattern: PAGE_BY_ID, reply: () => current },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => ({
+      authoredTagWritesEnabled: false, authoredTagWritesPermitted: false, formPlacementPresentationWritesEnabled: enabled,
+    }) },
+    formsRoute(),
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: ({ body }) => {
+      current = { ...current, template: body.template, bodyRevision: articleEndRevision(nextMarks.shift()) };
+      return draftSummary(ABOUT_PAGE_ID, "about", { bodyRevision: current.bodyRevision });
+    } },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const readManifest = () => readWorkspaceJson(workspace, manifestFile);
+  const [page] = (await readManifest()).pages;
+  const document = await readWorkspaceJson(workspace, page.file);
+  const block = document.content.find((node) => node.attrs?.componentType === "form");
+  const writeCopy = async (data) => {
+    block.attrs.componentData = JSON.stringify({ formKey: "contact", ...data });
+    await writeFile(workspacePath(workspace, page.file), JSON.stringify(document));
+  };
+  const signup = { heading: "Subscribe 🌿", introduction: "One note a month.", finePrint: { linkLabel: "Privacy", linkUrl: "/privacy" } };
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  await writeCopy({ layout: "compact", ...signup });
+  await assert.rejects(push, { code: "pages.form_presentation_writes_unavailable" });
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+
+  enabled = true;
+  assert.equal((await push()).ok, true);
+  const first = wire.matching("PATCH", PAGE_BY_ID)[0].body;
+  assert.equal(first.formPlacementPresentationEdit, true);
+  assert.equal(first.expectedBodyRevision, articleEndRevision("a"));
+  const sentBlock = first.template.freeFormData.body.content.find((node) => node.attrs?.componentType === "form");
+  assert.deepEqual(JSON.parse(sentBlock.attrs.componentData), { formId: CONTACT_FORM_ID, layout: "compact", ...signup });
+  const recorded = await readManifest();
+  assert.match(recorded.pages[0].baseline.formPresentationHash, /^sha256:[a-f0-9]{64}$/u);
+
+  const legacy = structuredClone(recorded);
+  delete legacy.pages[0].baseline.formPresentationHash;
+  await writeFile(workspacePath(workspace, manifestFile), JSON.stringify(legacy));
+  await writeCopy({ ...signup, heading: "An unseen replacement" });
+  await assert.rejects(push, { code: "pages.form_presentation_pull_required" });
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+  await writeFile(workspacePath(workspace, manifestFile), JSON.stringify(recorded));
+
+  enabled = false;
+  await writeCopy(signup);
+  assert.equal((await push()).ok, true);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID)[1].body.formPlacementPresentationEdit, undefined);
+  assert.equal((await readManifest()).pages[0].baseline.formPresentationHash, recorded.pages[0].baseline.formPresentationHash);
+
+  enabled = true;
+  await writeCopy({});
+  assert.equal((await push()).ok, true);
+  const removal = wire.matching("PATCH", PAGE_BY_ID)[2].body;
+  assert.equal(removal.formPlacementPresentationEdit, true);
+  assert.equal(removal.expectedBodyRevision, articleEndRevision("c"));
+  assert.equal((await readManifest()).pages[0].baseline.formPresentationHash, undefined);
+});
+
+test("a refused pull lets Markdown reconcile newer direct Form copy at the observed revision", async (site) => {
+  const pageFile = "pages/about.md";
+  const markdown = (copy) => ABOUT_MARKDOWN + `\n~~~component:form\n${JSON.stringify({ formKey: "contact", ...copy })}\n~~~\n`;
+  const makeBody = (copy) => {
+    const body = formBodyPage(ABOUT_PAGE_ID, CONTACT_FORM_ID).template.freeFormData.body;
+    body.content[0].attrs.componentData = JSON.stringify({ formId: CONTACT_FORM_ID, ...copy });
+    return body;
+  };
+  const original = { heading: "Old signup copy" };
+  const newer = { heading: "Signup copy saved in the app" };
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([trackedAboutEntry()]),
+    [pageFile]: markdown(original),
+  });
+  const state = { body: makeBody(original) };
+  let enabled = false;
+  const wire = api([
+    ...trackedRoutes(state),
+    formsRoute(),
+    {
+      method: "GET", pattern: TAG_CAPABILITIES_PATH,
+      reply: () => ({
+        authoredTagWritesEnabled: false, authoredTagWritesPermitted: false, formPlacementPresentationWritesEnabled: enabled,
+      }),
+    },
+  ]);
+  const pullPage = () => pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  await pullPage();
+  const formReads = wire.matching("GET", SITE_FORMS).length;
+  assert.equal((await push()).pages.updated, 1);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID)[0].body.formPlacementPresentationEdit, undefined);
+  assert.equal(wire.matching("GET", SITE_FORMS).length - formReads, 1);
+
+  state.body = makeBody(newer);
+  await assert.rejects(pullPage, { code: "pages.pull_conflict" });
+  assert.equal(await readWorkspaceText(workspace, pageFile), markdown(original));
+  const evidence = await readWorkspaceJson(workspace, ABOUT_OBSERVED_REVISION_FILE);
+  assert.equal(evidence.revision, siteRevision(state));
+  assert.match(evidence.formPresentationHash, /^sha256:[0-9a-f]{64}$/u);
+  await assert.rejects(push, { code: "pages.form_presentation_pull_required" });
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+
+  await writeFile(workspacePath(workspace, pageFile), markdown(newer));
+  assert.equal((await push()).pages.updated, 1);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID)[1].body.formPlacementPresentationEdit, undefined);
+  assert.equal(await workspaceHas(workspace, ABOUT_OBSERVED_REVISION_FILE), false);
+
+  state.body = makeBody({ heading: "A second app edit" });
+  await assert.rejects(pullPage, { code: "pages.pull_conflict" });
+  const latest = siteRevision(state);
+  await writeFile(workspacePath(workspace, pageFile), markdown({}));
+  enabled = true;
+  assert.equal((await push()).pages.updated, 1);
+  const edit = wire.matching("PATCH", PAGE_BY_ID)[2].body;
+  assert.equal(edit.formPlacementPresentationEdit, true);
+  assert.equal(edit.expectedBodyRevision, latest);
+  assert.equal(await workspaceHas(workspace, ABOUT_OBSERVED_REVISION_FILE), false);
 });
 
 test("pages push refuses a form key the site does not have before anything is written", async (site) => {
@@ -12227,7 +12949,7 @@ test("pages push asks the site for its forms only when a page places one", async
   assert.equal(wire.matching("GET", SITE_FORMS).length, 0);
 });
 
-function formBodyPage(pageId, formId) {
+function formBodyPage(pageId, formId, layout) {
   return {
     ...freeFormPageDetail(pageId, "x"),
     template: {
@@ -12238,13 +12960,343 @@ function formBodyPage(pageId, formId) {
           type: "doc",
           content: [{
             type: "componentBlock",
-            attrs: { componentType: "form", componentData: JSON.stringify({ formId }) },
+            attrs: { componentType: "form", componentData: JSON.stringify({ formId, layout }) },
           }],
         },
       },
     },
   };
 }
+
+const REUSABLE_ARTICLE = "---\ntitle: Reusable blocks\npath: reusable\ntemplate: article\n---\n\nIntro.\n\n"
+  + '~~~component:cta\n{"reusableKey":"welcome"}\n~~~\n\n~~~component:form\n{"reusableKey":"signup"}\n~~~\n';
+const REUSABLE_CATALOG = {
+  placementWritesEnabled: true,
+  definitions: { rows: [
+    { key: "welcome", label: "Welcome", cta: { heading: "Welcome" } },
+    { key: "signup", label: "Signup", form: { formId: CONTACT_FORM_ID, layout: "compact" } },
+  ] },
+  forms: { rows: [
+    { key: "contact", formId: CONTACT_FORM_ID, name: "Contact", version: 3, archived: false, compactEligible: false },
+  ] },
+};
+
+test("article push sends reusable CTA and Form keys through Content without expanding them", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/reusable.md": REUSABLE_ARTICLE,
+  });
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: REUSABLE_CATALOG },
+    ...pushRoutes({ live: [] }),
+  ]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT });
+  const result = await pagesPush(invocation);
+  assert.equal(result.pages.created, 1);
+  assert.equal(result.reusablePlacements.selectedRelease.status, "unavailable");
+  assert.ok(progress.some((line) => line.includes("include publishing preferences in the release")));
+  const body = wire.matching("POST", PAGES_COLLECTION)[0].body.template.articleData.body;
+  assert.deepEqual(body.content.filter(({ type }) => type === "componentBlock").map(({ attrs }) => attrs), [
+    { componentType: "cta", componentData: '{"reusableKey":"welcome"}' },
+    { componentType: "form", componentData: '{"reusableKey":"signup"}' },
+  ]);
+  assert.equal(wire.matching("GET", PAGE_BLOCK_CATALOG).length, 1);
+  assert.equal(wire.matching("GET", SITE_FORMS).length, 0);
+});
+
+test("pages push and plan refuse missing or type-mismatched reusable draft references before edits", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: {
+    "pages/reusable.md": REUSABLE_ARTICLE,
+  } }));
+  const catalog = { definitions: { rows: [{ key: "welcome", label: "Welcome", form: { formId: CONTACT_FORM_ID } }] } };
+  for (const verb of ["pages push", "plan"]) {
+    const wire = api([
+      { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: catalog },
+      ...(verb === "plan" ? siteRoutes() : pushRoutes()),
+    ]);
+    const result = await cliRun(workspace, verb.split(" "), wire);
+    const problems = verb === "plan" ? result.result.problems : result.result.error.problems;
+    assert.ok(problems.some((problem) => problem.code === "pages.reusable_block_type_mismatch" && problem.file === "pages/reusable.md"));
+    assert.ok(problems.some((problem) => problem.code === "pages.reusable_block_unknown" && problem.file === "pages/reusable.md"));
+    assert.deepEqual(writes(wire), []);
+  }
+});
+
+test("bulk push and plan refuse new reusable placements while paused or when their Form is unavailable", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: {
+    "pages/reusable.md": REUSABLE_ARTICLE,
+    "pages/first.md": "---\ntitle: First\npath: first\n---\n\nFirst.\n",
+  } }));
+  for (const [catalog, code] of [
+    [{ ...REUSABLE_CATALOG, placementWritesEnabled: false }, "pages.reusable_block_writes_unavailable"],
+    [{ ...REUSABLE_CATALOG, forms: { rows: [{ ...REUSABLE_CATALOG.forms.rows[0], archived: true }] } }, "pages.form_archived"],
+    [{ ...REUSABLE_CATALOG, forms: { rows: [] } }, "pages.form_unknown"],
+  ]) {
+    for (const verb of ["pages push", "plan"]) {
+      const wire = api([{ method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: catalog },
+        ...(verb === "plan" ? siteRoutes() : pushRoutes())]);
+      const result = await cliRun(workspace, verb.split(" "), wire);
+      const codes = verb === "plan" ? result.result.problems?.map((p) => p.code) : failureCodes(result.result.error);
+      assert.ok(codes?.includes(code), JSON.stringify(result.result));
+      assert.deepEqual(writes(wire), []);
+    }
+  }
+});
+
+test("pull canonicalizes a reusable Form object and keeps it by key without reading the Forms library", async (site) => {
+  const workspace = await fixture(site);
+  const page = formBodyPage(ABOUT_PAGE_ID, CONTACT_FORM_ID, "compact");
+  const body = page.template.freeFormData.body;
+  body.content[0].attrs.componentData = { reusableKey: "signup" };
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: REUSABLE_CATALOG },
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [pageSummary({ pageId: ABOUT_PAGE_ID, path: "about" })] } },
+    { method: "GET", pattern: PAGE_BY_ID, reply: page },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const source = await readWorkspaceJson(workspace, manifest.pages[0].file);
+  assert.equal(source.content[0].attrs.componentData, '{"reusableKey":"signup"}');
+  assert.equal(wire.matching("GET", SITE_FORMS).length, 0);
+});
+
+test("paused writes preserve a placed archived reusable Form at its stored path and refuse a move", async (site) => {
+  const workspace = await fixture(site);
+  const stored = formBodyPage(ABOUT_PAGE_ID, CONTACT_FORM_ID);
+  const body = stored.template.freeFormData.body;
+  body.content[0].attrs.componentData = { reusableKey: "signup" };
+  const catalog = {
+    ...REUSABLE_CATALOG, placementWritesEnabled: false,
+    forms: { rows: [{ ...REUSABLE_CATALOG.forms.rows[0], archived: true }] },
+  };
+  const live = [pageSummary({ pageId: ABOUT_PAGE_ID, path: "about", hasDraft: true })];
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: catalog },
+    { method: "GET", pattern: PAGE_BY_ID, reply: stored },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    ...pushRoutes({ live }),
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const file = manifest.pages[0].file;
+  const source = await readWorkspaceJson(workspace, file);
+  source.content.push(...paragraphDocument("Edited text").content);
+  await writeFile(workspacePath(workspace, file), JSON.stringify(source));
+  const invocation = invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation;
+  assert.equal((await pagesPush(invocation)).pages.updated, 1);
+  source.content.reverse();
+  await writeFile(workspacePath(workspace, file), JSON.stringify(source));
+  await assert.rejects(pagesPush(invocation), (error) => failureCodes(error).includes("pages.reusable_block_writes_unavailable"));
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+});
+
+test("validate reports the same-catalog reusable compact Form fallback and selected-release uncertainty", async (site) => {
+  const files = wholeWorkspace({ uploaded: true, files: { "pages/reusable.md": REUSABLE_ARTICLE } });
+  files[".taproot-site-manifest.json"].pageBlockCatalog = {
+    forms: REUSABLE_CATALOG.forms.rows,
+    definitions: REUSABLE_CATALOG.definitions.rows,
+  };
+  const workspace = await fixture(site, files);
+  const result = await cliRun(workspace, ["validate"]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.result.reusablePlacements.selectedRelease.status, "unavailable");
+  assert.ok(result.result.findings.items.some(({ rule, subject, detail }) =>
+    rule === "form.compact_unavailable" && subject === "signup" && detail === "catalog"));
+});
+
+test("validate checks reusable CTA artwork and links from temporary workspace data", async (site) => {
+  const files = wholeWorkspace({ uploaded: true, files: {
+    "pages/reusable.md": REUSABLE_ARTICLE.slice(0, REUSABLE_ARTICLE.indexOf("~~~component:form")),
+    "settings/reusable-blocks.json": { blocks: [{
+      key: "welcome", name: "Welcome", type: "cta",
+      data: {
+        heading: "Welcome", context: "feature", buttonText: "Open it", buttonUrl: "missing-target",
+        decoration: { image: "media/studio.png", opacity: 1, artScrim: 0 },
+      },
+    }] },
+  } });
+  const workspace = await fixture(site, files);
+  const result = await cliRun(workspace, ["validate"]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.ok(result.result.findings.items.some(({ rule, file }) => rule === "link.page_missing" && file === "pages/reusable.md"));
+  assert.ok(result.result.ctaArtworkWarnings.items.some(({ key, code, context }) =>
+    key === "welcome" && code === "cta.workspace_contrast_below_aa" && context === "feature"));
+  assert.equal(result.result.reusablePlacements.evidence, "workspace");
+  assert.match(await readWorkspaceText(workspace, "pages/reusable.md"), /"reusableKey":"welcome"/u);
+});
+
+test("pages blocks pull refreshes known, empty and unavailable choices within the same workspace", async (site) => {
+  const manifestFile = ".taproot-site-manifest.json";
+  const original = themeWorkspace()[manifestFile];
+  const row = { key: "call-us", label: "Call us", cta: { buttonText: "Call", buttonUrl: "only the Design projection contains URLs" } };
+  let response = { forms: {}, definitions: { rows: [row] } };
+  const wire = api([{ method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: () => response }]);
+  const workspace = await fixture(site, { [manifestFile]: original });
+  const { invocation } = invoke(workspace, wire, { verb: "pages blocks pull" });
+
+  const available = await pagesBlocksPull(invocation);
+  assert.deepEqual(available.pageBlockCatalog, {
+    forms: { status: "known", count: 0 }, definitions: { status: "known", count: 1 },
+  });
+  assert.deepEqual(await readWorkspaceJson(workspace, manifestFile), {
+    ...original, pageBlockCatalog: { forms: [], definitions: [{ ...row, cta: { buttonText: "Call" } }] },
+  });
+
+  response = { definitions: {} };
+  const omitted = await pagesBlocksPull(invocation);
+  assert.deepEqual(omitted.pageBlockCatalog, {
+    forms: { status: "unavailable" }, definitions: { status: "known", count: 0 },
+  });
+  assert.deepEqual((await readWorkspaceJson(workspace, manifestFile)).pageBlockCatalog, { definitions: [] });
+
+  response = jsonResponse({}, 404);
+  const unavailable = await pagesBlocksPull(invocation);
+  assert.deepEqual(unavailable.pageBlockCatalog.definitions, { status: "unavailable" });
+  assert.deepEqual(await readWorkspaceJson(workspace, manifestFile), original);
+
+  const foreign = await fixture(site, { [manifestFile]: { ...original, siteId: OTHER_SITE_ID } });
+  const before = wire.matching("GET", PAGE_BLOCK_CATALOG).length;
+  await assert.rejects(pagesBlocksPull(invoke(foreign, wire, { verb: "pages blocks pull" }).invocation),
+    (error) => error.code === "workspace.manifest_site_mismatch");
+  assert.equal(wire.matching("GET", PAGE_BLOCK_CATALOG).length, before);
+});
+
+test("a settings-only pull never authorizes overwriting a live page with no content baseline", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [pageSummary({ pageId: ABOUT_PAGE_ID, path: "about" })] } },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] }).invocation);
+  const baseline = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  assert.equal(baseline.settingsOnly, true);
+  await mkdir(workspacePath(workspace, "pages"), { recursive: true });
+  await writeFile(workspacePath(workspace, "pages/about.md"), "---\ntitle: About\npath: about\n---\n\nLocal draft text.\n");
+  await assert.rejects(pagesPush(invoke(workspace, wire, { verb: "pages push" }).invocation),
+    (error) => error.code === "pages.pull_required");
+  assert.equal(wire.matching("GET", PAGES_LIST).length, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("Design settings pull projects archived form keys and preserves the existing content inventory", async (site) => {
+  const manifestFile = ".taproot-site-manifest.json";
+  const original = wholeWorkspace({ uploaded: true });
+  original[manifestFile].pageBlockCatalog = { definitions: [] };
+  const workspace = await fixture(site, original);
+  const form = { key: "contact", formId: CONTACT_FORM_ID, name: "Contact", version: 3, archived: true };
+  const wire = api([{ method: "GET", pattern: PRESENTATION, reply: {
+    ...presentationReply(),
+    reusableBlockDefinitions: { blocks: [{ key: "reach-us", name: "Reach us", form: { formId: CONTACT_FORM_ID } }] },
+    reusableBlockForms: { rows: [form] },
+  } }]);
+  const { invocation } = invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] });
+
+  const result = await pull(invocation);
+  assert.equal(result.settingsOnly, true);
+  assert.deepEqual(await readWorkspaceJson(workspace, "settings/reusable-blocks.json"), {
+    blocks: [{ key: "reach-us", name: "Reach us", type: "form", data: { formKey: "contact" } }],
+  });
+  const manifest = await readWorkspaceJson(workspace, manifestFile);
+  assert.deepEqual(manifest.pages, original[manifestFile].pages);
+  assert.deepEqual(manifest.pageBlockCatalog, { definitions: [] });
+  assert.deepEqual(manifest.reusableBlocks.formReferences, { "reach-us": { formId: CONTACT_FORM_ID } });
+  assert.deepEqual(wire.calls.map(({ method, pathname }) => [method, pathname]), [["GET", `/api/v1/sites/${SITE_ID}/presentation`]]);
+});
+
+test("catalog and settings-only pulls keep the previous workspace when their manifest would exceed the byte limit", async (site) => {
+  const manifestFile = ".taproot-site-manifest.json";
+  const settingsFile = "settings/brand.json";
+  const catalog = { definitions: { rows: [{ key: "read", label: "Read more", cta: { heading: "Read more" } }] } };
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: catalog },
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+  ]);
+  for (const verb of ["pages blocks pull", "pull"]) {
+    const files = themeWorkspace();
+    const manifest = { ...files[manifestFile], padding: "" };
+    const serialize = () => `${JSON.stringify(manifest, undefined, 2)}\n`;
+    const room = WORKSPACE_LIMITS.manifestBytes - Buffer.byteLength(serialize());
+    manifest.padding = "🌱".repeat(Math.floor(room / 4));
+    const previous = serialize();
+    const workspace = await fixture(site, files);
+    const manifestPath = workspacePath(workspace, manifestFile);
+    await writeFile(manifestPath, previous);
+    const settingsBefore = await readFile(workspacePath(workspace, settingsFile), "utf8");
+    const { invocation } = invoke(workspace, wire, { verb, settingsOnly: true, capabilities: [CAPABILITY_DESIGN] });
+    const run = verb === "pull" ? pull : pagesBlocksPull;
+
+    await assert.rejects(run(invocation), (error) => error.code === "workspace.file_too_large" && error.field === manifestFile);
+    assert.equal(await readFile(manifestPath, "utf8"), previous);
+    assert.equal(await readFile(workspacePath(workspace, settingsFile), "utf8"), settingsBefore);
+  }
+});
+
+test("compact form pull uses the site block catalog and preserves its layout and version evidence", async (site) => {
+  const workspace = await fixture(site);
+  const row = { key: "contact", formId: CONTACT_FORM_ID, name: "Reach us", version: 3, archived: false, compactEligible: true };
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: { forms: { rows: [row] } } },
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [pageSummary({ pageId: ABOUT_PAGE_ID, path: "about" })] } },
+    { method: "GET", pattern: PAGE_BY_ID, reply: formBodyPage(ABOUT_PAGE_ID, CONTACT_FORM_ID, "compact") },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+  ]);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const page = await readWorkspaceJson(workspace, manifest.pages[0].file);
+  const placed = JSON.parse(page.content.find((node) => node.type === "componentBlock").attrs.componentData);
+
+  assert.deepEqual(placed, { formKey: "contact", layout: "compact" });
+  assert.deepEqual(manifest.pageBlockCatalog.forms, [row]);
+  assert.equal(wire.matching("GET", PAGE_BLOCK_CATALOG).length, 1);
+  assert.equal(wire.matching("GET", SITE_FORMS).length, 0);
+});
+
+test("page block catalog distinguishes legacy routes from classified refusals", async () => {
+  for (const [status, body] of [[404, {}], [405, {}], [501, {}], [501, { code: 12 }]]) {
+    const oldServer = { request: async () => { throw new ApiError(status, body); } };
+    assert.equal(await getSitePageBlockCatalog(oldServer, SITE_ID), undefined);
+  }
+  for (const body of [{ code: 5 }, violation("siteId")]) {
+    const refused = new ApiError(404, body);
+    const currentServer = { request: async () => { throw refused; } };
+    await assert.rejects(getSitePageBlockCatalog(currentServer, SITE_ID), (error) => error === refused);
+  }
+});
+
+test("compact form validate distinguishes local, matched and unknown definition evidence", async (site) => {
+  const form = {
+    key: "contact", name: "Contact", sink: "none", retention_days: 365,
+    definition: { fields: [{ id: "email", type: "email", label: "Email", required: true }] },
+  };
+  const row = { key: "contact", formId: CONTACT_FORM_ID, name: "Contact", version: 1, archived: false, compactEligible: true };
+  const about = formPage("contact", "compact")["pages/about.md"];
+  const local = wholeWorkspace({ uploaded: true, files: { "pages/about.md": about, "forms/contact.json": form } });
+  const manifestName = ".taproot-site-manifest.json";
+  local[manifestName].pageBlockCatalog = { forms: [row] };
+  local[manifestName].forms = { items: { contact: { id: CONTACT_FORM_ID, version: 1, settings: {} } } };
+  const localSite = await fixture(site, local);
+  const localResult = await cliRun(localSite, ["validate"]);
+  assert.equal(localResult.exitCode, 0, localResult.stderr);
+  const compactRule = "form.compact_unavailable";
+  assert.equal(localResult.result.findings.items.find((item) => item.rule === compactRule)?.detail, "workspace");
+
+  const mixed = wholeWorkspace({ uploaded: true, files: {
+    "pages/about.md": about + '\n```component:form\n{"formKey":"outside","layout":"compact"}\n```\n',
+  } });
+  mixed[manifestName].pageBlockCatalog = { forms: [{ ...row, compactEligible: false }] };
+  mixed[manifestName].forms = local[manifestName].forms;
+  const mixedSite = await fixture(site, mixed);
+  const mixedResult = await cliRun(mixedSite, ["validate"]);
+  assert.equal(mixedResult.exitCode, 0, mixedResult.stderr);
+  assert.equal(mixedResult.result.findings.items.find((item) => item.rule === compactRule)?.detail, "catalog");
+  assert.ok(mixedResult.result.siteChecks.ranOffline.includes(compactRule));
+  assert.ok(mixedResult.result.siteChecks.skipped.includes(compactRule));
+  assert.equal(mixedResult.result.siteChecks.formCompactCheckReason.code, "form_definition_unavailable");
+});
 
 test("pull writes a placed form back by its key, and keeps an id the site no longer has", async (site) => {
   const workspace = await fixture(site);
@@ -12581,7 +13633,8 @@ test("approve stages only the drafts this workspace owns and says it did not dep
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   assert.equal(manifest.pages[0].status, "PAGE_STATUS_APPROVED");
   assert.equal(manifest.pages[0].pendingApproval, false);
-  assert.ok(progress.some((line) => line.includes("Nothing is published until")));
+  assert.ok(progress.some((line) => line.includes("Stage the selection, then promote it to publish")));
+  assert.ok(progress.some((line) => line.includes("staging previews its automatic redirect and production promotion makes it live")));
 });
 
 test("approve narrows to the page paths it was given", async (testContext) => {
@@ -12788,12 +13841,12 @@ const OLD_RELEASE = "11111111-1111-4111-8111-111111111111";
 const NEW_RELEASE = "22222222-2222-4222-8222-222222222222";
 
 // What the Worker serves on a staged page: the review notice names the release the route points at.
-function stagedPageResponse(releaseId) {
+function stagedPageResponse(releaseId, status = releaseId === null ? 404 : 200) {
   const stamp = releaseId === null
     ? ""
     : ` data-review-identity="${JSON.stringify(["staging", releaseId]).replaceAll('"', "&quot;")}"`;
   return new Response(`<html><body data-site-id="x"><esp-root></esp-root><aside><details${stamp}></details></aside></body></html>`, {
-    status: releaseId === null ? 404 : 200,
+    status,
     headers: { "content-type": "text/html; charset=utf-8" },
   });
 }
@@ -12942,6 +13995,9 @@ function deployRoutes({
         if (servedReleases !== undefined && call.headers?.["user-agent"] === SERVED_CHECK_AGENT) {
           const releaseId = servedReleases[Math.min(servedReads++, servedReleases.length - 1)];
           return stagedPageResponse(releaseId);
+        }
+        if (stagingProbeResponse === undefined && call.headers?.["user-agent"] === "taproot-site/staging-redirect-release-check") {
+          return stagedPageResponse(NEW_RELEASE);
         }
         return stagingProbeResponse ?? new Response("", {
           status: 302,
@@ -13468,7 +14524,7 @@ test("redirects check reports no review URL unless --handoff is passed (TR01233)
     {
       method: "GET",
       pattern: REDIRECT_MAP,
-      reply: { siteId: SITE_ID, revision: REDIRECT_REVISION, entries: [{ path: "/old", target: "/new", status: 301 }] },
+      reply: { siteId: SITE_ID, stagingDeploymentId: DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE, revision: REDIRECT_REVISION, entries: [{ path: "/old", target: "/new", status: 301 }] },
     },
     ...deployRoutes({ stagingProbeResponse: new Response("Site not found", { status: 404 }) }),
   ]);
@@ -13479,6 +14535,26 @@ test("redirects check reports no review URL unless --handoff is passed (TR01233)
   assert.equal(result.stagingPreview.reason, "staging.handoff_not_requested");
   assert.equal(wire.matching("POST", STAGING_MINT).length, 1);
   assert.ok(!JSON.stringify(result).includes(HANDOFF_TOKEN));
+});
+
+test("deploy --staging refuses redirect proof for a different acknowledged deployment", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
+  });
+  const wire = api([
+    {
+      method: "GET",
+      pattern: REDIRECT_MAP,
+      reply: { ...emptyRedirectMap(), stagingDeploymentId: STAGING_DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE },
+    },
+    ...deployRoutes(),
+  ]);
+  const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+  const result = await deploy(invocation);
+
+  assert.equal(result.deployment.id, DEPLOYMENT_ID);
+  assert.equal(result.redirects.verified, false);
+  assert.equal(result.redirects.error.code, "staging.release_changed");
 });
 
 test("deploy --staging warns without failing when the configured host does not resolve to the site", async (site) => {
@@ -13545,7 +14621,9 @@ test("deploy --staging refuses an empty candidate before it reaches the API", as
     (error) =>
       error?.code === "deploy.empty_selection"
       && error?.field === "Candidate"
-      && /approve/u.test(error.message),
+      && /approve/u.test(error.message)
+      && /taproot-site deploy --reset-staging/u.test(error.message)
+      && error.nextStep === "taproot-site deploy --reset-staging",
   );
   assert.equal(wire.matching("POST", DEPLOY).length, 0);
 });
@@ -13726,6 +14804,240 @@ test("deploy --production promotes a staging deployment and never carries a sele
   assert.equal(result.deployment.status, "DEPLOYMENT_STATUS_COMPLETED");
   // A promotion renders nothing, so the server sends no count and the field is null, not 0.
   assert.equal(result.deployment.pagesGenerated, null);
+});
+
+const STAGE_AGAIN_SENTENCE =
+  "These changes came from a tool, a key or an integration, not from your own selection of pages, so Taproot cannot "
+  + "repeat them. Your drafts and approved pages are untouched, so staging again loses nothing.";
+const UPDATE_REFUSAL_SENTENCE =
+  "Your staged changes are being updated with an automatic change and will be ready to publish when that finishes.";
+const UPDATE_READINESS_SENTENCE =
+  "Taproot is staging your changes again so they match your live site. They will be ready to publish when that finishes.";
+const STALE_STAGE_SENTENCE = "The selected staging output is no longer the acknowledged review target.";
+
+function promotionRefusal(description, reason, domain = "sites.taproot.io") {
+  return jsonResponse({
+    code: 3,
+    message: "Bad request",
+    details: [
+      {
+        "@type": "type.googleapis.com/google.rpc.BadRequest.FieldViolation",
+        field: "StagingDeploymentId",
+        description,
+      },
+      ...(reason === undefined ? [] : [{
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        reason,
+        domain,
+        ...(reason === "STAGED_RELEASE_STAGE_AGAIN" ? { metadata: { stage_again_reason: "staged_by_tool" } } : {}),
+      }]),
+    ],
+  }, 400);
+}
+
+test("deploy --reset-staging restores production independently of the saved promotion candidate", async (site) => {
+  for (const unchanged of [false, true]) {
+    await site.test(unchanged ? "already matches" : "new reset", async (scenario) => {
+      const workspace = await fixture(scenario, {
+        ".taproot-site-manifest.json": manifestFixture([], { deployments: { staging: { id: STAGING_DEPLOYMENT_ID } } }),
+      });
+      const oldManifest = await readWorkspaceText(workspace, ".taproot-site-manifest.json");
+      const wire = api([
+        { method: "POST", pattern: RESET_STAGING, reply: {
+          deployment: deploymentRecord({ status: unchanged ? "DEPLOYMENT_STATUS_COMPLETED" : undefined, stagingReset: !unchanged }),
+          outcome: unchanged ? "DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED" : "DEPLOYMENT_REQUEST_OUTCOME_ACCEPTED",
+        } },
+        ...deployRoutes({ servedReleases: unchanged ? [OLD_RELEASE] : [OLD_RELEASE, NEW_RELEASE, NEW_RELEASE] }),
+      ]);
+      const result = await cliRun(workspace, ["deploy", "--reset-staging"], wire);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.result.resetStatus, unchanged ? "unchanged" : "reset");
+      assert.equal(result.result.deployment.id, DEPLOYMENT_ID);
+      assert.equal(result.result.nextStep, "staging review");
+      assert.deepEqual(wire.matching("POST", RESET_STAGING).map(({ body }) => body), [{ siteId: SITE_ID }]);
+      assert.equal(wire.matching("POST", READINESS).length, 0);
+      assert.equal(wire.matching("POST", DEPLOY).length, 0);
+      assert.equal(wire.matching("GET", REDIRECT_MAP).length, 0);
+      assert.equal(await readWorkspaceText(workspace, ".taproot-site-manifest.json"), oldManifest);
+    });
+  }
+});
+
+test("deploy --reset-staging --handoff returns a review URL only for the acknowledged reset", async (site) => {
+  for (const currentId of [DEPLOYMENT_ID, STAGING_DEPLOYMENT_ID]) {
+    await site.test(currentId === DEPLOYMENT_ID ? "reset is current" : "staging moved", async (scenario) => {
+      const workspace = await fixture(scenario);
+      const wire = api([
+        { method: "POST", pattern: RESET_STAGING, reply: {
+          deployment: deploymentRecord({ stagingReset: true, status: "DEPLOYMENT_STATUS_COMPLETED" }),
+          outcome: "DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED",
+        } },
+        { method: "GET", pattern: STAGING_PREVIEW_STATUS, reply: {
+          siteId: SITE_ID,
+          ready: true,
+          stagingUrl: `https://${STAGING_HOST}/`,
+          hasStagedRelease: true,
+          currentAcknowledgedStagingDeploymentId: currentId,
+        } },
+        ...deployRoutes(),
+      ]);
+      const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "reset-staging", handoff: true });
+      const result = await deploy(invocation);
+      assert.equal(result.stagingPreview.url, currentId === DEPLOYMENT_ID ? STAGING_HANDOFF_URL : "");
+      if (currentId !== DEPLOYMENT_ID) assert.equal(result.stagingPreview.reason, "staging.release_changed");
+      assert.equal(wire.matching("GET", REDIRECT_MAP).length, 0);
+      const reviewMint = wire.calls.findLastIndex(({ method, pathname }) => method === "POST" && STAGING_MINT.test(pathname));
+      const releaseCheck = wire.calls.findLastIndex(({ method, pathname }) => method === "GET" && STAGING_PREVIEW_STATUS.test(pathname));
+      assert.ok(reviewMint >= 0 && releaseCheck > reviewMint);
+    });
+  }
+});
+
+test("deploy reports reset-specific refusals for only the deployment error domain", async (site) => {
+  for (const [reason, expected, target, domain] of [
+    ["STAGING_RESET_UNSUPPORTED", "deploy.reset_unsupported", "--reset-staging"],
+    ["STAGING_RESET_NO_PRODUCTION", "deploy.reset_no_production", "--reset-staging"],
+    ["STAGING_RESET_NOT_PROMOTABLE", "deploy.reset_not_promotable", "--production"],
+    ["STAGING_RESET_ROLLOUT", "deploy.reset_unavailable", "--reset-staging"],
+    ["STAGING_RESET_NO_PRODUCTION", "api.request_rejected", "--reset-staging", "other.taproot.io"],
+  ]) {
+    await site.test(expected, async (scenario) => {
+      const workspace = await fixture(scenario, {
+        ".taproot-site-manifest.json": manifestFixture([], { deployments: { staging: { id: STAGING_DEPLOYMENT_ID } } }),
+      });
+      const refusal = () => promotionRefusal("This release cannot be used for this action.", reason, domain);
+      const wire = api([
+        { method: "POST", pattern: RESET_STAGING, reply: refusal },
+        ...deployRoutes({ deployReply: refusal }),
+      ]);
+      const result = await cliRun(workspace, ["deploy", target], wire);
+      assert.notEqual(result.exitCode, 0);
+      assert.equal(result.result.error.code, expected);
+    });
+  }
+});
+
+test("deploy refuses known unsupported reset surfaces and stops at reset history for promotion", async (site) => {
+  for (const authoringSurface of ["docs-presentation", "none"]) {
+    const unsupportedSite = await fixture(site, {}, { config: { authoringSurface } });
+    const wire = api([]);
+    const unsupported = await cliRun(unsupportedSite, ["deploy", "--reset-staging"], wire);
+    assert.equal(unsupported.result.error.code, "deploy.reset_unsupported");
+    assert.equal(wire.calls.length, 0);
+  }
+
+  const standard = await fixture(site);
+  const wire = api([{ method: "GET", pattern: DEPLOYMENTS, reply: {
+    deployments: [
+      deploymentRecord({ stagingReset: true, status: "DEPLOYMENT_STATUS_COMPLETED" }),
+      deploymentRecord({ id: STAGING_DEPLOYMENT_ID, status: "DEPLOYMENT_STATUS_COMPLETED" }),
+    ],
+  } }]);
+  const refused = await cliRun(standard, ["deploy", "--production"], wire);
+  assert.equal(refused.result.error.code, "deploy.reset_not_promotable");
+  assert.equal(wire.matching("POST", DEPLOY).length, 0);
+});
+
+test("deploy --production distinguishes staged release refusals through the CLI result", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([], { deployments: { staging: { id: STAGING_DEPLOYMENT_ID } } }),
+  });
+  const originalManifest = await readWorkspaceText(workspace, ".taproot-site-manifest.json");
+  const scenarios = [
+    {
+      name: "tool stage needs a fresh staging deployment",
+      reason: "STAGED_RELEASE_STAGE_AGAIN",
+      message: STAGE_AGAIN_SENTENCE,
+      code: "deploy.stage_again",
+      stageAgainReason: "staged_by_tool",
+      nextStep: /taproot-site deploy --staging.*review.*taproot-site deploy --production/u,
+    },
+    {
+      name: "automatic update is in progress",
+      reason: "STAGED_RELEASE_UPDATING",
+      message: UPDATE_REFUSAL_SENTENCE,
+      code: "deploy.stage_updating",
+      nextStep: /taproot-site status.*finished.*[Rr]eview the current acknowledged stage.*no command.*taproot-site deploy --staging.*taproot-site deploy --production/u,
+    },
+    {
+      name: "ordinary stale target on the same field",
+      message: STALE_STAGE_SENTENCE,
+      code: "api.request_rejected",
+    },
+    {
+      name: "another domain uses the same reason name",
+      reason: "STAGED_RELEASE_STAGE_AGAIN",
+      domain: "other.taproot.io",
+      message: STALE_STAGE_SENTENCE,
+      code: "api.request_rejected",
+    },
+  ];
+  for (const scenario of scenarios) {
+    await site.test(scenario.name, async () => {
+      const { message, reason, domain, code, stageAgainReason, nextStep } = scenario;
+      const wire = api(deployRoutes({ deployReply: () => promotionRefusal(message, reason, domain) }));
+      const { exitCode, result, stderr } = await cliRun(workspace, ["deploy", "--production"], wire);
+      assert.equal(exitCode, 1);
+      assert.equal(result.error.code, code);
+      assert.equal(result.error.field, "StagingDeploymentId");
+      assert.equal(result.error.status, "grpc:3");
+      assert.equal(result.error.reason, message);
+      assert.equal(result.error.stageAgainReason, stageAgainReason);
+      if (nextStep === undefined) {
+        assert.equal(result.error.nextStep, undefined);
+      } else {
+        assert.match(result.error.nextStep, nextStep);
+        assert.match(stderr, nextStep);
+      }
+      assert.ok(stderr.includes(message));
+      assert.deepEqual(wire.matching("POST", DEPLOY).map(({ body }) => body.stagingDeploymentId), [STAGING_DEPLOYMENT_ID]);
+      assert.equal(await readWorkspaceText(workspace, ".taproot-site-manifest.json"), originalManifest);
+    });
+  }
+});
+
+test("deploy --production keeps a saved stage selected until a reviewed current ID is passed explicitly", async (site) => {
+  for (const [name, currentId] of [["updated stage", OLD_RELEASE], ["unrelated stage", NEW_RELEASE]]) {
+    await site.test(name, async (scenario) => {
+      const workspace = await fixture(scenario, {
+        ".taproot-site-manifest.json": manifestFixture([], { deployments: { staging: { id: STAGING_DEPLOYMENT_ID } } }),
+      });
+      const wire = api([
+        {
+          method: "GET",
+          pattern: STAGING_PREVIEW_STATUS,
+          reply: { siteId: SITE_ID, hasStagedRelease: true, currentAcknowledgedStagingDeploymentId: currentId, suggestAuthoringPromotionRetry: true },
+        },
+        ...deployRoutes({
+          deployReply: ({ body }) => body.stagingDeploymentId === currentId
+            ? { deployment: deploymentRecord({ environment: body.environment, status: "DEPLOYMENT_STATUS_QUEUED" }) }
+            : promotionRefusal(STALE_STAGE_SENTENCE),
+        }),
+      ]);
+
+      const stale = await cliRun(workspace, ["deploy", "--production"], wire);
+      assert.equal(stale.exitCode, 1);
+      assert.equal(stale.result.error.code, "api.request_rejected");
+
+      const current = await cliRun(workspace, ["status"], wire);
+      assert.equal(current.exitCode, 0);
+      assert.equal(current.result.stagingHosting.currentAcknowledgedStagingDeploymentId, currentId);
+      assert.match(current.stderr, /Current acknowledged stage/u);
+      const command = current.result.stagingHosting.productionRetryCommand;
+      assert.equal(command, `taproot-site deploy --production --staging-deployment-id ${currentId}`);
+      assert.ok(current.stderr.includes(`After reviewing the current acknowledged stage, you can promote it with '${command}'`));
+
+      const explicit = await cliRun(workspace, command.split(" ").slice(1), wire);
+      assert.equal(explicit.exitCode, 0);
+      assert.equal(explicit.result.promotedStagingDeploymentId, currentId);
+      assert.deepEqual(wire.matching("POST", DEPLOY).map(({ body }) => body.stagingDeploymentId), [
+        STAGING_DEPLOYMENT_ID,
+        currentId,
+      ]);
+      const saved = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+      assert.equal(saved.deployments.staging.id, STAGING_DEPLOYMENT_ID);
+    });
+  }
 });
 
 test("deploy --production refuses an explicit selection alongside the promotion", async (site) => {
@@ -14721,6 +16033,45 @@ test("status reports unavailable staging hosting independently from a ready cand
   assert.ok(progress.some((line) => /Staging hosting: no ready address/u.test(line)));
 });
 
+test("status reports the staged release update and omits promotion guidance while waiting", async (site) => {
+  const workspace = await fixture(site);
+  for (const [name, hasStagedRelease, deploymentId, state, message] of [
+    ["absent pointer", false, undefined, "STAGED_RELEASE_UPDATE_STATE_STAGE_AGAIN", STAGE_AGAIN_SENTENCE],
+    ["unacknowledged pointer with previous release", true, "", "STAGED_RELEASE_UPDATE_STATE_UPDATING", UPDATE_READINESS_SENTENCE],
+    ["acknowledged pointer while updating", true, STAGING_DEPLOYMENT_ID, "STAGED_RELEASE_UPDATE_STATE_UPDATING", UPDATE_READINESS_SENTENCE],
+    ["acknowledged pointer without retry eligibility or candidate changes", true, STAGING_DEPLOYMENT_ID, "", ""],
+  ]) {
+    await site.test(name, async () => {
+      const wire = api([
+        {
+          method: "POST",
+          pattern: READINESS,
+          reply: { stagedReleaseUpdateState: state, stagedReleaseUpdateMessage: message },
+        },
+        {
+          method: "GET",
+          pattern: STAGING_PREVIEW_STATUS,
+          reply: { siteId: SITE_ID, hasStagedRelease, currentAcknowledgedStagingDeploymentId: deploymentId, suggestAuthoringPromotionRetry: false },
+        },
+        {
+          method: "GET",
+          pattern: DEPLOYMENTS,
+          reply: { deployments: [deploymentRecord({ status: "DEPLOYMENT_STATUS_COMPLETED" })] },
+        },
+      ]);
+      const { invocation, progress } = invoke(workspace, wire, { verb: "status" });
+      const result = await status(invocation);
+      assert.equal(result.readiness.stagedReleaseUpdateState, state || undefined);
+      assert.equal(result.readiness.stagedReleaseUpdateMessage, message || undefined);
+      if (message !== "") assert.ok(progress.includes(message));
+      assert.equal(result.stagingHosting.hasStagedRelease, hasStagedRelease);
+      assert.equal(result.stagingHosting.currentAcknowledgedStagingDeploymentId, deploymentId || undefined);
+      assert.equal(result.stagingHosting.productionRetryCommand, undefined);
+      assert.equal(progress.some((line) => line.includes("Current acknowledged stage:")), Boolean(deploymentId));
+    });
+  }
+});
+
 test("status reports deployments, readiness, image processing and site health", async (site) => {
   const workspace = await fixture(site);
   const wire = api([
@@ -14909,7 +16260,7 @@ const healthPageFinding = (overrides = {}) => ({
 });
 const healthImageFinding = (imageId = IMAGE_ID, overrides = {}) => ({
   imageId, name: "bird.png", previewUrl: "",
-  affectedPages: [{ pageId: ABOUT_PAGE_ID, title: "About", path: "about" }], ...overrides,
+  affectedPages: [{ pageId: ABOUT_PAGE_ID, resourceId: resourceIdFor(ABOUT_PAGE_ID), title: "About", path: "about" }], ...overrides,
 });
 const withHealthTotals = (value) => ({
   ...value,
@@ -14999,6 +16350,43 @@ test("deploy --staging reports the report of the release it just staged, and mar
       assert.equal(result.nextStep, "deploy --production");
     });
   }
+});
+
+test("deploy --staging flags a new page for an image already named in production", async (site) => {
+  const workspace = await fixture(site, healthWorkspaceFiles());
+  const [about] = healthImageFinding().affectedPages;
+  const oldImage = healthImageFinding();
+  const oldUnresolved = {
+    imageId: "feace751-113f-4ca1-aa19-f99855b3053f",
+    name: "Legacy image",
+    affectedPages: [{ pageId: ABOUT_PAGE_ID, title: "About", path: "about" }],
+  };
+  const stagedImage = healthImageFinding(IMAGE_ID, {
+    affectedPages: [about, {
+      pageId: NEW_PAGE_ID, resourceId: resourceIdFor(NEW_PAGE_ID), title: "New use", path: "new-use",
+    }],
+  });
+  const wire = api([
+    ...healthRoutes({
+      production: withHealthTotals(storedHealthReport({
+        deploymentId: SNAPSHOT_ID, images: [oldImage, oldUnresolved],
+      })),
+      staged: withHealthTotals(storedHealthReport({
+        environment: "staging", deploymentId: DEPLOYMENT_ID, images: [stagedImage, oldUnresolved],
+      })),
+    }),
+    ...deployRoutes(),
+  ]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+  const result = await deploy(invocation);
+  const health = result.siteHealth;
+  assert.equal(health.imageFindings[0].newSinceProduction, true);
+  assert.equal(health.imageFindings[0].affectedPageCount, 2);
+  assert.equal(Object.hasOwn(health.imageFindings[1], "newSinceProduction"), false);
+  assert.deepEqual(health.comparison, {
+    comparedTo: "production", compared: true, newFindings: 0, newImageFindings: 1, imageIdentityComplete: false,
+  });
+  assert.ok(progress.some((line) => line.includes("Some image uses could not be compared with production")));
 });
 
 test("deploy --staging warns when a recorded badge destination is missing", async (site) => {
@@ -15227,7 +16615,7 @@ test("a maximal staged report with a full redirects block keeps the deploy resul
     { name: "N".repeat(150), affectedPages: Array.from({ length: 12 }, (_page, page) => ({ pageId: `${String(page + 1).padStart(8, "1")}-0000-4000-8000-000000000000`, title: "P", path: `p${page}` })) },
   ));
   const wire = api([
-    { method: "GET", pattern: REDIRECT_MAP, reply: { siteId: SITE_ID, revision: REDIRECT_REVISION, entries } },
+    { method: "GET", pattern: REDIRECT_MAP, reply: { siteId: SITE_ID, stagingDeploymentId: DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE, revision: REDIRECT_REVISION, entries } },
     { method: "GET", pattern: /^\/r\d+-a+$/u, reply: () => new Response(null, { status: 301, headers: { location: "/elsewhere" } }) },
     ...healthRoutes({
       production: { ...withHealthTotals(storedHealthReport({ deploymentId: SNAPSHOT_ID })), truncated: false },
@@ -17230,7 +18618,7 @@ test("staging checks record real 301 and 410 responses without following targets
     { path: "/gone", kind: "SITE_REDIRECT_KIND_GONE", status: 410 },
   ];
   const wire = api([
-    { method: "GET", pattern: REDIRECT_MAP, reply: { siteId: SITE_ID, revision: REDIRECT_REVISION, entries: checked } },
+    { method: "GET", pattern: REDIRECT_MAP, reply: { siteId: SITE_ID, stagingDeploymentId: DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE, revision: REDIRECT_REVISION, entries: checked } },
     ...deployRoutes(),
     {
       method: "GET",
@@ -17320,7 +18708,7 @@ test("redirects check reports a check that cannot finish in the same shape (TR01
     {
       method: "GET",
       pattern: REDIRECT_MAP,
-      reply: { siteId: SITE_ID, revision: REDIRECT_REVISION, entries: [{ path: "/old", target: "/new", status: 301 }] },
+      reply: { siteId: SITE_ID, stagingDeploymentId: DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE, revision: REDIRECT_REVISION, entries: [{ path: "/old", target: "/new", status: 301 }] },
     },
     ...deployRoutes({ stagingProbeResponse: new Response("Site not found", { status: 404 }) }),
   ]);
@@ -17335,6 +18723,86 @@ test("redirects check reports a check that cannot finish in the same shape (TR01
   assert.ok(progress.some((line) => line.includes("could not finish")));
 });
 
+for (const environment of ["current", "changed-stage", "old-edge", "changed-edge"]) {
+  test(`redirects check fences a kept folder with ${environment} evidence`, async (site) => {
+    const workspace = await fixture(site);
+    let reads = 0;
+    const acknowledgedRelease = environment === "changed-edge" ? OLD_RELEASE : NEW_RELEASE;
+    let edgeRelease = environment === "old-edge" ? OLD_RELEASE : acknowledgedRelease;
+    const wire = api([
+      {
+        method: "GET",
+        pattern: REDIRECT_MAP,
+        reply: (call) => {
+          assert.equal(call.query.get("staging"), "true");
+          const changedStage = reads++ > 0 && environment === "changed-stage";
+          return {
+            siteId: SITE_ID,
+            stagingDeploymentId: changedStage ? STAGING_DEPLOYMENT_ID : DEPLOYMENT_ID,
+            outputReleaseId: acknowledgedRelease,
+            revision: REDIRECT_REVISION,
+            pathsWaitingForMove: ["/thoughts"],
+            entries: [{ path: "/elsewhere", target: "/new", status: 301 }],
+          };
+        },
+      },
+      ...deployRoutes(),
+      { method: "GET", pattern: /^\/thoughts$/u, reply: () => stagedPageResponse(edgeRelease) },
+      {
+        method: "GET",
+        pattern: /^\/elsewhere$/u,
+        reply: () => {
+          if (environment === "changed-edge") edgeRelease = NEW_RELEASE;
+          return new Response(null, { status: 301, headers: { location: "/new" } });
+        },
+      },
+    ]);
+    const { invocation, progress } = invoke(workspace, wire, { verb: "redirects check" });
+    const result = await VERB_HANDLERS["redirects check"](invocation);
+
+    assert.deepEqual(result.redirects.waitingForMove, { total: 1, items: ["/thoughts"] });
+    assert.equal(result.redirects.checked, 1);
+    assert.equal(result.redirects.failed, 0);
+    assert.equal(result.redirects.revisionUnchanged, environment !== "changed-stage");
+    assert.equal(result.redirects.stagingReleaseVerified, environment === "current" || environment === "changed-stage");
+    assert.equal(result.redirects.verified, environment === "current");
+    assert.deepEqual(wire.matching("GET", /^\/(thoughts|elsewhere)$/u).map((call) => call.pathname),
+      ["/thoughts", "/elsewhere", "/thoughts"]);
+    assert.ok(progress.some((line) => line.includes("Stage the page moves")));
+  });
+}
+
+test("redirects check reads the canonical not-found page when both / and /404 redirect", async (site) => {
+  const workspace = await fixture(site);
+  const redirect = () => new Response(null, { status: 301, headers: { location: "/about" } });
+  const canonicalNotFound = /^\/404\.html$/u;
+  const wire = api([
+    {
+      method: "GET",
+      pattern: REDIRECT_MAP,
+      reply: {
+        ...emptyRedirectMap(),
+        stagingDeploymentId: DEPLOYMENT_ID,
+        outputReleaseId: NEW_RELEASE,
+        entries: ["/", "/404"].map((path) => ({ path, target: "/about", status: 301 })),
+      },
+    },
+    ...deployRoutes().map((route) => route.pattern === STAGING_PREVIEW_ROOT ? {
+      ...route,
+      reply: (call) => call.query.size === 0 ? redirect() : route.reply(call),
+    } : route),
+    { method: "GET", pattern: /^\/404$/u, reply: redirect },
+    { method: "GET", pattern: canonicalNotFound, reply: () => stagedPageResponse(NEW_RELEASE, 404) },
+  ]);
+  const { invocation } = invoke(workspace, wire, { verb: "redirects check" });
+  const result = await VERB_HANDLERS["redirects check"](invocation);
+
+  assert.equal(result.redirects.stagingReleaseVerified, true);
+  assert.equal(result.redirects.verified, true);
+  assert.equal(result.redirects.matched, 2);
+  assert.equal(wire.matching("GET", canonicalNotFound).length, 2);
+});
+
 test("redirect checks refuse gate bounces as proof and report a map revision changed during checks", async (site) => {
   const workspace = await fixture(site);
   let reads = 0;
@@ -17344,7 +18812,7 @@ test("redirect checks refuse gate bounces as proof and report a map revision cha
       pattern: REDIRECT_MAP,
       reply: () => ({
         siteId: SITE_ID,
-        revision: reads++ === 0 ? REDIRECT_REVISION : NEXT_REDIRECT_REVISION,
+        stagingDeploymentId: DEPLOYMENT_ID, outputReleaseId: NEW_RELEASE, revision: reads++ === 0 ? REDIRECT_REVISION : NEXT_REDIRECT_REVISION,
         entries: [{ path: "/old", target: "/new", status: 301 }],
       }),
     },
@@ -17458,7 +18926,7 @@ test("a failed deployment still reports its phases and ends the wait before the 
     ...routes,
     phasedDeployments([
       { status: "DEPLOYMENT_STATUS_GENERATING", phases: [GENERATING] },
-      { status: "DEPLOYMENT_STATUS_FAILED", errorMessage: "Files: The HTML inventory must contain its root page.", phases: [GENERATING, ["DEPLOYMENT_STATUS_FAILED", "2026-09-08T00:00:03Z"]] },
+      { status: "DEPLOYMENT_STATUS_FAILED", errorMessage: "Site Health: An image finding does not match the frozen candidate.", phases: [GENERATING, ["DEPLOYMENT_STATUS_FAILED", "2026-09-08T00:00:03Z"]] },
     ]),
   ]);
   const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
@@ -17471,7 +18939,13 @@ test("a failed deployment still reports its phases and ends the wait before the 
 
   await assert.rejects(
     deploy({ ...invocation, onProgress }),
-    (error) => error.code === "deploy.failed" && error.message.includes("root page"),
+    (error) => {
+      const { error: result } = failureResult(error);
+      assert.equal(result.code, "deploy.failed");
+      assert.equal(result.status, "DEPLOYMENT_STATUS_FAILED");
+      assert.equal(result.reason, "Site Health: An image finding does not match the frozen candidate.");
+      return true;
+    },
   );
 
   assert.ok(progress.some((line) => line.includes("DEPLOYMENT_STATUS_FAILED entered")));
@@ -19201,6 +20675,37 @@ test("a refusal's problem list stays inside the result bound however many pages 
   assert.ok(failed.result.error.problems.length < 400);
   // stderr carries every one.
   assert.equal(failed.stderr.split("\n").filter((line) => line.startsWith("  pages/broken-")).length, 400);
+});
+
+test("plan checks reusable CTA links against new and renamed pages in the same plan", async (site) => {
+  const block = (key) => ({ key, name: key, type: "cta", data: { buttonText: "Visit", buttonUrl: "/" + key } });
+  const files = wholeWorkspace({ uploaded: true, files: {
+    "pages/story.md": "---\ntitle: Story\npath: story\n---\n\nText.\n",
+    "settings/reusable-blocks.json": { blocks: [block("about"), block("story")] },
+  } });
+  const story = pageSummary({ pageId: STORY_PAGE_ID, path: "old-story", title: "Story" });
+  files[".taproot-site-manifest.json"].pages.push({ ...story, workspaceMode: "editable", file: "pages/story.md", sourceFormat: "markdown" });
+  const workspace = await fixture(site, files);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: { ...presentationReply(), reusableBlockDefinitions: { blocks: [] } } },
+    ...siteRoutes({ live: [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" }), story] }),
+  ]);
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.equal(planned.exitCode, 0, planned.stderr);
+  assert.deepEqual(planned.result.problems, []);
+  assert.equal(planned.result.steps.find(({ step }) => step === "theme push").status, "ready");
+  assert.doesNotMatch(planned.stderr, /missing from the workspace page inventory/u);
+  const standalone = await cliRun(workspace, ["theme", "push", "--dry-run"], wire);
+  assert.equal(standalone.exitCode, 0, standalone.stderr);
+  assert.equal(standalone.result.reusableBlocks.workspace.links, "unresolved");
+  assert.deepEqual(standalone.result.reusableBlocks.workspace.unresolvedLinks.items, [
+    { key: "about", path: "/about" },
+    { key: "story", path: "/story" },
+  ]);
+  assert.match(standalone.stderr, /missing from the workspace page inventory/u);
+  assert.deepEqual(writes(wire), []);
 });
 
 test("plan orders the remaining steps, binds them to a hash, and writes nothing", async (site) => {
@@ -21935,6 +23440,21 @@ const legalDocument = (text = "Terms") => ({ template: "legal", data: {
   body: paragraphDocument(text),
 } });
 
+test("validate, plan and push refuse reusable placements in a legal body before writing", async (site) => {
+  const legal = legalDocument();
+  legal.data.body.content.push({ type: "componentBlock", attrs: { componentType: "form", componentData: { reusableKey: "signup" } } });
+  const files = wholeWorkspace({ uploaded: true, files: { [LEGAL_SOURCE]: legal } });
+  files[".taproot-site-manifest.json"].pages.push({ file: LEGAL_SOURCE, title: "Terms", path: "terms", workspaceMode: "editable" });
+  const workspace = await fixture(site, files);
+  for (const verb of ["validate", "pages push", "plan"]) {
+    const wire = api(siteRoutes());
+    const result = await cliRun(workspace, verb.split(" "), wire);
+    const codes = verb === "plan" ? result.result.problems?.map((p) => p.code) : failureCodes(result.result.error);
+    assert.ok(codes?.includes("pages.reusable_block_location"), JSON.stringify(result.result));
+    assert.deepEqual(writes(wire), []);
+  }
+});
+
 function legalRoutes(state) {
   const summary = () => pageSummary({ pageId: LEGAL_PAGE_ID, path: state.path ?? "terms", title: "Terms",
     templateType: "TEMPLATE_TYPE_LEGAL", hasDraft: true, status: "PAGE_STATUS_DRAFT", bodyRevision: state.revision });
@@ -22107,6 +23627,20 @@ test("pull refuses before any write when kept pending entries would push the man
   const pending = Array.from({ length: 40 }, (_, index) => ({ file: `pages/${index}.pm.json`, path: "p".repeat(250000) }));
   assert.throws(() => requireManifestRoom(pending, []), (error) => error.code === "pull.manifest_too_large");
   assert.doesNotThrow(() => requireManifestRoom(pending.slice(0, 2), []));
+});
+
+test("pull counts known form catalog rows toward its manifest byte bound", () => {
+  const summary = { title: "example" };
+  const metadataBytes = Buffer.byteLength(JSON.stringify(summary)) + 512;
+  const pendingEntry = { file: "pages/next.md", path: "next", title: "" };
+  const entryBytes = Buffer.byteLength(JSON.stringify(pendingEntry));
+  const catalog = { forms: [{ formId: CONTACT_FORM_ID, key: "contact", name: "Contact", version: 1 }] };
+  const compactBytes = Buffer.byteLength(JSON.stringify({ pageBlockCatalog: catalog }));
+  pendingEntry.title = "x".repeat(WORKSPACE_LIMITS.manifestBytes - metadataBytes - entryBytes - compactBytes - 1);
+  const pending = [pendingEntry];
+  assert.doesNotThrow(() => requireManifestRoom(pending, [summary]));
+  assert.throws(() => requireManifestRoom(pending, [summary], catalog),
+    (error) => error.code === "pull.manifest_too_large");
 });
 
 test("pull refuses a pending entry with a pageId that is not canonical, and says how to repair it", async (site) => {
@@ -22736,6 +24270,50 @@ test("a full page-workspace findings budget keeps totals when logo warnings do n
   assert.equal(combined.result.findings.total, primary.result.findings.total + 2);
   assert.equal(combined.result.findings.warnings, primary.result.findings.warnings + 2);
   assert.deepEqual(combined.result.findings.items.slice(0, primary.result.findings.items.length), primary.result.findings.items);
+});
+
+test("validate fits CTA artwork advice into the bytes left by the complete workspace result", async (site) => {
+  const target = LIMITS.githubOutputBytes - 1200;
+  const bytes = (result) => Buffer.byteLength(JSON.stringify(result), "utf8");
+  const prefix = `pages/${"n".repeat(190)}/`;
+  const pageFile = (index, length, extra) =>
+    `${prefix}${String(index).padStart(3, "0")}${"m".repeat(length + (index <= extra ? 1 : 0))}/page.md`;
+  const pageSource = (index) => `---\ntitle: The community art gallery number ${index}\npath: gallery-${index}\n`
+    + "description: A complete description of the community art gallery with enough detail to give context to visitors.\n"
+    + `---\n\n# A gallery ${index}\n\nVisit the community gallery.\n`;
+  const build = (length, extra = 0) => fixture(site, wholeWorkspace({
+    uploaded: true,
+    files: Object.fromEntries(Array.from({ length: 200 }, (_, offset) => {
+      const index = offset + 1;
+      return [pageFile(index, length, extra), pageSource(index)];
+    })),
+  }));
+  const measuring = await cliRun(await build(1), ["validate"]);
+  assert.equal(measuring.exitCode, 0, measuring.stderr);
+  const growing = measuring.result.validated.pages.items.filter((item) => item.file.startsWith(prefix)).length;
+  assert.ok(growing > 0);
+  const length = 1 + Math.floor((target - bytes(measuring.result)) / growing);
+  assert.ok(length > 1 && length < 240, `directory length ${length}`);
+  const near = await cliRun(await build(length), ["validate"]);
+  assert.equal(near.exitCode, 0, near.stderr);
+  const extra = target - bytes(near.result);
+  assert.ok(extra >= 0 && extra < growing, `remaining bytes ${extra}`);
+  const workspace = await build(length, extra);
+  const plain = await cliRun(workspace, ["validate"]);
+  assert.equal(plain.exitCode, 0, plain.stderr);
+  assert.equal(bytes(plain.result), target);
+
+  const art = JSON.stringify({ heading: "Visit the gallery", decoration: { image: "media/studio.png", opacity: 1, artScrim: 0 } });
+  const artwork = Array.from({ length: 24 }, () => `\n~~~component:cta\n${art}\n~~~\n`).join("");
+  await writeFile(workspacePath(workspace, pageFile(1, length, extra)), pageSource(1) + artwork);
+  const decorated = await cliRun(workspace, ["validate"]);
+  assert.equal(decorated.exitCode, 0, decorated.stderr);
+  const { ctaArtworkWarnings: warnings, ...existing } = decorated.result;
+  assert.deepEqual(existing, plain.result);
+  assert.equal(warnings.total, 48);
+  assert.equal(warnings.truncated, true);
+  assert.ok(warnings.items.length > 0 && warnings.items.length < warnings.total);
+  assert.ok(bytes(decorated.result) <= LIMITS.githubOutputBytes);
 });
 
 test("a paint-only property that differs between schemes is silent, and a layout property still warns", async () => {

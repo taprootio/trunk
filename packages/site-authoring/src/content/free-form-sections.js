@@ -1,5 +1,6 @@
 import { sharedDeclaredThemeContextNames } from "../theme-contexts.js";
 import registry from "./free-form-section-registry.json" with { type: "json" };
+import { isSafeDecorationUrl as decorationDeliveryUrlIsSafe } from "./cta-decoration-paint.js";
 import { imageDescriptionIssues, pickImageDescriptionFields } from "./image-description-validation.js";
 
 import {
@@ -20,6 +21,13 @@ function deepFreeze(value) {
 
 export const FREE_FORM_SECTION_REGISTRY = deepFreeze(registry);
 
+export function sectionBorderWidthProblem(value) {
+  const { minimum, maximum } = FREE_FORM_SECTION_REGISTRY.section.attrs.borderBlockStartWidth;
+  return value === undefined || (Number.isInteger(value) && value >= minimum && value <= maximum)
+    ? null
+    : `an integer from ${minimum} through ${maximum}`;
+}
+
 /**
  * An image converted from a Markdown media path carries `"src": ""` and
  * `"urls": []`, like body and component images: the API fills both from the
@@ -28,23 +36,6 @@ export const FREE_FORM_SECTION_REGISTRY = deepFreeze(registry);
  */
 function isUnfilledDelivery(image) {
   return image.src === "" && Array.isArray(image.urls) && image.urls.length === 0;
-}
-
-function decorationDeliveryUrlIsSafe(value) {
-  if (typeof value !== "string" || value === "" || /[\u0000-\u0020\u007f]/u.test(value) || value.includes("\\")) {
-    return false;
-  }
-  if (value.startsWith("/")) return !value.startsWith("//");
-  if (!/^https:\/\//iu.test(value)) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "https:"
-      && parsed.hostname !== ""
-      && parsed.username === ""
-      && parsed.password === "";
-  } catch {
-    return false;
-  }
 }
 
 function validateImageDescription(image, path, label, report) {
@@ -470,11 +461,54 @@ export function normalizeFreeFormSectionDecoration(
     validateImageDescription(image, imagePath, "Section decoration image", report);
   }
 
-  // TR01416: a `repeat` tile paints at the image's natural size, so an authored size beside it is refused. A
-  // one-axis tile (`repeat-x`, `repeat-y`) takes a size (TR01421).
-  const tiling = value.repeat === "repeat";
+  const usesNaturalSize = validateSectionDecorationOptions(value, fields, path, report);
+
+  if (errors.length > 0 || !isPlainObject(image)) return finish(undefined);
+  const normalizedImage = {
+    imageId: image.imageId,
+    src: image.src,
+    urls: Object.freeze(image.urls.map((option) => Object.freeze({
+      minWidth: option.minWidth,
+      url: option.url,
+      ...(option.type === undefined ? {} : { type: option.type }),
+    }))),
+    ...(Object.hasOwn(image, "width") ? { width: image.width } : {}),
+    ...(Object.hasOwn(image, "height") ? { height: image.height } : {}),
+    ...(Object.hasOwn(image, "alt") ? { alt: image.alt } : {}),
+    ...pickImageDescriptionFields(image),
+  };
+  const normalized = { image: Object.freeze(normalizedImage) };
+  for (const [name, definition] of Object.entries(fields)) {
+    if (name === "image") continue;
+    // A field with no default stays absent. The width default applies only without a height size
+    // or natural sizing (TR01416, TR01454).
+    const fallback = name === "inlineSizePercent" && (Object.hasOwn(value, "blockSizePercent") || usesNaturalSize)
+      ? undefined
+      : definition.default;
+    const resolved = value[name] ?? fallback;
+    if (resolved !== undefined) normalized[name] = resolved;
+  }
+  return finish(Object.freeze(normalized));
+}
+
+/** The Section paint fields also apply when a settings document stores only the image identity. */
+export function sectionDecorationOptionProblems(value, path) {
+  const errors = [];
+  const report = (errorPath, code, message) => errors.push(contentError(errorPath, code, message));
+  validateSectionDecorationOptions(value, FREE_FORM_SECTION_REGISTRY.section.attrs.decoration.fields, path, report);
+  return errors;
+}
+
+function validateSectionDecorationOptions(value, fields, path, report) {
+  const naturalSize = value.sizeMode === "natural";
+  if (naturalSize && !fields.repeat.values.includes(value.repeat)) {
+    report(`${path}/sizeMode`, CODES.attrInvalid, "Section decoration natural size requires a repeat keyword.");
+  }
+
+  // Two-axis repeat uses natural sizing even when the mode is omitted (TR01416).
+  const usesNaturalSize = naturalSize || value.repeat === "repeat";
   // TR01329: width and height sizes are exclusive, so one conflict replaces both range checks.
-  const sizeConflict = !tiling && Object.hasOwn(value, "inlineSizePercent") && Object.hasOwn(value, "blockSizePercent");
+  const sizeConflict = !usesNaturalSize && Object.hasOwn(value, "inlineSizePercent") && Object.hasOwn(value, "blockSizePercent");
   if (sizeConflict) {
     report(
       `${path}/blockSizePercent`,
@@ -483,20 +517,21 @@ export function normalizeFreeFormSectionDecoration(
     );
   }
 
-  if (tiling) {
+  if (usesNaturalSize) {
+    const setting = naturalSize ? 'sizeMode "natural"' : 'repeat "repeat"';
     for (const name of ["inlineSizePercent", "blockSizePercent"]) {
       if (!Object.hasOwn(value, name)) continue;
       report(
         `${path}/${name}`,
         CODES.attrInvalid,
-        `Section decoration ${name} cannot be combined with repeat "repeat". A repeating decoration tiles at the image's natural size, so leave the size out.`,
+        `Section decoration ${name} cannot be combined with ${setting}. A repeating decoration tiles at the image's natural size, so leave the size out.`,
       );
     }
   }
 
   for (const [name, definition] of Object.entries(fields)) {
     if (name === "image" || !Object.hasOwn(value, name)) continue;
-    if ((sizeConflict || tiling) && (name === "inlineSizePercent" || name === "blockSizePercent")) continue;
+    if ((sizeConflict || usesNaturalSize) && (name === "inlineSizePercent" || name === "blockSizePercent")) continue;
     const fieldPath = `${path}/${name}`;
     const entry = value[name];
     if (definition.type === "boolean") {
@@ -528,32 +563,7 @@ export function normalizeFreeFormSectionDecoration(
     }
   }
 
-  if (errors.length > 0 || !isPlainObject(image)) return finish(undefined);
-  const normalizedImage = {
-    imageId: image.imageId,
-    src: image.src,
-    urls: Object.freeze(image.urls.map((option) => Object.freeze({
-      minWidth: option.minWidth,
-      url: option.url,
-      ...(option.type === undefined ? {} : { type: option.type }),
-    }))),
-    ...(Object.hasOwn(image, "width") ? { width: image.width } : {}),
-    ...(Object.hasOwn(image, "height") ? { height: image.height } : {}),
-    ...(Object.hasOwn(image, "alt") ? { alt: image.alt } : {}),
-    ...pickImageDescriptionFields(image),
-  };
-  const normalized = { image: Object.freeze(normalizedImage) };
-  for (const [name, definition] of Object.entries(fields)) {
-    if (name === "image") continue;
-    // A field with no default stays absent. The width default applies only without a height size
-    // or a tile (TR01416).
-    const fallback = name === "inlineSizePercent" && (Object.hasOwn(value, "blockSizePercent") || tiling)
-      ? undefined
-      : definition.default;
-    const resolved = value[name] ?? fallback;
-    if (resolved !== undefined) normalized[name] = resolved;
-  }
-  return finish(Object.freeze(normalized));
+  return usesNaturalSize;
 }
 
 /** The exact, sorted context names present in both staged site themes. */
@@ -577,8 +587,7 @@ export function freeFormRootPresentation(node, source = FREE_FORM_SECTION_REGIST
 }
 
 /**
- * The theme context a node names: a section's `context` attribute, or a call
- * to action's `context` field inside its `componentData` JSON string (TR01413).
+ * The theme context a Section, CTA or Form names in its authored data.
  * Returns the field's location relative to the node, or undefined.
  */
 export function namedContext(node, source = FREE_FORM_SECTION_REGISTRY) {
@@ -588,7 +597,7 @@ export function namedContext(node, source = FREE_FORM_SECTION_REGISTRY) {
       ? { context: node.attrs.context, field: "/attrs/context" }
       : undefined;
   }
-  if (node.type !== "componentBlock" || node.attrs.componentType !== "cta") return undefined;
+  if (node.type !== "componentBlock" || !["cta", "form"].includes(node.attrs.componentType)) return undefined;
   if (typeof node.attrs.componentData !== "string") return undefined;
   let data;
   try {
@@ -597,7 +606,7 @@ export function namedContext(node, source = FREE_FORM_SECTION_REGISTRY) {
     return undefined;
   }
   return isPlainObject(data) && typeof data.context === "string"
-    ? { context: data.context, field: "/attrs/componentData" }
+    ? { context: data.context, field: node.attrs.componentType === "form" ? "/attrs/componentData/context" : "/attrs/componentData" }
     : undefined;
 }
 
@@ -644,7 +653,7 @@ export function validateFreeFormSectionContexts(
     if (named) {
       const { context } = named;
       if (!allowed.has(context)) {
-        const owner = node.type === source.section.nodeType ? "Section" : "Call to action";
+        const owner = node.type === source.section.nodeType ? "Section" : node.attrs.componentType === "form" ? "Form" : "Call to action";
         errors.push(contentError(
           `${path}${named.field}`,
           CODES.sectionContextUnknown,

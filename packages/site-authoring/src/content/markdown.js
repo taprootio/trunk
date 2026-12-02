@@ -13,6 +13,7 @@ import {
   FREE_FORM_SECTION_REGISTRY,
   normalizeFreeFormSectionBackground,
   normalizeFreeFormSectionDecoration,
+  sectionBorderWidthProblem,
 } from "./free-form-sections.js";
 import { columnsAttributes, isColumnEligibleBlock, normalizeColumnsBody, validateColumnsBody } from "./free-form-columns.js";
 import { normalizeInlineFactsItems } from "./inline-facts.js";
@@ -796,6 +797,17 @@ async function sectionHeaderAttrs(text, line, markdownContext) {
     }
   }
 
+  const borderBlockStartWidth = parsed.borderBlockStartWidth;
+  const borderWidthProblem = sectionBorderWidthProblem(borderBlockStartWidth);
+  if (borderWidthProblem !== null) {
+    throw fail(
+      CODES.attrInvalid,
+      "/attrs/borderBlockStartWidth",
+      `Section top border width must be ${borderWidthProblem}.`,
+      line.number,
+    );
+  }
+
   const recover = markdownContext.sectionProblems;
   const failedImages = new Set();
   for (const [owner, field] of [["decoration", "image"], ["background", "image"], ["background", "portraitImage"]]) {
@@ -847,6 +859,7 @@ async function sectionHeaderAttrs(text, line, markdownContext) {
     ...(typeof context === "string" ? { context } : {}),
     contentPadding: parsed.contentPadding ?? definitions.contentPadding.default,
     surface: parsed.surface ?? definitions.surface.default,
+    ...(borderBlockStartWidth === undefined ? {} : { borderBlockStartWidth }),
     ...(parsed.entrance === undefined ? {} : { entrance: parsed.entrance }),
     ...(parsed.entranceStagger === undefined ? {} : { entranceStagger: parsed.entranceStagger }),
     ...(normalizedBackground.background ? { background: normalizedBackground.background } : {}),

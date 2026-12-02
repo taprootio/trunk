@@ -265,7 +265,11 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     // the revision, so the record has to name it to say what was seen.
     displayDate: normalizeBaselineDisplayDate(parsed.displayDate),
     displayAuthor: normalizeBaselineDisplayAuthor(parsed.displayAuthor),
-    showOnProfile: normalizeBaselineShowOnProfile(parsed.showOnProfile),
+    showOnProfile: normalizeBaselineBoolean(parsed.showOnProfile),
+    ...(typeof parsed.articleEnd === "boolean" ? { articleEnd: parsed.articleEnd } : {}),
+    ...(parsed.formPresentationHash === null ||
+      (typeof parsed.formPresentationHash === "string" && WORKSPACE_CONTENT_HASH.test(parsed.formPresentationHash))
+      ? { formPresentationHash: parsed.formPresentationHash } : {}),
     differences: normalizeObservedDifferences(parsed.differences),
   };
 }
@@ -430,9 +434,8 @@ function normalizeBaselineDisplayAuthor(value) {
   return value === "" || (typeof value === "string" && normalizeAuthorHandle(value) === value) ? value : undefined;
 }
 
-// A boolean (TR01403). A baseline written before showOnProfile existed has
-// none: it counts as not having seen the value.
-function normalizeBaselineShowOnProfile(value) {
+// A missing optional flag means the workspace has no evidence of that preference.
+function normalizeBaselineBoolean(value) {
   return typeof value === "boolean" ? value : undefined;
 }
 
@@ -508,13 +511,16 @@ export function pageSourceRegistry(manifest) {
     const revision = normalizePageBodyRevision(declared?.revision);
     const displayDate = normalizeBaselineDisplayDate(declared?.displayDate);
     const displayAuthor = normalizeBaselineDisplayAuthor(declared?.displayAuthor);
-    const showOnProfile = normalizeBaselineShowOnProfile(declared?.showOnProfile);
+    const showOnProfile = normalizeBaselineBoolean(declared?.showOnProfile);
+    const articleEnd = normalizeBaselineBoolean(declared?.articleEnd);
+    const formPresentationHash = normalizeBaselineHash(declared?.formPresentationHash);
     const author = normalizeAuthorValue(declared?.author);
     const tagBaseline = normalizeAuthoredTagBaseline(declared);
     const baseline =
       remoteHash === undefined && sourceHash === undefined && revision === undefined && displayDate === undefined
-        && displayAuthor === undefined && showOnProfile === undefined
+        && displayAuthor === undefined && showOnProfile === undefined && articleEnd === undefined
         && sourceBodyHash === undefined && contentKey === undefined && author === undefined && tagBaseline === undefined
+        && formPresentationHash === undefined
         ? undefined
         : {
           ...(remoteHash === undefined ? {} : { remoteHash }),
@@ -525,6 +531,8 @@ export function pageSourceRegistry(manifest) {
           ...(displayDate === undefined ? {} : { displayDate }),
           ...(displayAuthor === undefined ? {} : { displayAuthor }),
           ...(showOnProfile === undefined ? {} : { showOnProfile }),
+          ...(articleEnd === undefined ? {} : { articleEnd }),
+          ...(formPresentationHash === undefined ? {} : { formPresentationHash }),
           // The author the site held for the page when this workspace last
           // reconciled with it: what a page's own author reference is
           // compared with before anything is sent (TR01196).
@@ -1432,8 +1440,20 @@ export async function readManifest(workspaceDir, expectedSiteId, { required = tr
   return parsed;
 }
 
+export function serializeManifest(manifest) {
+  const contents = `${JSON.stringify(manifest, undefined, 2)}\n`;
+  if (Buffer.byteLength(contents, "utf8") > WORKSPACE_LIMITS.manifestBytes) {
+    throw new SiteAuthoringError(
+      "workspace.file_too_large",
+      `The pull manifest would exceed ${WORKSPACE_LIMITS.manifestBytes} bytes.`,
+      { field: MANIFEST_FILE_NAME },
+    );
+  }
+  return contents;
+}
+
 export async function writeManifest(workspaceDir, manifest) {
-  return await writeWorkspaceJson(workspaceDir, MANIFEST_FILE_NAME, manifest);
+  return await writeWorkspaceFile(workspaceDir, MANIFEST_FILE_NAME, serializeManifest(manifest));
 }
 
 /**
@@ -1504,6 +1524,16 @@ export function mediaReferenceCandidates(reference) {
   const candidates = new Set([reference, withoutQuery, stripped]);
   if (!stripped.includes("/")) candidates.add(`media/${stripped}`);
   return [...candidates];
+}
+
+export function workspaceImageFromReference(mediaManifest, reference) {
+  for (const candidate of mediaReferenceCandidates(reference)) {
+    const entry = mediaManifest?.media?.[candidate];
+    if (entry !== null && typeof entry === "object" && typeof entry.imageId === "string" && entry.imageId !== "") {
+      return entry;
+    }
+  }
+  return undefined;
 }
 
 /** The alt text a media record keeps when its file is uploaded again: the author's own, or none. */
