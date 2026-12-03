@@ -1096,13 +1096,18 @@ function fieldConstraint(field) {
   return (field.type ?? "object") + (details.length > 0 ? `; ${details.join("; ")}` : "");
 }
 
-function formatComponentProperties(entries) {
+function formatComponentProperties(entries, { tables = false } = {}) {
   const guidance = [
     "Set componentProperties at a scheme root or within one of its contexts. Context values override root values for that context.",
     'For colors, use a semantic token name such as "--esp-color-border" or a mapping such as {"source":"analogous-left","lightness":"border"}.',
+    // TR01464: a brand hex is the natural first try, and the theme refuses it.
+    'A color takes no hex literal. Declare the brand color under anchors and a lightness under tones, then map it with {"source":"anchor:<name>","lightness":"tone:<name>"}.',
     'For lengths, use the listed unit and inclusive range, or the string "0". Set the same lengths and keywords in both schemes to keep layout and decoration consistent.',
     "Theme push compares each context value with the other scheme. An omitted value uses the scheme root and then the listed default. Some footer link roles have their own native CSS fallback.",
     "CSS defaults describe what Espalier renders when a property is omitted. Use the listed authored forms when setting it.",
+    ...(tables
+      ? ["Taproot paints the --esp-table-* properties and supplies their fallbacks, which reproduce the default table look."]
+      : []),
   ];
   const rows = entries.map((entry) => {
     const constraints = [`Authored syntax ${entry.syntax}.`];
@@ -1134,7 +1139,7 @@ export function formatPresentationReference(reference) {
       + reference.roleResolution.bindingForms.map((line) => "  - " + line).join("\n")
       + "\n\nPrecedence:\n"
       + reference.roleResolution.precedence.map((line, index) => "  " + (index + 1) + ". " + line).join("\n")
-      + "\n\nTheme groups:\n" + groups + "\n\n" + formatComponentProperties(reference.componentProperties)
+      + "\n\nTheme groups:\n" + groups + "\n\n" + formatComponentProperties(reference.componentProperties, { tables: true })
       + "\n\nElevation\n" + reference.elevationRule.map((line) => "  " + line).join("\n")
       + "\n\nHeading and quote colors\n" + reference.headingAndQuoteColors.map((line) => "  " + line).join("\n")
       + "\n\nValid complete pair (both schemes resolved and contrast-checked):\n"

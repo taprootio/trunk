@@ -528,6 +528,8 @@ function renderCodeBlock(node: ProseMirrorNode, options: RenderProseMirrorOption
 type NormalizedTable = {
   caption?: string;
   headerCells: string[];
+  // The plain text of each header cell, shown as the label of its column in card layout.
+  headerLabels: string[];
   dataRows: string[][];
 };
 
@@ -541,23 +543,22 @@ function renderTable(node: ProseMirrorNode, options: RenderProseMirrorOptions): 
   const table = normalizeTable(node, options);
   if (!table) return "";
 
-  const header = renderElement(
-    "thead",
-    {},
-    renderElement(
-      "tr",
-      {},
-      table.headerCells.map((cell) => renderElement("th", { scope: "col" }, cell)).join(""),
-    ),
+  const headerRow = renderElement(
+    "tr",
+    { role: "row" },
+    table.headerCells.map((cell) => renderElement("th", { scope: "col", role: "columnheader" }, cell)).join(""),
   );
+  const header = renderElement("thead", { role: "rowgroup" }, headerRow);
+  // Card layout shows each column's header text above its value. Explicit roles keep the table
+  // semantics in browsers that drop them when the display of table elements changes.
   const body = renderElement(
     "tbody",
-    {},
+    { role: "rowgroup" },
     table.dataRows.map((row) =>
       renderElement(
         "tr",
-        {},
-        row.map((cell) => renderElement("td", {}, cell)).join(""),
+        { role: "row" },
+        row.map((cell) => renderElement("td", { role: "cell" }, cell)).join(""),
       )
     ).join(""),
   );
@@ -573,6 +574,9 @@ function renderTable(node: ProseMirrorNode, options: RenderProseMirrorOptions): 
     withProseMeasure(
       {
         class: "taproot-table-scroll",
+        "data-taproot-table": "",
+        // A header link stays visible above the cards, so the runtime and CSS keep that row (TR01460).
+        ...(table.headerCells.some((cell) => cell.includes("<a ")) ? { "data-header-links": "" } : {}),
         role: "region",
         tabindex: "0",
         "aria-label": accessibleLabel,
@@ -580,8 +584,14 @@ function renderTable(node: ProseMirrorNode, options: RenderProseMirrorOptions): 
       node.type,
       options,
     ),
-    renderElement("table", {}, `${caption}${header}${body}`),
+    renderElement("table", { role: "table", style: tableLabelStyle(table.headerLabels) }, `${caption}${header}${body}`),
   );
+}
+
+// Each column's card label is stored once per table, as a CSS string the card rules read by
+// column, so a long header is not repeated in every cell (TR01460).
+function tableLabelStyle(labels: readonly string[]): string {
+  return labels.map((label, index) => `--taproot-table-label-${index + 1}: "${escapeCssString(label)}"`).join("; ");
 }
 
 function normalizeTable(node: ProseMirrorNode, options: RenderProseMirrorOptions): NormalizedTable | undefined {
@@ -624,8 +634,8 @@ function normalizeTable(node: ProseMirrorNode, options: RenderProseMirrorOptions
     return undefined;
   }
 
-  const headerCells = normalizeTableRow(headerRow, definition.nodeTypes.header, true, options);
-  if (!headerCells) return undefined;
+  const header = normalizeTableRow(headerRow, definition.nodeTypes.header, true, options);
+  if (!header) return undefined;
   const normalizedDataRows: string[][] = [];
   for (const row of dataRows) {
     if (
@@ -638,12 +648,13 @@ function normalizeTable(node: ProseMirrorNode, options: RenderProseMirrorOptions
     ) return undefined;
     const normalized = normalizeTableRow(row, definition.nodeTypes.cell, false, options);
     if (!normalized) return undefined;
-    normalizedDataRows.push(normalized);
+    normalizedDataRows.push(normalized.cells);
   }
 
   return {
     ...(typeof captionValue === "string" ? { caption: captionValue } : {}),
-    headerCells,
+    headerCells: header.cells,
+    headerLabels: header.labels,
     dataRows: normalizedDataRows,
   };
 }
@@ -653,9 +664,10 @@ function normalizeTableRow(
   expectedCellType: string,
   header: boolean,
   options: RenderProseMirrorOptions,
-): string[] | undefined {
+): { cells: string[]; labels: string[] } | undefined {
   if (!Array.isArray(row.content)) return undefined;
   const cells: string[] = [];
+  const labels: string[] = [];
   for (const cell of row.content) {
     if (
       !isRecord(cell)
@@ -663,20 +675,23 @@ function normalizeTableRow(
       || cell.type !== expectedCellType
       || !hasNoAttrs(cell)
     ) return undefined;
-    const normalized = normalizeTableCell(cell, options);
+    const normalized = normalizeTableCell(cell, options, header);
     if (!normalized) return undefined;
     if (header && freeFormSectionRegistry.table.cells.headerNonWhitespace && normalized.text.trim() === "") {
       return undefined;
     }
     cells.push(normalized.html);
+    // Only header cells name a column, so only they pay for the card label.
+    if (header) labels.push(cardLabel(normalized.label));
   }
-  return cells;
+  return { cells, labels };
 }
 
 function normalizeTableCell(
   cell: ProseMirrorNode,
   options: RenderProseMirrorOptions,
-): { html: string; text: string } | undefined {
+  header: boolean,
+): { html: string; text: string; label: string } | undefined {
   const paragraphs = cell.content;
   const paragraph = paragraphs?.[0];
   if (
@@ -694,6 +709,7 @@ function normalizeTableCell(
   const allowedInlineNodes = freeFormSectionRegistry.table.cells.inlineNodes as readonly string[];
   const allowedMarks = freeFormSectionRegistry.table.cells.marks as readonly string[];
   let text = "";
+  let label = "";
   const html: string[] = [];
   for (const inlineNode of inlineNodes) {
     if (!isRecord(inlineNode) || !allowedInlineNodes.includes(inlineNode.type)) return undefined;
@@ -706,19 +722,31 @@ function normalizeTableCell(
         || inlineNode.text === ""
       ) return undefined;
       text += inlineNode.text;
+      if (header) label += inlineNode.text;
       html.push(renderTextNode(inlineNode, options));
     } else if (inlineNode.type === "hardBreak") {
       if (
         !hasOnlySerializedKeys(inlineNode, ["type", "attrs", "marks"])
         || !hasNoAttrs(inlineNode)
       ) return undefined;
+      if (header) label += " ";
       html.push("<br>");
     }
   }
   if (countUnicodeScalars(text) > freeFormSectionRegistry.table.cells.maxTextScalars) {
     return undefined;
   }
-  return { html: html.join(""), text };
+  return { html: html.join(""), text, label };
+}
+
+// A card label only needs a short column name, and the cap keeps the per-table label style small
+// (TR01460).
+const CARD_LABEL_MAX_SCALARS = 80;
+
+function cardLabel(text: string): string {
+  const scalars = Array.from(text.replace(/\s+/gu, " ").trim());
+  if (scalars.length <= CARD_LABEL_MAX_SCALARS) return scalars.join("");
+  return `${scalars.slice(0, CARD_LABEL_MAX_SCALARS - 1).join("").trimEnd()}\u2026`;
 }
 
 const TABLE_LINK_ATTRS = ["href", "target", "rel", "class", "title"] as const;

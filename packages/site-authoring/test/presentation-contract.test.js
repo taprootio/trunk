@@ -164,16 +164,24 @@ test("theme help publishes the installed settable properties, including shared h
   });
 
   assert.equal(exitCode, 0, stderr);
-  assert.ok(Buffer.byteLength(stdout, "utf8") < LIMITS.githubOutputBytes);
+  // TR01464: keep room for the next addition, so it fails here before the output limit does.
+  assert.ok(Buffer.byteLength(stdout, "utf8") <= LIMITS.githubOutputBytes - 512);
   const { reference } = JSON.parse(stdout);
-  assert.deepEqual(reference.componentProperties, expected);
+  // The help JSON drops the two fields every entry repeats; a shared hook is the entry with no component.
+  assert.deepEqual(reference.componentProperties, expected.map(({ category: _category, settable: _settable, ...entry }) => entry));
+  assert.deepEqual(
+    reference.componentProperties.filter((entry) => entry.component === undefined).map(({ name }) => name),
+    expected.filter((entry) => entry.category === "shared-hook").map(({ name }) => name),
+  );
   assert.ok(reference.componentProperties.some((entry) => entry.component === undefined));
+  // The public export keeps its shape.
+  assert.deepEqual(getThemeReference().componentProperties, expected);
   assert.deepEqual(reference.componentProperties.filter(({ component, syntax }) => component === "esp-badge" && syntax === "color")
     .map(({ name }) => name).sort(), [
       "--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color",
       ...(reference.espalierVersion !== "7.3.0"
         ? ["--esp-badge-link-color", "--esp-badge-link-focus-color", "--esp-badge-link-hover-color"] : []),
-      ...(["7.6.0", "7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.11.0", "7.12.0"].includes(reference.espalierVersion) ? [
+      ...(["7.6.0", "7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.11.0", "7.12.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion) ? [
         "--esp-badge-link-focus-ring-color",
         ...["link", "link-hover", "link-focus"].flatMap(state =>
           ["background", "border-color"].map(property => `--esp-badge-${state}-${property}`)
@@ -193,6 +201,8 @@ test("theme help publishes the installed settable properties, including shared h
   assert.match(text, /^Component properties$/mu);
   assert.match(text, /componentProperties at a scheme root or within one of its contexts/u);
   assert.match(text, /semantic token name.*"source":"analogous-left","lightness":"border"/u);
+  assert.match(text, /takes no hex literal.*anchors.*tones.*"source":"anchor:<name>","lightness":"tone:<name>"/u);
+  assert.match(text, /Taproot paints the --esp-table-\* properties and supplies their fallbacks/u);
   assert.match(text, /same lengths and keywords in both schemes to keep layout and decoration consistent/u);
   assert.match(text, /An omitted value uses the scheme root and then the listed default/u);
   const logo = expected.find((entry) => entry.name === "--esp-header-brand-logo-max-width");
@@ -224,7 +234,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-code-border-width", "--esp-code-shadow", "--esp-ordered-list-marker-frame",
     "--esp-footer-heading-background",
   ];
-  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0"].includes(reference.espalierVersion)) {
+  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn770.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
   }
   // Espalier 7.8.0 adds these (TR01425); the rows reach help theme from the manifest, and the footer one reaches help footer.
@@ -232,7 +242,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-button-shadow-color", "--esp-button-outline-background", "--esp-button-outline-border-color",
     "--esp-footer-heading-color",
   ];
-  if (["7.8.0", "7.9.0", "7.10.0"].includes(reference.espalierVersion)) {
+  if (["7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn780.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn780) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
     assert.ok(text.includes("--esp-footer-heading-color (esp-footer)"));
@@ -248,14 +258,33 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-byline-color", "--esp-header-shadow", "--esp-header-border-bottom-width", "--esp-footer-bottom-size",
     "--esp-badge-shape", "--esp-button-outline-hover-background",
   ];
-  if (["7.9.0", "7.10.0"].includes(reference.espalierVersion)) {
+  if (["7.9.0", "7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn790.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn790) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
   // Espalier 7.10.0 adds the filled button border color (TR01439, jereme.net feedback).
-  if (reference.espalierVersion === "7.10.0") {
+  if (["7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
     assert.ok(reference.componentProperties.some((entry) => entry.name === "--esp-button-border-color"));
     assert.ok(text.includes("--esp-button-border-color ("), "help theme lists --esp-button-border-color");
+  }
+  // Espalier 7.13.0 adds the table frame hooks (ESP0280) and carries 7.11.0's preformatted-code hooks.
+  const addedIn7130 = [
+    "--esp-table-border-width", "--esp-table-shadow", "--esp-pre-background", "--esp-pre-color", "--esp-pre-shadow",
+  ];
+  if (["7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
+    assert.deepEqual(addedIn7130.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+    for (const name of addedIn7130) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+  }
+  // Espalier 7.14.0 adds the table frame style and color and the grid and header lines (ESP0282, TR01464).
+  const addedIn7140 = [
+    "--esp-table-border-style", "--esp-table-border-color",
+    ...["grid", "header-divider", "header-separator"].flatMap((part) =>
+      ["width", "style", "color"].map((aspect) => `--esp-table-${part}-${aspect}`)
+    ),
+  ];
+  if (reference.espalierVersion === "7.14.0") {
+    assert.deepEqual(addedIn7140.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+    for (const name of addedIn7140) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
   const guidance = reference.headingAndQuoteColors.join(" ");
   assert.match(guidance, /native h1–h4 under esp-root.*published page title.*recipe card title/u);
@@ -490,6 +519,8 @@ test("footer help field inventory stays mechanically aligned with Settings.proto
   }
 
   const reference = getFooterReference();
+  // The table fallback sentence belongs to help theme only (TR01464).
+  assert.doesNotMatch(formatPresentationReference(reference), /Taproot paints the --esp-table/u);
   assert.equal(
     reference.workspaceFile,
     APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES],

@@ -1640,7 +1640,7 @@ function referenceResult(parsed) {
       return { ...result, topic: "fonts", fonts };
     }
     case "theme":
-      return { ...result, topic: "presentation", referenceKind: "theme", reference: getThemeReference() };
+      return { ...result, topic: "presentation", referenceKind: "theme", reference: helpThemeReference() };
     case "tokens":
       return { ...result, topic: "tokens", ...getTokenReference() };
     case "appearance":
@@ -2477,4 +2477,17 @@ export async function runCli({
     }
     return error.exitCode;
   }
+}
+
+/**
+ * `help theme --json` must fit the GitHub output limit, so its property list drops two fields every
+ * entry repeats (TR01464): `settable` is always true there, and a shared hook is the entry with no
+ * `component`. `getThemeReference()` is a public export and keeps both fields.
+ */
+function helpThemeReference() {
+  const reference = getThemeReference();
+  return {
+    ...reference,
+    componentProperties: reference.componentProperties.map(({ category: _category, settable: _settable, ...entry }) => entry),
+  };
 }
