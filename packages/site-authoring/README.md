@@ -635,27 +635,43 @@ beside the byline; a path is resolved through `.taproot-site-media.json`, as a
 `coverImage` is. A page or media path the workspace does not record is refused
 before any request (`authors.link_page_unknown`, `authors.image_unknown`).
 
-`authors set <handle>` changes an author's `--name`, `--email`, link or image
-and sends only the options passed, so everything else keeps its stored value.
-`--no-link`, `--no-image` and `--no-email` remove the link, the image and the
-private address. With no option it is refused (`authors.set_empty`), as are
-options that contradict each other (`authors.link_conflict`,
-`authors.image_conflict`, `authors.email_conflict`), and a handle the site does
-not have is `authors.handle_unknown`. Changing the name, link or image of an
-author who appears on published pages queues one production deployment, so the
+`--same-as <url>` lists a profile of the person elsewhere (LinkedIn, GitHub);
+repeat it for each, up to 10 `https` addresses to plain domain names and 2048
+bytes in all, kept in the order given. Search engines use them to recognize the
+author, so every page credited to the author that keeps its Person publishes
+them as that Person's `sameAs` (a member author publishes none). An address that is
+not an `https` profile link, a blank one, more than 10, or more than 2048 bytes
+is refused before any request (`authors.same_as_invalid`); a repeated address is
+kept once.
+
+`authors set <handle>` changes an author's `--name`, `--email`, link, image or
+profile links and sends only the options passed, so everything else keeps its
+stored value. `--same-as` replaces the whole list. `--no-link`, `--no-image`,
+`--no-email` and `--no-same-as` remove the link, the image, the private address
+and the profile links. With no option it is refused (`authors.set_empty`), as
+are options that contradict each other (`authors.link_conflict`,
+`authors.image_conflict`, `authors.email_conflict`,
+`authors.same_as_conflict`), and a handle the site does
+not have is `authors.handle_unknown`. Changing the name, link, image or profile
+links of an author who appears on published pages queues one production
+deployment, so the
 verb asks a signed-in credential for the deployments capability as well as
 content, and a caller who may not deploy is refused
 (`authors.deployment_refused`), as is a change while a deployment is running.
 
 Adding a handle the site already has under the same name succeeds and reports
 `existing: true`, so a script can repeat itself. The name is always compared; a
-link or image is compared only when its option was passed, so repeating an
-import script after someone added a link still succeeds. A name, link or image
-that differs is refused (`authors.handle_taken`) and points at `authors set`.
+link, image or `--same-as` list is compared only when its option was passed, so
+repeating an import script after someone added a link still succeeds. A name,
+link, image or profile list that differs is refused (`authors.handle_taken`) and
+points at `authors set`.
 `authors.json` holds the members' email addresses, so keep it out of a public
 repository; it also records each site author's `linkPageResourceId`, `linkUrl`
-and `imageId` when they have one, and is a read-only copy of the site that
-`pull` and the `authors` verbs refresh.
+and `imageId` when they have one and their `sameAs` list (an empty array when
+none), and is a read-only copy of the site that `pull` and the `authors` verbs
+refresh. The `authors list` result leaves the `sameAs` lists out (two hundred
+of them would not fit its 64 KiB bound) and says to read them in `authors.json`;
+the listing response and `authors.json` may be up to 8 MiB.
 
 A page names its author with `author: jane-doe` in its front matter (any
 template), or, for a `.pm.json` page, `pages meta set <path> --author jane-doe`.
@@ -708,6 +724,50 @@ it is left alone when the key is absent, a pulled `.pm.json` document carries
 it only when it is `false`, `pull` refreshes an unedited document and keeps a
 Markdown source, and a push that would overwrite a value that changed on the
 site since the last pull is refused with `pages.push_conflict`.
+
+A free-form page can name a `displayAuthor` too, with the same value rules. It
+has no byline, so nothing changes on the page: while the page keeps its Person,
+the person becomes the author in the page's structured data (JSON-LD), with
+their link and image and any `sameAs` profile links. Because a free-form
+`.pm.json` document is the bare ProseMirror body, the value is page metadata like `author`: a Markdown source
+declares `displayAuthor` in its front matter, and a `.pm.json` page keeps it in
+its manifest entry, set with `pages meta set <path> --display-author <handle>`
+(`""` clears it). A root `displayAuthor` in a free-form `.pm.json` document is
+refused (`pages.document_shape`), and `pages meta set --display-author` on any
+other page is refused (`pages.meta_free_form_only`). `pull` writes the site's
+value into the manifest entry (a Markdown source is never rewritten) and a push
+that would overwrite a value that changed on the site since the last pull is
+refused with `pages.push_conflict`; a pull refused over a free-form page names
+each metadata value the site changed.
+
+`structuredDataPerson` (article, album, recipe, place-review and free-form
+pages) says whether the page's structured data describes an author at all.
+A new page with an author includes the Person unless it says `false`; a page
+with no author has no Person to include. On an existing page,
+leaving the key out keeps the page's current setting, so removing
+`structuredDataPerson: false` does not bring the Person back: write `true` to
+restore it. A place review that omits the Person is described to search engines as an
+article (its visible page does not change) and raises no missing-reviewer
+warning. Typed pages carry it in front matter or the `.pm.json` document beside
+`showOnProfile`; a free-form page carries it like `displayAuthor`, in its front
+matter or its manifest entry (`pages meta set <path> --structured-data-person
+true|false`). Only the words `true` and `false` are accepted
+(`pages.structured_data_person_invalid`). A generated or legal `.pm.json`
+document refuses it (`pages.document_shape`): generated pages never emit a
+Person and legal pages never do. It is reconciled like `displayAuthor`: `pull`
+writes `structuredDataPerson: false` for a page that omits the Person, and a
+stale value is refused with `pages.push_conflict`.
+
+These additions need a Taproot that has rolled out CLI release 0.66.0. When the
+sign-in exchange reports an older latest release, `pages push`, `plan` and
+`apply` refuse a page that would send `structuredDataPerson` or a free-form
+`displayAuthor`, and `authors add` and `authors set` refuse `--same-as` and
+`--no-same-as`, with `cli.taproot_outdated` (its `field` names the key), before
+anything is written: the older Taproot would ignore the field or, for a
+free-form display author, store it without publishing it in the page's
+structured data. Retry once the rollout finishes. A page that only declares a key it
+already holds is not refused, and a run that reports no version (a
+`TAPROOT_SITE_KEY` run never exchanges) sends as before.
 
 On a Standard site, set `articleEnd: false` in an article, recipe, album or
 place review to omit the site's article-end call to action. Use `true` or omit
@@ -1226,7 +1286,8 @@ once).
 ### Authoring feedback in 0.16.0
 
 - `pages meta set <path> --title/--description/--author` edits a `.pm.json`
-  page's title, description or author; `pull` keeps the edit until `pages push`
+  page's title, description or author (and, on a free-form page,
+  `--display-author` and `--structured-data-person`); `pull` keeps the edit until `pages push`
   sends it. Descriptions are warned about over 160 characters and refused over
   1000, here and by Taproot.
 - Generated pages (the published archive, the map, folders) pull as update-only sources
@@ -1235,6 +1296,8 @@ once).
   and `authors.json` name a member who can create pages or a site author without a
   Taproot account; `author:` front matter or `pages meta set --author` credits
   one on a page that has none, and an author is never replaced from the CLI.
+  A site author carries `--same-as` profile links, and `displayAuthor` and
+  `structuredDataPerson` choose the Person a page describes to search engines.
 - `redirects check` and `deploy --staging` report `routeCheck`, `redirects` and
   `stagingPreview` at the top level. The checks use the acknowledged stage
   and show folder sources waiting for their child move. Result paths spell

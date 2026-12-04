@@ -83,6 +83,15 @@ const FIELD_HELP = Object.freeze({
       + "the site's setting alone. Only true and false are accepted (pages.show_on_profile_invalid). The profile "
       + "changes after the page is published and its release goes live. A displayAuthor keeps a page apart entirely.",
   },
+  structuredDataPerson: {
+    type: "true or false",
+    required: false,
+    description:
+      "Omit it to keep the page's current setting. true restores the Person that describes the page's author to search "
+      + "engines, and false leaves it out; only true and false are accepted (pages.structured_data_person_invalid). A "
+      + "page with no author has no Person, so there is nothing to leave out. The visible byline does not change. "
+      + "On a place review, false describes a place review to search engines as an article.",
+  },
   articleEnd: {
     type: "true or false",
     required: false,
@@ -592,7 +601,7 @@ function typedReference(type) {
           purpose: generated
             ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
               + "are the custom ones in data."
-            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, articleEnd?, coverImageId?, tags?, data }. tags is "
+            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, data }. tags is "
               + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
               + "writes now. Title, path and description come from the manifest.",
           dataFields: Object.freeze(details.dataFields),

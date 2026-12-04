@@ -4841,7 +4841,7 @@ test("pages meta set changes a .pm.json page's description, pull keeps it, and p
   const entry = () => readWorkspaceJson(workspace, ".taproot-site-manifest.json")
     .then((manifest) => manifest.pages.find((page) => page.pageId === ABOUT_PAGE_ID));
   assert.equal((await entry()).description, "Small classes.");
-  assert.ok(progress.some((line) => line.includes("Kept the local title, path and description")));
+  assert.ok(progress.some((line) => line.includes("Kept the local page settings")));
 
   await pagesPush(
     invoke(workspace, wire, { verb: "pages push", pagePaths: ["about"], content: contentStub().module }).invocation,
@@ -4974,7 +4974,7 @@ test("a metadata-only conflict says the title, path or description moved, not th
     (error) =>
       error?.code === "pages.pull_conflict"
       && error.message.includes("pages meta set")
-      && error.message.includes("drops the local title, path and description"),
+      && error.message.includes("drops those local page settings"),
   );
   // The refusal says the site's version is preserved; it must be the new one.
   assert.equal(
@@ -5019,7 +5019,7 @@ test("a metadata edit survives a pull that cannot read the site's body (TR01194)
   await pull(invocation);
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   assert.equal(manifest.pages.find((page) => page.pageId === ABOUT_PAGE_ID).description, "Mine");
-  assert.ok(progress.some((line) => line.includes("Kept the local title, path and description")));
+  assert.ok(progress.some((line) => line.includes("Kept the local page settings")));
 });
 
 test("a site title adopted while a body edit is kept is not later read as a local edit (TR01194)", async (site) => {
@@ -5037,7 +5037,7 @@ test("a site title adopted while a body edit is kept is not later read as a loca
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
   const { invocation, progress } = invoke(workspace, wire, { verb: "pull" });
   await pull(invocation);
-  assert.ok(!progress.some((line) => line.includes("Kept the local title, path and description")));
+  assert.ok(!progress.some((line) => line.includes("Kept the local page settings")));
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   assert.equal(manifest.pages.find((page) => page.pageId === ABOUT_PAGE_ID).title, "Retitled in the app");
 });
@@ -8907,11 +8907,14 @@ function displayAuthorSite(state) {
     templateType: "TEMPLATE_TYPE_ARTICLE",
     displayAuthor: state.displayAuthor,
     excludeFromProfile: state.excludeFromProfile,
+    // Left out when the test never sets it, the way an older Taproot omits the field (TR01465).
+    omitStructuredDataPerson: state.omitStructuredDataPerson,
     ...overrides,
   });
   const store = (body) => {
     if (body.displayAuthor !== undefined) state.displayAuthor = body.displayAuthor;
     if (body.excludeFromProfile !== undefined) state.excludeFromProfile = body.excludeFromProfile;
+    if (body.omitStructuredDataPerson !== undefined) state.omitStructuredDataPerson = body.omitStructuredDataPerson;
   };
   return [
     authorsRoute(DISPLAY_AUTHORS),
@@ -8927,10 +8930,11 @@ function displayAuthorSite(state) {
         pageId: STORY_PAGE_ID,
         title: "Story",
         path: "blog/story",
-        bodyRevision: `v2:${"a".repeat(64)}`,
+        bodyRevision: `v2:${(state.revisionMark ?? "a").repeat(64)}`,
         displayAuthor: state.displayAuthor,
         excludeFromProfile: state.excludeFromProfile,
-        template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument("Once.") } },
+        omitStructuredDataPerson: state.omitStructuredDataPerson,
+        template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument(state.text ?? "Once.") } },
       }),
     },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
@@ -8941,7 +8945,7 @@ function displayAuthorSite(state) {
       reply: (call) => {
         state.created = true;
         store(call.body);
-        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile });
+        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile, omitStructuredDataPerson: state.omitStructuredDataPerson });
       },
     },
     {
@@ -8949,7 +8953,7 @@ function displayAuthorSite(state) {
       pattern: PAGE_BY_ID,
       reply: (call) => {
         store(call.body);
-        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile });
+        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile, omitStructuredDataPerson: state.omitStructuredDataPerson });
       },
     },
   ];
@@ -21033,8 +21037,9 @@ test("a free-form JSON body wrapper cannot silently drop tags", async (site) => 
   assert.deepEqual(writes(wire), []);
 });
 
-// A dropped displayAuthor would publish the page under the member's own byline (TR01402).
-for (const [key, value] of [["displayAuthor", "jane-doe"], ["showOnProfile", false]]) {
+// A dropped displayAuthor would publish the page under the member's own byline, and a dropped
+// structuredDataPerson would still publish its Person (TR01402, TR01465).
+for (const [key, value] of [["displayAuthor", "jane-doe"], ["showOnProfile", false], ["structuredDataPerson", false]]) {
   test(`a free-form JSON body wrapper cannot silently drop ${key}`, async (site) => {
     const workspace = await fixture(site, {
       ".taproot-site-manifest.json": manifestFixture([{ ...HOME_ENTRY, workspaceMode: "editable" }]),
@@ -22638,7 +22643,7 @@ test("authors list reports who can be named and refreshes authors.json without a
   const file = await readWorkspaceJson(workspace, "authors.json");
   assert.deepEqual(file, {
     siteId: SITE_ID,
-    authors: [{ handle: "jane-doe", displayName: "Jane Doe" }],
+    authors: [{ handle: "jane-doe", displayName: "Jane Doe", sameAs: [] }],
     members: [OWNER_MEMBER],
   });
   assert.equal(JSON.stringify(result).includes("jane-private"), false);
@@ -22672,11 +22677,11 @@ test("authors add folds the handle and address, creates the author, and refreshe
   assert.deepEqual(wire.matching("POST", AUTHORS).map((call) => call.body), [
     { handle: "jane-doe", displayName: "Jane Doe", email: "jane@example.com" },
   ]);
-  assert.deepEqual(run.result.author, JANE);
+  assert.deepEqual(run.result.author, { ...JANE, sameAs: [] });
   assert.equal(run.result.authorsFile, "authors.json");
   assert.match(run.result.nextStep, /author: jane-doe/u);
   assert.deepEqual((await readWorkspaceJson(workspace, "authors.json")).authors, [
-    { handle: "jane-doe", displayName: "Jane Doe" },
+    { handle: "jane-doe", displayName: "Jane Doe", sameAs: [] },
   ]);
 });
 
@@ -22798,6 +22803,8 @@ function authorsSite(initial = []) {
             else held[key] = call.body[key];
           }
           if (call.body.email !== undefined) held.hasEmail = call.body.email !== "";
+          // The wrapper's presence replaces the list and an empty list clears it (TR01465).
+          if (call.body.sameAs !== undefined) held.sameAs = call.body.sameAs.urls;
           return held;
         },
       },
@@ -22843,7 +22850,7 @@ test("authors add sends the link page, link url and image, resolving a path thro
   // authors.json is a read-only projection of what the site holds.
   const file = await readWorkspaceJson(workspace, "authors.json");
   assert.deepEqual(file.authors, [
-    { handle: "jane-doe", displayName: "Jane Doe", linkUrl: "https://example.com/jane", imageId: IMAGE_ID },
+    { handle: "jane-doe", displayName: "Jane Doe", linkUrl: "https://example.com/jane", imageId: IMAGE_ID, sameAs: [] },
   ]);
 });
 
@@ -22876,9 +22883,9 @@ test("authors set sends only what was passed and clears with the no flags", asyn
   const cleared = await set("--no-link", "--no-image", "--no-email");
   assert.equal(cleared.exitCode, 0, cleared.stderr);
   assert.deepEqual(lastBody(), { linkPageResourceId: "", linkUrl: "", imageId: "", email: "" });
-  assert.deepEqual(cleared.result.author, { handle: "jane-doe", displayName: "Jane Q. Doe", hasEmail: false });
+  assert.deepEqual(cleared.result.author, { handle: "jane-doe", displayName: "Jane Q. Doe", hasEmail: false, sameAs: [] });
   assert.deepEqual((await readWorkspaceJson(workspace, "authors.json")).authors, [
-    { handle: "jane-doe", displayName: "Jane Q. Doe" },
+    { handle: "jane-doe", displayName: "Jane Q. Doe", sameAs: [] },
   ]);
 });
 
@@ -22951,6 +22958,7 @@ test("authors set and add map the site's refusals and an unknown handle to stabl
     ["LinkUrl", "authors.link_url_invalid"],
     ["LinkPageResourceId", "authors.link_page_unknown"],
     ["ImageId", "authors.image_unknown"],
+    ["SameAs", "authors.same_as_invalid"],
     ["Deployment", "authors.deployment_refused"],
   ]) {
     const set = await cliRun(
@@ -24618,4 +24626,976 @@ test("a page naming a context only the candidate theme defines is still counted"
     assert.equal(recordFor(records, "candidate-only").usedBy.sections, 1);
   }
   assert.equal(pushed.contextUsageSkipped, undefined);
+});
+
+// ── Free-form display author and Person setting (TR01465) ────────────────
+
+/**
+ * One live free-form page whose display author and Person setting the test moves the way the app would. `legacy`
+ * answers like a Taproot that does not report the Person setting: the site still holds it, but no read names it.
+ */
+function personRoutes(state) {
+  state.title ??= "About us";
+  state.description ??= "Who we are";
+  state.path ??= "about";
+  state.body ??= paragraphDocument("Hello.");
+  const person = () => state.legacy
+    ? {}
+    : { displayAuthor: state.displayAuthor ?? "", omitStructuredDataPerson: state.omitStructuredDataPerson ?? false };
+  return [
+    authorsRoute(DISPLAY_AUTHORS),
+    {
+      method: "GET",
+      pattern: PAGES_LIST,
+      reply: () => ({
+        pages: [pageSummary({ pageId: ABOUT_PAGE_ID, bodyRevision: siteRevision(state), ...person() })],
+        nextPageToken: "",
+      }),
+    },
+    {
+      method: "GET",
+      pattern: PAGE_BY_ID,
+      reply: () => ({
+        pageId: ABOUT_PAGE_ID,
+        status: "PAGE_STATUS_PUBLISHED",
+        title: state.title,
+        shortDescription: state.description,
+        bodyRevision: siteRevision(state),
+        ...person(),
+        template: {
+          templateType: "TEMPLATE_TYPE_FREE_FORM",
+          templateVersion: "1.0",
+          freeFormData: { body: state.body },
+        },
+      }),
+    },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    {
+      method: "PATCH",
+      pattern: PAGE_BY_ID,
+      reply: (call) => {
+        state.body = call.body.template.freeFormData.body;
+        state.title = call.body.title;
+        state.description = call.body.shortDescription;
+        state.path = call.body.path;
+        if (call.body.displayAuthor !== undefined) state.displayAuthor = call.body.displayAuthor;
+        if (call.body.omitStructuredDataPerson !== undefined) {
+          state.omitStructuredDataPerson = call.body.omitStructuredDataPerson;
+        }
+        return draftSummary(call.body.pageId, call.body.path, { bodyRevision: siteRevision(state), ...person() });
+      },
+    },
+  ];
+}
+
+/** Pulls the free-form page and returns readers for its manifest entry and the local edit of its body. */
+async function pulledPersonPage(site, state) {
+  const workspace = await fixture(site);
+  const wire = api(personRoutes(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const entry = async () => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages
+    .find((page) => page.pageId === ABOUT_PAGE_ID);
+  const editBody = async (text) => {
+    const file = (await entry()).file;
+    const document_ = await readWorkspaceJson(workspace, file);
+    document_.content[0].content[0].text = text;
+    await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(`${JSON.stringify(document_)}\n`));
+  };
+  return { workspace, wire, entry, editBody };
+}
+
+const metaSet = (workspace, wire, ...options) => cliRun(workspace, ["pages", "meta", "set", "about", ...options], wire);
+
+test("a free-form page's display author and Person setting are set with pages meta set, sent by push, and then dropped from the entry when reset", async (site) => {
+  const state = {};
+  const { workspace, wire, entry } = await pulledPersonPage(site, state);
+  assert.equal((await entry()).baseline.displayAuthor, "");
+  assert.equal((await entry()).baseline.structuredDataPerson, true);
+  assert.equal(Object.hasOwn(await entry(), "displayAuthor"), false);
+  assert.equal(Object.hasOwn(await entry(), "structuredDataPerson"), false);
+
+  const set = await metaSet(workspace, wire, "--display-author", "jane-doe", "--structured-data-person", "false");
+  assert.equal(set.exitCode, 0, set.stderr);
+  assert.equal(set.result.changed, true);
+  assert.equal(set.result.page.displayAuthor, "jane-doe");
+  assert.equal(set.result.page.structuredDataPerson, false);
+  assert.equal((await metaSet(workspace, wire, "--display-author", "jane-doe")).result.changed, false);
+
+  // A pull with the site unchanged keeps the pending values, as it keeps a pending author.
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal((await entry()).displayAuthor, "jane-doe");
+  assert.equal((await entry()).structuredDataPerson, false);
+  assert.equal((await entry()).baseline.displayAuthor, "");
+
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  const sent = wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  assert.equal(sent.displayAuthor, "jane-doe");
+  assert.equal(sent.omitStructuredDataPerson, true);
+  assert.equal((await entry()).baseline.displayAuthor, "jane-doe");
+  assert.equal((await entry()).baseline.structuredDataPerson, false);
+
+  // Nothing is resent, and a pull from the site writes the same entry.
+  assert.equal((await cliRun(workspace, ["pages", "push"], wire)).exitCode, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal((await entry()).displayAuthor, "jane-doe");
+  assert.equal((await entry()).structuredDataPerson, false);
+  assert.equal((await cliRun(workspace, ["pages", "push"], wire)).exitCode, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+
+  // A clear and a restore are sent, and the entry then holds neither, so the key is the absent form again.
+  await metaSet(workspace, wire, "--display-author", "", "--structured-data-person", "true");
+  assert.equal((await cliRun(workspace, ["pages", "push"], wire)).exitCode, 0);
+  const cleared = wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  assert.equal(cleared.displayAuthor, "");
+  assert.equal(cleared.omitStructuredDataPerson, false);
+  assert.equal(Object.hasOwn(await entry(), "displayAuthor"), false);
+  assert.equal(Object.hasOwn(await entry(), "structuredDataPerson"), false);
+  assert.equal((await cliRun(workspace, ["pages", "push"], wire)).exitCode, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 2);
+});
+
+test("a pull from an older Taproot keeps a pending Person setting pending, so the next push still sends it", async (site) => {
+  const state = {};
+  const { workspace, wire, entry } = await pulledPersonPage(site, state);
+  await metaSet(workspace, wire, "--structured-data-person", "false");
+
+  // The older API reports no Person setting at all.
+  state.legacy = true;
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal((await entry()).structuredDataPerson, false);
+  assert.equal((await entry()).baseline.structuredDataPerson, true);
+
+  delete state.legacy;
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.omitStructuredDataPerson, true);
+});
+
+for (const [key, value, code] of [
+  ["structuredDataPerson", "false", "pages.structured_data_person_invalid"],
+  ["displayAuthor", "Jane-Doe", "pages.display_author_invalid"],
+]) {
+  test(`a hand-edited manifest entry with ${key} ${JSON.stringify(value)} is refused before anything is sent`, async (site) => {
+    const { workspace, wire } = await pulledPersonPage(site, {});
+    const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+    manifest.pages.find((page) => page.pageId === ABOUT_PAGE_ID)[key] = value;
+    await writeWorkspaceFile(
+      workspace.workspaceDir,
+      ".taproot-site-manifest.json",
+      Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
+    );
+
+    const refused = await cliRun(workspace, ["pages", "push"], wire);
+    assert.equal(refused.result.error.code, code, refused.stderr);
+    assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+  });
+}
+
+test("pages meta set checks the display author it is given and refuses pages that keep these in their source", async (site) => {
+  const { workspace, wire } = await pulledPersonPage(site, {});
+  const unknown = await metaSet(workspace, wire, "--display-author", "ghost-writer");
+  assert.equal(unknown.exitCode, 0, unknown.stderr);
+  assert.deepEqual(
+    unknown.result.authorWarnings.items.map(({ code, author }) => [code, author]),
+    [["pages.display_author_unverified", "ghost-writer"]],
+  );
+  assert.equal(
+    (await metaSet(workspace, wire, "--display-author", "jane-doe")).result.authorWarnings,
+    undefined,
+  );
+  const invalid = await metaSet(workspace, wire, "--display-author", "Not A Handle");
+  assert.equal(invalid.result.error.code, "pages.display_author_invalid");
+
+  // A typed Markdown page and a generated .pm.json page both get this code, before any other refusal.
+  const typed = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{
+      pageId: STORY_PAGE_ID, path: "blog/story", title: "Story", templateType: "TEMPLATE_TYPE_ARTICLE",
+      file: "pages/story.md", sourceFormat: "markdown", workspaceMode: "editable",
+    }, {
+      pageId: NEW_PAGE_ID, path: "trails", title: "Trails", templateType: "TEMPLATE_TYPE_GENERATED",
+      file: "pages/trails.pm.json", sourceFormat: "json", workspaceMode: "editable",
+    }]),
+    "pages/story.md": displayAuthorSource(""),
+  });
+  for (const [selector, option, value, words] of [
+    ["blog/story", "--display-author", "jane-doe", /source, pages\/story\.md/u],
+    ["blog/story", "--structured-data-person", "false", /source, pages\/story\.md/u],
+    ["trails", "--structured-data-person", "false", /generated page, which takes no/u],
+  ]) {
+    const refused = await cliRun(typed, ["pages", "meta", "set", selector, option, value]);
+    assert.equal(refused.result.error.code, "pages.meta_free_form_only", `${selector} ${option}`);
+    assert.match(refused.stderr, words);
+  }
+});
+
+test("a stale free-form display author is refused on push", async (site) => {
+  const state = {};
+  const { workspace, wire } = await pulledPersonPage(site, state);
+  // Someone credits the page in the app after this workspace last looked.
+  state.displayAuthor = "mary-poe";
+  await metaSet(workspace, wire, "--display-author", "jane-doe");
+  const refused = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(refused.result.error.code, "pages.push_conflict", refused.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("a pull refused for a free-form page names each changed person value, and a later site edit is still refused on push", async (site) => {
+  const state = {};
+  const { workspace, wire, entry, editBody } = await pulledPersonPage(site, state);
+  await editBody("A local edit.");
+  state.displayAuthor = "jane-doe";
+  state.omitStructuredDataPerson = true;
+
+  // The body did not move on the site, so only the person values explain the refusal.
+  const refused = await cliRun(workspace, ["pull"], wire);
+  assert.equal(refused.result.error.code, "pages.pull_conflict", refused.stderr);
+  assert.match(refused.stderr, /displayAuthor 'jane-doe'/u);
+  assert.match(refused.stderr, /structuredDataPerson false/u);
+  assert.doesNotMatch(refused.stderr, /change is in the page's title, path, or description/u);
+  const observed = await readWorkspaceJson(workspace, internalPageObservedRevisionFile(ABOUT_PAGE_ID));
+  assert.equal(observed.displayAuthor, "jane-doe");
+  assert.equal(observed.structuredDataPerson, false);
+  assert.equal((await entry()).baseline.displayAuthor, "");
+
+  // The site goes back to what the workspace last saw, but the operator was shown "jane-doe": a push that
+  // declares it is a different change than the one the refusal showed.
+  state.displayAuthor = "";
+  await metaSet(workspace, wire, "--display-author", "jane-doe");
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.result.error.code, "pages.push_conflict", pushed.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("a pull refused for a free-form body change also names the changed person value", async (site) => {
+  const state = {};
+  const { workspace, wire, editBody } = await pulledPersonPage(site, state);
+  await editBody("A local edit.");
+  state.body = paragraphDocument("A site edit.");
+  state.displayAuthor = "jane-doe";
+
+  const refused = await cliRun(workspace, ["pull"], wire);
+  assert.equal(refused.result.error.code, "pages.pull_conflict", refused.stderr);
+  assert.match(refused.stderr, /displayAuthor 'jane-doe'/u);
+});
+
+test("a refusal that showed the Person setting guards the value it showed, not the older baseline", async (site) => {
+  const state = {};
+  const { workspace, wire, editBody } = await pulledPersonPage(site, state);
+  await editBody("A local edit.");
+  // The app turns the Person off: the pull is refused and records "false".
+  state.omitStructuredDataPerson = true;
+  assert.equal((await cliRun(workspace, ["pull"], wire)).result.error.code, "pages.pull_conflict");
+  // The app turns it back on, which is the value the baseline holds, and the operator declares false.
+  state.omitStructuredDataPerson = false;
+  await metaSet(workspace, wire, "--structured-data-person", "false");
+  const refused = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(refused.result.error.code, "pages.push_conflict", refused.stderr);
+  assert.match(refused.stderr, /structuredDataPerson setting/u);
+
+  // A declared value the site already holds goes through.
+  await metaSet(workspace, wire, "--structured-data-person", "true");
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.omitStructuredDataPerson, false);
+});
+
+test("a refusal recorded against a read without the Person setting authorizes nothing for it", async (site) => {
+  const state = {};
+  const { workspace, wire, editBody } = await pulledPersonPage(site, state);
+  await editBody("A local edit.");
+  // An older Taproot reports no setting while the body moves: the refusal cannot have shown the setting.
+  state.legacy = true;
+  state.body = paragraphDocument("A site edit.");
+  assert.equal((await cliRun(workspace, ["pull"], wire)).result.error.code, "pages.pull_conflict");
+  const observed = await readWorkspaceJson(workspace, internalPageObservedRevisionFile(ABOUT_PAGE_ID));
+  assert.equal(Object.hasOwn(observed, "structuredDataPerson"), false);
+
+  state.legacy = false;
+  state.omitStructuredDataPerson = true;
+  await metaSet(workspace, wire, "--structured-data-person", "true");
+  const refused = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(refused.result.error.code, "pages.push_conflict", refused.stderr);
+  assert.match(refused.stderr, /structuredDataPerson setting/u);
+});
+
+test("in a workspace pulled before the person values, a reset is sent and a second push sends nothing", async (site) => {
+  // The site holds a credit and an opt-out, but the Taproot this workspace was pulled from reported neither.
+  const state = { legacy: true, displayAuthor: "jane-doe", omitStructuredDataPerson: true };
+  const { workspace, wire, entry } = await pulledPersonPage(site, state);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const recorded = manifest.pages.find((page) => page.pageId === ABOUT_PAGE_ID);
+  delete recorded.baseline.displayAuthor;
+  delete recorded.baseline.structuredDataPerson;
+  await writeWorkspaceJson(workspace.workspaceDir, ".taproot-site-manifest.json", manifest);
+  state.legacy = false;
+
+  await metaSet(workspace, wire, "--display-author", "", "--structured-data-person", "true");
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  const sent = wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  assert.equal(sent.displayAuthor, "");
+  assert.equal(sent.omitStructuredDataPerson, false);
+  assert.equal((await entry()).baseline.structuredDataPerson, true);
+  assert.equal((await cliRun(workspace, ["pages", "push"], wire)).exitCode, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+});
+
+test("a free-form Markdown page declares its display author and Person setting in front matter", async (site) => {
+  const state = {};
+  const markdown = (lines, body = "Hello.") =>
+    `---\ntitle: About us\npath: about\ndescription: Who we are\n${lines}---\n\n${body}\n`;
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([trackedAboutEntry()]),
+    "pages/about.md": markdown("displayAuthor: jane-doe\nstructuredDataPerson: false\n"),
+  });
+  const wire = api(personRoutes(state));
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  const sent = wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  assert.equal(sent.displayAuthor, "jane-doe");
+  assert.equal(sent.omitStructuredDataPerson, true);
+  const recorded = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages
+    .find((page) => page.pageId === ABOUT_PAGE_ID);
+  assert.equal(recorded.baseline.displayAuthor, "jane-doe");
+  assert.equal(recorded.baseline.structuredDataPerson, false);
+  assert.equal(Object.hasOwn(recorded, "displayAuthor"), false);
+
+  // The app changes the credit, and the stale local copy is refused rather than written over it.
+  state.displayAuthor = "mary-poe";
+  await writeWorkspaceFile(workspace.workspaceDir, "pages/about.md", Buffer.from(markdown('displayAuthor: ""\n', "Twice.")));
+  const refused = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(refused.result.error.code, "pages.push_conflict", refused.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+
+  for (const [line, code] of [
+    ["structuredDataPerson: maybe\n", "pages.structured_data_person_invalid"],
+    ["displayAuthor:\n", "pages.display_author_invalid"],
+  ]) {
+    await writeWorkspaceFile(workspace.workspaceDir, "pages/about.md", Buffer.from(markdown(line)));
+    const invalid = await cliRun(workspace, ["pages", "push", "--dry-run"], wire);
+    const codes = [invalid.result.error?.code, ...(invalid.result.error?.problems ?? []).map((problem) => problem.code)];
+    assert.ok(codes.includes(code), `${line}: ${codes.join()}`);
+  }
+});
+
+test("a page switched from a free-form .pm.json to Markdown stops carrying its person values", async (site) => {
+  const workspace = await fixture(site, {
+    ...REPLACED_FILE_WORKSPACE,
+    "pages/about.md": "---\ntitle: About\npath: about\n---\n\nHi.\n",
+  });
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  Object.assign(manifest.pages[0], { displayAuthor: "jane-doe", structuredDataPerson: false });
+  await writeWorkspaceJson(workspace.workspaceDir, ".taproot-site-manifest.json", manifest);
+  const wire = api(pushRoutes({ live: [pageSummary({ pageId: ABOUT_PAGE_ID, path: "about" })] }));
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: contentStub().module }).invocation);
+
+  await push();
+  const sent = wire.matching("PATCH", PAGE_BY_ID)[0].body;
+  assert.equal(Object.hasOwn(sent, "displayAuthor"), false);
+  assert.equal(Object.hasOwn(sent, "omitStructuredDataPerson"), false);
+  const entry = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(entry.file, "pages/about.md");
+  assert.equal(Object.hasOwn(entry, "displayAuthor"), false);
+  assert.equal(Object.hasOwn(entry, "structuredDataPerson"), false);
+
+  await push();
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+});
+
+test("validate reads a place review's Person setting from its declaration, else its recorded value", async (site) => {
+  const fresh = TYPED_SOURCES["pages/cafe.md"];
+  const variant = (name, extra = "") =>
+    fresh.replace("reviews/cafe", `reviews/${name}`).replace("title: Cafe", `title: Cafe${extra}`);
+  const files = wholeWorkspace({ uploaded: true, files: {
+    "pages/cafe.md": fresh,
+    "pages/declares-off.md": variant("declares-off", "\nstructuredDataPerson: false"),
+    "pages/recorded-off.md": variant("recorded-off"),
+    "pages/recorded-on.md": variant("recorded-on"),
+    "pages/declares-on.md": variant("declares-on", "\nstructuredDataPerson: true"),
+  } });
+  const templateType = "TEMPLATE_TYPE_PLACE_REVIEW";
+  const tracked = (pageId, name, structuredDataPerson) => ({
+    pageId, file: `pages/${name}.md`, title: "Cafe", path: `reviews/${name}`, templateType,
+    workspaceMode: "editable", reviewAuthorMissing: true, baseline: { structuredDataPerson },
+  });
+  files[".taproot-site-manifest.json"].pages.push(
+    // A pull recorded the opt-out, and the Markdown declares nothing: no reviewer is needed.
+    tracked(STORY_PAGE_ID, "recorded-off", false),
+    tracked(NEW_PAGE_ID, "recorded-on", true),
+    // The declaration restores the Person the site omits, so the reviewer is wanted again.
+    tracked(LEGAL_PAGE_ID, "declares-on", false),
+  );
+  const workspace = await fixture(site, files);
+  const result = await runSite(workspace, ["validate"], []);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const flagged = result.result.findings.items
+    .filter((finding) => finding.rule === "seo.place_review_author_missing")
+    .map((finding) => finding.file)
+    .sort();
+  assert.deepEqual(flagged, ["pages/cafe.md", "pages/declares-on.md", "pages/recorded-on.md"]);
+});
+
+test("validate names the display author handle a free-form page credits but authors.json lacks", async (site) => {
+  const authorsFile = { siteId: SITE_ID, authors: [{ handle: "mary-poe", displayName: "Mary Poe" }], members: [] };
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: {
+    "authors.json": authorsFile,
+    "pages/credit.md": "---\ntitle: Credit\npath: credit\ndisplayAuthor: jane-doe\n---\n\nHi.\n",
+  } }));
+  const checked = await runSite(workspace, ["validate"], []);
+  assert.equal(checked.exitCode, 0, checked.stderr);
+  assert.deepEqual(
+    checked.result.authorWarnings.items.map(({ code, file, author }) => [code, file, author]),
+    [["pages.display_author_unverified", "pages/credit.md", "jane-doe"]],
+  );
+});
+
+test("pages push reports the missing-reviewer warning for a place review it sends unless the page omits its Person", async (site) => {
+  const source = (line) => TYPED_SOURCES["pages/cafe.md"].replace("title: Cafe", `title: Cafe${line}`);
+  const templateType = "TEMPLATE_TYPE_PLACE_REVIEW";
+  const rules = (result) => result.findings?.items.map((item) => item.rule) ?? [];
+  const newPage = async (line, { dryRun }) => {
+    const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture([]), "pages/cafe.md": source(line) });
+    const wire = api(typedCreateRoutes());
+    const result = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, dryRun }).invocation);
+    return { result, wire };
+  };
+  assert.deepEqual(rules((await newPage("", { dryRun: true })).result), ["seo.place_review_author_missing"]);
+  const omitted = await newPage("\nstructuredDataPerson: false", { dryRun: false });
+  assert.deepEqual(rules(omitted.result), []);
+  assert.equal(omitted.wire.matching("POST", PAGES_COLLECTION)[0].body.omitStructuredDataPerson, true);
+
+  // A page the site already holds with its Person left out: declaring nothing keeps it out, declaring true does not.
+  const live = [pageSummary({
+    pageId: STORY_PAGE_ID, path: "reviews/cafe", title: "Cafe", templateType, omitStructuredDataPerson: true,
+  })];
+  for (const [line, expected] of [["", []], ["\nstructuredDataPerson: true", ["seo.place_review_author_missing"]]]) {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([{
+        pageId: STORY_PAGE_ID, path: "reviews/cafe", title: "Cafe", templateType,
+        file: "pages/cafe.md", sourceFormat: "markdown", workspaceMode: "editable",
+      }]),
+      "pages/cafe.md": source(line),
+    });
+    const wire = api(typedCreateRoutes(live));
+    const result = await pagesPush(
+      invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, dryRun: true }).invocation,
+    );
+    assert.deepEqual(rules(result), expected, line);
+  }
+});
+
+test("a typed page's Person setting is pulled from the site and its stale value is refused like showOnProfile", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { omitStructuredDataPerson: true };
+  const routes = displayAuthorSite(state);
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  const { file, baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(baseline.structuredDataPerson, false);
+  assert.equal((await readWorkspaceJson(workspace, file)).structuredDataPerson, false);
+
+  // The app turns the Person back on while the author edits the body: the stale value is refused.
+  state.omitStructuredDataPerson = false;
+  const document_ = await readWorkspaceJson(workspace, file);
+  document_.data.body.content[0].content[0].text = "Twice.";
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(`${JSON.stringify(document_)}\n`));
+  const pushWire = api(routes);
+  await assert.rejects(
+    pagesPush(invoke(workspace, pushWire, { verb: "pages push", content: REAL_CONTENT }).invocation),
+    (error) => error?.code === "pages.push_conflict" && error.alternatives.join() === "false,true",
+  );
+  assert.equal(pushWire.matching("PATCH", PAGE_BY_ID).length, 0);
+
+  // Taking the site's version drops the key: a pulled document names it only for a page that omits the Person.
+  await rm(workspacePath(workspace, file));
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  assert.equal("structuredDataPerson" in await readWorkspaceJson(workspace, file), false);
+  assert.equal((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.structuredDataPerson, true);
+});
+
+test("an older Taproot that does not report the Person setting leaves the source's opt-out and the baseline's value alone", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { omitStructuredDataPerson: true };
+  const routes = displayAuthorSite(state);
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+  const { file } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal((await readWorkspaceJson(workspace, file)).structuredDataPerson, false);
+
+  // The replica omits the field from the listing and from the editable read, and the body moved on the site.
+  delete state.omitStructuredDataPerson;
+  state.text = "Twice.";
+  state.revisionMark = "b";
+  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
+
+  const document_ = await readWorkspaceJson(workspace, file);
+  assert.equal(document_.data.body.content[0].content[0].text, "Twice.");
+  assert.equal(document_.structuredDataPerson, false);
+  const { baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  assert.equal(baseline.structuredDataPerson, false);
+});
+
+test("a pushed structuredDataPerson true stays in the source after a pull from an older Taproot", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { omitStructuredDataPerson: false };
+  const wire = api(displayAuthorSite(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const { file } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  const document_ = await readWorkspaceJson(workspace, file);
+  await writeWorkspaceFile(
+    workspace.workspaceDir,
+    file,
+    Buffer.from(`${JSON.stringify({ ...document_, structuredDataPerson: true }, null, 2)}\n`),
+  );
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+
+  // The replica omits the field, and the body moved on the site.
+  delete state.omitStructuredDataPerson;
+  state.text = "Twice.";
+  state.revisionMark = "b";
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+
+  const pulled = await readWorkspaceJson(workspace, file);
+  assert.equal(pulled.data.body.content[0].content[0].text, "Twice.");
+  assert.equal(pulled.structuredDataPerson, true);
+});
+
+test("an opt-out added locally and never sent survives a pull from an older Taproot and is pushed afterwards", async (site) => {
+  const workspace = await fixture(site, {});
+  const state = { omitStructuredDataPerson: false };
+  const wire = api(displayAuthorSite(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const { file } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  const document_ = await readWorkspaceJson(workspace, file);
+  await writeWorkspaceFile(
+    workspace.workspaceDir,
+    file,
+    Buffer.from(`${JSON.stringify({ ...document_, structuredDataPerson: false }, null, 2)}\n`),
+  );
+
+  // A workspace from before these baselines existed has no source hash, so pull compares the source with the
+  // fetched body directly; and the older API reports the same body and no Person setting.
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  for (const key of ["sourceHash", "sourceBodyHash", "structuredDataPerson"]) delete manifest.pages[0].baseline[key];
+  await writeWorkspaceFile(
+    workspace.workspaceDir,
+    ".taproot-site-manifest.json",
+    Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
+  );
+  delete state.omitStructuredDataPerson;
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal((await readWorkspaceJson(workspace, file)).structuredDataPerson, false);
+
+  state.omitStructuredDataPerson = false;
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.omitStructuredDataPerson, true);
+});
+
+// ── Site author profile links, the size bounds and the compatibility gate (TR01465) ──
+
+const LINKEDIN = "https://www.linkedin.com/in/jane-doe";
+const GITHUB = "https://github.com/jane-doe";
+
+test("authors set sends the profile links as a replacing list, each option on its own, and clears with --no-same-as", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const held = authorsSite([{ handle: "jane-doe", displayName: "Jane Doe", hasEmail: false, sameAs: [GITHUB] }]);
+  const wire = api(held.routes);
+  const set = (...args) => cliRun(workspace, ["authors", "set", "jane-doe", ...args], wire);
+  const lastBody = () => wire.matching("PATCH", AUTHOR_BY_HANDLE).at(-1).body;
+  const storedLinks = async () => (await readWorkspaceJson(workspace, "authors.json")).authors[0].sameAs;
+
+  // Alone, so it is not refused as nothing to change. The address is sent trimmed.
+  const alone = await set("--same-as", ` ${LINKEDIN} `);
+  assert.equal(alone.exitCode, 0, alone.stderr);
+  assert.deepEqual(lastBody(), { sameAs: { urls: [LINKEDIN] } });
+  assert.deepEqual(alone.result.author.sameAs, [LINKEDIN]);
+  assert.deepEqual(await storedLinks(), [LINKEDIN]);
+
+  // A repeated option is accepted and keeps its order; an exact repeat is dropped, keeping the first.
+  const several = await set("--same-as", GITHUB, "--same-as", LINKEDIN, "--same-as", GITHUB);
+  assert.equal(several.exitCode, 0, several.stderr);
+  assert.deepEqual(lastBody(), { sameAs: { urls: [GITHUB, LINKEDIN] } });
+  assert.deepEqual(several.result.author.sameAs, [GITHUB, LINKEDIN]);
+
+  // Ten distinct addresses are the cap; a repeat of one does not count against it.
+  const ten = Array.from({ length: 10 }, (_, index) => `https://example.com/profile-${index}`);
+  assert.equal((await set(...ten.flatMap((url) => ["--same-as", url]), "--same-as", ten[0])).exitCode, 0);
+  assert.deepEqual(lastBody().sameAs.urls, ten);
+
+  // Another option leaves the list alone: nothing about it is sent, and the result still shows it.
+  const renamed = await set("--name", "Jane Q. Doe");
+  assert.deepEqual(lastBody(), { displayName: "Jane Q. Doe" });
+  assert.deepEqual(renamed.result.author.sameAs, ten);
+
+  // Clearing sends the wrapper with no addresses, which is how the site tells a clear from "unchanged".
+  const cleared = await set("--no-same-as");
+  assert.equal(cleared.exitCode, 0, cleared.stderr);
+  assert.deepEqual(lastBody(), { sameAs: { urls: [] } });
+  assert.deepEqual(cleared.result.author.sameAs, []);
+  assert.deepEqual(await storedLinks(), []);
+});
+
+test("authors add sends the profile links in order, and a repeat compares them only when they were passed", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const created = authorsSite();
+  const add = await cliRun(
+    workspace,
+    ["authors", "add", "jane-doe", "--name", "Jane Doe", "--same-as", LINKEDIN, "--same-as", GITHUB],
+    api(created.routes),
+  );
+  assert.equal(add.exitCode, 0, add.stderr);
+  const wire = api(created.routes);
+  assert.deepEqual(created.listing.authors[0].sameAs, [LINKEDIN, GITHUB]);
+  assert.deepEqual(add.result.author.sameAs, [LINKEDIN, GITHUB]);
+
+  const taken = (author) => {
+    const held = authorsSite([author]);
+    return api([
+      ...held.routes.filter((route) => route.method !== "POST"),
+      {
+        method: "POST",
+        pattern: AUTHORS,
+        reply: () => jsonResponse(violation("HandleTaken", "A site author with that handle already exists."), 400),
+      },
+    ]);
+  };
+  const jane = { ...JANE, sameAs: [LINKEDIN, GITHUB] };
+  const repeat = (...args) => cliRun(workspace, ["authors", "add", "jane-doe", "--name", "Jane Doe", ...args], taken(jane));
+
+  // No option: the held list is left alone. The same list in the same order: a repeat of the command.
+  assert.equal((await repeat()).result.existing, true);
+  assert.equal((await repeat("--same-as", LINKEDIN, "--same-as", GITHUB)).result.existing, true);
+  // A different list, or the same addresses in another order, is refused and points at authors set.
+  for (const args of [["--same-as", LINKEDIN], ["--same-as", GITHUB, "--same-as", LINKEDIN]]) {
+    const refused = await repeat(...args);
+    assert.equal(refused.exitCode, 1, args.join(" "));
+    assert.equal(refused.result.error.code, "authors.handle_taken");
+    assert.match(refused.stderr, /profile links/u);
+    assert.match(refused.stderr, /authors set jane-doe/u);
+  }
+  assert.equal(wire.calls.length, 0);
+});
+
+test("authors refuses an unusable profile link before any request, a blank one beside a valid one included", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const wire = api(authorsSite().routes);
+  const longLink = (letter) => `https://example.com/${letter.repeat(700)}`;
+  const eleven = Array.from({ length: 11 }, (_, index) => `https://example.com/profile-${index}`);
+  const same = (...urls) => urls.flatMap((url) => ["--same-as", url]);
+  for (const [args, code, exitCode] of [
+    // Not https, with credentials, not a plain domain name, not absolute.
+    [["authors", "set", "jane-doe", ...same("http://www.linkedin.com/in/jane")], "authors.same_as_invalid", 2],
+    [["authors", "set", "jane-doe", ...same("https://user:secret@example.com/jane")], "authors.same_as_invalid", 2],
+    [["authors", "set", "jane-doe", ...same("https://localhost/jane")], "authors.same_as_invalid", 2],
+    [["authors", "set", "jane-doe", ...same("https://127.0.0.1/jane")], "authors.same_as_invalid", 2],
+    [["authors", "set", "jane-doe", ...same("linkedin.com/in/jane")], "authors.same_as_invalid", 2],
+    // Blank after trimming, even beside a valid address: clearing is --no-same-as's job.
+    [["authors", "set", "jane-doe", ...same(LINKEDIN, "   ")], "authors.same_as_invalid", 2],
+    [["authors", "set", "jane-doe", ...same("  ", LINKEDIN)], "authors.same_as_invalid", 2],
+    [["authors", "add", "jane-doe", "--name", "Jane", ...same(LINKEDIN, " ")], "authors.same_as_invalid", 2],
+    // The caps apply after exact repeats are dropped: eleven distinct addresses, and more than 2048 bytes in all.
+    [["authors", "set", "jane-doe", ...same(...eleven)], "authors.same_as_invalid", 2],
+    [["authors", "set", "jane-doe", ...same(longLink("a"), longLink("b"), longLink("c"))], "authors.same_as_invalid", 2],
+    [["authors", "add", "jane-doe", "--name", "Jane", ...same("http://example.com/jane")], "authors.same_as_invalid", 2],
+    // The two options contradict each other.
+    [["authors", "set", "jane-doe", ...same(LINKEDIN), "--no-same-as"], "authors.same_as_conflict", 2],
+  ]) {
+    const run = await cliRun(workspace, args, wire);
+    assert.equal(run.exitCode, exitCode, `${args.join(" ")}: ${run.stderr}`);
+    assert.equal(run.result.error.code, code, args.join(" "));
+    // A refused address is named by position, so a typed password never reaches stderr.
+    assert.ok(!run.stderr.includes("secret"), run.stderr);
+  }
+  assert.deepEqual(wire.calls, []);
+
+  // The bytes are the total, so two addresses that fit together are not refused.
+  const fits = await cliRun(
+    workspace,
+    ["authors", "set", "jane-doe", ...same(longLink("a"), longLink("b"))],
+    api(authorsSite([JANE]).routes),
+  );
+  assert.equal(fits.exitCode, 0, fits.stderr);
+});
+
+/** Stores a sign-in, so a run exchanges it and learns the release Taproot reports instead of using a site key. */
+async function signIn(workspace) {
+  await saveCredential(
+    { XDG_CONFIG_HOME: workspace.configHome },
+    {
+      apiOrigin: "https://app.taproot.test",
+      accountId: "eeee5555-ffff-4555-8555-aaaa55555555",
+      key: "tr_live_stored_sign_in_that_must_never_be_logged",
+      keyId: "dddd4444-eeee-4444-8444-ffff44444444",
+      keyPrefix: "tr_live_ab12cd34...",
+    },
+    { now: () => 1_700_000_000_000 },
+  );
+  return { environment: { XDG_CONFIG_HOME: workspace.configHome } };
+}
+
+/** The exchange, naming the latest CLI release Taproot reports, or none for a Taproot that predates the field. */
+function exchangeReporting(latestCliVersion) {
+  return {
+    method: "POST",
+    pattern: TOKEN_EXCHANGE,
+    reply: {
+      rawKey: EXCHANGED_KEY,
+      keyId: "cccc3333-dddd-4333-8333-eeee33333333",
+      keyPrefix: "tr_live_ex99ab88...",
+      siteId: SITE_ID,
+      expiresAt: "2026-12-31T23:59:59.000Z",
+      capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS],
+      ...(latestCliVersion === undefined ? {} : { latestCliVersion }),
+    },
+  };
+}
+
+/** What a run sent to the site apart from the sign-in exchange: any of it is a write. */
+const sentToSite = (wire) => wire.calls.filter((call) => call.method !== "GET" && !TOKEN_EXCHANGE.test(call.pathname));
+
+test("with an older Taproot reported, authors add and set refuse profile links before any write and send everything else", async (site) => {
+  const workspace = await fixture(site, BYLINE_WORKSPACE);
+  const signedIn = await signIn(workspace);
+  const held = () => [{ handle: "jane-doe", displayName: "Jane Doe", hasEmail: false }];
+  const run = (wire, verb, options) => VERB_HANDLERS[verb]({
+    ...invoke(workspace, wire, { verb, ...signedIn }).invocation,
+    authorHandle: "jane-doe",
+    ...options,
+  });
+
+  for (const [verb, options] of [
+    ["authors set", { authorSameAs: [LINKEDIN] }],
+    ["authors set", { authorNoSameAs: true }],
+    ["authors add", { authorName: "Jane Doe", authorSameAs: [LINKEDIN] }],
+  ]) {
+    const wire = api([exchangeReporting("0.65.0"), ...authorsSite(held()).routes]);
+    await assert.rejects(
+      run(wire, verb, options),
+      (error) => error?.code === "cli.taproot_outdated" && error.field === "sameAs" && error.refusalKind?.() !== "cli_outdated",
+      `${verb} ${JSON.stringify(options)}`,
+    );
+    assert.deepEqual(sentToSite(wire), []);
+  }
+
+  // Nothing about profile links is sent by a rename, so it is not refused.
+  const wire = api([exchangeReporting("0.65.0"), ...authorsSite(held()).routes]);
+  await run(wire, "authors set", { authorName: "Jane Q. Doe" });
+  assert.equal(wire.matching("PATCH", AUTHOR_BY_HANDLE).length, 1);
+
+  // A Taproot that has the release, a later one, or one that reports nothing gets the request as today.
+  for (const reported of ["0.66.0", "0.67.0", undefined]) {
+    const current = api([exchangeReporting(reported), ...authorsSite(held()).routes]);
+    await run(current, "authors set", { authorSameAs: [LINKEDIN] });
+    assert.deepEqual(current.matching("PATCH", AUTHOR_BY_HANDLE).map((call) => call.body), [{ sameAs: { urls: [LINKEDIN] } }], String(reported));
+  }
+  const withKey = api([exchangeReporting("0.65.0"), ...authorsSite(held()).routes]);
+  const keyed = await cliRun(workspace, ["authors", "set", "jane-doe", "--same-as", LINKEDIN], withKey);
+  assert.equal(keyed.exitCode, 0, keyed.stderr);
+  assert.equal(withKey.matching("PATCH", AUTHOR_BY_HANDLE).length, 1);
+});
+
+for (const [option, value, field] of [
+  ["--structured-data-person", "false", "structuredDataPerson"],
+  ["--display-author", "jane-doe", "displayAuthor"],
+]) {
+  test(`with an older Taproot reported, pages push refuses a free-form ${field} before the first write`, async (site) => {
+    const state = {};
+    const { workspace } = await pulledPersonPage(site, state);
+    const signedIn = await signIn(workspace);
+    assert.equal((await metaSet(workspace, api(personRoutes(state)), option, value)).exitCode, 0);
+
+    const older = api([exchangeReporting("0.65.0"), ...personRoutes(state)]);
+    for (const dryRun of [false, true]) {
+      await assert.rejects(
+        pagesPush(invoke(workspace, older, { verb: "pages push", content: REAL_CONTENT, dryRun, ...signedIn }).invocation),
+        (error) => error?.code === "cli.taproot_outdated" && error.field === field && error.message.includes("about"),
+      );
+    }
+    // Only the planning reads ran, and nothing changed on the site.
+    assert.deepEqual(sentToSite(older), []);
+    assert.equal(older.matching("GET", PAGES_LIST).length > 0, true);
+
+    // Taproot has the release, a later one, or reports nothing: the page is sent as today.
+    for (const reported of ["0.66.0", "0.67.0", undefined]) {
+      const fresh = {};
+      const pulled = await pulledPersonPage(site, fresh);
+      await metaSet(pulled.workspace, pulled.wire, option, value);
+      const wire = api([exchangeReporting(reported), ...personRoutes(fresh)]);
+      await pagesPush(invoke(pulled.workspace, wire, {
+        verb: "pages push", content: REAL_CONTENT, ...(await signIn(pulled.workspace)),
+      }).invocation);
+      assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1, String(reported));
+    }
+    // A run with a site key never exchanges, so it reports nothing and sends as today.
+    const keyed = await cliRun(workspace, ["pages", "push"], older);
+    assert.equal(keyed.exitCode, 0, keyed.stderr);
+    assert.equal(older.matching("PATCH", PAGE_BY_ID).length, 1);
+  });
+}
+
+test("an unchanged page that only declares a Person key is not refused by an older Taproot, but a page sent again is", async (site) => {
+  const state = {};
+  const { workspace, editBody } = await pulledPersonPage(site, state);
+  const signedIn = await signIn(workspace);
+  await metaSet(workspace, api(personRoutes(state)), "--display-author", "jane-doe", "--structured-data-person", "false");
+  const push = (wire) => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, ...signedIn }).invocation);
+  const current = api([exchangeReporting("0.66.0"), ...personRoutes(state)]);
+  await push(current);
+  assert.equal(current.matching("PATCH", PAGE_BY_ID).length, 1);
+
+  // The entry still declares both keys, but this push sends nothing for the page.
+  const older = api([exchangeReporting("0.65.0"), ...personRoutes(state)]);
+  const unchanged = await push(older);
+  assert.equal(unchanged.pages.unchanged, 1);
+  assert.deepEqual(sentToSite(older), []);
+
+  // Sent again, a page carries every key it declares, so it is refused and the message names both.
+  await editBody("A local edit.");
+  await assert.rejects(push(older), (error) => error?.code === "cli.taproot_outdated"
+    && error.field === "structuredDataPerson" && /displayAuthor/u.test(error.message));
+  assert.deepEqual(sentToSite(older), []);
+});
+
+test("with an older Taproot reported, a Markdown source's declared keys are refused on any template that sends them", async (site) => {
+  const cafe = TYPED_SOURCES["pages/cafe.md"].replace("title: Cafe", "title: Cafe\nstructuredDataPerson: false");
+  const aboutWith = (lines) => `---\ntitle: About us\npath: about\n${lines}---\n\nHi.\n`;
+  for (const [file, source, field, routes] of [
+    ["pages/about.md", aboutWith("displayAuthor: jane-doe\n"), "displayAuthor", [authorsRoute(DISPLAY_AUTHORS), ...typedCreateRoutes()]],
+    ["pages/about.md", aboutWith("structuredDataPerson: false\n"), "structuredDataPerson", typedCreateRoutes()],
+    ["pages/cafe.md", cafe, "structuredDataPerson", typedCreateRoutes()],
+  ]) {
+    const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture([]), [file]: source });
+    const signedIn = await signIn(workspace);
+    const wire = api([exchangeReporting("0.65.0"), ...routes]);
+    await assert.rejects(
+      pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, ...signedIn }).invocation),
+      (error) => error?.code === "cli.taproot_outdated" && error.field === field,
+      `${file} ${field}`,
+    );
+    assert.deepEqual(sentToSite(wire), [], `${file} ${field}`);
+  }
+
+  // A page that declares none of the new keys is sent as before.
+  const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture([]), "pages/about.md": aboutWith("") });
+  const wire = api([exchangeReporting("0.65.0"), ...typedCreateRoutes()]);
+  await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, ...(await signIn(workspace)) }).invocation);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 1);
+});
+
+test("with an older Taproot reported, plan does not list a page that would send a new field as ready, and apply uploads nothing", async (site) => {
+  const credited = "---\ntitle: About us\npath: about\ndisplayAuthor: jane-doe\n---\n\n![The studio](media/studio.png)\n";
+  // The home page and the media are pending, so apply would upload before it reached the pages.
+  const workspace = await fixture(site, wholeWorkspace({ files: { "pages/about.md": credited } }));
+  const signedIn = await signIn(workspace);
+  const site_ = (latest) => api([exchangeReporting(latest), authorsRoute(DISPLAY_AUTHORS), ...siteRoutes()]);
+  const run = (verb, wire, extra = {}) => VERB_HANDLERS[verb]({ ...invoke(workspace, wire, { verb, ...signedIn }).invocation, ...extra });
+
+  const older = site_("0.65.0");
+  const refused = await run("plan", older);
+  assert.equal(refused.ready, false);
+  assert.ok(refused.problems.some((problem) => problem.code === "cli.taproot_outdated" && problem.field === "displayAuthor"));
+  assert.equal(refused.steps.find((entry) => entry.step === "pages push").status, "blocked");
+  assert.deepEqual(sentToSite(older), []);
+
+  const ready = await run("plan", site_("0.66.0"));
+  assert.equal(ready.ready, true, JSON.stringify(ready.problems));
+  assert.equal(ready.steps.find((entry) => entry.step === "media upload").status, "ready");
+  const unreported = await run("plan", site_(undefined));
+  assert.equal(unreported.ready, true, JSON.stringify(unreported.problems));
+
+  // A plan made against a compatible Taproot and applied against an older one reports the compatibility
+  // refusal rather than a stale plan, and no media was uploaded first.
+  const stale = site_("0.65.0");
+  await assert.rejects(
+    run("apply", stale, { planHash: ready.planHash }),
+    (error) => error?.code === "cli.taproot_outdated" && error.field === "displayAuthor",
+  );
+  assert.deepEqual(sentToSite(stale), []);
+  assert.equal(stale.matching("POST", REQUEST_UPLOAD).length, 0);
+
+  // Against a Taproot that has the release the same plan applies, uploads included.
+  const current = site_("0.66.0");
+  const applied = await run("apply", current, { planHash: ready.planHash });
+  assert.deepEqual(
+    applied.applied.map((entry) => entry.step).filter((step) => step === "media upload" || step === "pages push"),
+    ["media upload", "pages push"],
+  );
+  assert.equal(current.matching("POST", REQUEST_UPLOAD).length, 1);
+  assert.equal(current.matching("POST", PAGES_COLLECTION).length, 1);
+  assert.equal(current.matching("POST", PAGES_COLLECTION)[0].body.displayAuthor, "jane-doe");
+});
+
+/** One site author whose byline link and profile links fill their bounds with multi-byte characters. */
+function wideAuthor(number) {
+  const prefix = "https://example.com/";
+  return {
+    handle: `author-${String(number).padStart(3, "0")}`,
+    displayName: `Author ${number}`,
+    hasEmail: false,
+    // 2048 characters: the longest byline link the site stores, and three UTF-8 bytes for every one after the host.
+    linkUrl: `${prefix}${"語".repeat(2048 - prefix.length)}`,
+    // 2048 bytes: the profile-link byte cap, in one address.
+    sameAs: [`${prefix}${"語".repeat(675)}abc`],
+  };
+}
+
+test("a listing and an authors.json past 1 MiB are read in full, and validate reads the file back", async (site) => {
+  const files = wholeWorkspace({
+    uploaded: true,
+    files: {
+      "pages/known.md": "---\ntitle: Known\npath: known\ndisplayAuthor: author-007\n---\n\nHi.\n",
+      "pages/absent.md": "---\ntitle: Absent\npath: absent\ndisplayAuthor: ghost-writer\n---\n\nHi.\n",
+    },
+  });
+  const workspace = await fixture(site, files);
+  const listing = { authors: Array.from({ length: 200 }, (_, index) => wideAuthor(index + 1)), members: [] };
+  assert.equal(Buffer.byteLength(listing.authors[0].sameAs[0], "utf8"), 2048);
+  const wire = api([authorsRoute(listing)]);
+  // The response is past the ordinary 1 MiB bound; the listing's own bound reads it.
+  assert.ok(Buffer.byteLength(JSON.stringify(listing), "utf8") > 1024 * 1024);
+
+  const result = await VERB_HANDLERS["authors list"](invoke(workspace, wire, { verb: "authors list" }).invocation);
+
+  assert.equal(result.authors.total, 200);
+  const written = await stat(workspacePath(workspace, "authors.json"));
+  assert.ok(written.size > 1024 * 1024, `authors.json is ${written.size} bytes`);
+  const file = await readWorkspaceJson(workspace, "authors.json", WORKSPACE_LIMITS.authorsBytes);
+  assert.deepEqual(file.authors[199].sameAs, listing.authors[199].sameAs);
+
+  // An unread file would report both handles or neither: only the absent one is unverified.
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  assert.deepEqual(
+    validated.result.authorWarnings.items.map(({ code, file: source, author }) => [code, source, author]),
+    [["pages.display_author_unverified", "pages/absent.md", "ghost-writer"]],
+  );
+});
+
+test("authors list stays under the result bound with every author's profile links, and points at authors.json", async (site) => {
+  const workspace = await fixture(site);
+  const links = Array.from({ length: 4 }, (_, index) => `https://example.com/${String(index).repeat(500)}`);
+  const listing = {
+    authors: Array.from({ length: 200 }, (_, index) => ({
+      handle: `author-${index + 1}`,
+      displayName: `Author ${index + 1}`,
+      hasEmail: false,
+      linkUrl: `https://example.com/author-${index + 1}`,
+      sameAs: links,
+    })),
+    members: [OWNER_MEMBER],
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(listing), "utf8") > LIMITS.githubOutputBytes);
+
+  const run = await cliRun(workspace, ["authors", "list"], api([authorsRoute(listing)]));
+
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.ok(Buffer.byteLength(JSON.stringify(run.result), "utf8") < LIMITS.githubOutputBytes);
+  assert.equal(run.result.authors.total, 200);
+  assert.equal(run.result.authors.items.some((author) => Object.hasOwn(author, "sameAs")), false);
+  assert.equal(run.result.sameAsFile, "authors.json");
+  const file = await readWorkspaceJson(workspace, "authors.json");
+  assert.deepEqual(file.authors.map((author) => author.sameAs.length), Array(200).fill(4));
 });

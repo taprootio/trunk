@@ -62,13 +62,20 @@ export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "descrip
 /**
  * The page-level fields the other templates add. A free-form page's source is
  * its bare document, which has nowhere to carry them, so it does not accept
- * them.
+ * them, except the two person fields below (TR01465).
  */
-const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImage", "tags"]);
+const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "displayAuthor", "showOnProfile", "structuredDataPerson", "articleEnd", "coverImage", "tags"]);
+
+/**
+ * The page metadata a free-form page may carry beside `author` (TR01465): who its structured data credits, and
+ * whether it names a Person at all. Like `author`, they live in the front matter or, for a .pm.json page, in the
+ * workspace manifest entry, never in the bare document.
+ */
+const FREE_FORM_PERSON_KEYS = Object.freeze(["displayAuthor", "structuredDataPerson"]);
 
 /** Front-matter fields only one template accepts. Others are refused for it. */
 const TEMPLATE_FRONT_MATTER_KEYS = Object.freeze({
-  [TEMPLATE_FREE_FORM]: Object.freeze([]),
+  [TEMPLATE_FREE_FORM]: FREE_FORM_PERSON_KEYS,
   // `place` is the Taproot place id an article or album is about (TR01003).
   [TEMPLATE_ARTICLE]: Object.freeze([...TYPED_PAGE_FRONT_MATTER_KEYS, "place"]),
   [TEMPLATE_RECIPE]: Object.freeze([
@@ -433,6 +440,35 @@ export function requireShowOnProfile(value, file, { fromText = false } = {}) {
   );
 }
 
+/**
+ * Whether the page names its author as a Person in its structured data (TR01465): the literal `true` or `false`,
+ * read the way `requireShowOnProfile` reads its flag, so a typo never leaves a Person published that the author
+ * meant to leave out.
+ */
+export function requireStructuredDataPerson(value, file, { fromText = false } = {}) {
+  if (typeof value === "boolean") return value;
+  if (fromText && (value === "true" || value === "false")) return value === "true";
+  throw fail(
+    "pages.structured_data_person_invalid",
+    `'${file}' declares structuredDataPerson ${typeof value === "string" ? `'${value.slice(0, 80)}'` : "with a value"}, which is `
+      + `not ${fromText ? "true or false" : "a JSON boolean (true or false)"}.`,
+    file,
+  );
+}
+
+/** The free-form person fields a front-matter block declares, checked; absent ones stay absent. */
+export function freeFormPersonFromFields(fields, file) {
+  return definedEntries([
+    ["displayAuthor", fields.has("displayAuthor") ? requireDisplayAuthor(fields.get("displayAuthor"), file) : undefined],
+    [
+      "structuredDataPerson",
+      fields.has("structuredDataPerson")
+        ? requireStructuredDataPerson(fields.get("structuredDataPerson"), file, { fromText: true })
+        : undefined,
+    ],
+  ]);
+}
+
 // ── Canonical data per template ──────────────────────────────────────────────
 
 const INGREDIENT_KEYS = ["rawText", "quantity", "unit", "name", "parsed"];
@@ -689,12 +725,13 @@ function canonicalSourceData(template, data, file) {
  * The canonical workspace document for a typed page, with keys in one fixed
  * order. The order is part of the byte-stability contract.
  */
-function typedDocument(template, { displayDate, displayAuthor, showOnProfile, articleEnd, coverImageId, tags, data }) {
+function typedDocument(template, { displayDate, displayAuthor, showOnProfile, structuredDataPerson, articleEnd, coverImageId, tags, data }) {
   return {
     template,
     ...(displayDate === undefined ? {} : { displayDate }),
     ...(displayAuthor === undefined ? {} : { displayAuthor }),
     ...(showOnProfile === undefined ? {} : { showOnProfile }),
+    ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
     ...(articleEnd === undefined ? {} : { articleEnd }),
     ...(coverImageId === undefined ? {} : { coverImageId }),
     ...(tags === undefined ? {} : { tags }),
@@ -704,7 +741,7 @@ function typedDocument(template, { displayDate, displayAuthor, showOnProfile, ar
 
 /** Validates a parsed `.pm.json` that declares a template, and returns its canonical form. */
 export function typedDocumentFromJson(parsed, file) {
-  requireKeys(parsed, ["template", "displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImageId", "tags", "data"], file, "document");
+  requireKeys(parsed, ["template", "displayDate", "displayAuthor", "showOnProfile", "structuredDataPerson", "articleEnd", "coverImageId", "tags", "data"], file, "document");
   const template = requireTemplateName(parsed.template, file);
   const articleEnd = Object.hasOwn(parsed, "articleEnd")
     ? requireArticleEnd(template, parsed.articleEnd, file)
@@ -718,10 +755,10 @@ export function typedDocumentFromJson(parsed, file) {
       file,
     );
   }
-  if ((template === TEMPLATE_GENERATED || template === TEMPLATE_LEGAL) && (parsed.displayDate !== undefined || parsed.displayAuthor !== undefined || parsed.showOnProfile !== undefined || parsed.coverImageId !== undefined)) {
+  if ((template === TEMPLATE_GENERATED || template === TEMPLATE_LEGAL) && (parsed.displayDate !== undefined || parsed.displayAuthor !== undefined || parsed.showOnProfile !== undefined || parsed.structuredDataPerson !== undefined || parsed.coverImageId !== undefined)) {
     throw fail(
       "pages.document_shape",
-      `'${file}' is a ${template} page, which has no displayDate, displayAuthor, showOnProfile or coverImageId of its own: its document is `
+      `'${file}' is a ${template} page, which has no displayDate, displayAuthor, showOnProfile, structuredDataPerson or coverImageId of its own: its document is `
         + "{ template, data }.",
       file,
     );
@@ -729,6 +766,9 @@ export function typedDocumentFromJson(parsed, file) {
   const displayDate = parsed.displayDate === undefined ? undefined : requireDisplayDate(parsed.displayDate, file);
   const displayAuthor = parsed.displayAuthor === undefined ? undefined : requireDisplayAuthor(parsed.displayAuthor, file);
   const showOnProfile = parsed.showOnProfile === undefined ? undefined : requireShowOnProfile(parsed.showOnProfile, file);
+  const structuredDataPerson = parsed.structuredDataPerson === undefined
+    ? undefined
+    : requireStructuredDataPerson(parsed.structuredDataPerson, file);
   let coverImageId;
   if (parsed.coverImageId !== undefined) {
     coverImageId = parsed.coverImageId === "" ? "" : requireIdentifier(parsed.coverImageId, file, "coverImageId");
@@ -737,6 +777,7 @@ export function typedDocumentFromJson(parsed, file) {
     displayDate,
     displayAuthor,
     showOnProfile,
+    structuredDataPerson,
     articleEnd,
     coverImageId,
     tags,
@@ -854,6 +895,8 @@ export function workspaceDocumentFromPage(page, listedTemplateType) {
       : undefined,
     // Written only when the page is kept off its author's profile, as the date is written only when there is one.
     showOnProfile: !generated && page.showOnProfile === false ? false : undefined,
+    // Written only when the page leaves its Person out. A read that says nothing (an older replica) writes nothing.
+    structuredDataPerson: !generated && page.structuredDataPerson === false ? false : undefined,
     articleEnd: supportsArticleEnd(name) && page.articleEnd === false ? false : undefined,
     coverImageId: !generated && typeof page.coverImageId === "string" && page.coverImageId !== ""
       ? page.coverImageId
@@ -892,9 +935,33 @@ export function sentDisplayDate(wireType) {
   return name !== undefined && name !== TEMPLATE_FREE_FORM && name !== TEMPLATE_GENERATED && name !== TEMPLATE_LEGAL;
 }
 
-/** `displayAuthor` and `showOnProfile` travel with the same four byline templates as `displayDate` (TR01402, TR01403). */
-export const sentDisplayAuthor = sentDisplayDate;
+/** `showOnProfile` travels with the same four byline templates as `displayDate` (TR01403). */
 export const sentShowOnProfile = sentDisplayDate;
+
+/**
+ * `displayAuthor` and `structuredDataPerson` travel with the four byline templates and with free-form pages, whose
+ * page metadata lives outside the document (TR01402, TR01465). The one predicate for both keys.
+ */
+export function sentDisplayAuthor(wireType) {
+  return sentDisplayDate(wireType) || templateNameForWireType(wireType) === TEMPLATE_FREE_FORM;
+}
+export const sentStructuredDataPerson = sentDisplayAuthor;
+
+/** Whether this wire template type is a free-form page. */
+export function isFreeFormTemplateType(wireType) {
+  return templateNameForWireType(wireType) === TEMPLATE_FREE_FORM;
+}
+
+/**
+ * The document with its `structuredDataPerson` set (or dropped, when `undefined`) in the canonical key position. A
+ * pull against a replica that does not report the setting uses it to keep the source's own value (TR01465).
+ */
+export function withStructuredDataPerson(document_, structuredDataPerson) {
+  const { template, displayDate, displayAuthor, showOnProfile, articleEnd, coverImageId, tags, data } = document_;
+  return typedDocument(template, {
+    displayDate, displayAuthor, showOnProfile, structuredDataPerson, articleEnd, coverImageId, tags, data,
+  });
+}
 
 // The nodes the API accepts in an album or recipe introduction
 // (`MembershipTermsDocumentRules.AllowedNodeTypes`). A page body accepts
@@ -1089,13 +1156,23 @@ export function wireTemplate(document_) {
 /**
  * The page-level fields beside the template. Omitted means "leave as it is" on
  * an update, and an empty string means "clear", which is what the API does.
+ * A free-form document carries none, so its person fields come from the page's
+ * source metadata (`freeFormPerson`: the front matter or the manifest entry).
  */
-export function wirePageFields(document_) {
-  if ([TEMPLATE_FREE_FORM, TEMPLATE_LEGAL].includes(documentTemplate(document_))) return {};
+export function wirePageFields(document_, freeFormPerson = {}) {
+  const template = documentTemplate(document_);
+  if (template === TEMPLATE_LEGAL) return {};
+  if (template === TEMPLATE_FREE_FORM) {
+    return definedEntries([
+      ["displayAuthor", freeFormPerson.displayAuthor],
+      ["structuredDataPerson", freeFormPerson.structuredDataPerson],
+    ]);
+  }
   return definedEntries([
     ["displayDate", document_.displayDate],
     ["displayAuthor", document_.displayAuthor],
     ["showOnProfile", document_.showOnProfile],
+    ["structuredDataPerson", document_.structuredDataPerson],
     ["coverImageId", document_.coverImageId],
   ]);
 }
@@ -1365,6 +1442,9 @@ export async function typedDocumentFromMarkdown({
   const showOnProfile = fields.has("showOnProfile")
     ? requireShowOnProfile(fields.get("showOnProfile"), file, { fromText: true })
     : undefined;
+  const structuredDataPerson = fields.has("structuredDataPerson")
+    ? requireStructuredDataPerson(fields.get("structuredDataPerson"), file, { fromText: true })
+    : undefined;
   let coverImageId;
   if (fields.has("coverImage")) {
     const reference = fields.get("coverImage");
@@ -1408,7 +1488,7 @@ export async function typedDocumentFromMarkdown({
   return typedDocumentFromJson(
     {
       template,
-      ...definedEntries([["displayDate", displayDate], ["displayAuthor", displayAuthor], ["showOnProfile", showOnProfile], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["tags", tags]]),
+      ...definedEntries([["displayDate", displayDate], ["displayAuthor", displayAuthor], ["showOnProfile", showOnProfile], ["structuredDataPerson", structuredDataPerson], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["tags", tags]]),
       data: withoutUndefined(data),
     },
     file,

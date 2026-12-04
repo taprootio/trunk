@@ -349,7 +349,9 @@ async function openStoredSiteSession(invocation, { environment, apiBaseUrl, conf
       siteId: config.siteId,
       surface: config.authoringSurface,
       platform: UNKNOWN_PLATFORM,
-      release: UNKNOWN_CLI_RELEASE,
+      // `apply` hands each step the client its own exchange produced, with the release that exchange reported, so
+      // the step neither loses the compatibility gate's evidence nor exchanges again (TR01465).
+      release: invocation.release ?? UNKNOWN_CLI_RELEASE,
       now,
       onProgress,
     };

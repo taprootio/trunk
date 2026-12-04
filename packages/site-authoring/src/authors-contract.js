@@ -1,4 +1,5 @@
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
+import { isSocialLinkUrl, trimSocialLinkInput } from "./social-link-url.js";
 
 /**
  * Who a page can be credited to (TR01196).
@@ -21,6 +22,10 @@ export const AUTHOR_HANDLE_MAXIMUM_LENGTH = 64;
 export const AUTHOR_DISPLAY_NAME_MAXIMUM_LENGTH = 256;
 export const AUTHOR_EMAIL_MAXIMUM_LENGTH = 320;
 export const AUTHOR_LINK_URL_MAXIMUM_LENGTH = 2048;
+// The site's own bounds on a site author's profile links (`SiteAuthorRules`): real profile addresses are tens of
+// characters, and the byte cap bounds what the list adds to the listing and authors.json (TR01465).
+export const AUTHOR_SAME_AS_MAXIMUM_ENTRIES = 10;
+export const AUTHOR_SAME_AS_MAXIMUM_BYTES = 2048;
 
 const HANDLE = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 // Deliberately loose: the site canonicalizes and decides. This only tells an
@@ -98,6 +103,9 @@ export function normalizeAuthorListing(value) {
         ? { linkUrl: raw.linkUrl }
         : {}),
       ...(isCanonicalUuid(raw.imageId) ? { imageId: raw.imageId } : {}),
+      // ProtoJSON leaves out an empty list, so absent and empty read the same.
+      sameAs: (Array.isArray(raw.sameAs) ? raw.sameAs : [])
+        .filter((url) => typeof url === "string" && url !== "" && url.length <= AUTHOR_LINK_URL_MAXIMUM_LENGTH),
     });
   }
   const members = [];
@@ -117,17 +125,20 @@ export function normalizeAuthorListing(value) {
  * address: it is private to the site and nothing local needs it. Members carry
  * theirs, because that is how a page names them. A byline link and image are
  * recorded only for an author who has one (TR01401); the file stays a
- * read-only projection of the site.
+ * read-only projection of the site. The profile links are listed for every
+ * author, an empty array when there are none, because `authors list` leaves
+ * them out of its result and this file is where to read them (TR01465).
  */
 export function projectAuthorsForWorkspace(siteId, listing) {
   return {
     siteId,
-    authors: listing.authors.map(({ handle, displayName, linkPageResourceId, linkUrl, imageId }) => ({
+    authors: listing.authors.map(({ handle, displayName, linkPageResourceId, linkUrl, imageId, sameAs }) => ({
       handle,
       displayName,
       ...(linkPageResourceId === undefined ? {} : { linkPageResourceId }),
       ...(linkUrl === undefined ? {} : { linkUrl }),
       ...(imageId === undefined ? {} : { imageId }),
+      sameAs: sameAs ?? [],
     })),
     members: listing.members.map(({ email, displayName }) => ({ email, displayName })),
   };
@@ -202,6 +213,9 @@ export function requireConsistentAuthorOptions(options, { set }) {
   if (options.authorNoEmail === true && options.authorEmail !== undefined) {
     throw usage("authors.email_conflict", "--no-email cannot be used with --email.");
   }
+  if (options.authorNoSameAs === true && options.authorSameAs !== undefined) {
+    throw usage("authors.same_as_conflict", "--no-same-as cannot be used with --same-as.");
+  }
   if (set && ![
     options.authorName,
     options.authorEmail,
@@ -211,20 +225,60 @@ export function requireConsistentAuthorOptions(options, { set }) {
     options.authorNoLink,
     options.authorNoImage,
     options.authorNoEmail,
+    options.authorSameAs,
+    options.authorNoSameAs,
   ].some((value) => value !== undefined && value !== false)) {
     throw usage(
       "authors.set_empty",
       "authors set needs something to change: --name, --email, --no-email, --link-page, --link-url, --no-link, "
-        + "--image or --no-image.",
+        + "--image, --no-image, --same-as or --no-same-as.",
     );
   }
 }
 
 /**
+ * The profile links the options name, as the list the site takes, or a refusal before any request.
+ *
+ * The site's rule (`SiteAuthorRules`), in its order: trim each entry, refuse one that is blank (a person who
+ * means to clear the list says `--no-same-as`, so a blank value is a mistake here; only a direct API caller has
+ * blanks dropped), refuse any the social-link rule refuses, drop exact repeats keeping the first, then refuse more
+ * than {@link AUTHOR_SAME_AS_MAXIMUM_ENTRIES} entries or {@link AUTHOR_SAME_AS_MAXIMUM_BYTES} UTF-8 bytes in all.
+ * The rule is the one profile links already use, so the CLI, the app and the site agree.
+ */
+export function requireSameAsList(values) {
+  const refuse = (message) =>
+    new SiteAuthoringError("authors.same_as_invalid", message, { field: "same-as", exitCode: 2 });
+  const urls = [];
+  for (const [index, value] of values.entries()) {
+    const url = trimSocialLinkInput(value);
+    if (url === "") {
+      throw refuse("--same-as needs an https address. Use --no-same-as to remove the profile links.");
+    }
+    if (!isSocialLinkUrl(url)) {
+      // Named by position, not echoed: a refused address can hold a username and password, and stderr is often
+      // kept in CI logs.
+      throw refuse(
+        `--same-as number ${index + 1} is not a profile link. Give an absolute https address to a plain domain `
+          + "name with no username or password, such as https://www.linkedin.com/in/jane-doe.",
+      );
+    }
+    if (!urls.includes(url)) urls.push(url);
+  }
+  if (urls.length > AUTHOR_SAME_AS_MAXIMUM_ENTRIES) {
+    throw refuse(`A site author can have at most ${AUTHOR_SAME_AS_MAXIMUM_ENTRIES} profile links.`);
+  }
+  if (urls.reduce((total, url) => total + Buffer.byteLength(url, "utf8"), 0) > AUTHOR_SAME_AS_MAXIMUM_BYTES) {
+    throw refuse(`The profile links together can be at most ${AUTHOR_SAME_AS_MAXIMUM_BYTES} bytes.`);
+  }
+  return urls;
+}
+
+/**
  * Whether a held author already has what an `authors add` repeat asked for. The
  * name is always compared; a link or image only when its flag was passed, so a
- * script that re-runs after someone added a link still succeeds. Returns the
- * names of the values that differ.
+ * script that re-runs after someone added a link still succeeds. The profile
+ * links are compared in order, as the site stores them. Returns the names of
+ * the values that differ.
  */
 export function differingAuthorValues(held, wanted) {
   const differs = [];
@@ -234,5 +288,8 @@ export function differingAuthorValues(held, wanted) {
   }
   if (wanted.linkUrl !== undefined && held.linkUrl !== wanted.linkUrl) differs.push("link");
   if (wanted.imageId !== undefined && held.imageId !== wanted.imageId) differs.push("image");
+  if (wanted.sameAs !== undefined && JSON.stringify(held.sameAs ?? []) !== JSON.stringify(wanted.sameAs)) {
+    differs.push("profile links");
+  }
   return [...new Set(differs)];
 }

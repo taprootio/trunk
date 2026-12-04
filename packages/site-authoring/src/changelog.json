@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.66.0",
+      "note": "A free-form page can name a display author, an article, album, recipe, place review or free-form page can leave its author out of its structured data, and a site author can list profile links.",
+      "behavior": [
+        "Free-form pages take displayAuthor (a site author's handle; \"\" clears it) in Markdown front matter, or in the manifest entry of a .pm.json page set with pages meta set <path> --display-author <handle>. The page still shows no byline; the person becomes its author in the page's structured data, with the author's link and image. The same rules as a byline template's displayAuthor apply (pages.display_author_invalid, pages.display_author_unverified, pages.display_author_unknown).",
+        "structuredDataPerson (true or false) on an article, album, recipe, place review or free-form page: false leaves the Person out of the page's structured data and true restores it. A place review that omits it is described to search engines as an article, and its missing-reviewer warning no longer applies. Typed pages carry it beside showOnProfile in front matter or the .pm.json document; a free-form page carries it like displayAuthor, with pages meta set <path> --structured-data-person <true|false>. A generated or legal .pm.json document refuses it (pages.document_shape), and pages meta set refuses both options on any page that is not free-form (pages.meta_free_form_only).",
+        "pull records the site's displayAuthor and structuredDataPerson for free-form pages, and pages push refuses a value the site changed since the last pull (pages.push_conflict). A pull refused over a free-form page names each changed value.",
+        "authors add and authors set take --same-as <url>, repeated for each profile (https addresses, up to 10, 2048 bytes in all, kept in order; authors.same_as_invalid), and authors set takes --no-same-as. Each credited page that keeps its Person publishes them as the Person's sameAs. authors.json lists sameAs for every author; authors list leaves the lists out of its result, and its response and authors.json may now be up to 8 MiB.",
+        "A run whose sign-in exchange reports an older Taproot refuses to send the new fields, before the first write: pages push, plan and apply for a page that would send structuredDataPerson or a free-form displayAuthor, and authors add and set with --same-as or --no-same-as, fail with cli.taproot_outdated and name the field. Retry once Taproot has rolled out this release. A run that reports no version sends as before.",
+        "help page free-form and help pages describe the new keys, and the authors add and authors set help name --same-as and --no-same-as.",
+        "The help reference version is 91."
+      ],
+      "help": ["pages", "page"]
+    },
+    {
       "version": "0.65.0",
       "note": "Tables wrap inside their well and stack into labelled cards on a phone, and with Espalier 7.14.0 a theme styles the table frame, body grid and header lines separately.",
       "behavior": [

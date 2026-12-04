@@ -74,7 +74,7 @@ export function authorWarnings(pages, onProgress) {
   for (const page of pages ?? []) {
     for (const [flag, code, label, name] of [
       [page.authorUnverified, PAGE_AUTHOR_UNVERIFIED, "author", page.author],
-      [page.displayAuthorUnverified, PAGE_DISPLAY_AUTHOR_UNVERIFIED, "displayAuthor", page.document?.displayAuthor],
+      [page.displayAuthorUnverified, PAGE_DISPLAY_AUTHOR_UNVERIFIED, "displayAuthor", page.declaredPerson?.displayAuthor ?? page.document?.displayAuthor],
     ]) {
       if (flag !== true) continue;
       const item = { code, file: page.file, path: displayPagePath(page.pagePath ?? page.path), author: name };

@@ -293,6 +293,11 @@ export const LIMITS = Object.freeze({
   // entries with long absolute targets. Sized with its workspace file
   // (WORKSPACE_LIMITS.redirectsBytes).
   redirectMapResponseBytes: 8 * 1024 * 1024,
+  // The author listing carries every site author's byline link and profile links. Two hundred authors with a
+  // 2048-character link and a full profile-link list come to under 5 MiB even with every character escaped as
+  // \uXXXX, which passes the ordinary bound (TR01465). Sized with its workspace file
+  // (WORKSPACE_LIMITS.authorsBytes); the transport allows up to the redirect map's bound.
+  authorListingResponseBytes: 8 * 1024 * 1024,
   requestMilliseconds: 60_000,
   uploadMilliseconds: 5 * 60_000,
   // A video is up to the licence's upload cap (at most 250 MB) over one PUT, which

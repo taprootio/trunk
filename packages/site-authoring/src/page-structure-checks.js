@@ -346,7 +346,7 @@ function collectFindings(page) {
     if (title && description && title === description) {
         findings.push({ ruleId: RULE_DESCRIPTION_MATCHES_TITLE, severity: "warning", subject: "", detail: "" });
     }
-    if (page.reviewAuthorMissing === true) {
+    if (page.reviewAuthorMissing === true && page.structuredDataPersonOmitted !== true) {
         findings.push({ ruleId: RULE_PLACE_REVIEW_AUTHOR_MISSING, severity: "warning", subject: "", detail: "" });
     }
     if (page.freeForm && page.hasCover === false) {

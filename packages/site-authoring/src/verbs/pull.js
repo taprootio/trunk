@@ -64,6 +64,7 @@ import { MARKETING_MANIFEST_KEY } from "../marketing-workspace.js";
 import {
   generatedIdentity,
   legalIdentity,
+  isFreeFormTemplateType,
   isLegalTemplateType,
   isAuthorableTemplateType,
   isGeneratedTemplateType,
@@ -71,8 +72,10 @@ import {
   sentDisplayAuthor,
   sentDisplayDate,
   sentShowOnProfile,
+  sentStructuredDataPerson,
   supportsAuthoredTagWireType,
   TEMPLATE_LEGAL,
+  withStructuredDataPerson,
   workspaceDocumentFromPage,
 } from "../typed-pages.js";
 import {
@@ -92,6 +95,7 @@ import {
   normalizePagePath,
   PAGE_SOURCE_EXTENSIONS,
   pageContentKey,
+  pageEntryMetadata,
   PAGE_SOURCE_FORMAT_MARKDOWN,
   PAGE_WORKSPACE_MODE_EDITABLE,
   PAGE_WORKSPACE_MODE_METADATA_ONLY,
@@ -176,8 +180,9 @@ function retiredSourceRecords(value) {
 }
 
 /**
- * Whether a .pm.json page's title, path or description in the manifest moved
- * since the last pull or push agreed on them (`pages meta set`, TR01194). The
+ * Whether a .pm.json page's settings in the manifest (title, path, description,
+ * and a free-form page's display author and Person setting) moved since the
+ * last pull or push agreed on them (`pages meta set`, TR01194, TR01465). The
  * recorded content key covers exactly those and the source bytes.
  */
 function metadataEditedLocally(source, templateType) {
@@ -232,7 +237,8 @@ function pullConflict(conflicts) {
   const selector = first.pagePath || "/";
   const remaining = conflicts.length - 1;
   const local = first.metadataOnly
-    ? " and this workspace's title, path or description for it (pages meta set)"
+    ? " and this workspace's local page settings for it (title, path, description, display author or Person "
+      + "setting; pages meta set)"
     : first.localChanged
     ? " and in this workspace"
     : "";
@@ -243,12 +249,12 @@ function pullConflict(conflicts) {
       + `was changed, and the site's version is preserved at '${first.baselineFile}'. Either run `
       + `'taproot-site pages push ${selector}' to make the site match '${first.file}', or delete '${first.file}' `
       + `and pull again to adopt the site's version as this page's source`
-      + (first.metadataOnly ? ", which also drops the local title, path and description." : ".")
+      + (first.metadataOnly ? ", which also drops those local page settings." : ".")
       + (remaining > 0 ? ` ${remaining} other tracked page(s) are in the same state.` : "")
       // Last, so the diagnostic bounds itself: the message is cut at
       // LIMITS.diagnosticScalars, and twenty long paths must never cut off the
       // recovery the refusal exists to state.
-      + ` ${describeDifferenceSummary(first.differences)}`,
+      + ` ${describeDifferenceSummary(first.differences, first.changedPersonValues)}`,
     { field: first.file, alternatives: conflicts.map((entry) => entry.file) },
     // Deliberately not `?? []`: an empty list is the claim "compared, and the
     // body is identical", which is what an agent reads as "look at the title,
@@ -266,17 +272,22 @@ function pullConflict(conflicts) {
  * anything — the revision already did — but they are what tells an operator
  * whether the site gained real content or merely a new signed URL.
  */
-function describeDifferenceSummary(differences) {
+function describeDifferenceSummary(differences, changedPersonValues = []) {
+  // A free-form page's display author and Person setting are not in its document, so they are named here (TR01465).
+  const named = changedPersonValues.length === 0 ? "" : `The site now has ${changedPersonValues.join(" and ")}. `;
   if (differences === undefined) {
-    return "This workspace kept no copy of the site's previous version, so there is nothing to compare it against.";
+    return `${named}This workspace kept no copy of the site's previous version, so there is nothing to compare it against.`;
   }
   if (differences.paths.length === 0) {
-    return differences.truncated
-      ? "The two documents were too large to compare completely; no difference was found in the part compared."
-      : "The site's document is identical to the copy this workspace last reconciled with, so the change is in the "
-        + "page's title, path, or description rather than its body.";
+    if (differences.truncated) {
+      return `${named}The two documents were too large to compare completely; no difference was found in the part compared.`;
+    }
+    return named === ""
+      ? "The site's document is identical to the copy this workspace last reconciled with, so the change is in the "
+        + "page's settings, such as its title, path or description, rather than its body."
+      : `${named}The site's document is identical to the copy this workspace last reconciled with.`;
   }
-  return `Differs at: ${differences.paths.join(", ")}${differences.truncated ? ", and more" : ""}.`;
+  return `${named}Differs at: ${differences.paths.join(", ")}${differences.truncated ? ", and more" : ""}.`;
 }
 
 /**
@@ -863,6 +874,42 @@ function trackedShowOnProfile(page, templateType) {
   return sentShowOnProfile(templateType) ? page.showOnProfile !== false : undefined;
 }
 
+/**
+ * Whether a read says the page keeps its Person (`true`), leaves it out (`false`), or does not say (`undefined`: an
+ * older Taproot that omits the field), or `undefined` for pages that carry no such setting (TR01465).
+ */
+function trackedStructuredDataPerson(page, templateType) {
+  return sentStructuredDataPerson(templateType) && typeof page.structuredDataPerson === "boolean"
+    ? page.structuredDataPerson
+    : undefined;
+}
+
+/**
+ * What a free-form .pm.json manifest entry holds for the site's display author and Person setting (TR01465): the
+ * handle, and the setting only for a page that leaves its Person out. A site that does not report the setting
+ * leaves the entry's own value alone. Typed pages and Markdown sources keep these in their source and baseline only.
+ */
+function entryPersonFromSite(page, templateType, source) {
+  if (!isFreeFormTemplateType(templateType) || source?.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) return {};
+  const displayAuthor = trackedDisplayAuthor(page, templateType);
+  // An older API reports no value. Fall back to the last value seen on the site, never to a pending
+  // `pages meta set` value: recording that as the site's would make the next push skip the page.
+  const structuredDataPerson = trackedStructuredDataPerson(page, templateType)
+    ?? source?.baseline?.structuredDataPerson
+    ?? (source === undefined || metadataEditedLocally(source, templateType) ? undefined : source.metadata?.structuredDataPerson);
+  return {
+    ...(displayAuthor === "" ? {} : { displayAuthor }),
+    ...(structuredDataPerson === false ? { structuredDataPerson: false } : {}),
+  };
+}
+
+/** The person values a `pages meta set` edit left in the manifest entry, which a pull keeps like the rest of the edit. */
+function pendingEntryPerson(metadata) {
+  return Object.fromEntries(
+    ["displayAuthor", "structuredDataPerson"].filter((key) => metadata?.[key] !== undefined).map((key) => [key, metadata[key]]),
+  );
+}
+
 function notThisSite(message, field) {
   // One code for one situation: "this workspace is not provably this site's."
   // The remedy is the same for every branch below — a fresh directory — and an
@@ -1171,10 +1218,13 @@ export async function pull(invocation) {
       const displayDate = trackedDisplayDate(page, summary.templateType);
       const displayAuthor = trackedDisplayAuthor(page, summary.templateType);
       const showOnProfile = trackedShowOnProfile(page, summary.templateType);
+      const structuredDataPerson = trackedStructuredDataPerson(page, summary.templateType);
+      const entryPerson = entryPersonFromSite(page, summary.templateType, undefined);
       return {
         source,
         entry: {
           ...entry,
+          ...entryPerson,
           file,
           workspaceMode: PAGE_WORKSPACE_MODE_EDITABLE,
           sourceFormat: pageSourceFormat(file),
@@ -1183,16 +1233,17 @@ export async function pull(invocation) {
           baseline: {
             remoteHash,
             sourceHash,
-            contentKey: pageContentKey(tags === undefined ? sourceHash : sourceBodyHash, {
-              ...entry,
-              author: summary.authorRef,
-            }),
+            contentKey: pageContentKey(
+              tags === undefined ? sourceHash : sourceBodyHash,
+              pageEntryMetadata({ ...entry, author: summary.authorRef, ...entryPerson }),
+            ),
             ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
             ...(revision === undefined ? {} : { revision }),
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...(displayDate === undefined ? {} : { displayDate }),
             ...(displayAuthor === undefined ? {} : { displayAuthor }),
             ...(showOnProfile === undefined ? {} : { showOnProfile }),
+            ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
             ...(page.articleEnd === undefined ? {} : { articleEnd: page.articleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
             ...(confirmedTags === undefined ? {} : {
@@ -1368,7 +1419,7 @@ export async function pull(invocation) {
       const page = await getPage(client, summary.pageId, bodyStatusFor(summary));
       const taggedTemplate = supportsAuthoredTagWireType(summary.templateType);
       const tagProjection = readsAuthoredTags(summary) ? projectedPageTags(page, summary, onProgress) : undefined;
-      const body = await workspaceBodyFromPage(page, summary.templateType);
+      let body = await workspaceBodyFromPage(page, summary.templateType);
       const description = typeof page.shortDescription === "string" ? page.shortDescription : "";
       if (body === undefined) {
         // The site's body is unreadable, but the workspace file is still this
@@ -1399,6 +1450,7 @@ export async function pull(invocation) {
           title: metadataKept ? source.metadata.title : titleFromRead(page, summary),
           path: metadataKept ? source.metadata.path : pathFromRead(page, summary),
           author: metadataKept ? source.metadata.author : summary.authorRef,
+          person: metadataKept ? pendingEntryPerson(source.metadata) : entryPersonFromSite(page, summary.templateType, source),
           file: source.file,
           sourceFormat: source.sourceFormat,
           ...(Object.keys(keptBaseline).length === 0 ? {} : { baseline: keptBaseline }),
@@ -1417,10 +1469,24 @@ export async function pull(invocation) {
           { field: source.file },
         );
       }
-      const serialized = serializePage(body);
-      const remoteHash = canonicalDocumentHash(body);
       const sourceBytes = await readWorkspaceFile(config.workspaceDir, source.file, WORKSPACE_LIMITS.documentBytes);
       const sourceHash = workspaceContentHash(sourceBytes);
+      // A Taproot that does not report the Person setting (an older replica) gives a body with no
+      // `structuredDataPerson`, which would drop the source's own opt-out when the body is adopted. The fetched body
+      // keeps it instead, so the source and the baseline do not lose a setting the site never said it changed (TR01465).
+      // Only when the site was last seen with that value: a value never sent stays a local edit for push to send.
+      const remoteStructuredDataPerson = trackedStructuredDataPerson(page, summary.templateType);
+      const confirmedStructuredDataPerson = source.baseline?.structuredDataPerson;
+      if (
+        remoteStructuredDataPerson === undefined && source.sourceFormat !== PAGE_SOURCE_FORMAT_MARKDOWN
+        && sentStructuredDataPerson(summary.templateType) && !isFreeFormTemplateType(summary.templateType)
+        && typeof confirmedStructuredDataPerson === "boolean"
+        && parsePageDocument(sourceBytes)?.structuredDataPerson === confirmedStructuredDataPerson
+      ) {
+        body = withStructuredDataPerson(body, confirmedStructuredDataPerson);
+      }
+      const serialized = serializePage(body);
+      const remoteHash = canonicalDocumentHash(body);
       const revision = normalizePageBodyRevision(page.bodyRevision);
       const formHash = revision === undefined ? undefined : formPresentationHash(body);
       // The revision is the site's own statement about its stored state, so it
@@ -1463,6 +1529,20 @@ export async function pull(invocation) {
       const showOnProfileChanged = remoteShowOnProfile !== undefined
         && source.baseline?.showOnProfile !== undefined
         && source.baseline.showOnProfile !== remoteShowOnProfile;
+      const structuredDataPersonChanged = remoteStructuredDataPerson !== undefined
+        && source.baseline?.structuredDataPerson !== undefined
+        && source.baseline.structuredDataPerson !== remoteStructuredDataPerson;
+      // A free-form page's person values are not in its document, so a refusal names them itself.
+      const freeFormPage = isFreeFormTemplateType(summary.templateType);
+      const changedPersonValues = freeFormPage
+        ? [
+          ...(displayAuthorChanged ? [`displayAuthor ${remoteDisplayAuthor === "" ? "none" : `'${remoteDisplayAuthor}'`}`] : []),
+          ...(structuredDataPersonChanged ? [`structuredDataPerson ${remoteStructuredDataPerson}`] : []),
+        ]
+        : [];
+      // What the baseline records for the Person setting: the site's, or the last one this workspace saw.
+      const baselineStructuredDataPerson = remoteStructuredDataPerson
+        ?? (sentStructuredDataPerson(summary.templateType) ? source.baseline?.structuredDataPerson : undefined);
       const markdown = source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN;
       const remoteArticleEnd = page.articleEnd;
       // Markdown is one-way, so a Markdown source can never be rewritten from
@@ -1520,6 +1600,16 @@ export async function pull(invocation) {
       // reports, and its own are in the document, so editing them by hand changes nothing.
       const generatedPage = isGeneratedTemplateType(summary.templateType);
       const metadataEdited = metadataEditedLocally(source, summary.templateType);
+      // The manifest entry keeps a pending edit's values; otherwise it records the site's, and so does the key.
+      const siteEntryPerson = entryPersonFromSite(page, summary.templateType, source);
+      const entryPerson = metadataEdited ? pendingEntryPerson(source.metadata) : siteEntryPerson;
+      const siteMetadata = pageEntryMetadata({
+        title: titleFromRead(page, summary),
+        path: pathFromRead(page, summary),
+        description,
+        author: summary.authorRef,
+        ...siteEntryPerson,
+      });
       const keepLocal = markdown || localChanged;
       const localArticleEnd = () => markdown
         ? markdownSourceArticleEnd(sourceBytes, source.file)
@@ -1531,7 +1621,8 @@ export async function pull(invocation) {
           ? keepLocal && localArticleEnd() !== remoteArticleEnd
           : source.baseline.articleEnd !== remoteArticleEnd
       );
-      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged || showOnProfileChanged || articleEndChanged;
+      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged || showOnProfileChanged
+        || structuredDataPersonChanged || articleEndChanged;
       const conflicted = (keepLocal || metadataEdited) && remoteChanged;
       const reconciled = reconcileTrackedTags({
         source, projection: tagProjection, sourceBytes, localDocument, markdown,
@@ -1554,7 +1645,7 @@ export async function pull(invocation) {
         );
       }
       if (metadataEdited && !remoteChanged) {
-        onProgress(`Kept the local title, path and description of '${source.file}'; push them to send them.`);
+        onProgress(`Kept the local page settings of '${source.file}'; push them to send them.`);
       }
       if (metadataEdited) reportPendingAuthorDisagreement(source, summary, onProgress);
       trackedPlans.set(summary.pageId, {
@@ -1566,6 +1657,7 @@ export async function pull(invocation) {
         // A `pages meta set --author` waiting to be sent is kept like any other
         // metadata edit; otherwise the manifest records who the site credits.
         author: metadataEdited ? source.metadata.author : summary.authorRef,
+        person: entryPerson,
         file: source.file,
         sourceFormat: source.sourceFormat,
         // `sourceHash` records the source as of the last time it *agreed* with
@@ -1599,12 +1691,7 @@ export async function pull(invocation) {
                   ? source.baseline.contentKey
                   : pageContentKey(
                     tagAwareComparison ? source.baseline.sourceBodyHash ?? source.baseline.sourceHash : source.baseline.sourceHash,
-                    {
-                      title: titleFromRead(page, summary),
-                      path: pathFromRead(page, summary),
-                      description,
-                      author: summary.authorRef,
-                    },
+                    siteMetadata,
                   ),
               }),
             ...reconciled.baseline,
@@ -1614,6 +1701,7 @@ export async function pull(invocation) {
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
+            ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
             ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           }
@@ -1621,18 +1709,14 @@ export async function pull(invocation) {
             remoteHash,
             sourceHash: refreshHash,
             ...(refreshBodyHash === undefined ? {} : { sourceBodyHash: refreshBodyHash }),
-            contentKey: pageContentKey(reconciled.tags === undefined ? refreshHash : refreshBodyHash, {
-              title: titleFromRead(page, summary),
-              path: pathFromRead(page, summary),
-              description,
-              author: summary.authorRef,
-            }),
+            contentKey: pageContentKey(reconciled.tags === undefined ? refreshHash : refreshBodyHash, siteMetadata),
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
+            ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
             ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
           },
@@ -1664,10 +1748,11 @@ export async function pull(invocation) {
         // the record showed must match too or its differences are stale.
         const alreadyShown = observed !== undefined
           && observed.displayDate === remoteDisplayDate
-          && (remoteDisplayAuthor === undefined || observed.displayAuthor === undefined
-            || observed.displayAuthor === remoteDisplayAuthor)
+          && (remoteDisplayAuthor === undefined || observed.displayAuthor === remoteDisplayAuthor
+            || (observed.displayAuthor === undefined && !freeFormPage))
           && (remoteShowOnProfile === undefined || observed.showOnProfile === undefined
             || observed.showOnProfile === remoteShowOnProfile)
+          && (remoteStructuredDataPerson === undefined || observed.structuredDataPerson === remoteStructuredDataPerson)
           && (remoteArticleEnd === undefined || observed.articleEnd === remoteArticleEnd)
           && (revision === undefined
             ? observed.revision === undefined && observed.remoteHash === remoteHash
@@ -1692,7 +1777,9 @@ export async function pull(invocation) {
         // `error.differences` de-fanged. A progress line is the one place they
         // would otherwise reach a terminal raw.
         onProgress(
-          sanitizeDiagnostic(`Page '${summary.path}' moved on the site. ${describeDifferenceSummary(differences)}`),
+          sanitizeDiagnostic(
+            `Page '${summary.path}' moved on the site. ${describeDifferenceSummary(differences, changedPersonValues)}`,
+          ),
         );
         if (conflicted) {
           conflicts.push({
@@ -1709,6 +1796,8 @@ export async function pull(invocation) {
             observedDisplayDate: remoteDisplayDate,
             observedDisplayAuthor: remoteDisplayAuthor,
             observedShowOnProfile: remoteShowOnProfile,
+            observedStructuredDataPerson: remoteStructuredDataPerson,
+            changedPersonValues,
             observedArticleEnd: remoteArticleEnd,
             observedFormPresentationHash: revision === undefined ? undefined : formHash ?? null,
             observedRevisionFile: internalPageObservedRevisionFile(summary.pageId),
@@ -1780,6 +1869,9 @@ export async function pull(invocation) {
           ...(conflict.observedDisplayDate === undefined ? {} : { displayDate: conflict.observedDisplayDate }),
           ...(conflict.observedDisplayAuthor === undefined ? {} : { displayAuthor: conflict.observedDisplayAuthor }),
           ...(conflict.observedShowOnProfile === undefined ? {} : { showOnProfile: conflict.observedShowOnProfile }),
+          ...(conflict.observedStructuredDataPerson === undefined
+            ? {}
+            : { structuredDataPerson: conflict.observedStructuredDataPerson }),
           ...(conflict.observedArticleEnd === undefined ? {} : { articleEnd: conflict.observedArticleEnd }),
           ...(conflict.observedFormPresentationHash === undefined ? {} : { formPresentationHash: conflict.observedFormPresentationHash }),
           ...(conflict.differences === undefined ? {} : { differences: conflict.differences }),
@@ -1824,6 +1916,7 @@ export async function pull(invocation) {
           else entry.author = plan.author;
           if (plan.title !== undefined) entry.title = plan.title;
           if (plan.path !== undefined) entry.path = plan.path;
+          if (plan.person !== undefined) Object.assign(entry, plan.person);
           // What a generated page is, so a push can refuse a source that changed it.
           if (plan.generated !== undefined) entry.generated = plan.generated;
           if (plan.legal !== undefined) entry.legal = plan.legal;

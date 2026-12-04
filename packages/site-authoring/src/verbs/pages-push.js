@@ -8,6 +8,7 @@ import {
   planImageDescriptions,
   readImageRecords,
 } from "../site-health-precheck.js";
+import { taprootLacksPagePersonFields, taprootOutdatedError } from "../cli-release.js";
 import {
   createPage,
   getPage,
@@ -42,6 +43,7 @@ import { ApiError } from "../transport.js";
 import { waitForProcessing } from "./media-upload.js";
 import { outcomeUnknown, SiteAuthoringError } from "../errors.js";
 import { DESCRIPTION_MAXIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, descriptionWarnings } from "../page-metadata.js";
+import { pushSiteFindings } from "../site-check-findings.js";
 import { stableJson } from "../footer-draft-hash.js";
 import { articleEndBaselineAfterWrite, articleEndWriteIntent, preflightArticleEndWrites, translateArticleEndRefusal } from "../page-article-end.js";
 import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
@@ -66,14 +68,19 @@ import {
   generatedPageTitle,
   placedVideoIds,
   posterlessVideoEmbeds,
+  freeFormPersonFromFields,
+  requireDisplayAuthor,
+  requireStructuredDataPerson,
   FRONT_MATTER_KEYS,
   PAGE_TEMPLATES,
   requireArticleEnd,
   requireTemplateName,
   RETIRED_GENERATED_PAGE_KINDS,
+  isFreeFormTemplateType,
   sentDisplayAuthor,
   sentDisplayDate,
   sentShowOnProfile,
+  sentStructuredDataPerson,
   TEMPLATE_FREE_FORM,
   TEMPLATE_GENERATED,
   templateFrontMatterFault,
@@ -101,6 +108,7 @@ import {
   normalizeAuthoredTagBaseline,
   normalizePageBodyRevision,
   normalizePagePath,
+  pageEntryMetadata,
   PAGE_SOURCE_EXTENSIONS,
   PAGE_SOURCE_FORMAT_MARKDOWN,
   PAGE_SOURCE_FORMAT_PROSEMIRROR,
@@ -209,6 +217,7 @@ const RESOLUTION_METADATA_CODES = new Set([
   "pages.front_matter_unknown",
   "pages.front_matter_duplicate",
   "pages.display_author_invalid",
+  "pages.structured_data_person_invalid",
   "pages.metadata_missing",
   "pages.path_missing",
   "pages.path_unsupported",
@@ -342,10 +351,20 @@ export function parseFrontMatter(source, file) {
   }
   const stray = templateFrontMatterFault(template, [...values.keys()], file);
   if (stray !== undefined) record(stray);
+  // A free-form source has no typed document to carry these (TR01465), so they are read, and checked, here.
+  let person = {};
+  if (template === TEMPLATE_FREE_FORM) {
+    try {
+      person = freeFormPersonFromFields(fields, file);
+    } catch (error) {
+      record(error);
+    }
+  }
   return {
     fields,
     candidates,
     fault,
+    person,
     template,
     tagsLine,
     markdownFirstLine: closing + 2,
@@ -548,6 +567,7 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
   let declaredDescription;
   let declaredAuthor;
   let declaredPath;
+  let declaredPerson = {};
   let template = TEMPLATE_FREE_FORM;
   let fields;
   if (isMarkdown) {
@@ -568,6 +588,7 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
       markdownBodyHash = workspaceContentHash(lines.join(""));
     }
     fault = frontMatter.fault;
+    declaredPerson = frontMatter.person;
     pathCandidates = frontMatter.candidates.get("path") ?? [];
   } else {
     if (manifestEntry === undefined) {
@@ -583,6 +604,35 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
     declaredAuthor = manifestEntry.author;
     declaredPath = manifestEntry.path;
     template = peekJsonTemplate(source);
+    // A free-form .pm.json page keeps these in its manifest entry, as it keeps its author (TR01465).
+    if (template === TEMPLATE_FREE_FORM) {
+      // A hand-edited entry can hold a string such as "false", which would otherwise read as no setting at
+      // all; check the raw values like front matter, and record a bad one as this file's fault.
+      try {
+        // The entry is read as written, so a handle must already be in its stored form ('Jane-Doe' would be dropped).
+        if (
+          manifestEntry.displayAuthor !== undefined
+          && requireDisplayAuthor(manifestEntry.displayAuthor, file) !== manifestEntry.displayAuthor
+        ) {
+          throw documentError(
+            "pages.display_author_invalid",
+            `'${file}' has displayAuthor '${String(manifestEntry.displayAuthor).slice(0, 80)}' in its manifest entry. `
+              + "Write the handle in lowercase, as 'authors list' shows it, or set it with 'pages meta set'.",
+            file,
+          );
+        }
+        if (manifestEntry.structuredDataPerson !== undefined) {
+          requireStructuredDataPerson(manifestEntry.structuredDataPerson, file);
+        }
+        const { displayAuthor, structuredDataPerson } = pageEntryMetadata(manifestEntry);
+        declaredPerson = {
+          ...(displayAuthor === undefined ? {} : { displayAuthor }),
+          ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
+        };
+      } catch (error) {
+        fault = error;
+      }
+    }
   }
   const pagePath = normalizePagePath(declaredPath);
   if (pagePath === undefined) {
@@ -633,6 +683,7 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
     title,
     declaredDescription,
     declaredAuthor,
+    declaredPerson,
     fault,
     pathClaims: [],
     template,
@@ -690,23 +741,27 @@ export function requireReconciledRevision({ file, pagePath, target, entry, obser
 }
 
 /**
- * The same guard for a typed page's display date, display author and showOnProfile, which the
- * revision does not cover. It refuses only when this push would change a value
- * that moved on the site since the workspace last saw it: an unset value is
- * left alone by the update, and a pull that showed the operator a conflict has
- * already handed them the site's version. `key` names the value in the
- * document, the target, the baseline and the observed record, and `label` the
- * value in the refusal (TR01402).
+ * The same guard for a page's display date, display author, showOnProfile and
+ * Person setting, which the revision does not cover. It refuses only when this
+ * push would change a value that moved on the site since the workspace last saw
+ * it: an unset value is left alone by the update, and a pull that showed the
+ * operator a conflict has already handed them the site's version. `key` names
+ * the value in the target, the baseline and the observed record, and `label`
+ * the value in the refusal (TR01402). `sent` is what the push declares for it:
+ * a typed document's own value, or a free-form page's source metadata.
  */
-function requireReconciledPageValue(key, label, { file, pagePath, target, entry, document_, observed }) {
-  const sent = documentTemplate(document_) === TEMPLATE_FREE_FORM ? undefined : document_[key];
-  const recorded = entry?.baseline?.[key];
+function requireReconciledPageValue(key, label, { file, pagePath, target, entry, sent, observed, strictObserved = false }) {
   const live = target[key];
-  if (sent === undefined || recorded === undefined) return;
-  // A refused pull records the value it showed. Only that value is overridable: a
-  // page whose value moved again since is refused again, like a moved revision.
-  // A record from a pull that named no value still counts as having shown it.
-  if (observed !== undefined && (observed[key] === undefined || observed[key] === live)) return;
+  // A refused pull records the value it showed, and that value is the comparison point whether or not the
+  // baseline ever held the key: a page whose value moved again since is refused again, like a moved revision.
+  // A record from an older pull that named no value still counts as having shown it, except for the keys that
+  // are new (`strictObserved`): a summary that lacked the field never showed it, so the last successful
+  // baseline stays the comparison point (TR01465).
+  const seen = observed?.[key];
+  if (seen === undefined && observed !== undefined && !strictObserved) return;
+  const recorded = seen ?? entry?.baseline?.[key];
+  // An unknown live value (an older Taproot omitted the field) compares nothing.
+  if (sent === undefined || recorded === undefined || live === undefined) return;
   if (live === recorded || live === sent) return;
   // A flag reads as true or false. An empty text value reads as "not set": "none" is a handle a site may use.
   const shown = (value) => typeof value === "boolean" ? String(value) : value ? `'${value}'` : "not set";
@@ -840,10 +895,18 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
   if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "tags")) {
     throw documentError("pages.tags_unsupported", `'${file}' declares tags, which the free-form template does not accept.`, "tags");
   }
-  // Dropping one of these silently would publish the page under the member's own byline (TR01402, TR01403).
-  for (const key of ["displayAuthor", "showOnProfile"]) {
+  // Dropping one of these silently would publish the page under the member's own byline, or still publish its
+  // Person (TR01402, TR01403, TR01465). The two person keys have a home: the manifest entry.
+  for (const key of ["displayAuthor", "showOnProfile", "structuredDataPerson"]) {
     if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, key)) {
-      throw documentError("pages.document_shape", `'${file}' declares ${key}, which the free-form template does not accept.`, key);
+      const home = key === "displayAuthor" || key === "structuredDataPerson"
+        ? ` Set it with 'pages meta set <path> ${key === "displayAuthor" ? "--display-author" : "--structured-data-person"}'.`
+        : "";
+      throw documentError(
+        "pages.document_shape",
+        `'${file}' declares ${key}, which the free-form template does not accept in its document.${home}`,
+        key,
+      );
     }
   }
   return { document: normalizeReusablePlacements(normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body) };
@@ -1105,9 +1168,22 @@ export function liveAuthorsRefresher({ client, workspaceDir, siteId, write, onPr
   };
 }
 
+/**
+ * What a free-form .pm.json manifest entry holds once a write is answered: the site's display author handle, and
+ * the Person setting only when it is left out. That is the form a pull writes, so the entry, the key and the next
+ * pull agree (TR01465).
+ */
+function entryPersonAfterWrite(page, summary) {
+  const structuredDataPerson = summary.structuredDataPerson ?? page.declaredPerson.structuredDataPerson;
+  return {
+    ...(summary.displayAuthor === "" ? {} : { displayAuthor: summary.displayAuthor }),
+    ...(structuredDataPerson === false ? { structuredDataPerson: false } : {}),
+  };
+}
+
 /** The display author a write left on the page: what the site reports, else what was declared. */
 function displayAuthorAfterWrite(page, summary) {
-  return summary.displayAuthor || page.document.displayAuthor || "";
+  return summary.displayAuthor || page.declaredPerson.displayAuthor || "";
 }
 
 /**
@@ -1478,14 +1554,25 @@ export async function planPages({
         : document_.tags === undefined
         ? canonicalDocumentHash(document_)
         : workspacePageSourceBodyHash(document_);
+      // A page's display author and Person setting (TR01465): a typed document carries its own, a free-form page's
+      // come from its source metadata (front matter, or the manifest entry for a .pm.json page).
+      const freeFormPage = documentTemplate(document_) === TEMPLATE_FREE_FORM;
+      const declaredPerson = freeFormPage
+        ? source.declaredPerson ?? {}
+        : { displayAuthor: document_.displayAuthor, structuredDataPerson: document_.structuredDataPerson };
+      // Only a free-form .pm.json page keeps them in the manifest entry, where the key has to see them. A Markdown
+      // source's front matter is already in the hash, and the entry of a page switched to Markdown is ignored.
+      const keyedInEntry = freeFormPage && !markdownSource;
+      const keyPerson = keyedInEntry ? declaredPerson : {};
       const contentKeyFor = (author, inputHash = source.markdownBodyHash ?? source.sourceHash) => pageContentKey(
         inputHash,
-        {
+        pageEntryMetadata({
           title: sentTitle,
           path: pagePath,
           description: sentDescription,
           author: markdownSource ? "" : author,
-        },
+          ...keyPerson,
+        }),
         markdownDocumentHash,
       );
       // A generated page has no author, so its key is final here. Every other
@@ -1575,9 +1662,18 @@ export async function planPages({
           if (sourceTemplate === TEMPLATE_LEGAL) legalRevisionGuard = guard;
           else {
             if (tagIntent === undefined) requireReconciledRevision(guard);
-            requireReconciledPageValue("displayDate", "display date", { ...guard, document_, observed });
-            requireReconciledPageValue("displayAuthor", "display author", { ...guard, document_, observed });
-            requireReconciledPageValue("showOnProfile", "showOnProfile setting", { ...guard, document_, observed });
+            requireReconciledPageValue("displayDate", "display date", {
+              ...guard, sent: freeFormPage ? undefined : document_.displayDate, observed,
+            });
+            requireReconciledPageValue("displayAuthor", "display author", {
+              ...guard, sent: declaredPerson.displayAuthor, observed, strictObserved: freeFormPage,
+            });
+            requireReconciledPageValue("showOnProfile", "showOnProfile setting", {
+              ...guard, sent: freeFormPage ? undefined : document_.showOnProfile, observed,
+            });
+            requireReconciledPageValue("structuredDataPerson", "structuredDataPerson setting", {
+              ...guard, sent: declaredPerson.structuredDataPerson, observed, strictObserved: true,
+            });
           }
         }
       }
@@ -1643,7 +1739,7 @@ export async function planPages({
         ? {}
         : await checkDisplayAuthor({
           file,
-          declared: document_.displayAuthor,
+          declared: declaredPerson.displayAuthor,
           held: online && target !== undefined ? target.displayAuthor : baseline?.displayAuthor,
           knownAuthors: getRecordedAuthors,
           refreshAuthors: getLiveAuthors,
@@ -1692,7 +1788,7 @@ export async function planPages({
       }
       // The byline the page will have after this push (TR01402): the declared
       // display author, none after an explicit clear, else the site's value.
-      const declaredDisplayAuthor = document_.displayAuthor;
+      const declaredDisplayAuthor = declaredPerson.displayAuthor;
       const siteDisplayAuthor = (online && target !== undefined ? target.displayAuthor : baseline?.displayAuthor) ?? "";
       const reviewAuthorMissing = documentTemplate(document_) === TEMPLATE_PLACE_REVIEW
         && authorship.author === ""
@@ -1702,6 +1798,13 @@ export async function planPages({
         && (online && target !== undefined
           ? target.reviewAuthorMissing === true
           : targetEntry?.pageId === undefined || targetEntry.reviewAuthorMissing === true);
+      // Whether the page leaves its Person out once this push is applied: what it declares, else what the site
+      // reports, else what the workspace last recorded (a Markdown source keeps the live value only in its
+      // baseline). Only the place-review check reads it (TR01465).
+      const structuredDataPersonOmitted = (declaredPerson.structuredDataPerson
+        ?? (online && target !== undefined ? target.structuredDataPerson : undefined)
+        ?? (markdownSource ? undefined : targetEntry?.structuredDataPerson)
+        ?? baseline?.structuredDataPerson) === false;
       planned.push({
         file,
         pagePath,
@@ -1715,6 +1818,20 @@ export async function planPages({
         author: authorship.author,
         sendAuthor: authorship.sendAuthor,
         reviewAuthorMissing,
+        structuredDataPersonOmitted,
+        // The resolved declaration, which a bare free-form document cannot show (TR01465).
+        declaredPerson,
+        // What a free-form .pm.json page's key is made of, so the push can re-key it once the entry holds what the
+        // site now reports.
+        ...(keyedInEntry
+          ? {
+            keyInputs: {
+              inputHash: source.markdownBodyHash ?? source.sourceHash,
+              metadata: { title: sentTitle, path: pagePath, description: sentDescription, author: authorship.author },
+              documentHash: markdownDocumentHash,
+            },
+          }
+          : {}),
         ...(authorship.unverified === true ? { authorUnverified: true } : {}),
         ...(displayAuthor.unverified === true ? { displayAuthorUnverified: true } : {}),
         document: document_,
@@ -1777,6 +1894,53 @@ export function plannedPageWriteIdentity(page) {
       page.tagFields?.expectedBodyRevision ?? "",
     ]),
   ];
+}
+
+// The most page paths one compatibility refusal names; the rest are counted.
+const COMPATIBILITY_PAGES_NAMED = 10;
+
+/**
+ * The new fields this page would send (TR01465): `structuredDataPerson` on any template that takes it, and
+ * `displayAuthor` on a free-form page (the byline templates have always sent theirs). A page this push skips as
+ * unchanged sends nothing, so declaring a key it already holds is not a send. A page that is sent writes every
+ * key it declares, so declared and sent are the same thing here.
+ */
+function newPersonFieldsSent(page) {
+  if (page.unchanged) return [];
+  return [
+    ...(page.declaredPerson?.structuredDataPerson === undefined ? [] : ["structuredDataPerson"]),
+    ...(isFreeFormTemplateType(page.templateType) && page.declaredPerson?.displayAuthor !== undefined
+      ? ["displayAuthor"]
+      : []),
+  ];
+}
+
+/**
+ * The compatibility gate for pages (TR01465): `cli.taproot_outdated` when the sign-in exchange reported a latest
+ * release older than the one that accepts the page Person fields and this run would send one, else undefined. The
+ * CLI ships separately from the API, so an API that was not rolled out would ignore the fields (or, for a
+ * free-form display author, store it without publishing it). Raised before the first write, after only the reads
+ * that work out the planned pages. `plan` reports it as a problem, and `apply` raises it before it compares the
+ * plan hash.
+ */
+export function pagePersonCompatibilityRefusal(session, planned) {
+  const reported = session?.release?.latestVersion;
+  if (!taprootLacksPagePersonFields(reported)) return undefined;
+  const pathsByField = new Map();
+  for (const page of planned) {
+    for (const field of newPersonFieldsSent(page)) {
+      pathsByField.set(field, [...(pathsByField.get(field) ?? []), displayPagePath(page.pagePath)]);
+    }
+  }
+  if (pathsByField.size === 0) return undefined;
+  const named = (paths) => `${paths.slice(0, COMPATIBILITY_PAGES_NAMED).join(", ")}${
+    paths.length > COMPATIBILITY_PAGES_NAMED ? ` and ${paths.length - COMPATIBILITY_PAGES_NAMED} more` : ""
+  }`;
+  return taprootOutdatedError(
+    [...pathsByField.keys()],
+    `The push would send ${[...pathsByField].map(([field, paths]) => `${field} for ${named(paths)}`).join("; ")}.`,
+    reported,
+  );
 }
 
 /** What a dry run or a plan reports for one planned page. */
@@ -1974,7 +2138,14 @@ export async function pagesPush(invocation) {
     // Warned about only for pages this push sends, so an unchanged page is not
     // re-reported every time.
     const sending = planned.filter((page) => !page.unchanged);
-    const warnings = { ...autolinkWarnings(sending, onProgress), ...descriptionWarnings(sending, onProgress) };
+    const compatibility = pagePersonCompatibilityRefusal(session, planned);
+    if (compatibility !== undefined) throw compatibility;
+    const warnings = {
+      ...autolinkWarnings(sending, onProgress),
+      ...descriptionWarnings(sending, onProgress),
+      // The shared structure rule, so a push says what validate would about the pages it sends (TR01465).
+      ...pushSiteFindings(sending, onProgress),
+    };
     if (dryRun) {
       refuseProblems(plan.problems, "pages push --dry-run found problems and sent nothing");
       const precheck = await startImagePrecheck(invocation, client, siteId, planned);
@@ -2023,7 +2194,7 @@ export async function pagesPush(invocation) {
           title: page.title,
           shortDescription: page.description,
           template: wireTemplate(withFormIds(page.document, placedForms.idByKey)),
-          ...wirePageFields(page.document),
+          ...wirePageFields(page.document, page.declaredPerson),
           ...page.tagFields,
           ...page.articleEndWrite,
           ...page.formPresentationWrite,
@@ -2076,6 +2247,10 @@ export async function pagesPush(invocation) {
         const heldAuthor = summary.authorRef
           || (page.sendAuthor ? page.author : parseAuthorReference(record.baseline?.author)?.value ?? "");
         const bodyBaseline = articleEndBaselineAfterWrite(record.baseline, page, summary);
+        // A free-form .pm.json page records its person values in the manifest entry, as a pull would write them,
+        // so a clear or a restore this push sent is dropped from the entry and the key is the absent-form one.
+        const entryPerson = page.keyInputs === undefined ? undefined : entryPersonAfterWrite(page, summary);
+        const baselineStructuredDataPerson = summary.structuredDataPerson ?? record.baseline?.structuredDataPerson;
         const formHash = bodyBaseline.revision === undefined ? undefined
           : bodyBaseline.revision === summary.bodyRevision ? page.formPresentationHash : record.baseline?.formPresentationHash;
         Object.assign(record, {
@@ -2112,7 +2287,13 @@ export async function pagesPush(invocation) {
           baseline: {
             sourceHash: page.sourceHash,
             ...(page.sourceBodyHash === undefined ? {} : { sourceBodyHash: page.sourceBodyHash }),
-            contentKey: page.contentKey,
+            contentKey: entryPerson === undefined
+              ? page.contentKey
+              : pageContentKey(
+                page.keyInputs.inputHash,
+                pageEntryMetadata({ ...page.keyInputs.metadata, ...entryPerson }),
+                page.keyInputs.documentHash,
+              ),
             ...tagBaselineAfterWrite(record.baseline, page, summary),
             ...bodyBaseline,
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
@@ -2124,6 +2305,10 @@ export async function pagesPush(invocation) {
             ...(sentDisplayAuthor(page.templateType) ? { displayAuthor: summary.displayAuthor } : {}),
             // The value the write's answer returns, in the workspace's sense (TR01403).
             ...(sentShowOnProfile(page.templateType) ? { showOnProfile: summary.showOnProfile } : {}),
+            // The setting the answer reports, or the one already recorded when an older replica says nothing (TR01465).
+            ...(sentStructuredDataPerson(page.templateType) && baselineStructuredDataPerson !== undefined
+              ? { structuredDataPerson: baselineStructuredDataPerson }
+              : {}),
             ...(heldAuthor === "" ? {} : { author: heldAuthor }),
           },
           pendingApproval: true,
@@ -2135,6 +2320,10 @@ export async function pagesPush(invocation) {
         else record.reviewAuthorMissing = summary.reviewAuthorMissing && page.author === "";
         if (page.author === "") delete record.author;
         else record.author = page.author;
+        // A page now authored as Markdown, or typed, keeps these in its source and baseline only.
+        delete record.displayAuthor;
+        delete record.structuredDataPerson;
+        if (entryPerson !== undefined) Object.assign(record, entryPerson);
         if (existing === undefined) manifest.pages.push(record);
         // The override this page's record permitted has now been taken, and
         // the baseline above records what the site holds because of it.

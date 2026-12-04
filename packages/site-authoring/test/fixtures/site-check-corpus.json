@@ -2666,6 +2666,16 @@
       "name": "a public place review has no credited reviewer",
       "input": { "freeForm": false, "reviewAuthorMissing": true },
       "expected": [{ "ruleId": "seo.place_review_author_missing", "subject": "", "detail": "" }]
+    },
+    {
+      "name": "a place review that omits its Person is not asked for a reviewer",
+      "input": { "freeForm": false, "reviewAuthorMissing": true, "structuredDataPersonOmitted": true },
+      "expected": []
+    },
+    {
+      "name": "a place review that keeps its Person still needs a reviewer",
+      "input": { "freeForm": false, "reviewAuthorMissing": true, "structuredDataPersonOmitted": false },
+      "expected": [{ "ruleId": "seo.place_review_author_missing", "subject": "", "detail": "" }]
     }
   ],
   "formKeys": [

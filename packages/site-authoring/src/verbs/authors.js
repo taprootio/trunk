@@ -8,7 +8,9 @@ import {
   normalizeAuthorHandle,
   projectAuthorsForWorkspace,
   requireConsistentAuthorOptions,
+  requireSameAsList,
 } from "../authors-contract.js";
+import { taprootLacksPagePersonFields, taprootOutdatedError } from "../cli-release.js";
 import { VERB_AUTHORS_ADD, VERB_AUTHORS_LIST, VERB_AUTHORS_SET } from "../constants.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { boundedList, openSession, resolveSiteSession, successResult } from "../session.js";
@@ -50,10 +52,13 @@ export async function authorsList(invocation) {
         listing.members.map((member) => `  ${member.email}: ${member.displayName}`).join("\n")
       }`,
   );
-  const authors = boundedList(listing.authors, MAXIMUM_REPORTED);
+  // The profile links stay out of the result: two hundred authors' lists would not fit its 64 KiB bound, so
+  // authors.json is where they are read (TR01465).
+  const authors = boundedList(listing.authors.map(({ sameAs: _sameAs, ...author }) => author), MAXIMUM_REPORTED);
   const members = boundedList(listing.members, MAXIMUM_REPORTED);
   return successResult(VERB_AUTHORS_LIST, siteId, {
     authorsFile: AUTHORS_FILE_NAME,
+    sameAsFile: AUTHORS_FILE_NAME,
     authors: {
       total: listing.authors.length,
       items: authors.items,
@@ -168,9 +173,9 @@ async function resolveImageId(config, siteId, reference) {
   );
 }
 
-/** How an author reads in a result and a progress line: only what it has. */
+/** How an author reads in a result and a progress line: only what it has, and always its profile links. */
 function authorResult(author) {
-  const { handle, displayName, hasEmail, linkPageResourceId, linkUrl, imageId } = author;
+  const { handle, displayName, hasEmail, linkPageResourceId, linkUrl, imageId, sameAs } = author;
   return {
     handle,
     displayName,
@@ -178,7 +183,19 @@ function authorResult(author) {
     ...(linkPageResourceId === undefined ? {} : { linkPageResourceId }),
     ...(linkUrl === undefined ? {} : { linkUrl }),
     ...(imageId === undefined ? {} : { imageId }),
+    sameAs: sameAs ?? [],
   };
+}
+
+/**
+ * Refuses a run that would send profile links to a Taproot that has not rolled out the release that stores them
+ * (TR01465). Called before the first write; the site's own exchange is the evidence, and a run that reported
+ * nothing sends as before.
+ */
+function requireSameAsRolledOut(session, command) {
+  const reported = session.release?.latestVersion;
+  if (!taprootLacksPagePersonFields(reported)) return;
+  throw taprootOutdatedError(["sameAs"], `'${command}' would send a site author's profile links.`, reported);
 }
 
 /**
@@ -191,24 +208,27 @@ export async function authorsAdd(invocation) {
   const displayName = requireDisplayName(invocation.authorName);
   const email = invocation.authorEmail === undefined ? undefined : requireEmail(invocation.authorEmail);
   requireConsistentAuthorOptions(invocation, { set: false });
+  const sameAs = invocation.authorSameAs === undefined ? undefined : requireSameAsList(invocation.authorSameAs);
 
   const session = await resolveSiteSession(invocation);
   const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
-  const { client, config, siteId, onProgress } = await session.open();
+  const opened = await session.open();
+  const { client, config, siteId, onProgress } = opened;
+  if (sameAs !== undefined) requireSameAsRolledOut(opened, "authors add --same-as");
   // A handle that is already taken by the same person is a repeat of this
   // command, not a mistake: a script that adds its authors again succeeds.
   let existing = false;
   let known;
   const created = await withRefusalGuidance(onProgress, "authors add", async () => {
     try {
-      return await createSiteAuthor(client, siteId, { handle, displayName, email, ...byline });
+      return await createSiteAuthor(client, siteId, { handle, displayName, email, ...byline, sameAs });
     } catch (error) {
       const refusal = translateAuthorsRefusal(error, handle);
       if (refusal?.code !== "authors.handle_taken") throw refusal;
       known = await listSiteAuthors(client, siteId);
       const held = known.authors.find((author) => author.handle === handle);
       if (held === undefined) throw refusal;
-      const differs = differingAuthorValues(held, { displayName, ...byline });
+      const differs = differingAuthorValues(held, { displayName, ...byline, sameAs });
       if (differs.length > 0) {
         throw new SiteAuthoringError(
           "authors.handle_taken",
@@ -248,20 +268,25 @@ export async function authorsAdd(invocation) {
 }
 
 /**
- * `authors set` — changes a site author's name, private email, byline link or
- * image. Only what was passed is sent, so the rest keeps its stored value.
- * A change to the byline of an author on published pages queues a deployment
- * (TR01401).
+ * `authors set` — changes a site author's name, private email, byline link,
+ * image or profile links. Only what was passed is sent, so the rest keeps its
+ * stored value. A change to the byline or profile links of an author on
+ * published pages queues a deployment (TR01401, TR01465).
  */
 export async function authorsSet(invocation) {
   const handle = requireHandle(invocation.authorHandle);
   requireConsistentAuthorOptions(invocation, { set: true });
   const displayName = invocation.authorName === undefined ? undefined : requireDisplayName(invocation.authorName);
   const email = invocation.authorEmail === undefined ? undefined : requireEmail(invocation.authorEmail);
+  const sameAs = invocation.authorSameAs === undefined ? undefined : requireSameAsList(invocation.authorSameAs);
 
   const session = await resolveSiteSession(invocation);
   const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
-  const { client, config, siteId, onProgress } = await session.open();
+  const opened = await session.open();
+  const { client, config, siteId, onProgress } = opened;
+  if (sameAs !== undefined || invocation.authorNoSameAs) {
+    requireSameAsRolledOut(opened, sameAs === undefined ? "authors set --no-same-as" : "authors set --same-as");
+  }
   const changes = {
     ...(displayName === undefined ? {} : { displayName }),
     ...(email === undefined ? {} : { email }),
@@ -269,6 +294,9 @@ export async function authorsSet(invocation) {
     ...byline,
     ...(invocation.authorNoLink ? { linkPageResourceId: "", linkUrl: "" } : {}),
     ...(invocation.authorNoImage ? { imageId: "" } : {}),
+    // The whole list replaces the stored one, and an empty list clears it.
+    ...(sameAs === undefined ? {} : { sameAs }),
+    ...(invocation.authorNoSameAs ? { sameAs: [] } : {}),
   };
   const author = await withRefusalGuidance(onProgress, "authors set", async () => {
     try {
@@ -318,6 +346,7 @@ function translateAuthorsRefusal(error, handle) {
     ["LinkUrl", "authors.link_url_invalid", "The byline link must be an absolute http or https address."],
     ["LinkPageResourceId", "authors.link_page_unknown", "The byline link is not a page on this site."],
     ["ImageId", "authors.image_unknown", "The image is not in this site's media library."],
+    ["SameAs", "authors.same_as_invalid", "The profile links must be absolute https addresses, at most 10."],
     ["Deployment", "authors.deployment_refused", "The change could not queue the deployment it needs."],
   ]) {
     if (error.hasField(field)) {

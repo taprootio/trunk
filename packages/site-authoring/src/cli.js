@@ -375,10 +375,14 @@ const VERBS = Object.freeze([
     metaOptions: true,
     positionals: "metaPagePath",
     summary: "Set a tracked page's title, description or author in the workspace; 'pages push' sends it.",
-    note: "Names one page by its path ('/' for the homepage) and sets --title, --description, --author, or any of "
+    note: "Names one page by its path ('/' for the homepage) and sets --title, --description, --author, "
+      + "--display-author, --structured-data-person, or any of "
       + "them, in the workspace's record of that page. A .pm.json page keeps its title, description and author "
       + "there, so this is the supported way to change them; a Markdown page keeps them in its front matter, which "
-      + "is edited instead. --author names a site author by handle or a member by email address (see 'authors "
+      + "is edited instead. A free-form page may also name a --display-author (a site author's handle; '' clears "
+      + "it): the page shows no byline, but that person becomes its author in its structured data. "
+      + "--structured-data-person false leaves the Person out of that structured data and true restores it; both "
+      + "options are refused on any other page (pages.meta_free_form_only). --author names a site author by handle or a member by email address (see 'authors "
       + "list'); it only fills a page that has no author, and a page that already has a different one is refused "
       + "(pages.author_conflict). A name missing from authors.json is only warned about (authors.json can be older "
       + "than the site's list); 'pages push' checks it against the site. --author \"\" drops an author that has not "
@@ -448,12 +452,16 @@ const VERBS = Object.freeze([
       + "the workspace does not record is refused before any request (authors.link_page_unknown, "
       + "authors.image_unknown); the site refuses an address it cannot link (authors.link_url_invalid) and an id "
       + "that is not this site's page or image (the same codes). Then credit pages to the author with "
-      + "'author: <handle>' in a page's front matter or 'pages meta set <path> --author <handle>'. A handle the site "
+      + "'author: <handle>' in a page's front matter or 'pages meta set <path> --author <handle>'. "
+      + "--same-as <url>, repeated for each, lists the author's profiles elsewhere (up to 10 https addresses, in "
+      + "order; search engines use them to recognize the author on each credited page that keeps its Person); an address that is "
+      + "not an https profile link is refused before any request (authors.same_as_invalid). A handle the site "
       + "already has under another name is refused (authors.handle_taken); under the same name it succeeds with "
-      + "existing: true. A link or image is compared only when its option was passed, so repeating a command after "
-      + "someone added a link still succeeds; a passed value that differs is refused with authors.handle_taken and "
-      + "points at 'authors set'. Site authors have no Taproot account or follow button. "
-      + "authors.json is updated with the new author.",
+      + "existing: true. A link, image or --same-as list is compared only when its option was passed, so repeating "
+      + "a command after someone added a link still succeeds; a passed value that differs is refused with "
+      + "authors.handle_taken and points at 'authors set'. Against a Taproot whose sign-in exchange reports it has "
+      + "not rolled out profile links, --same-as is refused before anything is sent (cli.taproot_outdated). Site "
+      + "authors have no Taproot account or follow button. authors.json is updated with the new author.",
   },
   {
     name: VERB_AUTHORS_SET,
@@ -467,20 +475,26 @@ const VERBS = Object.freeze([
     positionals: "authorHandle",
     authorOptions: true,
     authorSet: true,
-    summary: "Change a site author's name, private email, byline link or image.",
+    summary: "Change a site author's name, private email, byline link, image or profile links.",
     note: "Names one site author by handle and sends only the options given; everything else keeps its stored value. "
       + "--name changes the name readers see and --email the private address (--no-email removes it). --link-page "
       + "<site path or resourceId> or --link-url <address> sets the byline link, replacing the other kind; --no-link "
       + "removes it. --image <media path or image id> sets the image from the site's media library and --no-image "
-      + "removes it. With no option the command is refused (authors.set_empty), as are options that contradict each "
+      + "removes it. --same-as <url>, repeated for each, replaces the author's profile links (up to 10 https "
+      + "addresses, kept in order; search engines use them to recognize the author) and --no-same-as removes them "
+      + "all; an address that is not an https profile link is authors.same_as_invalid, before any request. With no "
+      + "option the command is refused (authors.set_empty), as are options that contradict each "
       + "other (authors.link_conflict for --link-page with --link-url or --no-link with either, "
-      + "authors.image_conflict for --image with --no-image, authors.email_conflict for --email with --no-email), "
+      + "authors.image_conflict for --image with --no-image, authors.email_conflict for --email with --no-email, "
+      + "authors.same_as_conflict for --same-as with --no-same-as), "
       + "before any request. A page or media path the workspace does not record is authors.link_page_unknown or "
       + "authors.image_unknown, and the site refuses an unusable address (authors.link_url_invalid) or id the same "
-      + "way. A handle the site does not have is authors.handle_unknown. Changing the name, link or image of an "
-      + "author who appears on published pages queues one production deployment, so the credential needs the "
-      + "deployments capability and the account must be allowed to deploy; otherwise the change is refused with "
-      + "authors.deployment_refused, or while a deployment is running. authors.json is refreshed.",
+      + "way. A handle the site does not have is authors.handle_unknown. Changing the name, link, image or profile "
+      + "links of an author who appears on published pages queues one production deployment, so the credential "
+      + "needs the deployments capability and the account must be allowed to deploy; otherwise the change is "
+      + "refused with authors.deployment_refused, or while a deployment is running. Against a Taproot whose "
+      + "sign-in exchange reports it has not rolled out profile links, --same-as and --no-same-as are refused "
+      + "before anything is sent (cli.taproot_outdated). authors.json is refreshed.",
   },
   {
     name: VERB_PAGES_PUSH,
@@ -1220,11 +1234,11 @@ function verbHelp(verb) {
     : verb.positionals === "deletePagePath"
     ? " <page-path>"
     : verb.positionals === "metaPagePath"
-    ? " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>]"
+    ? " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>] [--display-author <handle>] [--structured-data-person <true|false>]"
     : verb.positionals === "authorHandle" && verb.authorSet
-    ? " <handle> [--name <display-name>] [--email <address> | --no-email] [--link-page <path> | --link-url <address> | --no-link] [--image <path> | --no-image]"
+    ? " <handle> [--name <display-name>] [--email <address> | --no-email] [--link-page <path> | --link-url <address> | --no-link] [--image <path> | --no-image] [--same-as <url>]... [--no-same-as]"
     : verb.positionals === "authorHandle"
-    ? " <handle> --name <display-name> [--email <address>] [--link-page <path> | --link-url <address>] [--image <path>]"
+    ? " <handle> --name <display-name> [--email <address>] [--link-page <path> | --link-url <address>] [--image <path>] [--same-as <url>]..."
     : verb.positionals === "imageId"
     ? " <image-id>"
     : verb.positionals
@@ -1260,7 +1274,9 @@ function verbHelp(verb) {
   const metaOptions = verb.metaOptions
     ? `\n  --title <text>       The page's title.
   --description <text> The page's description for search results and link previews; '' clears it.
-  --author <ref>       Credit a page that has no author: a site author's handle or a member's email address.`
+  --author <ref>       Credit a page that has no author: a site author's handle or a member's email address.
+  --display-author <handle>  Free-form pages only: name a site author in the page's structured data (no byline is shown); '' clears it.
+  --structured-data-person <true|false>  Free-form pages only: false leaves the page's author out of its structured data.`
     : "";
   const imageOptions = verb.imageListOptions
     ? `\n  --missing-description  Filter to images whose own default is missing.
@@ -1277,11 +1293,13 @@ function verbHelp(verb) {
   --email <address>    A private address, kept to link the person to an account later (optional).
   --link-page <ref>    Link the byline to a page: its path from the manifest ('/' for home) or its resourceId.
   --link-url <address> Link the byline to a web address (absolute http or https). Not with --link-page.
-  --image <ref>        Show an image from the media library: its media path or image id.${verb.authorSet
+  --image <ref>        Show an image from the media library: its media path or image id.
+  --same-as <url>      A profile of this person elsewhere (https), up to 10; repeat the option for each.${verb.authorSet
       ? `
   --no-email           Remove the private address.
   --no-link            Remove the byline link.
-  --no-image           Remove the image.`
+  --no-image           Remove the image.
+  --no-same-as         Remove all profile links. Not with --same-as.`
       : ""}`
     : "";
   const jsonOption = verb.json && !verb.resolveOptions
@@ -1430,9 +1448,14 @@ const AUTHOR_CLEAR_OPTIONS = Object.freeze({
   "--no-email": "authorNoEmail",
   "--no-link": "authorNoLink",
   "--no-image": "authorNoImage",
+  "--no-same-as": "authorNoSameAs",
 });
+// `--same-as` is the one repeatable author option, so it has its own accumulator rather than a slot in
+// AUTHOR_VALUE_OPTIONS, which refuses a repeat (TR01465).
+const AUTHOR_SAME_AS_OPTION = Object.freeze({ "--same-as": "authorSameAs" });
 const AUTHOR_INVOCATION_FIELDS = Object.freeze([
   ...Object.values(AUTHOR_VALUE_OPTIONS),
+  ...Object.values(AUTHOR_SAME_AS_OPTION),
   ...Object.values(AUTHOR_CLEAR_OPTIONS),
 ]);
 
@@ -1880,6 +1903,8 @@ function parseArguments(arguments_) {
   let metaTitle;
   let metaDescription;
   let metaAuthor;
+  let metaDisplayAuthor;
+  let metaStructuredDataPerson;
   const authorValues = {};
   const positionals = [];
   for (let index = 0; index < rest.length; index += 1) {
@@ -2072,6 +2097,35 @@ function parseArguments(arguments_) {
       index += 1;
       continue;
     }
+    if (verb.metaOptions && argument === "--display-author") {
+      if (metaDisplayAuthor !== undefined) {
+        throw usageError("cli.duplicate_option", "--display-author may be supplied only once.");
+      }
+      // An empty value clears the display author the page declares (TR01465).
+      metaDisplayAuthor = parseAuthorOption(rest, index, argument, { allowEmpty: true });
+      index += 1;
+      continue;
+    }
+    if (verb.metaOptions && argument === "--structured-data-person") {
+      if (metaStructuredDataPerson !== undefined) {
+        throw usageError("cli.duplicate_option", "--structured-data-person may be supplied only once.");
+      }
+      const value = rest[index + 1];
+      if (value !== "true" && value !== "false") {
+        throw usageError("pages.structured_data_person_invalid", "--structured-data-person takes true or false.", {
+          field: "structuredDataPerson",
+        });
+      }
+      metaStructuredDataPerson = value === "true";
+      index += 1;
+      continue;
+    }
+    if (verb.authorOptions && Object.hasOwn(AUTHOR_SAME_AS_OPTION, argument)) {
+      // Each value keeps the author options' bounds; the list rules (https, blank, repeats, caps) run later.
+      (authorValues.authorSameAs ??= []).push(parseAuthorOption(rest, index, argument));
+      index += 1;
+      continue;
+    }
     if (verb.authorOptions && Object.hasOwn(AUTHOR_VALUE_OPTIONS, argument)) {
       const value = parseAuthorOption(rest, index, argument);
       const field = AUTHOR_VALUE_OPTIONS[argument];
@@ -2221,10 +2275,13 @@ function parseArguments(arguments_) {
       field: "pagePath",
     });
   }
-  if (verb.metaOptions && metaTitle === undefined && metaDescription === undefined && metaAuthor === undefined) {
+  if (
+    verb.metaOptions && metaTitle === undefined && metaDescription === undefined && metaAuthor === undefined
+    && metaDisplayAuthor === undefined && metaStructuredDataPerson === undefined
+  ) {
     throw usageError(
       "pages.meta_nothing_to_set",
-      "pages meta set needs --title, --description, --author, or any of them.",
+      "pages meta set needs --title, --description, --author, --display-author, --structured-data-person, or any of them.",
       { field: "title" },
     );
   }
@@ -2315,6 +2372,8 @@ function parseArguments(arguments_) {
     ...(metaTitle === undefined ? {} : { metaTitle }),
     ...(metaDescription === undefined ? {} : { metaDescription }),
     ...(metaAuthor === undefined ? {} : { metaAuthor }),
+    ...(metaDisplayAuthor === undefined ? {} : { metaDisplayAuthor }),
+    ...(metaStructuredDataPerson === undefined ? {} : { metaStructuredDataPerson }),
     ...authorValues,
     positionals: verb.positionals
       ? {
@@ -2423,6 +2482,10 @@ export async function runCli({
       ...(parsed.metaTitle === undefined ? {} : { metaTitle: parsed.metaTitle }),
       ...(parsed.metaDescription === undefined ? {} : { metaDescription: parsed.metaDescription }),
       ...(parsed.metaAuthor === undefined ? {} : { metaAuthor: parsed.metaAuthor }),
+      ...(parsed.metaDisplayAuthor === undefined ? {} : { metaDisplayAuthor: parsed.metaDisplayAuthor }),
+      ...(parsed.metaStructuredDataPerson === undefined
+        ? {}
+        : { metaStructuredDataPerson: parsed.metaStructuredDataPerson }),
       ...Object.fromEntries(AUTHOR_INVOCATION_FIELDS.filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       ...Object.fromEntries(["pageSize", "pageToken", "missingDescription", "imageDescription", "clearDescription", "expectedRevision", "onlyIfMissing"]
         .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),

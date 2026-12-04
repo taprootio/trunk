@@ -61,7 +61,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 90);
+  assert.equal(REFERENCE_VERSION, 91);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -209,12 +209,13 @@ test("the free-form reference exposes the production document vocabulary and aut
   const proseMirrorFormat = page.workspace.formats.find((format) => format.extension === ".pm.json");
   assert.deepEqual(
     markdownFormat.metadata.map((field) => field.name),
-    ["title", "path", "description", "author", "template"],
+    ["title", "path", "description", "author", "displayAuthor", "structuredDataPerson", "template"],
   );
   assert.deepEqual(proseMirrorFormat.metadata, []);
   assert.equal(
     proseMirrorFormat.metadataSource,
-    "Read from .taproot-site-manifest.json at the workspace root; the document file contains only the ProseMirror root.",
+    "Read from .taproot-site-manifest.json at the workspace root; the document file contains only the ProseMirror root. "
+      + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person.",
   );
   const metadata = Object.fromEntries(markdownFormat.metadata.map((field) => [field.name, field]));
   assert.deepEqual(metadata.description, {

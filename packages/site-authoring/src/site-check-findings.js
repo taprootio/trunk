@@ -5,7 +5,7 @@ import { boundedByBytes } from "./session.js";
 import rules from "./site-check-rules.json" with { type: "json" };
 import { placedCompactFormKeys } from "./form-references.js";
 import { isFormKey } from "./forms-contract.js";
-import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./page-structure-checks.js";
+import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, RULE_PLACE_REVIEW_AUTHOR_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./page-structure-checks.js";
 import { missingPageLinkFindings, normalizedPathSet } from "./site-checks.js";
 import { documentTemplate, TEMPLATE_FREE_FORM, TEMPLATE_GENERATED, TEMPLATE_LEGAL } from "./typed-pages.js";
 import { displayPagePath } from "./workspace.js";
@@ -203,6 +203,8 @@ function structureFindingsFor(page) {
     {
       freeForm,
       reviewAuthorMissing: page.reviewAuthorMissing,
+      // A place review that leaves its Person out reads as an article, so a reviewer would change nothing (TR01465).
+      structuredDataPersonOmitted: page.structuredDataPersonOmitted,
       body: freeForm ? page.document : undefined,
       ...localAuthoringMetadata({
         title: page.title,
@@ -216,6 +218,35 @@ function structureFindingsFor(page) {
     },
     OFFLINE_DOCUMENT_RULES,
   );
+}
+
+const PUSH_STRUCTURE_RULES = new Set([RULE_PLACE_REVIEW_AUTHOR_MISSING]);
+
+/**
+ * The structure findings `pages push` reports for the pages it sends, through the same shared rule `validate` runs
+ * (TR01465): today the place review without a credited reviewer, which does not apply once the page omits its Person.
+ */
+export function pushSiteFindings(pages, onProgress = () => {}) {
+  const items = [];
+  for (const page of pages) {
+    if (page.document === null || typeof page.document !== "object") continue;
+    const input = { reviewAuthorMissing: page.reviewAuthorMissing, structuredDataPersonOmitted: page.structuredDataPersonOmitted };
+    for (const finding of pageStructureFindings(input, PUSH_STRUCTURE_RULES)) {
+      items.push({ rule: finding.ruleId, severity: finding.severity, file: page.file, path: displayPagePath(page.pagePath), subject: "" });
+      onProgress(`Warning: ${page.file} ${describeSiteFinding({ ruleId: finding.ruleId, subject: "", detail: "" })}.`);
+    }
+  }
+  if (items.length === 0) return {};
+  const reported = boundedByBytes(items, SITE_FINDINGS_MAX_BYTES);
+  return {
+    findings: {
+      total: items.length,
+      errors: 0,
+      warnings: items.length,
+      items: reported.items,
+      ...(reported.truncated ? { truncated: true } : {}),
+    },
+  };
 }
 
 /**

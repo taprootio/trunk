@@ -100,7 +100,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 90;
+export const REFERENCE_VERSION = 91;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -1888,12 +1888,17 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "a byline and structured data. "
         + "A site author's byline can link to a page on the site (--link-page <path or resourceId>) or a web address "
         + "(--link-url <address>), never both (authors.link_conflict), and show an image from the media library "
-        + "(--image <media path or image id>). authors set <handle> changes the name, email, link or image, sending "
-        + "only what is passed; --no-link, --no-image and --no-email clear. It asks for the deployments capability "
-        + "because changing the byline of an author on published pages queues a deployment (authors.deployment_refused "
-        + "when that is not allowed). authors.json records each author's link and image. "
-        + "Reusing a handle and name returns existing: true; a link or image is compared only when its option is "
-        + "passed. A difference triggers authors.handle_taken and points at authors set. "
+        + "(--image <media path or image id>). --same-as <url>, repeated, lists the author's profile links "
+        + "(up to 10 https addresses, in order; authors.same_as_invalid). authors set <handle> changes the name, email, "
+        + "link, image or profile links, sending only what is passed; --no-link, --no-image, --no-email and "
+        + "--no-same-as clear, and --same-as replaces the whole list. It asks for the deployments capability "
+        + "because changing the byline or profile links of an author on published pages queues a deployment "
+        + "(authors.deployment_refused when that is not allowed). When the sign-in exchange reports a Taproot that "
+        + "has not rolled out profile links, --same-as and --no-same-as are refused before anything is sent "
+        + "(cli.taproot_outdated); a TAPROOT_SITE_KEY run has no exchange to check. authors.json records "
+        + "each author's link, image and sameAs list; authors list leaves the lists out of its result. "
+        + "Reusing a handle and name returns existing: true; a link, image or --same-as list is compared only when its "
+        + "option is passed. A difference triggers authors.handle_taken and points at authors set. "
         + "Only the CLI assigns authors, and only to authorless pages. "
         + "A different author triggers pages.author_conflict. Restore the site's author in front matter or with "
         + "pages meta set <path> --author. Use --author \"\" to clear an unsent assignment. "
@@ -1913,7 +1918,9 @@ const FREE_FORM_REFERENCE = Object.freeze({
       ]),
       conflictDetail:
         "error.differences is absent when the workspace has no baseline document to compare. An empty list means "
-        + "only title, path, description, cover image or display date changed. Otherwise it lists changed JSON body paths. "
+        + "the compared documents match: only metadata changed, such as the title, path, description, cover image or "
+        + "display date, or a free-form page's display author or Person setting, which the refusal names. "
+        + "Otherwise it lists changed JSON body paths. "
         + "These paths explain the refusal.",
       pushConflict:
         "pages push compares recorded and live revisions when both are known. A mismatch stops all writes and lists "
@@ -1966,6 +1973,24 @@ const FREE_FORM_REFERENCE = Object.freeze({
               + "only fills a page that has none, and never replaces one.",
           }),
           Object.freeze({
+            name: "displayAuthor",
+            type: "string",
+            requiredForNew: false,
+            inheritedForTracked: true,
+            defaultForNew: "",
+            description:
+              "A site author's handle. The page shows no byline; the person is its author in its structured data. "
+              + "\"\" clears it.",
+          }),
+          Object.freeze({
+            name: "structuredDataPerson",
+            type: "boolean",
+            requiredForNew: false,
+            inheritedForTracked: true,
+            defaultForNew: true,
+            description: "false leaves the author out of the page's structured data; true restores it.",
+          }),
+          Object.freeze({
             name: "template",
             type: "string",
             requiredForNew: false,
@@ -1981,7 +2006,8 @@ const FREE_FORM_REFERENCE = Object.freeze({
           "Edit a pulled page as a raw ProseMirror document. The page must already have a manifest entry for metadata.",
         metadata: Object.freeze([]),
         metadataSource:
-          "Read from .taproot-site-manifest.json at the workspace root; the document file contains only the ProseMirror root.",
+          "Read from .taproot-site-manifest.json at the workspace root; the document file contains only the ProseMirror root. "
+          + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person.",
       }),
     ]),
     systemPages:

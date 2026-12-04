@@ -584,15 +584,55 @@ test("showOnProfile is true or false: a Markdown literal or a JSON boolean, and 
   assert.deepEqual(typedDocumentFromJson(pulled(false), "p.pm.json"), pulled(false));
 });
 
-test("the display author is a front-matter key of the four byline templates only", () => {
+test("the person keys are front-matter keys of the byline templates, and free-form takes two of them", () => {
   for (const template of ["article", "album", "recipe", "place-review"]) {
-    assert.ok(frontMatterKeysFor(template).includes("displayAuthor"), template);
-    assert.ok(frontMatterKeysFor(template).includes("showOnProfile"), template);
+    for (const key of ["displayAuthor", "showOnProfile", "structuredDataPerson"]) {
+      assert.ok(frontMatterKeysFor(template).includes(key), `${template} ${key}`);
+    }
   }
-  for (const template of ["free-form", "generated", "legal"]) {
-    assert.equal(frontMatterKeysFor(template).includes("displayAuthor"), false, template);
-    assert.equal(frontMatterKeysFor(template).includes("showOnProfile"), false, template);
+  // A free-form page has no profile setting, but it can credit a site author and leave its Person out (TR01465).
+  assert.ok(frontMatterKeysFor("free-form").includes("displayAuthor"));
+  assert.ok(frontMatterKeysFor("free-form").includes("structuredDataPerson"));
+  assert.equal(frontMatterKeysFor("free-form").includes("showOnProfile"), false);
+  for (const template of ["generated", "legal"]) {
+    for (const key of ["displayAuthor", "showOnProfile", "structuredDataPerson"]) {
+      assert.equal(frontMatterKeysFor(template).includes(key), false, `${template} ${key}`);
+    }
   }
+});
+
+test("structuredDataPerson is true or false, goes to the wire only when declared, and a pull writes it only for false", async (context) => {
+  const markdown = (line) => `---\ntitle: T\npath: t\ntemplate: article\n${line}---\n\nx\n`;
+  const off = (await readSource(context, "off.md", markdown("structuredDataPerson: false\n"))).document;
+  const on = (await readSource(context, "on.md", markdown('structuredDataPerson: "true"\n'))).document;
+  const absent = (await readSource(context, "absent.md", markdown(""))).document;
+
+  assert.equal(off.structuredDataPerson, false);
+  assert.deepEqual(wirePageFields(off), { structuredDataPerson: false });
+  assert.deepEqual(wirePageFields(on), { structuredDataPerson: true });
+  assert.deepEqual(wirePageFields(absent), {});
+  assert.equal(
+    typedDocumentFromJson({ template: "article", structuredDataPerson: false, data: absent.data }, "p.pm.json")
+      .structuredDataPerson,
+    false,
+  );
+  for (const bad of ["yes", "False", "1", "null", '""']) {
+    await assert.rejects(readSource(context, "bad.md", markdown(`structuredDataPerson: ${bad}\n`)), {
+      code: "pages.structured_data_person_invalid",
+    });
+  }
+  for (const bad of ["false", "true", 0, null]) {
+    assert.throws(
+      () => typedDocumentFromJson({ template: "article", structuredDataPerson: bad, data: absent.data }, "p.pm.json"),
+      { code: "pages.structured_data_person_invalid" },
+    );
+  }
+  const pulled = (structuredDataPerson) =>
+    workspaceDocumentFromPage({ structuredDataPerson, ...pageEcho(absent) }, "TEMPLATE_TYPE_ARTICLE");
+  assert.equal(pulled(false).structuredDataPerson, false);
+  assert.equal("structuredDataPerson" in pulled(true), false);
+  assert.equal("structuredDataPerson" in pulled(undefined), false);
+  assert.deepEqual(typedDocumentFromJson(pulled(false), "p.pm.json"), pulled(false));
 });
 
 test("reports every unsupported Markdown recipe block by section, step and source line", async (context) => {
@@ -1000,6 +1040,7 @@ test("a generated source is strict about its shape, and its description is bound
       ["a non-document introduction", generatedData({ introductionBody: "text" })],
       ["a date the page does not carry", generatedData(), { displayDate: "2024-01-01" }],
       ["a cover the page does not carry", generatedData(), { coverImageId: COVER_ID }],
+      ["a Person setting the page does not carry", generatedData(), { structuredDataPerson: false }],
     ]
   ) {
     assert.throws(() => parse(bad, extra), (error) => error?.code === "pages.document_shape", label);
@@ -1089,7 +1130,7 @@ test("legal drafts project defaults and omit assigned metadata, then round-trip 
     assert.throws(() => typedDocumentFromJson({ ...pulled, data: { ...pulled.data, [key]: "1" } }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }
-  for (const key of ["displayDate", "displayAuthor", "showOnProfile", "coverImageId"]) {
+  for (const key of ["displayDate", "displayAuthor", "showOnProfile", "structuredDataPerson", "coverImageId"]) {
     assert.throws(() => typedDocumentFromJson({ ...pulled, [key]: "" }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }

@@ -266,6 +266,7 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     displayDate: normalizeBaselineDisplayDate(parsed.displayDate),
     displayAuthor: normalizeBaselineDisplayAuthor(parsed.displayAuthor),
     showOnProfile: normalizeBaselineBoolean(parsed.showOnProfile),
+    structuredDataPerson: normalizeBaselineBoolean(parsed.structuredDataPerson),
     ...(typeof parsed.articleEnd === "boolean" ? { articleEnd: parsed.articleEnd } : {}),
     ...(parsed.formPresentationHash === null ||
       (typeof parsed.formPresentationHash === "string" && WORKSPACE_CONTENT_HASH.test(parsed.formPresentationHash))
@@ -325,9 +326,12 @@ export const WORKSPACE_LIMITS = Object.freeze({
   // untouched. Generous for any real authoring workspace, and an explicit
   // refusal rather than an unbounded buffer for one that is not.
   pulledBodyBytes: 64 * 1024 * 1024,
-  // The site's authors and the members a page can name: a few hundred people
-  // at most, but written by the site and read back, so bounded by bytes.
-  authorsBytes: 1024 * 1024,
+  // The site's authors and the members a page can name: a few hundred people,
+  // but each author can carry a 2048-character byline link and a profile-link
+  // list (TR01465), so a few hundred of them pass 1 MiB. Written by the site
+  // and read back, so bounded by bytes, and sized with the listing response
+  // (LIMITS.authorListingResponseBytes).
+  authorsBytes: 8 * 1024 * 1024,
   files: 5_000,
   directoryDepth: 12,
   relativePathBytes: 1_024,
@@ -392,11 +396,19 @@ export function workspacePageSourceBodyHash({ tags: _tags, ...document_ }) {
  * converts to, because its media references resolve through the media manifest:
  * re-uploading an image changes what is sent without changing the file.
  */
-export function pageContentKey(sourceHash, { title, path, description, author }, documentHash = "") {
+export function pageContentKey(
+  sourceHash,
+  { title, path, description, author, displayAuthor, structuredDataPerson },
+  documentHash = "",
+) {
   // The author joins the key only when there is one (TR01196). Every page
   // without an author keeps the key it has always had, so an existing workspace
   // does not see each of its pages as changed and resend them all, which would
   // turn approved pages back into drafts.
+  //
+  // A free-form .pm.json page's display author and Person setting join the same way, each as its own
+  // `name=value` token, and only when declared (TR01465): an explicit clear ("") or a restore (true) must
+  // change the key, and an absent value must not.
   return workspaceContentHash(
     Buffer.from(
       JSON.stringify([
@@ -406,6 +418,8 @@ export function pageContentKey(sourceHash, { title, path, description, author },
         description ?? "",
         documentHash,
         ...(typeof author === "string" && author !== "" ? [author] : []),
+        ...(typeof displayAuthor === "string" ? [`displayAuthor=${displayAuthor}`] : []),
+        ...(typeof structuredDataPerson === "boolean" ? [`structuredDataPerson=${structuredDataPerson}`] : []),
       ]),
       "utf8",
     ),
@@ -437,6 +451,27 @@ function normalizeBaselineDisplayAuthor(value) {
 // A missing optional flag means the workspace has no evidence of that preference.
 function normalizeBaselineBoolean(value) {
   return typeof value === "boolean" ? value : undefined;
+}
+
+/**
+ * The content-key inputs a manifest entry (or an entry-shaped record of what a pull or push is about to write)
+ * carries: title, path, description and author, plus a free-form page's declared `displayAuthor` ("" is an
+ * explicit clear) and `structuredDataPerson`, each present only when declared (TR01465). The one owner of that
+ * shape, so the registry, `pull`, `pages push` and the metadata-edit check always key the same inputs.
+ */
+export function pageEntryMetadata(entry) {
+  const displayAuthor = normalizeBaselineDisplayAuthor(entry?.displayAuthor);
+  const structuredDataPerson = normalizeBaselineBoolean(entry?.structuredDataPerson);
+  return {
+    title: typeof entry?.title === "string" ? entry.title : "",
+    path: typeof entry?.path === "string" ? entry.path : "",
+    description: typeof entry?.description === "string" ? entry.description : "",
+    // The author reference the site holds for the page, or the one a
+    // `pages meta set --author` is waiting to send (TR01196).
+    author: normalizeAuthorValue(entry?.author) ?? "",
+    ...(displayAuthor === undefined ? {} : { displayAuthor }),
+    ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
+  };
 }
 
 /**
@@ -512,13 +547,15 @@ export function pageSourceRegistry(manifest) {
     const displayDate = normalizeBaselineDisplayDate(declared?.displayDate);
     const displayAuthor = normalizeBaselineDisplayAuthor(declared?.displayAuthor);
     const showOnProfile = normalizeBaselineBoolean(declared?.showOnProfile);
+    const structuredDataPerson = normalizeBaselineBoolean(declared?.structuredDataPerson);
     const articleEnd = normalizeBaselineBoolean(declared?.articleEnd);
     const formPresentationHash = normalizeBaselineHash(declared?.formPresentationHash);
     const author = normalizeAuthorValue(declared?.author);
     const tagBaseline = normalizeAuthoredTagBaseline(declared);
     const baseline =
       remoteHash === undefined && sourceHash === undefined && revision === undefined && displayDate === undefined
-        && displayAuthor === undefined && showOnProfile === undefined && articleEnd === undefined
+        && displayAuthor === undefined && showOnProfile === undefined && structuredDataPerson === undefined
+        && articleEnd === undefined
         && sourceBodyHash === undefined && contentKey === undefined && author === undefined && tagBaseline === undefined
         && formPresentationHash === undefined
         ? undefined
@@ -531,6 +568,7 @@ export function pageSourceRegistry(manifest) {
           ...(displayDate === undefined ? {} : { displayDate }),
           ...(displayAuthor === undefined ? {} : { displayAuthor }),
           ...(showOnProfile === undefined ? {} : { showOnProfile }),
+          ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
           ...(articleEnd === undefined ? {} : { articleEnd }),
           ...(formPresentationHash === undefined ? {} : { formPresentationHash }),
           // The author the site held for the page when this workspace last
@@ -554,14 +592,7 @@ export function pageSourceRegistry(manifest) {
         : {}),
       // What this workspace says the page's metadata is; a .pm.json page's only
       // record of it (TR01194).
-      metadata: {
-        title: typeof entry.title === "string" ? entry.title : "",
-        path: typeof entry.path === "string" ? entry.path : "",
-        description: typeof entry.description === "string" ? entry.description : "",
-        // The author reference the site holds for the page, or the one a
-        // `pages meta set --author` is waiting to send (TR01196).
-        author: normalizeAuthorValue(entry.author) ?? "",
-      },
+      metadata: pageEntryMetadata(entry),
       baselineDiscarded: declared !== undefined && baseline === undefined,
       formatMismatch: entry.sourceFormat !== undefined && entry.sourceFormat !== sourceFormat,
       duplicateSource: false,

@@ -554,6 +554,15 @@ export function showOnProfileOf(wire) {
   return wire?.excludeFromProfile !== true;
 }
 
+/**
+ * The one inbound conversion of the wire's `omitStructuredDataPerson` to the workspace's positive
+ * `structuredDataPerson` (TR01465). Unlike `showOnProfileOf`, a missing field stays missing: an older replica says
+ * nothing about the setting, and that must neither replace a stored declaration nor raise a conflict.
+ */
+export function structuredDataPersonOf(wire) {
+  return typeof wire?.omitStructuredDataPerson === "boolean" ? { structuredDataPerson: !wire.omitStructuredDataPerson } : {};
+}
+
 function articleEndOf(wire) {
   return typeof wire.suppressArticleEnd === "boolean" ? { articleEnd: !wire.suppressArticleEnd } : {};
 }
@@ -596,6 +605,7 @@ export function normalizePageSummary(value) {
     displayAuthor: displayAuthorOf(summary),
     // Whether the page may appear on its author's Taproot profile (TR01403).
     showOnProfile: showOnProfileOf(summary),
+    ...structuredDataPersonOf(summary),
     ...articleEndOf(summary),
     // The name the page's author goes by in a write: a site author's handle or
     // a member's email address, folded. Empty for a page with no author, for a
@@ -724,12 +734,16 @@ function requireAuthoredTagNames(tags) {
 }
 
 /**
- * The one outbound conversion: the workspace's `showOnProfile` leaves as the
- * wire's `excludeFromProfile`, and only when the document stated it (TR01403).
+ * The one outbound conversion: the workspace's `showOnProfile` and `structuredDataPerson` leave as the wire's
+ * `excludeFromProfile` and `omitStructuredDataPerson`, and only when the document stated them (TR01403, TR01465).
  */
 function withWireProfileFlag(body) {
-  const { showOnProfile, ...rest } = body;
-  return showOnProfile === undefined ? rest : { ...rest, excludeFromProfile: !showOnProfile };
+  const { showOnProfile, structuredDataPerson, ...rest } = body;
+  return {
+    ...rest,
+    ...(showOnProfile === undefined ? {} : { excludeFromProfile: !showOnProfile }),
+    ...(structuredDataPerson === undefined ? {} : { omitStructuredDataPerson: !structuredDataPerson }),
+  };
 }
 
 function pageMutationBody(source, updating) {
@@ -790,7 +804,7 @@ export async function getPage(client, pageId, status) {
     "api.page_contract",
     "page",
   );
-  return { ...page, showOnProfile: showOnProfileOf(page), ...articleEndOf(page) };
+  return { ...page, showOnProfile: showOnProfileOf(page), ...structuredDataPersonOf(page), ...articleEndOf(page) };
 }
 
 const HTTP_METHOD_NOT_ALLOWED = 405;
@@ -881,7 +895,12 @@ export function translateAuthorRefusal(error, file) {
  */
 export async function listSiteAuthors(client, siteId) {
   return normalizeAuthorListing(
-    requireObject(await client.request(sitePath(siteId, "authors")), "api.authors_contract", "site authors"),
+    requireObject(
+      // Every author's profile links ride the listing, so it can pass the ordinary response bound (TR01465).
+      await client.request(sitePath(siteId, "authors"), { maximumResponseBytes: LIMITS.authorListingResponseBytes }),
+      "api.authors_contract",
+      "site authors",
+    ),
   );
 }
 
@@ -903,13 +922,13 @@ function readSiteAuthor(value) {
 
 /**
  * Creates a site author. The site folds the handle and the address. The byline
- * link (one of linkPageResourceId or linkUrl) and the image are sent only when
- * given (TR01401).
+ * link (one of linkPageResourceId or linkUrl), the image and the profile links
+ * (`sameAs`, a list of addresses) are sent only when given (TR01401, TR01465).
  */
 export async function createSiteAuthor(
   client,
   siteId,
-  { handle, displayName, email, linkPageResourceId, linkUrl, imageId },
+  { handle, displayName, email, linkPageResourceId, linkUrl, imageId, sameAs },
 ) {
   return readSiteAuthor(
     await client.request(sitePath(siteId, "authors"), {
@@ -921,6 +940,7 @@ export async function createSiteAuthor(
         ...(linkPageResourceId === undefined ? {} : { linkPageResourceId }),
         ...(linkUrl === undefined ? {} : { linkUrl }),
         ...(imageId === undefined ? {} : { imageId }),
+        ...(sameAs === undefined ? {} : { sameAs }),
       },
     }),
   );
@@ -928,13 +948,16 @@ export async function createSiteAuthor(
 
 /**
  * Changes a site author. `changes` holds only what the caller wants changed: a
- * field left out keeps its stored value and an empty string clears it.
+ * field left out keeps its stored value and an empty string clears it. The
+ * profile links are a whole list that replaces the stored one, an empty list
+ * clearing it, so they travel as the wrapper message the site tells absent
+ * from empty by (`SiteAuthorSameAs`, TR01465).
  */
-export async function updateSiteAuthor(client, siteId, handle, changes) {
+export async function updateSiteAuthor(client, siteId, handle, { sameAs, ...changes }) {
   return readSiteAuthor(
     await client.request(sitePath(siteId, `authors/${encodeURIComponent(handle)}`), {
       method: "PATCH",
-      body: changes,
+      body: { ...changes, ...(sameAs === undefined ? {} : { sameAs: { urls: sameAs } }) },
     }),
   );
 }

@@ -1028,6 +1028,11 @@ test("help states the facts that were trimmed for size, each in its own topic (T
   assert.match(flat(await output("authors", "add", "--help")), /Site authors have no Taproot account or follow button/u);
   assert.match(flat(await output("pages", "push", "--help")), /Repeating the author a page already has sends no author update/u);
   assert.match(flat(await output("help", "page", "place-review")), /category override affects the release alone/u);
+  // The Person setting and what it does to a place review are part of the page help (TR01465).
+  const placeReview = flat(await output("help", "page", "place-review"));
+  assert.match(placeReview, /keep the page's current setting/u);
+  assert.match(placeReview, /true restores the Person/u);
+  assert.match(placeReview, /false describes a place review to search engines as an article/u);
   assert.match(flat(await output("help", "pages")), /Two sources for one path are refused \(pages\.path_conflict\)/u);
   assert.doesNotMatch(flat(await output("help", "page", "free-form")), /Two sources for one path are refused/u);
   const useHelp = flat(await output("use", "--help"));
@@ -1656,4 +1661,115 @@ test("--describe-missing-images is accepted by pages push alone, with or without
   const twice = sink();
   assert.equal(await runCli({ arguments_: ["pages", "push", "--describe-missing-images", "--describe-missing-images"], environment: {}, stdout: twice, stderr: sink() }), 2);
   assert.equal(JSON.parse(twice.read()).error.code, "cli.duplicate_option");
+});
+
+test("pages meta set takes --display-author and --structured-data-person, each on its own", async () => {
+  let received;
+  const capture = { "pages meta set": async (invocation) => { received = invocation; return { ok: true, verb: "pages meta set" }; } };
+  const run = async (...rest) => {
+    received = undefined;
+    const out = sink();
+    const exitCode = await runCli({ arguments_: ["pages", "meta", "set", "about", ...rest], environment: {}, stdout: out, stderr: sink(), handlers: capture });
+    return { exitCode, out: out.read() };
+  };
+
+  // Alone, neither is refused as nothing to set.
+  assert.equal((await run("--display-author", "jane-doe")).exitCode, 0);
+  assert.equal(received.metaDisplayAuthor, "jane-doe");
+  assert.equal(Object.hasOwn(received, "metaStructuredDataPerson"), false);
+  assert.equal((await run("--display-author", "")).exitCode, 0);
+  assert.equal(received.metaDisplayAuthor, "");
+  assert.equal((await run("--structured-data-person", "false")).exitCode, 0);
+  assert.equal(received.metaStructuredDataPerson, false);
+  assert.equal((await run("--structured-data-person", "true")).exitCode, 0);
+  assert.equal(received.metaStructuredDataPerson, true);
+
+  // Only true and false are values, and each option may be named once.
+  for (const [rest, code] of [
+    [["--structured-data-person", "yes"], "pages.structured_data_person_invalid"],
+    [["--structured-data-person"], "pages.structured_data_person_invalid"],
+    [["--structured-data-person", "true", "--structured-data-person", "false"], "cli.duplicate_option"],
+    [["--display-author", "a", "--display-author", "b"], "cli.duplicate_option"],
+  ]) {
+    const refused = await run(...rest);
+    assert.equal(refused.exitCode, 2, rest.join(" "));
+    assert.equal(JSON.parse(refused.out).error.code, code, rest.join(" "));
+    assert.equal(received, undefined);
+  }
+});
+
+test("authors add and set take a repeatable --same-as, and set takes --no-same-as, each on its own (TR01465)", async () => {
+  let received;
+  const capture = {
+    "authors add": async (invocation) => { received = invocation; return { ok: true, verb: "authors add" }; },
+    "authors set": async (invocation) => { received = invocation; return { ok: true, verb: "authors set" }; },
+  };
+  const run = async (verb, ...rest) => {
+    received = undefined;
+    const out = sink();
+    const exitCode = await runCli({
+      arguments_: ["authors", verb, "jane-doe", ...rest], environment: {}, stdout: out, stderr: sink(), handlers: capture,
+    });
+    return { exitCode, out: out.read() };
+  };
+  const linkedin = "https://www.linkedin.com/in/jane";
+  const github = "https://github.com/jane";
+
+  // Alone, each reaches the handler (the guards that run after parsing count them as a change).
+  assert.equal((await run("set", "--same-as", linkedin)).exitCode, 0);
+  assert.deepEqual(received.authorSameAs, [linkedin]);
+  assert.equal(Object.hasOwn(received, "authorNoSameAs"), false);
+  assert.equal((await run("set", "--no-same-as")).exitCode, 0);
+  assert.equal(received.authorNoSameAs, true);
+  assert.equal(Object.hasOwn(received, "authorSameAs"), false);
+
+  // A repeat is accepted and keeps its order, on add as well as set; the other author options still refuse one.
+  assert.equal((await run("set", "--same-as", linkedin, "--same-as", github)).exitCode, 0);
+  assert.deepEqual(received.authorSameAs, [linkedin, github]);
+  assert.equal((await run("add", "--name", "Jane", "--same-as", github, "--same-as", linkedin)).exitCode, 0);
+  assert.deepEqual(received.authorSameAs, [github, linkedin]);
+  const repeated = await run("set", "--name", "A", "--name", "B");
+  assert.equal(JSON.parse(repeated.out).error.code, "cli.duplicate_option");
+
+  // Each value keeps the author options' bounds: an empty or option-like value is a usage error.
+  for (const rest of [["--same-as"], ["--same-as", ""], ["--same-as", "--no-same-as"]]) {
+    const refused = await run("set", ...rest);
+    assert.equal(refused.exitCode, 2, rest.join(" "));
+    assert.equal(JSON.parse(refused.out).error.code, "cli.author_option", rest.join(" "));
+    assert.equal(received, undefined);
+  }
+
+  // Only set clears, and only once.
+  const added = await run("add", "--name", "Jane", "--no-same-as");
+  assert.equal(added.exitCode, 2);
+  assert.equal(received, undefined);
+  assert.equal((await run("set", "--no-same-as", "--no-same-as")).exitCode, 2);
+});
+
+test("the authors help and the free-form page help describe the profile links and the page Person keys (TR01465)", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read().replace(/\s+/gu, " ");
+  };
+  const setHelp = await output("authors", "set", "--help");
+  const addHelp = await output("authors", "add", "--help");
+  for (const text of [setHelp, addHelp]) {
+    assert.match(text, /--same-as <url>/u);
+    assert.match(text, /authors\.same_as_invalid/u);
+    assert.match(text, /cli\.taproot_outdated/u);
+  }
+  assert.match(setHelp, /--no-same-as/u);
+  assert.match(setHelp, /authors\.same_as_conflict/u);
+
+  const metaHelp = await output("pages", "meta", "set", "--help");
+  assert.match(metaHelp, /pages\.meta_free_form_only/u);
+  assert.match(metaHelp, /shows no byline/u);
+  const freeForm = await output("help", "page", "free-form");
+  assert.match(freeForm, /displayAuthor/u);
+  assert.match(freeForm, /structuredDataPerson/u);
+  const { workspace } = JSON.parse(await output("help", "page", "free-form", "--json")).page;
+  assert.match(workspace.formats.find((format) => format.extension === ".pm.json").metadataSource, /--display-author\/--structured-data-person/u);
+  assert.match(workspace.sourceRule.authorship, /--same-as/u);
+  assert.match(workspace.sourceRule.authorship, /cli\.taproot_outdated/u);
 });

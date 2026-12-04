@@ -8,9 +8,21 @@ import {
 } from "../authors-contract.js";
 import { VERB_PAGES_META_SET } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
-import { descriptionWarnings, PAGE_AUTHOR_UNVERIFIED, requireDescriptionLength } from "../page-metadata.js";
+import {
+  descriptionWarnings,
+  PAGE_AUTHOR_UNVERIFIED,
+  PAGE_DISPLAY_AUTHOR_UNVERIFIED,
+  requireDescriptionLength,
+} from "../page-metadata.js";
 import { openAnonymousSession, successResult } from "../session.js";
-import { isGeneratedTemplateType, isLegalTemplateType, TEMPLATE_GENERATED, typedDocumentFromJson } from "../typed-pages.js";
+import {
+  isFreeFormTemplateType,
+  isGeneratedTemplateType,
+  isLegalTemplateType,
+  requireDisplayAuthor,
+  TEMPLATE_GENERATED,
+  typedDocumentFromJson,
+} from "../typed-pages.js";
 import {
   displayPagePath,
   normalizePagePath,
@@ -29,7 +41,9 @@ import {
  * `pages meta set` — the supported way to change a .pm.json page's title,
  * description or author, which live in the workspace manifest rather than the
  * file (TR01194, TR01196). It edits the workspace only; `pages push` sends the
- * change, since the page's content key covers all three.
+ * change, since the page's content key covers all three. A free-form page's display author and Person setting
+ * (`--display-author`, `--structured-data-person`) live there too, as it has no typed document to hold them
+ * (TR01465).
  *
  * The author is the one field that can only be filled, never changed: pages are
  * authorless by default and an author already on the page is never replaced.
@@ -51,11 +65,12 @@ export async function pagesMetaSet(invocation) {
   // "nothing changed" for a request that asked for nothing.
   if (
     invocation.metaTitle === undefined && invocation.metaDescription === undefined
-    && invocation.metaAuthor === undefined
+    && invocation.metaAuthor === undefined && invocation.metaDisplayAuthor === undefined
+    && invocation.metaStructuredDataPerson === undefined
   ) {
     throw new SiteAuthoringError(
       "pages.meta_nothing_to_set",
-      "Name what to set: --title, --description, --author, or any of them.",
+      "Name what to set: --title, --description, --author, --display-author, --structured-data-person, or any of them.",
       { exitCode: 2 },
     );
   }
@@ -67,6 +82,11 @@ export async function pagesMetaSet(invocation) {
   const author = invocation.metaAuthor === undefined || clearAuthor
     ? undefined
     : requireAuthorReference(invocation.metaAuthor, "author");
+  // An empty --display-author declares a clear, which is different from not naming it (TR01465).
+  const displayAuthor = invocation.metaDisplayAuthor === undefined
+    ? undefined
+    : requireDisplayAuthor(invocation.metaDisplayAuthor, "--display-author");
+  const structuredDataPerson = invocation.metaStructuredDataPerson;
   const requested = normalizePagePath(invocation.metaPagePath);
   if (requested === undefined) {
     throw new SiteAuthoringError("pages.meta_path_invalid", "The page path is not usable.", {
@@ -91,10 +111,29 @@ export async function pagesMetaSet(invocation) {
       { field: shown },
     );
   }
+  // Checked before the Markdown and generated-page branches, so each of them gets this code rather than a
+  // refusal about something the caller did not ask for.
+  if ((displayAuthor !== undefined || structuredDataPerson !== undefined) && !isFreeFormTemplateType(entry.templateType)) {
+    const flags = [
+      displayAuthor !== undefined && "--display-author",
+      structuredDataPerson !== undefined && "--structured-data-person",
+    ].filter(Boolean).join(" and ");
+    const takesNone = isGeneratedTemplateType(entry.templateType) || isLegalTemplateType(entry.templateType);
+    throw new SiteAuthoringError(
+      "pages.meta_free_form_only",
+      takesNone
+        ? `'${shown}' is a ${isLegalTemplateType(entry.templateType) ? "legal" : "generated"} page, which takes no `
+          + `display author or Person setting, so ${flags} does not apply.`
+        : `${flags} sets a free-form page's value in the manifest. '${shown}' keeps its display author and Person `
+          + `setting in its source, ${entry.file}; edit them there.`,
+      { field: shown },
+    );
+  }
   if (entry.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
     throw new SiteAuthoringError(
       "pages.meta_markdown",
-      `'${shown}' is authored in ${entry.file}, whose front matter holds its title, description and author; edit them there.`,
+      `'${shown}' is authored in ${entry.file}, whose front matter holds its title, description, author, displayAuthor `
+        + "and structuredDataPerson; edit them there.",
       { field: shown },
     );
   }
@@ -160,19 +199,37 @@ export async function pagesMetaSet(invocation) {
     }
   }
 
+  // Like the author, a handle the site does not hold and authors.json lacks is only warned about offline.
+  let unverifiedDisplayAuthor = false;
+  if (displayAuthor !== undefined && displayAuthor !== "" && displayAuthor !== entry.baseline?.displayAuthor) {
+    unverifiedDisplayAuthor = authorKnown(await readRecordedAuthors(config), displayAuthor) === false;
+    if (unverifiedDisplayAuthor) {
+      onProgress(
+        `Warning: '${displayAuthor}' is not in ${AUTHORS_FILE_NAME}; it may have been added since. 'taproot-site `
+          + "authors list' refreshes it, and 'pages push' checks the name against the site before sending.",
+      );
+    }
+  }
+
   const next = {
     title: title ?? entry.title,
     description: description ?? entry.description ?? "",
     author: clearAuthor ? "" : author ?? entry.author ?? "",
+    displayAuthor: displayAuthor ?? entry.displayAuthor,
+    structuredDataPerson: structuredDataPerson ?? entry.structuredDataPerson,
   };
   const changed = next.title !== entry.title
     || next.description !== (entry.description ?? "")
-    || next.author !== (entry.author ?? "");
+    || next.author !== (entry.author ?? "")
+    || next.displayAuthor !== entry.displayAuthor
+    || next.structuredDataPerson !== entry.structuredDataPerson;
   if (changed) {
     entry.title = next.title;
     entry.description = next.description;
     if (next.author === "") delete entry.author;
     else entry.author = next.author;
+    if (next.displayAuthor !== undefined) entry.displayAuthor = next.displayAuthor;
+    if (next.structuredDataPerson !== undefined) entry.structuredDataPerson = next.structuredDataPerson;
     await writeManifest(config.workspaceDir, manifest);
     onProgress(`Set the ${describeFields(invocation)} of '${shown}'. Run 'taproot-site pages push' to send it.`);
   } else {
@@ -185,14 +242,23 @@ export async function pagesMetaSet(invocation) {
       title: next.title,
       description: next.description,
       ...(next.author === "" ? {} : { author: next.author }),
+      ...(next.displayAuthor === undefined ? {} : { displayAuthor: next.displayAuthor }),
+      ...(next.structuredDataPerson === undefined ? {} : { structuredDataPerson: next.structuredDataPerson }),
     },
     changed,
     ...descriptionWarnings([{ file: entry.file, pagePath: entry.path, description: next.description }], onProgress),
-    ...(unverifiedAuthor
+    ...(unverifiedAuthor || unverifiedDisplayAuthor
       ? {
         authorWarnings: {
-          total: 1,
-          items: [{ code: PAGE_AUTHOR_UNVERIFIED, file: entry.file, path: shown, author: next.author }],
+          total: Number(unverifiedAuthor) + Number(unverifiedDisplayAuthor),
+          items: [
+            ...(unverifiedAuthor
+              ? [{ code: PAGE_AUTHOR_UNVERIFIED, file: entry.file, path: shown, author: next.author }]
+              : []),
+            ...(unverifiedDisplayAuthor
+              ? [{ code: PAGE_DISPLAY_AUTHOR_UNVERIFIED, file: entry.file, path: shown, author: next.displayAuthor }]
+              : []),
+          ],
         },
       }
       : {}),
@@ -205,6 +271,8 @@ function describeFields(invocation) {
     invocation.metaTitle !== undefined && "title",
     invocation.metaDescription !== undefined && "description",
     invocation.metaAuthor !== undefined && "author",
+    invocation.metaDisplayAuthor !== undefined && "display author",
+    invocation.metaStructuredDataPerson !== undefined && "Person setting",
   ]
     .filter(Boolean)
     .join(" and ");
@@ -227,18 +295,22 @@ async function requireAssignableAuthor({ config, entry, shown, author }) {
     );
   }
   if (held === author) return false;
-  let recorded;
+  return authorKnown(await readRecordedAuthors(config), author) === false;
+}
+
+/** The authors this workspace last recorded, or `undefined` when there is no usable listing. */
+async function readRecordedAuthors(config) {
   try {
     if (await workspaceFileExists(config.workspaceDir, AUTHORS_FILE_NAME)) {
-      recorded = readAuthorsDocument(
+      return readAuthorsDocument(
         await readWorkspaceJson(config.workspaceDir, AUTHORS_FILE_NAME, WORKSPACE_LIMITS.authorsBytes),
         config.siteId,
       );
     }
   } catch {
-    recorded = undefined;
+    return undefined;
   }
-  return authorKnown(recorded, author) === false;
+  return undefined;
 }
 
 /**

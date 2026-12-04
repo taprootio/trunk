@@ -6,7 +6,10 @@ import {
   compareCliVersions,
   isBehindLatest,
   normalizeLatestCliVersion,
+  PAGE_PERSON_FIELDS_RELEASE,
   parseCliVersion,
+  taprootLacksPagePersonFields,
+  taprootOutdatedError,
 } from "../src/cli-release.js";
 import {
   CLI_NAME,
@@ -122,4 +125,38 @@ test("the offline refusal classifies and instructs exactly as the wire refusal d
   assert.ok(error.message.includes(CLI_NAME));
   assert.ok(error.message.includes(CLI_VERSION));
   assert.ok(error.message.includes("9.9.9"));
+});
+
+// ── The page Person compatibility gate (TR01465) ─────────────────────────
+
+test("the page Person release is never above the CLI that carries it, so a later CLI is not refused", () => {
+  assert.notEqual(parseCliVersion(PAGE_PERSON_FIELDS_RELEASE), undefined);
+  assert.notEqual(compareCliVersions(PAGE_PERSON_FIELDS_RELEASE, CLI_VERSION), 1);
+});
+
+test("a Taproot is behind the page Person fields only when it reports an older latest release", () => {
+  // Older: it would not act on the new fields.
+  assert.equal(taprootLacksPagePersonFields("0.65.0"), true);
+  assert.equal(taprootLacksPagePersonFields("0.66.0-rc.1"), true);
+  // The release itself and anything after it have the fields.
+  assert.equal(taprootLacksPagePersonFields(PAGE_PERSON_FIELDS_RELEASE), false);
+  assert.equal(taprootLacksPagePersonFields("0.67.0"), false);
+  assert.equal(taprootLacksPagePersonFields("1.0.0"), false);
+  // Nothing reported, or a value this side cannot compare, is not evidence.
+  assert.equal(taprootLacksPagePersonFields(undefined), false);
+  assert.equal(taprootLacksPagePersonFields("not a version"), false);
+});
+
+test("the Taproot-side refusal names the field and is not the CLI-upgrade refusal", () => {
+  const error = taprootOutdatedError(["structuredDataPerson", "displayAuthor"], "The push would send both.", "0.65.0");
+
+  assert.equal(error.code, "cli.taproot_outdated");
+  assert.equal(error.field, "structuredDataPerson");
+  assert.equal(error.exitCode, 1);
+  assert.notEqual(error.code, cliOutdatedError("9.9.9").code);
+  assert.notEqual(error.refusalKind?.(), REFUSAL_CLI_OUTDATED);
+  assert.ok(error.message.includes("structuredDataPerson and displayAuthor"));
+  assert.ok(error.message.includes("Retry after the rollout"));
+  // The CLI is not the thing to upgrade.
+  assert.ok(!error.message.includes(CLI_UPGRADE_COMMAND));
 });
