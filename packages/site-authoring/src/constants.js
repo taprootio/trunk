@@ -15,6 +15,9 @@ export const CANONICAL_TIMESTAMP =
 // file lands in the repository.
 export const PUBLISH_KEY_ENVIRONMENT_VARIABLE = "TAPROOT_SITE_KEY";
 export const DEFAULT_API_BASE_URL = "https://app.taproot.io/api";
+// Only production names the release npm publishes; a local build reports its
+// branch's CLI version, which may be newer than any release.
+export const PRODUCTION_API_ORIGIN = new URL(DEFAULT_API_BASE_URL).origin;
 
 // The one other Taproot that exists. `env` names these rather than making an
 // operator type a URL, because the two of them are the whole set and a typo in

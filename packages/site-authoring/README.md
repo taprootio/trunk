@@ -69,12 +69,16 @@ and prints only `CliUpgradeRequired`; if that is all you see, run the upgrade
 command above. If the newer release is only minutes old, npm may not serve it
 yet — wait a moment and run the upgrade again.
 
-Each sign-in exchange also reports the latest published release. `status` shows
-it as `cliRelease`, `whoami` reports what the last exchange recorded (dated with
-that exchange), and once a newer release has been recorded the offline verbs —
-`help`, `validate`, and `whoami` — refuse with the same message rather than
-letting an agent keep authoring against a contract that has moved. With nothing
-recorded they run, so a clean machine can still validate a fixture.
+Each sign-in exchange also reports the CLI version that Taproot was built to
+accept; production reports the latest published release. `status` shows it as
+`cliRelease`, `whoami` reports what the last exchange recorded (dated with that
+exchange), and once a production sign-in has recorded a newer release the
+offline verbs — `help`, `validate`, `forms validate`, `theme resolve`, and
+`whoami` — refuse with the same message rather than letting an agent keep
+authoring against a contract that has moved. With nothing recorded they run, so
+a clean machine can still validate a fixture. A sign-in to a local Taproot never
+refuses them, because a local build reports the CLI version of whatever branch
+it was built from.
 `taproot-site --version` and `--help` always answer.
 
 Do not pin this package's version in a script. Every release retires the one

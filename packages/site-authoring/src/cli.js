@@ -1251,8 +1251,9 @@ which is the only release Taproot accepts. Nothing is wrong with the
 credential, the request, or the site, and no retry of this version succeeds.
 Run '${CLI_UPGRADE_COMMAND}' and try again; if the
 release is minutes old, npm may not serve it yet, so wait and retry the
-upgrade. Once a run has recorded a newer release, help, validate, and whoami
-refuse the same way offline. --version and --help always answer.
+upgrade. Once a production sign-in has recorded a newer release, help,
+validate, forms validate, theme resolve, and whoami refuse the same way
+offline. --version and --help always answer.
 
 Verbs:
 ${VERBS.map((verb) => `  ${verb.tokens.join(" ").padEnd(20)} ${verb.summary}`).join("\n")}
@@ -1446,7 +1447,7 @@ function verbHelp(verb) {
   // is one of the things an outdated CLI must still be able to do — so the
   // sentence is attached per verb rather than to offline-ness.
   const upgradeGate = VERSION_GATED_OFFLINE_VERBS.includes(verb.name)
-    ? " It refuses only when a previous sign-in exchange recorded a newer published release than this CLI, because "
+    ? " Before it runs, it refuses only when a previous production sign-in exchange recorded a newer published release than this CLI, because "
       + "Taproot accepts only the latest; with nothing recorded it runs."
     : "";
   const boundary = verb.name === VERB_THEME_RESOLVE

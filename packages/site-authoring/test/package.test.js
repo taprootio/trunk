@@ -49,7 +49,7 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   assert.deepEqual(packageJson.files, [
     "bin/", "examples/", "src/", "LICENSE", "README.md", DEFAULT_SITE_THEME,
   ]);
-  assert.deepEqual(packageJson.scripts, { test: "node --test", prepack: "npm test" });
+  assert.deepEqual(packageJson.scripts, { test: "node --import ./test-support/isolated-home.js --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
   assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.14.0", mediabunny: "1.61.1" });

@@ -1,6 +1,6 @@
 {
   "name": "@taprootio/site-authoring",
-  "version": "0.67.0",
+  "version": "0.67.1",
   "description": "Taproot site authoring CLI: sign in once in the browser, then pull, validate, push, preview, approve, and deploy a site from the terminal",
   "type": "module",
   "license": "ISC",
@@ -33,7 +33,7 @@
     "mediabunny": "1.61.1"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --import ./test-support/isolated-home.js --test",
     "prepack": "npm test"
   },
   "publishConfig": {

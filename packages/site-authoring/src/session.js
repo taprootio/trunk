@@ -5,6 +5,7 @@ import {
   DEFAULT_API_BASE_URL,
   EXTERNAL_WRITES_SETTING_KEY,
   EXTERNAL_WRITES_SETTING_LOCATION,
+  PRODUCTION_API_ORIGIN,
   PUBLISH_KEY_ENVIRONMENT_VARIABLE,
   REFUSAL_PLATFORM_PAUSED,
   RESULT_SCHEMA_VERSION,
@@ -27,6 +28,7 @@ import { exchangeSiteAuthoringToken, withRefusalGuidance } from "./api.js";
 import { ApiError, SiteApiClient } from "./transport.js";
 import { readStoredApiBaseUrl } from "./settings.js";
 import { capabilitiesForSurface, surfaceAllows, surfaceRefusal } from "./surface.js";
+
 
 /**
  * The two things every verb does at its edges: open a credentialed session, and
@@ -526,11 +528,12 @@ async function openStoredSiteSession(invocation, { environment, apiBaseUrl, conf
  * take away the command that explains how to fix it. Only a recorded version
  * this side can parse and compare stops anything.
  *
- * The store holds one record per API origin, and the highest recorded version
- * across all of them is what counts. npm publishes one package: whichever
- * Taproot last answered, it was naming the same registry, so the newest answer
- * is the current fact rather than a per-origin opinion. Taking the maximum also
- * keeps a stale development Taproot from masking production's answer.
+ * **Only production's answer counts.** The store holds one record per API
+ * origin, but only the production origin names what npm publishes. A local
+ * Taproot reports the CLI version of whatever branch it was built from, which
+ * may be newer than any release, so a sign-in there must not refuse this CLI's
+ * offline verbs everywhere. A local Taproot still refuses an outdated CLI itself
+ * when it is asked. Among production records, the highest version counts.
  */
 export async function assertCliCurrent(environment = process.env) {
   let store;
@@ -542,6 +545,7 @@ export async function assertCliCurrent(environment = process.env) {
   }
   let latest;
   for (const credential of store.credentials) {
+    if (credential.apiOrigin !== PRODUCTION_API_ORIGIN) continue;
     const recorded = credential.lastExchange?.latestCliVersion;
     if (recorded === undefined) continue;
     if (latest === undefined || (compareCliVersions(recorded, latest) ?? 0) > 0) latest = recorded;

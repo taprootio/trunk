@@ -1558,8 +1558,9 @@ function exchangeNamingLatest(latestCliVersion) {
 }
 
 /** A stored sign-in whose last exchange recorded a latest release. */
-function seedRecordingLatest(site, latestCliVersion) {
+function seedRecordingLatest(site, latestCliVersion, { apiOrigin = API_ORIGIN } = {}) {
   return seedCredential(site, {
+    apiOrigin,
     lastExchange: {
       siteId: SITE_ID,
       capabilities: ["delegation.content"],
@@ -1682,6 +1683,24 @@ test("whoami reports the recorded latest release offline, dated with its exchang
   assert.ok(progress.some((line) => line.includes(EXCHANGED_AT) && line.includes(CLI_VERSION)));
 });
 
+test("whoami labels a local recording as that build's version and recommends no upgrade", async (testContext) => {
+  for (const recorded of ["9.9.9", CLI_VERSION]) {
+    await testContext.test(recorded, async (caseContext) => {
+      const site = await fixture(caseContext);
+      await seedRecordingLatest(site, recorded);
+
+      const { invocation, progress } = invoke(site, api([]), { verb: "whoami" });
+      const result = await whoami(invocation);
+
+      assert.equal(result.lastExchange.latestCliVersion, recorded);
+      const line = progress.find((entry) => entry.includes("build reported"));
+      assert.ok(line?.includes(recorded));
+      assert.ok(!line.includes("Latest CLI release"));
+      assert.ok(!line.includes("npm install -g"));
+    });
+  }
+});
+
 test("a sign-in stored before the latest release was recorded still loads", async (testContext) => {
   const site = await fixture(testContext);
   await seedRecordingLatest(site, undefined);
@@ -1695,7 +1714,7 @@ test("a sign-in stored before the latest release was recorded still loads", asyn
 
 test("the offline verbs refuse once a newer release has been recorded", async (testContext) => {
   const site = await fixture(testContext);
-  await seedRecordingLatest(site, "9.9.9");
+  await seedRecordingLatest(site, "9.9.9", { apiOrigin: OTHER_API_ORIGIN });
 
   for (const arguments_ of [["help"], ["whoami"], ["validate", path.join(site.project, "fixture")], ["theme", "resolve"]]) {
     await testContext.test(arguments_[0], async () => {
@@ -1742,7 +1761,7 @@ test("the offline verbs refuse once a newer release has been recorded", async (t
 test("the offline verbs run when the recording is current, absent, or unreadable", async (testContext) => {
   await testContext.test("a recorded latest equal to this CLI proceeds", async (caseContext) => {
     const site = await fixture(caseContext);
-    await seedRecordingLatest(site, CLI_VERSION);
+    await seedRecordingLatest(site, CLI_VERSION, { apiOrigin: OTHER_API_ORIGIN });
     const { exitCode, result } = await runOffline(site, ["help", "--json"]);
     assert.equal(exitCode, 0);
     assert.equal(result.ok, true);
@@ -1750,7 +1769,7 @@ test("the offline verbs run when the recording is current, absent, or unreadable
 
   await testContext.test("a recorded latest behind this CLI proceeds", async (caseContext) => {
     const site = await fixture(caseContext);
-    await seedRecordingLatest(site, "0.0.1");
+    await seedRecordingLatest(site, "0.0.1", { apiOrigin: OTHER_API_ORIGIN });
     const { exitCode, result } = await runOffline(site, ["help", "--json"]);
     assert.equal(exitCode, 0);
     assert.equal(result.ok, true);
@@ -1777,30 +1796,28 @@ test("the offline verbs run when the recording is current, absent, or unreadable
   });
 });
 
-// The store holds one record per API origin and npm publishes one package, so
-// the newest answer any Taproot gave is the current fact — otherwise a stale
-// development sign-in would mask production's answer.
-test("the highest recorded latest across every origin is the one that counts", async (testContext) => {
-  const site = await fixture(testContext);
-  await seedRecordingLatest(site, "0.0.1");
-  await saveCredential(site.environment, {
-    apiOrigin: OTHER_API_ORIGIN,
-    accountId: ACCOUNT_ID,
-    key: STORED_KEY,
-    keyId: EXCHANGED_KEY_ID,
-    keyPrefix: KEY_PREFIX,
-    lastExchange: {
-      siteId: SITE_ID,
-      capabilities: ["delegation.content"],
-      expiresAt: "2026-12-31T23:59:59.000Z",
-      latestCliVersion: "9.9.9",
-    },
-  }, { now: () => 1_700_000_000_000 });
+// Only production names what npm publishes. A local Taproot built from a branch
+// reports that branch's CLI version, which may be newer than any release, so
+// its recording must not refuse the offline verbs (OTHER_API_ORIGIN is the
+// production origin; API_ORIGIN is the local one).
+test("only the production origin's recorded latest counts", async (testContext) => {
+  await testContext.test("a newer local recording proceeds", async (caseContext) => {
+    const site = await fixture(caseContext);
+    await seedRecordingLatest(site, "9.9.9");
+    await seedRecordingLatest(site, "0.0.1", { apiOrigin: OTHER_API_ORIGIN });
+    const { exitCode, result } = await runOffline(site, ["help", "--json"]);
+    assert.equal(exitCode, 0);
+    assert.equal(result.ok, true);
+  });
 
-  const { exitCode, result } = await runOffline(site, ["help"]);
-
-  assert.equal(exitCode, 1);
-  assert.equal(result.error.code, "cli.outdated");
+  await testContext.test("a newer production recording refuses while the endpoint is local", async (caseContext) => {
+    const site = await fixture(caseContext);
+    await seedRecordingLatest(site, "0.0.1");
+    await seedRecordingLatest(site, "9.9.9", { apiOrigin: OTHER_API_ORIGIN });
+    const { exitCode, result } = await runOffline(site, ["help"]);
+    assert.equal(exitCode, 1);
+    assert.equal(result.error.code, "cli.outdated");
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import {
   CLI_VERSION,
   EXTERNAL_WRITES_SETTING_KEY,
   EXTERNAL_WRITES_SETTING_LOCATION,
+  PRODUCTION_API_ORIGIN,
   PUBLISH_KEY_ENVIRONMENT_VARIABLE,
   VERB_LOGIN,
   VERB_STATUS,
@@ -46,18 +47,24 @@ function platformLine(lastExchange) {
  * The latest published CLI release that exchange recorded (TR00703), dated the
  * same way and for the same reason.
  *
- * A run that is actually behind never reaches here — the gate in `runCli`
- * refuses `whoami` outright — so this line is what a *current* CLI reads as
+ * A run behind production never reaches here — the gate in `runCli` refuses
+ * `whoami` outright — so this line is what a *current* CLI reads as
  * confirmation, and what a CLI whose store predates the field reads as "not
  * recorded". It is still stated as a recording rather than as live fact,
- * because that is what it is.
+ * because that is what it is. A local Taproot reports its own build's CLI
+ * version, not a published release, so it is labeled as that and never
+ * prompts an upgrade.
  */
-function cliReleaseLine(lastExchange) {
+function cliReleaseLine(lastExchange, apiOrigin) {
   if (lastExchange.latestCliVersion === undefined) {
     return `Latest CLI release: not recorded by that exchange. This CLI is ${CLI_VERSION}; run `
       + `'${CLI_BINARY_NAME} ${VERB_STATUS}' for a current answer.`;
   }
   const when = lastExchange.at === undefined ? "at that exchange" : `as of ${lastExchange.at}`;
+  if (apiOrigin !== PRODUCTION_API_ORIGIN) {
+    return `CLI version this Taproot's build reported ${when}: ${lastExchange.latestCliVersion}. This CLI is `
+      + `${CLI_VERSION}; only production's latest release decides whether to upgrade.`;
+  }
   return isBehindLatest(lastExchange.latestCliVersion)
     ? `Latest CLI release ${when}: ${lastExchange.latestCliVersion}. This CLI is ${CLI_VERSION} and is behind it; `
       + `Taproot accepts only the latest. Upgrade with: ${CLI_UPGRADE_COMMAND}`
@@ -179,7 +186,7 @@ export async function whoami(invocation) {
     // command is offline by design and an operator reading an undated flag
     // would take a snapshot from last week for a fact about right now.
     onProgress(platformLine(lastExchange));
-    onProgress(cliReleaseLine(lastExchange));
+    onProgress(cliReleaseLine(lastExchange, apiOrigin));
   }
 
   const marketing = marketingAccess(lastExchange, environmentOverride);
