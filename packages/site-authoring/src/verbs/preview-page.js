@@ -76,7 +76,7 @@ export async function previewPage(invocation) {
   try {
     return await withRefusalGuidance(onProgress, "authoring preview", async () => {
       onProgress("Requesting an immutable authoring preview snapshot.");
-      created = await createAuthoringPreview(client, siteId, pageId);
+      created = await createAuthoringPreview(client, siteId, pageId, { graphOnly: invocation.structuredDataGraph });
       onProgress(
         `Authoring preview created: pageId=${created.pageId} snapshotId=${created.snapshotId} expiresAt=${created.expiresAt} storedPreviews=${created.storedPreviewCount}/${created.storedPreviewCap}.`,
       );
@@ -86,19 +86,20 @@ export async function previewPage(invocation) {
         );
       }
       onProgress("The authoring preview was accepted; waiting for the render to become ready.");
-      const ready = await waitForAuthoringPreview(client, { created, onProgress, now });
-      onProgress("The authoring preview is ready; minting a short-lived browser handoff.");
-      const handoff = await mintAuthoringPreviewHandoff(client, ready, { now });
+      const credentialScope = invocation.managedStructuredData ? "--managed-structured-data"
+        : invocation.legalDrafts ? "--legal-drafts" : undefined;
+      const ready = await waitForAuthoringPreview(client, { created, onProgress, now, credentialScope });
+      const previewResult = ready.graphOnly ? {
+        structuredData: ready.structuredData, structuredDataDiagnostics: ready.structuredDataDiagnostics,
+      } : await browserHandoff(client, ready, now, onProgress);
       return successResult(VERB_PREVIEW_PAGE, siteId, {
         pageId: ready.pageId,
         snapshotId: ready.snapshotId,
         status: ready.status,
         draftRevision: ready.draftRevision,
         capturedAt: ready.capturedAt,
-        stagingHost: ready.stagingHost,
-        url: handoff.url,
+        ...previewResult,
         expiresAt: ready.expiresAt,
-        handoffExpiresAt: handoff.handoffExpiresAt,
         storedPreviewCap: created.storedPreviewCap,
         storedPreviewCount: created.storedPreviewCount,
         evictedPreviews: created.evictedPreviews,
@@ -109,4 +110,10 @@ export async function previewPage(invocation) {
     if (created) translated.withPreviewRecovery(created);
     throw translated;
   }
+}
+
+async function browserHandoff(client, ready, now, onProgress) {
+  onProgress("The authoring preview is ready; minting a short-lived browser handoff.");
+  const handoff = await mintAuthoringPreviewHandoff(client, ready, { now });
+  return { stagingHost: ready.stagingHost, url: handoff.url, handoffExpiresAt: handoff.handoffExpiresAt };
 }

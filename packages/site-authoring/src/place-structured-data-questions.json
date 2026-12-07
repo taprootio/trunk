@@ -1,0 +1,39 @@
+{
+  "common": [
+    {
+      "key": "url",
+      "label": "Website",
+      "kind": "website"
+    }
+  ],
+  "categories": {
+    "Restaurant": [
+      {
+        "key": "servesCuisine",
+        "label": "Cuisines",
+        "kind": "textList"
+      },
+      {
+        "key": "priceRange",
+        "label": "Price range",
+        "kind": "text"
+      }
+    ],
+    "Museum": [
+      {
+        "id": "wheelchairAccess",
+        "key": "amenityFeature",
+        "label": "Wheelchair access",
+        "kind": "amenity",
+        "name": "Wheelchair access"
+      }
+    ],
+    "Trail": [
+      {
+        "key": "publicAccess",
+        "label": "Open to the public",
+        "kind": "boolean"
+      }
+    ]
+  }
+}

@@ -88,6 +88,7 @@ import {
   workspaceFileExists,
   SYSTEM_PAGE_NOT_FOUND_PATH,
 } from "../workspace.js";
+import { validateStructuredDataFile } from "./structured-data.js";
 import { documentImageIds, isAuthorableTemplateType, placedVideoIds } from "../typed-pages.js";
 
 const MAXIMUM_REPORTED = 200;
@@ -907,6 +908,7 @@ export async function validateFixture(invocation = {}, {
   loadChromeFit,
   reportChrome = true,
 } = {}) {
+  if (invocation.structuredDataFile !== undefined) return await validateStructuredDataFile(invocation);
   // Refused before any file is read: a directory, or a fixture to export, has no site to read.
   if (invocation.fromSite === true && (invocation.init || invocation.fixturePath !== undefined)) {
     throw siteNeedsWorkspaceError(Boolean(invocation.init));

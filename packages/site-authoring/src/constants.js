@@ -140,6 +140,12 @@ export const VERB_PLAN = "plan";
 export const VERB_APPLY = "apply";
 export const VERB_PLACES_SEARCH = "places search";
 export const VERB_PLACES_SELECT = "places select";
+export const VERB_PLACES_STRUCTURED_DATA_GET = "places structured-data get";
+export const VERB_PLACES_STRUCTURED_DATA_SET = "places structured-data set";
+export const VERB_PLACES_STRUCTURED_DATA_CLEAR = "places structured-data clear";
+export const VERB_PAGES_STRUCTURED_DATA_GET = "pages structured-data get";
+export const VERB_PAGES_STRUCTURED_DATA_SET = "pages structured-data set";
+export const VERB_PAGES_STRUCTURED_DATA_CLEAR = "pages structured-data clear";
 export const VERB_PLACES_CATEGORY_SET = "places category set";
 export const VERB_PLACES_CATEGORY_CLEAR = "places category clear";
 export const VERB_PLACES_CATEGORY_LIST = "places category list";
@@ -323,6 +329,8 @@ export const LIMITS = Object.freeze({
   uploadAttempts: 4,
   diagnosticScalars: 2_000,
   githubOutputBytes: 64 * 1024,
+  graphPreviewBytes: 256 * 1024,
+  graphPreviewOutputBytes: 272 * 1024,
   credentialsBytes: 64 * 1024,
   // The store's read-modify-write is serialized by an exclusive lock file so two
   // overlapping logins (or a login racing a logout) cannot discard each other's

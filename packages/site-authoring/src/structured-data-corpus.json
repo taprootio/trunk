@@ -1,0 +1,168 @@
+{
+  "guidedAmenity": {
+    "category": "Museum",
+    "patch": {
+      "amenityFeature": [
+        { "@type": "LocationFeatureSpecification", "name": "Wheelchair access", "description": "North door", "value": false },
+        { "@type": "LocationFeatureSpecification", "name": "Parking", "value": "On-site" },
+        { "@type": "LocationFeatureSpecification", "name": "Wheelchair access", "description": "South door", "value": false }
+      ],
+      "alternateName": "City museum"
+    },
+    "cases": [
+      {
+        "answer": true,
+        "patch": {
+          "amenityFeature": [
+            { "@type": "LocationFeatureSpecification", "name": "Wheelchair access", "description": "North door", "value": true },
+            { "@type": "LocationFeatureSpecification", "name": "Parking", "value": "On-site" }
+          ],
+          "alternateName": "City museum"
+        }
+      },
+      {
+        "answer": null,
+        "patch": {
+          "amenityFeature": [
+            { "@type": "LocationFeatureSpecification", "name": "Parking", "value": "On-site" }
+          ],
+          "alternateName": "City museum"
+        }
+      },
+      {
+        "answer": null,
+        "initialPatch": {
+          "amenityFeature": [
+            { "@type": "LocationFeatureSpecification", "name": "Wheelchair access", "value": false }
+          ],
+          "alternateName": "City museum"
+        },
+        "patch": { "alternateName": "City museum" }
+      }
+    ]
+  },
+  "guidedText": {
+    "category": "Restaurant",
+    "patch": { "priceRange": "$$", "alternateName": "Local restaurant" },
+    "cases": [
+      { "answer": "  $$$  ", "patch": { "priceRange": "$$$", "alternateName": "Local restaurant" } },
+      { "answer": null, "patch": { "alternateName": "Local restaurant" } }
+    ]
+  },
+  "cases": [
+    {
+      "name": "restaurant facts",
+      "target": "site-place",
+      "json": "{\"url\":\"https://example.com/restaurant\",\"servesCuisine\":[\"Filipino\",\"Latin\"],\"priceRange\":\"$$\"}",
+      "valid": true
+    },
+    {
+      "name": "recursive address and suppression",
+      "target": "page",
+      "json": "{\"place\":{\"address\":{\"postalCode\":\"98404\"},\"priceRange\":null}}",
+      "valid": true
+    },
+    {
+      "name": "empty patch",
+      "target": "page",
+      "json": "{}",
+      "valid": true
+    },
+    {
+      "name": "valid zero in geo",
+      "target": "site-place",
+      "json": "{\"geo\":{\"latitude\":0,\"longitude\":-122.43}}",
+      "valid": true
+    },
+    {
+      "name": "museum accessibility",
+      "target": "site-place",
+      "json": "{\"amenityFeature\":[{\"@type\":\"LocationFeatureSpecification\",\"name\":\"Wheelchair access\",\"value\":true}]}",
+      "valid": true
+    },
+    {
+      "name": "page-owned canonical url",
+      "target": "page",
+      "json": "{\"page\":{\"url\":null}}",
+      "valid": false
+    },
+    {
+      "name": "place identity",
+      "target": "site-place",
+      "json": "{\"@type\":\"Restaurant\"}",
+      "valid": false
+    },
+    {
+      "name": "duplicate keys",
+      "target": "site-place",
+      "json": "{\"priceRange\":\"$\",\"priceRange\":\"$$\"}",
+      "valid": false
+    },
+    {
+      "name": "misspelled term",
+      "target": "site-place",
+      "json": "{\"priceRnage\":\"$$\"}",
+      "valid": false
+    },
+    {
+      "name": "website credentials",
+      "target": "site-place",
+      "json": "{\"url\":\"https://user:pass@example.com\"}",
+      "valid": false
+    },
+    {
+      "name": "incomplete geo",
+      "target": "site-place",
+      "json": "{\"geo\":{\"latitude\":45}}",
+      "valid": false
+    },
+    {
+      "name": "invalid country",
+      "target": "site-place",
+      "json": "{\"address\":{\"addressCountry\":\"ZZ\"}}",
+      "valid": false
+    },
+    {
+      "name": "no context injection",
+      "target": "page",
+      "json": "{\"page\":{\"image\":{\"@context\":\"https://example.com\"}}}",
+      "valid": false
+    },
+    {
+      "name": "no rating replacement",
+      "target": "page",
+      "json": "{\"page\":{\"reviewRating\":null}}",
+      "valid": false
+    },
+    {
+      "name": "direct page image type is protected",
+      "target": "page",
+      "json": "{\"page\":{\"image\":{\"@type\":\"ImageObject\",\"caption\":\"Exterior\"}}}",
+      "valid": false
+    },
+    {
+      "name": "direct place image type is protected",
+      "target": "site-place",
+      "json": "{\"image\":{\"@type\":\"ImageObject\"}}",
+      "valid": false
+    },
+    {
+      "name": "image array can contain new typed image objects",
+      "target": "page",
+      "json": "{\"page\":{\"image\":[{\"@type\":\"ImageObject\",\"url\":\"/photo.jpg\"}]}}",
+      "valid": true
+    },
+    {
+      "name": "website containing a control character",
+      "target": "site-place",
+      "json": "{\"url\":\"https://example.com/a\\u0001b\"}",
+      "valid": false
+    },
+    {
+      "name": "generated page primary image type is protected",
+      "target": "page",
+      "json": "{\"page\":{\"primaryImageOfPage\":{\"@type\":\"ImageObject\",\"width\":300},\"alternateName\":\"Market\"}}",
+      "valid": false
+    }
+  ]
+}

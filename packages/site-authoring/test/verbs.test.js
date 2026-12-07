@@ -37,6 +37,7 @@ import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry
 import { failureResult, writeGithubActionsOutput } from "../src/output.js";
 import { REDIRECT_LIMITS } from "../src/redirects-contract.js";
 import { SETTINGS_GROUPS } from "../src/settings-catalog.js";
+import structuredDataCorpus from "../src/structured-data-corpus.json" with { type: "json" };
 import { approve } from "../src/verbs/approve.js";
 import { deliveryCheck } from "../src/verbs/delivery-check.js";
 import { deploy } from "../src/verbs/deploy.js";
@@ -293,6 +294,9 @@ function api(routes) {
   const effectiveRoutes = withHealth.some((route) => route.method === "GET" && route.pattern === SITE_IMAGES)
     ? withHealth
     : [...withHealth, { method: "GET", pattern: SITE_IMAGES, reply: { images: [], nextPageToken: "", totalImages: 0 } }];
+  if (!routes.some((route) => route.method === "GET" && route.pattern === STRUCTURED_DATA)) {
+    effectiveRoutes.push({ method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: "{}", effectivePlaceCategory: "Other" } });
+  }
   // Likewise the presentation snapshot `pull` projects the four settings
   // groups from, with the revision it records as the baseline (TR00807): a
   // test about something else gets a stable baseline, and the snapshot is
@@ -563,6 +567,7 @@ const IMAGE_DESCRIPTION = /\/sites\/[^/]+\/images\/[^/]+\/description$/u;
 const PLACES_SEARCH = /^\/api\/v1\/places\/search$/u;
 const PLACES_SELECT = /^\/api\/v1\/places\/select$/u;
 const PLACE_CATEGORY = /^\/api\/v1\/sites\/[^/]+\/places\/[^/]+\/category$/u;
+const STRUCTURED_DATA = /\/sites\/[^/]+\/structured-data\/STRUCTURED_DATA_TARGET_(?:PLACE|PAGE)\/[^/]+$/u;
 const PLACE_CATEGORIES = /^\/api\/v1\/standard-types$/u;
 const SITE_HEALTH = /\/sites\/[^/]+\/health$/u;
 const REQUEST_UPLOAD = /\/images\/request-upload$/u;
@@ -683,6 +688,9 @@ const ROUTE_PERMISSIONS = Object.freeze([
   { method: "DELETE", pattern: PREVIEW_STATUS, permission: "site.pages.edit_any" },
   { method: "GET", pattern: PLACES_SEARCH, permission: "site.pages.edit_any" },
   { method: "POST", pattern: PLACES_SELECT, permission: "site.pages.edit_any" },
+  { method: "GET", pattern: PLACE_CATEGORY, permission: "site.pages.edit_any" },
+  { method: "GET", pattern: STRUCTURED_DATA, permission: "site.pages.edit_any" },
+  { method: "PUT", pattern: STRUCTURED_DATA, permission: "site.pages.edit_any" },
   { method: "PUT", pattern: PLACE_CATEGORY, permission: "site.pages.edit_any" },
   { method: "DELETE", pattern: PLACE_CATEGORY, permission: "site.pages.edit_any" },
 ]);
@@ -8111,6 +8119,7 @@ test("a source that declares no page path is reported by a targeted push and ref
     // No front matter at all: it says nothing about which page it is, so it
     // cannot be the page a selection asked for.
     "pages/orphan.md": "Just a body.\n",
+    "pages/unfinished.md": "---\ntitle: Unfinished\nstructuredData:\n---\n\nJust a body.\n",
   });
   const wire = api(aboutLiveRoutes());
   const { invocation, progress } = invoke(workspace, wire, {
@@ -8121,14 +8130,20 @@ test("a source that declares no page path is reported by a targeted push and ref
 
   const result = await pagesPush(invocation);
   assert.equal(result.pages.updated, 1);
-  assert.equal(result.pages.unresolved, 1);
-  assert.deepEqual(result.pages.unresolvedItems, [{ file: "pages/orphan.md", code: "pages.front_matter_missing" }]);
+  assert.equal(result.pages.unresolved, 2);
+  assert.deepEqual(result.pages.unresolvedItems, [
+    { file: "pages/orphan.md", code: "pages.front_matter_missing" },
+    { file: "pages/unfinished.md", code: "pages.structured_data_inline_json_required" },
+  ]);
   assert.ok(progress.some((line) => line.includes("'pages/orphan.md' declares no readable page path")));
 
   await assert.rejects(
     pagesPush(invoke(workspace, wire, { verb: "pages push", content: contentStub().module }).invocation),
     (error) => error?.code === "pages.front_matter_missing" && error?.field === "pages/orphan.md",
   );
+  const validation = await cliRun(workspace, ["validate"]);
+  assert.ok(validation.result.error.problems.some(({ file, code }) => file === "pages/unfinished.md"
+    && code === "pages.structured_data_inline_json_required"));
 });
 
 test("a targeted push reports the whole-workspace mode when no path narrows it", async (site) => {
@@ -8229,6 +8244,11 @@ test("a source with a readable path still claims it when a later front-matter en
       label: "a malformed line",
       block: "---\ntitle: A copy\npath: about\nnot a pair\n---\n\nBody.\n",
       code: "pages.front_matter_invalid",
+    },
+    {
+      label: "a nested structuredData patch",
+      block: "---\ntitle: A copy\nstructuredData:\n  page:\n    keywords: tacos\npath: about\n---\n\nBody.\n",
+      code: "pages.structured_data_inline_json_required",
     },
     {
       label: "a duplicated title",
@@ -15307,6 +15327,36 @@ test("preview page creates once, polls status, then mints and returns the stable
   assert.doesNotMatch(progress.join("\n"), /handoff=/u);
   assert.doesNotMatch(progress.join("\n"), new RegExp(HANDOFF_TOKEN, "u"));
   assert.equal(await readFile(workspacePath(workspace, ".taproot-site-manifest.json"), "utf8"), before);
+});
+
+test("preview page returns the actual graph without staging or a handoff", async (site) => {
+  const workspace = await fixture(site);
+  const graph = { "@context": "https://schema.org", "@graph": [{ "@id": "https://production.example/about#page" }] };
+  const diagnostics = ["structured_data.inapplicable:place.servesCuisine"];
+  const wire = api([
+    {
+      method: "POST", pattern: PREVIEW_CREATE,
+      reply: {
+        preview: previewRecord({ graphOnly: true, status: "AUTHORING_PREVIEW_STATUS_QUEUED", stagingHost: undefined }),
+        storedPreviewCap: 10, storedPreviewCount: 1,
+      },
+    },
+    {
+      method: "GET", pattern: PREVIEW_STATUS,
+      reply: previewRecord({
+        graphOnly: true, structuredDataJson: JSON.stringify(graph), structuredDataDiagnostics: diagnostics, stagingHost: undefined,
+      }),
+    },
+  ]);
+  const result = await previewPage(invoke(workspace, wire, {
+    verb: "preview page", pageId: ABOUT_PAGE_ID, structuredDataGraph: true,
+  }).invocation);
+
+  assert.deepEqual(wire.matching("POST", PREVIEW_CREATE)[0].body, { siteId: SITE_ID, pageId: ABOUT_PAGE_ID, graphOnly: true });
+  assert.deepEqual(result.structuredData, graph);
+  assert.deepEqual(result.structuredDataDiagnostics, diagnostics);
+  assert.equal(wire.matching("POST", PREVIEW_MINT).length, 0);
+  assert.equal(result.url, undefined);
 });
 
 test("preview page reports all same-authority evictions when a lowered cap requires more than its size", async (site) => {
@@ -22515,6 +22565,417 @@ test("places search and select find the Taproot place a review names, in one bil
     assert.equal(usage.result.error.code, "places.selection_invalid");
   }
   assert.equal(wire.matching("POST", PLACES_SELECT).length, 2);
+});
+
+test("structured data files validate offline and use the live target on dry run", async (site) => {
+  const workspace = await fixture(site);
+  const patch = { url: "https://example.com/restaurant", priceRange: "$$" };
+  const file = path.join(workspace.project, "structured-data.json");
+  await writeFile(file, JSON.stringify(patch));
+  const check = await cliRun(workspace, ["validate", "--structured-data", file, "--target", "site-place"]);
+  assert.equal(check.exitCode, 0, check.stderr);
+  assert.equal(check.result.offline, true);
+  const wire = api([{
+    method: "PUT", pattern: STRUCTURED_DATA,
+    reply: (call) => ({ patchJson: call.body.patchJson, revision: call.body.validateOnly ? "5" : "6" }),
+  }]);
+  const dryRun = await cliRun(workspace, ["places", "structured-data", "set", TYPED_PLACE_ID, file, "--dry-run", "--expected-revision", "5"], wire);
+  assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+  assert.deepEqual(dryRun.result.structuredData, patch);
+  assert.deepEqual(writes(wire).map((call) => call.body), [
+    { patchJson: JSON.stringify(patch), expectedRevision: "5", validateOnly: true },
+  ]);
+
+  await writeFile(file, '{"url":"javascript:alert(1)"}');
+  const invalid = await cliRun(workspace, ["validate", "--structured-data", file, "--target", "site-place"]);
+  const invalidDryRun = await cliRun(workspace, ["places", "structured-data", "set", TYPED_PLACE_ID, file, "--dry-run"], wire);
+  assert.equal(invalid.result.error.code, "structured_data.invalid_value");
+  assert.equal(invalid.result.error.field, "structuredData.url");
+  assert.deepEqual(invalidDryRun.result.error, invalid.result.error);
+  assert.equal(wire.matching("PUT", STRUCTURED_DATA).length, 1);
+
+  const cleared = await cliRun(workspace, ["places", "structured-data", "clear", TYPED_PLACE_ID], wire);
+  assert.equal(cleared.exitCode, 0, cleared.stderr);
+  assert.deepEqual(wire.matching("PUT", STRUCTURED_DATA).at(-1).body, { patchJson: "{}" });
+});
+
+test("authored page overrides use pages push, including on a dry run", async (site) => {
+  const workspace = await fixture(site);
+  const file = path.join(workspace.project, "page-patch.json");
+  await writeFile(file, '{"page":{"keywords":"Tacoma"}}');
+  const reason = "Select a persisted generated or integration-managed page. For an authored page, edit structuredData "
+    + "in Markdown front matter or the .pm.json file and run pages push.";
+  const refused = () => jsonResponse(violation("TargetId", reason), 400);
+  const wire = api([
+    { method: "GET", pattern: STRUCTURED_DATA, reply: refused },
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => call.body.validateOnly
+      ? { patchJson: call.body.patchJson }
+      : refused() },
+  ]);
+
+  const put = await cliRun(workspace, ["pages", "structured-data", "set", STORY_PAGE_ID, file], wire);
+  const dryRun = await cliRun(workspace, ["pages", "structured-data", "set", STORY_PAGE_ID, file, "--dry-run"], wire);
+  const get = await cliRun(workspace, ["pages", "structured-data", "get", STORY_PAGE_ID], wire);
+
+  assert.equal(put.result.error.code, "api.request_rejected");
+  assert.equal(put.result.error.field, "TargetId");
+  for (const result of [put, dryRun, get]) {
+    assert.match(result.stderr, /Markdown front matter or the \.pm\.json file and run pages push/u);
+  }
+  assert.deepEqual(dryRun.result.error, put.result.error);
+  assert.deepEqual(get.result.error, put.result.error);
+  assert.equal(wire.matching("GET", STRUCTURED_DATA).length, 2);
+  assert.equal(wire.matching("PUT", STRUCTURED_DATA).length, 1);
+});
+
+test("a persisted page still sends the proposed patch and revision to dry-run validation", async (site) => {
+  const workspace = await fixture(site);
+  const file = path.join(workspace.project, "page-patch.json");
+  const patch = { page: { keywords: "Tacoma" } };
+  await writeFile(file, JSON.stringify(patch));
+  const wire = api([
+    { method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: '{"page":{"url":"https://reserved.example"}}', revision: "current" } },
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson, revision: "current" }) },
+  ]);
+
+  const dryRun = await cliRun(workspace, [
+    "pages", "structured-data", "set", STORY_PAGE_ID, file, "--dry-run", "--expected-revision", "current",
+  ], wire);
+
+  assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+  assert.deepEqual(dryRun.result.structuredData, patch);
+  assert.deepEqual(wire.matching("PUT", STRUCTURED_DATA).map((call) => call.body), [
+    { patchJson: JSON.stringify(patch), expectedRevision: "current", validateOnly: true },
+  ]);
+});
+
+test("structuredData front matter reports a one-line JSON example for empty and continued values", async (site) => {
+  const file = "pages/story.md";
+  const source = (value) => `---\ntitle: The story\npath: blog/story\ntemplate: article\n${value}\n---\n\nOur visit.\n`;
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: { [file]: source("structuredData:") } }));
+  const malformed = [
+    "structuredData:",
+    "structuredData:\n  page:\n    keywords: tacos",
+    'structuredData: {\n  "page": {"keywords":"tacos"}}',
+    'structuredData: {\n"page":{"keywords":"tacos"}\n}',
+    "structuredData: {\n}",
+    'structuredData: {"page":{"keywords":"tacos"}\n}',
+  ];
+
+  for (const value of malformed) {
+    await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(source(value)));
+    const result = await cliRun(workspace, ["validate"]);
+
+    assert.equal(result.result.error.code, "pages.structured_data_inline_json_required");
+    assert.equal(result.result.error.field, "structuredData");
+    assert.match(result.stderr, /one line of inline JSON/u);
+    assert.match(result.stderr, /structuredData: \{"page":\{"keywords":".+"\}\}/u);
+  }
+
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(source("structuredData: {}\n  title: An unrelated line")));
+  const invalidLine = await cliRun(workspace, ["validate"]);
+  assert.equal(invalidLine.result.error.code, "pages.front_matter_invalid");
+});
+
+for (const [key, guided] of [
+  ["wheelchairAccess", structuredDataCorpus.guidedAmenity],
+  ["priceRange", structuredDataCorpus.guidedText],
+]) {
+  test(`guided place answers update and clear ${key} using the shared fixture`, async (site) => {
+    const workspace = await fixture(site);
+    const { category, patch: firstPatch, cases } = guided;
+    const file = path.join(workspace.project, "answers.json");
+    for (const { answer, patch, initialPatch = firstPatch } of cases) {
+      const wire = api([
+        { method: "POST", pattern: PLACES_SELECT, reply: { id: TYPED_PLACE_ID, name: "Selected place", category: "Other" } },
+        { method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: JSON.stringify(initialPatch), revision: "57", effectivePlaceCategory: category } },
+        { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson, revision: "58" }) },
+      ]);
+      await writeFile(file, JSON.stringify({ [key]: answer }));
+      const selected = await cliRun(workspace, ["places", "select", "ChIJ-guided-place", TYPED_PLACE_ID, "--answers", file], wire);
+      assert.equal(selected.exitCode, 0, selected.stderr);
+      assert.equal(selected.result.placeDetails.category, category);
+      assert.ok(selected.result.placeDetails.questions.some((question) => question.key === key));
+      const saved = wire.matching("PUT", STRUCTURED_DATA)[0].body;
+      assert.equal(saved.expectedRevision, "57");
+      assert.deepEqual(JSON.parse(saved.patchJson), patch);
+
+      const read = await cliRun(workspace, ["places", "structured-data", "get", TYPED_PLACE_ID], wire);
+      assert.equal(read.exitCode, 0, read.stderr);
+      assert.deepEqual(read.result.structuredData, initialPatch);
+      assert.equal(Object.hasOwn(read.result, "effectivePlaceCategory"), false);
+    }
+  });
+}
+
+test("places select reports the effective category questions without writing answers", async (site) => {
+  const workspace = await fixture(site);
+  for (const [category, keys] of [
+    ["Restaurant", ["url", "servesCuisine", "priceRange"]],
+    [" tRaIl ", ["url", "publicAccess"]],
+    ["Other", ["url"]],
+  ]) {
+    const wire = api([
+      { method: "POST", pattern: PLACES_SELECT, reply: { id: TYPED_PLACE_ID, name: "Selected place", category: "Other" } },
+      { method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: "{}", effectivePlaceCategory: category } },
+    ]);
+    const selected = await cliRun(workspace, ["places", "select", "ChIJ-selected-place", TYPED_PLACE_ID], wire);
+    assert.equal(selected.exitCode, 0, selected.stderr);
+    assert.equal(selected.result.placeDetails.category, category);
+    assert.deepEqual(selected.result.placeDetails.questions.map(({ key }) => key), keys);
+    assert.equal(wire.matching("PUT", STRUCTURED_DATA).length, 0);
+  }
+});
+
+test("guided place answers allow only clearing saved values disallowed for the current category", async (site) => {
+  const workspace = await fixture(site);
+  const firstPatch = { priceRange: "$$", servesCuisine: ["Filipino"], alternateName: "Local café" };
+  const wire = api([
+    { method: "POST", pattern: PLACES_SELECT, reply: { id: TYPED_PLACE_ID, name: "City Museum", category: "Other" } },
+    { method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: JSON.stringify(firstPatch), revision: "57", effectivePlaceCategory: "Museum" } },
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson, revision: "58" }) },
+  ]);
+  const select = ["places", "select", "ChIJ-city-museum", TYPED_PLACE_ID];
+  const inspected = await cliRun(workspace, select, wire);
+  assert.equal(inspected.exitCode, 0, inspected.stderr);
+  assert.deepEqual(inspected.result.placeDetails.questions.map(({ key, inactive, answer }) => [key, inactive, answer]), [
+    ["url", undefined, undefined],
+    ["wheelchairAccess", undefined, undefined],
+    ["servesCuisine", true, ["Filipino"]],
+    ["priceRange", true, "$$"],
+  ]);
+
+  const file = path.join(workspace.project, "answers.json");
+  await writeFile(file, '{"priceRange":"$$$"}');
+  const refused = await cliRun(workspace, [...select, "--answers", file], wire);
+  assert.equal(refused.result.error.code, "structured_data.answer_invalid");
+  assert.equal(refused.result.error.field, "answers.priceRange");
+  assert.equal(wire.matching("PUT", STRUCTURED_DATA).length, 0);
+
+  await writeFile(file, '{"priceRange":null}');
+  const cleared = await cliRun(workspace, [...select, "--answers", file], wire);
+  assert.equal(cleared.exitCode, 0, cleared.stderr);
+  assert.deepEqual(wire.matching("PUT", STRUCTURED_DATA)[0].body, {
+    patchJson: JSON.stringify({ servesCuisine: ["Filipino"], alternateName: "Local café" }), expectedRevision: "57",
+  });
+  assert.equal(cleared.result.placeDetails.questions.some(({ key }) => key === "priceRange"), false);
+});
+
+test("guided place answers can edit saved values allowed for the current category", async (site) => {
+  const workspace = await fixture(site);
+  const accessibility = { "@type": "LocationFeatureSpecification", name: "Wheelchair access", value: true };
+  const firstPatch = { priceRange: "$$", servesCuisine: ["Filipino"], amenityFeature: [accessibility], publicAccess: false };
+  const wire = api([
+    { method: "POST", pattern: PLACES_SELECT, reply: { id: TYPED_PLACE_ID, name: "Local café", category: "Other" } },
+    { method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: JSON.stringify(firstPatch), revision: "57", effectivePlaceCategory: " cAfE " } },
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson, revision: "58" }) },
+  ]);
+  const select = ["places", "select", "ChIJ-city-cafe", TYPED_PLACE_ID];
+  const inspected = await cliRun(workspace, select, wire);
+  assert.equal(inspected.exitCode, 0, inspected.stderr);
+  assert.deepEqual(inspected.result.placeDetails.questions.map(({ key, inactive, answer }) => [key, inactive, answer]), [
+    ["url", undefined, undefined],
+    ["servesCuisine", undefined, ["Filipino"]],
+    ["priceRange", undefined, "$$"],
+    ["wheelchairAccess", undefined, true],
+    ["publicAccess", undefined, false],
+  ]);
+
+  const file = path.join(workspace.project, "answers.json");
+  await writeFile(file, '{"servesCuisine":["Filipino"," "]}');
+  const refused = await cliRun(workspace, [...select, "--answers", file], wire);
+  assert.equal(refused.result.error.field, "structuredData.servesCuisine");
+  assert.equal(wire.matching("PUT", STRUCTURED_DATA).length, 0);
+
+  await writeFile(file, JSON.stringify({
+    url: " https://example.com ", priceRange: "  $$$  ", servesCuisine: ["  Filipino ", "Mexican, regional "],
+    wheelchairAccess: false, publicAccess: true,
+  }));
+  const saved = await cliRun(workspace, [...select, "--answers", file], wire);
+  assert.equal(saved.exitCode, 0, saved.stderr);
+  const [write] = wire.matching("PUT", STRUCTURED_DATA);
+  assert.equal(write.body.expectedRevision, "57");
+  assert.deepEqual(JSON.parse(write.body.patchJson), {
+    url: "https://example.com", priceRange: "$$$", servesCuisine: ["Filipino", "Mexican, regional"],
+    amenityFeature: [{ ...accessibility, value: false }], publicAccess: true,
+  });
+});
+
+test("authored structured data is validated against the proposed place and sent with the page", async (site) => {
+  const patch = { page: { alternateName: "Local café" }, place: { priceRange: "$$" } };
+  const source = TYPED_SOURCES["pages/cafe.md"].replace("\n---\n", () => `\nstructuredData: ${JSON.stringify(patch)}\n---\n`);
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    "pages/cafe.md": source,
+  });
+  const wire = api([
+    ...typedCreateRoutes(),
+    { method: "GET", pattern: PLACE_CATEGORY, reply: jsonResponse(violation("ExternalApiKey", "writes paused"), 503) },
+    { method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: "{}", effectivePlaceCategory: "Restaurant" } },
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson }) },
+  ]);
+  const dryRun = await cliRun(workspace, ["pages", "push", "--dry-run"], wire);
+  assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+  const [validation] = wire.matching("PUT", STRUCTURED_DATA);
+  assert.match(validation.pathname, /STRUCTURED_DATA_TARGET_PAGE\/00000000-0000-0000-0000-000000000000$/u);
+  assert.deepEqual(validation.body, { patchJson: JSON.stringify(patch), validateOnly: true, proposedPlaceId: TYPED_PLACE_ID });
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+  assert.equal(dryRun.result.placeDetails[0].placeId, TYPED_PLACE_ID);
+  assert.equal(dryRun.result.placeDetails[0].category, "Restaurant");
+  assert.equal(wire.matching("GET", PLACE_CATEGORY).length, 0);
+
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  const [page] = wire.matching("POST", PAGES_COLLECTION);
+  assert.deepEqual(JSON.parse(page.body.structuredDataPatchJson), patch);
+  assert.equal(page.body.template.placeReviewData.placeId, TYPED_PLACE_ID);
+  assert.equal(wire.matching("PUT", STRUCTURED_DATA).every((call) => call.body.validateOnly), true);
+});
+
+test("pages push dry-run checks changes to an existing page's bound place override", async (site) => {
+  const cases = [
+    ["pages/story.md", "blog/story", "TEMPLATE_TYPE_ARTICLE", `place: ${TYPED_PLACE_ID}`, TYPED_PLACE_ID, undefined],
+    ["pages/trip.md", "albums/trip", "TEMPLATE_TYPE_ALBUM", 'place: ""', "", undefined],
+    ["pages/trip.md", "albums/trip", "TEMPLATE_TYPE_ALBUM", 'place: ""\nstructuredData: {}', "", "{}"],
+    ["pages/story.md", "blog/story", "TEMPLATE_TYPE_ARTICLE", "", undefined, undefined],
+  ];
+  for (const [file, pagePath, templateType, fields, proposedPlaceId, patchJson] of cases) {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([]),
+      ".taproot-site-media.json": TYPED_MEDIA_MANIFEST,
+      [file]: TYPED_SOURCES[file].replace("\n---\n", () => `\n${fields}\n---\n`),
+    });
+    const summary = pageSummary({ path: pagePath, templateType, bodyRevision: DRAFT_REVISION, hasBoundPlaceStructuredData: true });
+    const reason = "structured_data.place_change_requires_patch";
+    const wire = api([
+      ...typedCreateRoutes([summary]),
+      { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => (
+        call.body.proposedPlaceId !== undefined && call.body.patchJson === undefined
+          ? jsonResponse(violation("StructuredData.place", reason), 400)
+          : { patchJson: "{}", revision: DRAFT_REVISION }
+      ) },
+    ]);
+    const dryRun = await cliRun(workspace, ["pages", "push", "--dry-run"], wire);
+    const [validation] = writes(wire);
+    assert.equal(writes(wire).length, 1);
+    assert.equal(validation.method, "PUT");
+    assert.ok(validation.pathname.endsWith(`/STRUCTURED_DATA_TARGET_PAGE/${summary.pageId}`));
+    assert.deepEqual(validation.body, {
+      expectedRevision: DRAFT_REVISION,
+      validateOnly: true,
+      ...(proposedPlaceId === undefined ? {} : { proposedPlaceId }),
+      ...(patchJson === undefined ? {} : { patchJson }),
+    });
+    if (proposedPlaceId !== undefined && patchJson === undefined) {
+      assert.notEqual(dryRun.exitCode, 0);
+      assert.equal(dryRun.result.error.code, reason);
+      assert.equal(dryRun.result.error.field, "structuredData.place");
+    } else {
+      assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+    }
+  }
+});
+
+test("an existing article can patch its attached place without restating it", async (site) => {
+  const file = "pages/story.md";
+  const patch = { place: { url: "https://example.com/place" } };
+  const source = `---\ntitle: The story\npath: blog/story\ntemplate: article\nstructuredData: ${JSON.stringify(patch)}\n---\n\nOur visit.\n`;
+  const summary = pageSummary({ path: "blog/story", templateType: "TEMPLATE_TYPE_ARTICLE", bodyRevision: DRAFT_REVISION });
+  const files = wholeWorkspace({ uploaded: true, files: { [file]: source } });
+  const untracked = await fixture(site, files);
+  const newPage = await cliRun(untracked, ["validate"]);
+  assert.equal(newPage.result.error.code, "structured_data.place_required");
+
+  files[".taproot-site-manifest.json"].pages.push({ ...summary, file, workspaceMode: "editable" });
+  const workspace = await fixture(site, files);
+  const offline = await cliRun(workspace, ["validate"]);
+  assert.equal(offline.exitCode, 0, offline.stderr);
+
+  const wire = api([
+    ...typedCreateRoutes([summary]),
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson, revision: DRAFT_REVISION }) },
+  ]);
+  const dryRun = await cliRun(workspace, ["pages", "push", "blog/story", "--dry-run"], wire);
+  assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+  assert.equal(wire.matching("GET", STRUCTURED_DATA).length, 0);
+  assert.deepEqual(wire.matching("PUT", STRUCTURED_DATA).map((call) => call.body), [
+    { patchJson: JSON.stringify(patch), expectedRevision: DRAFT_REVISION, validateOnly: true },
+  ]);
+
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(source.replace("template: article\n", 'template: article\nplace: ""\n')));
+  const detach = await cliRun(workspace, ["validate"]);
+  assert.equal(detach.result.error.code, "structured_data.place_required");
+});
+
+test("plan and apply validate page structured data before uploading media", async (site) => {
+  const file = "pages/cafe.md";
+  const patch = { place: { priceRange: "$$" } };
+  const source = TYPED_SOURCES[file].replace("\n---\n", () => `\nstructuredData: ${JSON.stringify(patch)}\n---\n`);
+  const workspace = await fixture(site, wholeWorkspace({ files: { [file]: source } }));
+  const reason = "structured_data.inapplicable";
+  let refused = false;
+  const wire = api([
+    ...siteRoutes(),
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => refused
+      ? jsonResponse(violation("StructuredData.place.priceRange", reason), 400)
+      : { patchJson: call.body.patchJson } },
+  ]);
+
+  const ready = await cliRun(workspace, ["plan"], wire);
+  assert.equal(ready.result.ready, true, JSON.stringify(ready.result.problems));
+  assert.equal(ready.result.steps.find((step) => step.step === "media upload").status, "ready");
+
+  refused = true;
+  const blocked = await cliRun(workspace, ["plan"], wire);
+  assert.equal(blocked.result.ready, false);
+  assert.equal(blocked.result.steps.find((step) => step.step === "pages push").status, "blocked");
+  assert.ok(blocked.result.problems.some((problem) => problem.file === file
+    && problem.code === reason && problem.field === "structuredData.place.priceRange"));
+
+  const rejected = await cliRun(workspace, ["apply", "--plan", ready.result.planHash], wire);
+  assert.equal(rejected.result.error.code, "apply.plan_stale", rejected.stderr);
+  assert.ok(rejected.result.error.problems.some((problem) => problem.file === file && problem.code === reason));
+  const validations = wire.matching("PUT", STRUCTURED_DATA);
+  assert.equal(validations.length, 3);
+  assert.deepEqual(writes(wire), validations);
+  assert.ok(validations.every((call) => call.body.validateOnly === true));
+});
+
+test("pull round-trips an authored ProseMirror patch and an explicit clear carries the body revision", async (site) => {
+  const patch = { page: { alternateName: "Our story" } };
+  const structuredDataPatchJson = JSON.stringify(patch);
+  const workspace = await fixture(site);
+  const revision = DRAFT_REVISION;
+  const detail = {
+    ...freeFormPageDetail(ABOUT_PAGE_ID, "About our site."),
+    path: "about", bodyRevision: revision, structuredDataPatchJson,
+  };
+  const wire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [pageSummary({ bodyRevision: revision, hasBoundPlaceStructuredData: false })] } },
+    { method: "GET", pattern: PAGE_BY_ID, reply: detail },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "PUT", pattern: STRUCTURED_DATA, reply: (call) => ({ patchJson: call.body.patchJson, revision }) },
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: (call) => draftSummary(ABOUT_PAGE_ID, call.body.path, { bodyRevision: revision }) },
+  ]);
+
+  const pulled = await cliRun(workspace, ["pull"], wire);
+  assert.equal(pulled.exitCode, 0, pulled.stderr);
+  const file = "pages/about.pm.json";
+  const source = await readWorkspaceJson(workspace, file);
+  assert.deepEqual(source.structuredData, patch);
+  const unchanged = await cliRun(workspace, ["pages", "push", "--dry-run"], wire);
+  assert.equal(unchanged.exitCode, 0, unchanged.stderr);
+  assert.equal(unchanged.result.pages.unchanged, 1);
+  assert.equal(wire.matching("PUT", STRUCTURED_DATA).length, 0);
+
+  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(JSON.stringify({ ...source, structuredData: {} })));
+  const pushed = await cliRun(workspace, ["pages", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
+  const [change] = wire.matching("PATCH", PAGE_BY_ID);
+  assert.equal(change.body.expectedBodyRevision, revision);
+  assert.equal(change.body.structuredDataPatchJson, "{}");
+  assert.equal(change.body.template.freeFormData.body.structuredData, undefined);
 });
 
 test("places category set, clear and list change this site's category for one place", async (site) => {

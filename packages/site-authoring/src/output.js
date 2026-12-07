@@ -83,7 +83,7 @@ export function failureResult(error) {
   return result;
 }
 
-function requireBoundedJson(result) {
+function requireBoundedJson(result, maximumBytes = LIMITS.githubOutputBytes) {
   if (result === null || typeof result !== "object" || Array.isArray(result)) {
     throw new SiteAuthoringError("output.result_invalid", "A verb returned something other than a result object.");
   }
@@ -91,7 +91,7 @@ function requireBoundedJson(result) {
   if (typeof json !== "string") {
     throw new SiteAuthoringError("output.result_invalid", "A verb returned a result that cannot be serialized.");
   }
-  if (Buffer.byteLength(json, "utf8") > LIMITS.githubOutputBytes) {
+  if (Buffer.byteLength(json, "utf8") > maximumBytes) {
     throw new SiteAuthoringError("output.too_large", "The machine-readable result exceeded its output bound.");
   }
   return json;
@@ -161,7 +161,14 @@ export async function writeGithubActionsOutput(outputPath, result) {
   }
   // Browser handoffs are bearer capabilities, never workflow outputs.
   const safeResult = structuredClone(result);
-  if (safeResult.verb === "preview page") delete safeResult.url;
+  if (safeResult.verb === "preview page") {
+    delete safeResult.url;
+    if (safeResult.structuredData !== undefined
+      && Buffer.byteLength(JSON.stringify(safeResult), "utf8") > LIMITS.githubOutputBytes) {
+      delete safeResult.structuredData;
+      safeResult.structuredDataAvailableOnStdout = true;
+    }
+  }
   if (safeResult.stagingPreview) delete safeResult.stagingPreview.url;
   if (["media images list", "media images get", "media images describe"].includes(safeResult.verb)) {
     const images = safeResult.image ? [safeResult.image] : safeResult.images?.items ?? [];
@@ -211,6 +218,6 @@ export function humanFailure(error) {
     + (problems ? `\n${problems}` : "");
 }
 
-export function serializeResult(result) {
-  return requireBoundedJson(result);
+export function serializeResult(result, maximumBytes) {
+  return requireBoundedJson(result, maximumBytes);
 }

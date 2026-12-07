@@ -21,14 +21,24 @@ import { SiteAuthoringError } from "../errors.js";
  */
 export async function logout(invocation) {
   const { config, apiBaseUrl, onProgress } = await openAnonymousSession(invocation);
+  if (invocation.managedStructuredData && !config?.siteId) {
+    throw new SiteAuthoringError("config.site_missing", "Select a site before discarding its managed structured data grant.");
+  }
   if (invocation.legalDrafts && !config?.siteId) {
     throw new SiteAuthoringError("config.site_missing", "Select a site before discarding its legal draft grant.");
   }
   const { path: credentialPath, removed } = await removeCredential(
     invocation.environment ?? process.env,
     credentialApiOrigin(apiBaseUrl),
-    { siteId: invocation.legalDrafts ? config.siteId : undefined },
+    {
+      siteId: invocation.legalDrafts || invocation.managedStructuredData ? config.siteId : undefined,
+      ...(invocation.managedStructuredData ? { purpose: "managed-structured-data" } : {}),
+    },
   );
+  if (invocation.managedStructuredData) {
+    if (removed) onProgress("This is a local discard; revoke the credential in Account -> Settings -> API keys.");
+    return successResult(VERB_LOGOUT, config.siteId, { removed, credentialPath, managedStructuredData: true });
+  }
   if (invocation.legalDrafts) {
     onProgress(removed ? `Discarded the legal draft grant for site ${config.siteId} from ${credentialPath}.` : `No legal draft grant for site ${config.siteId} was found in ${credentialPath}.`);
     if (removed) onProgress("This is a local discard; revoke the credential in Account -> Settings -> API keys.");

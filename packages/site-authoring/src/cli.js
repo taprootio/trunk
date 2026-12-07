@@ -55,6 +55,12 @@ import {
   VERB_PLACES_CATEGORY_SET,
   VERB_PLACES_SEARCH,
   VERB_PLACES_SELECT,
+  VERB_PLACES_STRUCTURED_DATA_GET,
+  VERB_PLACES_STRUCTURED_DATA_SET,
+  VERB_PLACES_STRUCTURED_DATA_CLEAR,
+  VERB_PAGES_STRUCTURED_DATA_GET,
+  VERB_PAGES_STRUCTURED_DATA_SET,
+  VERB_PAGES_STRUCTURED_DATA_CLEAR,
   VERB_PLAN,
   VERB_PREVIEW_PAGE,
   VERB_PREVIEW_REVOKE,
@@ -147,6 +153,7 @@ const VERBS = Object.freeze([
     offline: true,
     // Only --site opens a session, to read the images the pages place; a plain validate never does (TR01371).
     siteOption: true,
+    structuredDataFile: true,
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_CONTENT],
     note:
@@ -570,10 +577,74 @@ const VERBS = Object.freeze([
     capabilities: [CAPABILITY_CONTENT],
     tokens: ["places", "select"],
     positionals: "placeSelection",
+    placeAnswers: true,
     summary: "Record a places search prediction as a Taproot place and report its placeId.",
     note: "Takes the googlePlaceId from 'places search', then that search's sessionToken. The place is recorded "
       + "once for every site, so selecting it again returns the same placeId. Use it as placeId in a place review, "
-      + "or as place in an article or album.",
+      + "or as place in an article or album. The result reports optional questions and saved answers. "
+      + "Supply --answers <file> with a JSON object keyed by question, or --interactive to answer at a terminal.",
+  },
+  {
+    name: VERB_PLACES_STRUCTURED_DATA_GET,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["places", "structured-data", "get"],
+    positionals: "patchArguments",
+    summary: "Read the site-specific patch for a place.",
+    note: "Supply the canonical lowercase UUID.",
+  },
+  {
+    name: VERB_PLACES_STRUCTURED_DATA_SET,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["places", "structured-data", "set"],
+    positionals: "patchArguments",
+    summary: "Replace the site-specific patch for a place.",
+    patchRevision: true,
+    dryRun: true,
+    note: "Supply the canonical lowercase UUID and a JSON patch file. Use --dry-run to validate on the server without saving.",
+  },
+  {
+    name: VERB_PLACES_STRUCTURED_DATA_CLEAR,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["places", "structured-data", "clear"],
+    positionals: "patchArguments",
+    summary: "Clear the site-specific patch for a place.",
+    patchRevision: true,
+    dryRun: true,
+    note: "Supply the canonical lowercase UUID.",
+  },
+  {
+    name: VERB_PAGES_STRUCTURED_DATA_GET,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["pages", "structured-data", "get"],
+    positionals: "patchArguments",
+    summary: "Read the patch for a persisted generated or integration-managed page.",
+    note: "Supply the canonical lowercase UUID.",
+  },
+  {
+    name: VERB_PAGES_STRUCTURED_DATA_SET,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["pages", "structured-data", "set"],
+    positionals: "patchArguments",
+    summary: "Replace the patch for a persisted generated or integration-managed page.",
+    patchRevision: true,
+    dryRun: true,
+    note: "Supply the canonical lowercase UUID and a JSON patch file. Use --dry-run to validate on the server without saving.",
+  },
+  {
+    name: VERB_PAGES_STRUCTURED_DATA_CLEAR,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["pages", "structured-data", "clear"],
+    positionals: "patchArguments",
+    summary: "Clear the patch for a persisted generated or integration-managed page.",
+    patchRevision: true,
+    dryRun: true,
+    note: "Supply the canonical lowercase UUID.",
   },
   {
     name: VERB_PLACES_CATEGORY_SET,
@@ -989,6 +1060,7 @@ const VERBS = Object.freeze([
     tokens: ["preview", "page"],
     summary: "Render one persisted draft and mint a short-lived staging handoff.",
     positionals: "pageSelector",
+    graphPreview: true,
     json: true,
     note: "Select the persisted draft by page path (as recorded by pull) or canonical lowercase UUID. "
       + "The homepage is recorded with an empty path, so address it as '/'. "
@@ -997,7 +1069,8 @@ const VERBS = Object.freeze([
       + "captured before approval stays revocable afterwards: preview revoke addresses the snapshot itself. "
       + "The handoff URL in the result is single-use and expires two minutes after it is minted: opening it "
       + "consumes it, and a reused, shared, or bookmarked preview URL answers Not found. Run preview page again "
-      + "for another. "
+      + "for another. Use --structured-data to return the rendered JSON-LD graph for an editable persisted page "
+      + "using its owned production origin. This mode needs no staging deployment and issues no handoff. "
       + "--json is accepted"
       + " explicitly for agent invocations, though every operational success and failure is already JSON.",
   },
@@ -1208,11 +1281,14 @@ ${COMMON_OPTIONS}
 `;
 
 function verbHelp(verb) {
+  const patchReference = verb.positionals === "patchArguments"
+    ? `\nSee '${CLI_BINARY_NAME} help structured-data' for the patch format and examples.\n`
+    : "";
   const targetUsage = verb.name === VERB_DEPLOY
     ? " (--staging | --production | --reset-staging)"
     : verb.target ? " (--staging | --production)" : "";
   const positionalUsage = verb.positionals === "fixturePath"
-    ? " [<directory>]"
+    ? " [<directory>] | --structured-data <file> --target <site-place|page>"
     : verb.positionals === "pageSelector"
     ? " <page-path-or-id>"
     : verb.positionals === "previewIds"
@@ -1229,6 +1305,8 @@ function verbHelp(verb) {
     ? " <google-place-id> <session-token>"
     : verb.positionals === "placeCategory"
     ? " <place-id> <category>"
+    : verb.positionals === "patchArguments"
+    ? (verb.name.endsWith(" set") ? " <target-id> <file>" : " <target-id>")
     : verb.positionals === "placeId"
     ? " <place-id>"
     : verb.positionals === "deletePagePath"
@@ -1313,8 +1391,24 @@ function verbHelp(verb) {
     : "";
   const settingsOnlyOption = verb.settingsOnly ? "\n  --settings-only  Refresh presentation with Design access." : "";
   const dryRunOption = verb.dryRun
-    ? "\n  --dry-run        Read the site and report what a push would change, without writing."
+    ? verb.patchRevision
+      ? "\n  --dry-run          Validate against the server without saving."
+      : "\n  --dry-run          Read the site and report what a push would change, without writing."
     : "";
+  const structuredDataOptions = [
+    ...(verb.patchRevision ? ["  --expected-revision <revision>  Require the revision from get. An empty value requires no stored patch."] : []),
+    ...(verb.graphPreview ? [
+      "  --structured-data  Return the rendered graph using the site's owned production origin.",
+      "  --legal-drafts    Before the verb, use the selected site's legal draft grant for graph preview.",
+    ] : []),
+    ...(verb.placeAnswers ? [
+      "  --answers <file>   Save answers from a JSON object keyed by question.",
+      "  --interactive      Ask the available questions at the terminal.",
+    ] : []),
+    ...(verb.graphPreview || verb.name === VERB_PREVIEW_REVOKE || verb.name.startsWith("pages structured-data ") || verb.name === VERB_LOGOUT
+      ? ["  --managed-structured-data  Before the verb, use the selected site's managed structured data grant."]
+      : []),
+  ].map((option) => `\n${option}`).join("");
   const describeOption = verb.describeMissingImages
     ? "\n  --describe-missing-images  Set each placed image's missing default description from the one alt text its selected\n"
       + "                   placements agree on; never overwrites a description. Works with --dry-run."
@@ -1386,6 +1480,7 @@ function verbHelp(verb) {
   const options = verb.name === VERB_VALIDATE
     ? `Options:
   --init           Export a pulled workspace into the new fixture directory.
+  --structured-data <file>  Check a standalone JSON patch offline with --target site-place or --target page.
   --site           Also read the site's image records, to report placed images with no default
                    description; needs the workspace (no directory, no --init) and a sign-in.
   --config <path>  Before the verb; the configuration naming the workspace (no
@@ -1405,6 +1500,7 @@ function verbHelp(verb) {
     ? `Options:
   --config <path>  Place before the verb; bypass parent discovery.
   --legal-drafts   Authorize a separate, short-lived grant for the selected standard site.
+  --managed-structured-data  Request access to the selected site's managed page patches.
   --help           Show this help.
   --version        Show the package version.`
     : ["logout", "whoami", "pull", "pages push", "plan", "apply"].includes(verb.name)
@@ -1419,7 +1515,7 @@ function verbHelp(verb) {
 ${verb.summary}
 ${boundary}
 
-${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${jsonOption}${resolveOptions}${dryRunOption}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}
+${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}${patchReference}
 `;
 }
 
@@ -1544,6 +1640,7 @@ function parseReferenceArguments(arguments_) {
       || topic === "nav"
       || topic === "media"
       || topic === "preview"
+      || topic === "structured-data"
       || topic === "theme"
       || topic === "tokens"
       || topic === "appearance"
@@ -1641,6 +1738,7 @@ function referenceResult(parsed) {
     case "link":
     case "media":
     case "preview":
+    case "structured-data":
     case "fixture":
     case "walkthrough":
     case "delivery":
@@ -1828,12 +1926,17 @@ function parseArguments(arguments_) {
 
   let configPath;
   let legalDrafts = false;
+  let managedStructuredData = false;
   let globalIndex = 0;
-  while (arguments_[globalIndex] === "--config" || arguments_[globalIndex] === "--legal-drafts") {
+  while (["--config", "--legal-drafts", "--managed-structured-data"].includes(arguments_[globalIndex])) {
     if (arguments_[globalIndex] === "--config") {
       if (configPath !== undefined) throw usageError("cli.duplicate_option", "--config may be supplied only once.");
       configPath = parseConfigOption(arguments_, globalIndex);
       globalIndex += 2;
+    } else if (arguments_[globalIndex] === "--managed-structured-data") {
+      if (managedStructuredData) throw usageError("cli.duplicate_option", "--managed-structured-data may be supplied only once.");
+      managedStructuredData = true;
+      globalIndex += 1;
     } else {
       if (legalDrafts) throw usageError("cli.duplicate_option", "--legal-drafts may be supplied only once.");
       legalDrafts = true;
@@ -1841,6 +1944,10 @@ function parseArguments(arguments_) {
     }
   }
   const commandArguments = arguments_.slice(globalIndex);
+  if (commandArguments.length === 3 && ["places", "pages"].includes(commandArguments[0])
+    && commandArguments[1] === "structured-data" && commandArguments[2] === "--help") {
+    return { mode: "reference", topic: "structured-data", json: false };
+  }
 
   const verb = matchVerb(commandArguments);
   if (!verb) {
@@ -1851,7 +1958,7 @@ function parseArguments(arguments_) {
   }
   const rest = commandArguments.slice(verb.tokens.length);
   if (verb.name === VERB_HELP) {
-    if (legalDrafts) throw usageError("cli.legal_option", "--legal-drafts applies only to site authoring commands.");
+    if (legalDrafts || managedStructuredData) throw usageError("cli.credential_scope", "Credential scope options apply only to site authoring commands.");
     if (configPath !== undefined) {
       throw usageError("cli.config_option", "--config applies only to operational verbs.", {
         field: "configPath",
@@ -1865,11 +1972,11 @@ function parseArguments(arguments_) {
   // origin the sign-in belongs to — so they accept it. whoami is offline and
   // reads both the store and the configuration, so it accepts it too: the test
   // is "reads nothing local", not "makes no request".
-  // validate reads the configuration in three cases: --init, --site, and no directory,
-  // which checks the workspace the configuration names. --site with a directory is refused later with its own code.
-  const validateReadsConfig = verb.name === VERB_VALIDATE
-    && (rest.includes("--init") || rest.includes("--site") || rest.every((argument) => argument.startsWith("-")));
-  if (verb.offline && !verb.readsLocalState && configPath !== undefined && !validateReadsConfig) {
+  // A standalone patch file is independent of config and can be checked under the same CLI prefix as the
+  // workspace mode. --site with a directory is refused later with its own code.
+  const validateAcceptsConfig = verb.name === VERB_VALIDATE
+    && (rest.includes("--init") || rest.includes("--site") || rest.includes("--structured-data") || rest.every((argument) => argument.startsWith("-")));
+  if (verb.offline && !verb.readsLocalState && configPath !== undefined && !validateAcceptsConfig) {
     throw usageError("cli.config_option", "--config applies only to verbs that read the site configuration.", {
       field: "configPath",
     });
@@ -1906,12 +2013,40 @@ function parseArguments(arguments_) {
   let metaDisplayAuthor;
   let metaStructuredDataPerson;
   const authorValues = {};
+  const structuredDataOptions = {};
+  const setStructuredDataOption = (option, field, value) => {
+    if (Object.hasOwn(structuredDataOptions, field)) throw usageError("cli.duplicate_option", `${option} may be supplied only once.`);
+    structuredDataOptions[field] = value;
+  };
   const positionals = [];
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
     if (verb.name === VERB_LOGIN && argument === "--legal-drafts") {
       if (legalDrafts) throw usageError("cli.duplicate_option", "--legal-drafts may be supplied only once.");
       legalDrafts = true;
+      continue;
+    }
+    if (verb.name === VERB_LOGIN && argument === "--managed-structured-data") {
+      if (managedStructuredData) throw usageError("cli.duplicate_option", "--managed-structured-data may be supplied only once.");
+      managedStructuredData = true;
+      continue;
+    }
+    const structuredDataOption = (verb.structuredDataFile && argument === "--structured-data" ? "structuredDataFile" : undefined)
+      || (verb.structuredDataFile && argument === "--target" ? "structuredDataTarget" : undefined)
+      || (verb.placeAnswers && argument === "--answers" ? "placeAnswersFile" : undefined)
+      || (verb.patchRevision && argument === "--expected-revision" ? "patchRevision" : undefined);
+    if (structuredDataOption) {
+      const value = parseAuthorOption(rest, index, argument, { allowEmpty: structuredDataOption === "patchRevision" });
+      setStructuredDataOption(argument, structuredDataOption, value);
+      index += 1;
+      continue;
+    }
+    if (verb.graphPreview && argument === "--structured-data") {
+      setStructuredDataOption(argument, "structuredDataGraph", true);
+      continue;
+    }
+    if (verb.placeAnswers && argument === "--interactive") {
+      setStructuredDataOption(argument, "placeInteractive", true);
       continue;
     }
     if (verb.name === VERB_VALIDATE && argument === "--init") {
@@ -2212,6 +2347,20 @@ function parseArguments(arguments_) {
   if (handoff === true && verb.target && deployTarget === DEPLOY_TARGET_PRODUCTION) {
     throw usageError("cli.handoff_target", "--handoff applies only to staging deployments.", { field: "handoff" });
   }
+  const { structuredDataFile, structuredDataTarget, structuredDataGraph, placeAnswersFile, placeInteractive } = structuredDataOptions;
+  if ((structuredDataFile !== undefined || structuredDataTarget !== undefined)
+    && (structuredDataFile === undefined || !["site-place", "page"].includes(structuredDataTarget)
+      || fromSite || init || positionals.length > 0)) {
+    throw usageError("structured_data.arguments_invalid",
+      "Use validate --structured-data <file> --target <site-place|page> on its own.", { field: "target" });
+  }
+  if (placeInteractive && placeAnswersFile !== undefined) {
+    throw usageError("structured_data.arguments_invalid", "Choose --interactive or --answers <file>.", { field: "answers" });
+  }
+  if (managedStructuredData && (legalDrafts || !(verb.name === VERB_LOGIN || verb.name === VERB_LOGOUT || verb.name === VERB_PREVIEW_REVOKE
+    || verb.name.startsWith("pages structured-data ") || (verb.name === VERB_PREVIEW_PAGE && structuredDataGraph)))) {
+    throw usageError("cli.credential_scope", "--managed-structured-data applies to login, logout, pages structured-data, preview page --structured-data or preview revoke. Choose one credential scope.");
+  }
   // Before the path-arity check: --site with --init is refused for the combination, not for a missing directory.
   if (verb.siteOption && fromSite && (init || positionals.length > 0)) throw siteNeedsWorkspaceError(init);
   if (verb.positionals === "fixturePath" && (positionals.length > 1 || (init && positionals.length !== 1))) {
@@ -2306,8 +2455,9 @@ function parseArguments(arguments_) {
       field: "planHash",
     });
   }
-  if (legalDrafts && !["login", "logout", "whoami", "pull", "pages push", "plan", "apply"].includes(verb.name)) {
-    throw usageError("cli.legal_option", "--legal-drafts applies to login, logout, whoami, pull, pages push, plan, or apply.");
+  if (legalDrafts && !["login", "logout", "whoami", "pull", "pages push", "plan", "apply"].includes(verb.name)
+    && !(verb.name === VERB_PREVIEW_PAGE && structuredDataGraph)) {
+    throw usageError("cli.legal_option", "--legal-drafts applies to login, logout, whoami, pull, pages push, plan, apply or preview page --structured-data.");
   }
   if (settingsOnly && legalDrafts) {
     throw usageError("cli.legal_option", "--settings-only cannot be combined with --legal-drafts.");
@@ -2346,6 +2496,8 @@ function parseArguments(arguments_) {
     surfaceCapabilities: verb.surfaceCapabilities,
     configPath,
     legalDrafts,
+    ...(managedStructuredData ? { managedStructuredData } : {}),
+    ...structuredDataOptions,
     quiet,
     deployTarget,
     ...(stagingDeploymentId === undefined ? {} : { stagingDeploymentId }),
@@ -2416,7 +2568,7 @@ export async function runCli({
       arguments_[0] === VERB_VALIDATE
       || (arguments_[0] === "--config" && arguments_[2] === VERB_VALIDATE)
     )
-    && !arguments_.includes("--site");
+    && (!arguments_.includes("--site") || arguments_.includes("--structured-data"));
   try {
     parsed = parseArguments(arguments_);
     if (parsed.mode === "help") {
@@ -2457,6 +2609,10 @@ export async function runCli({
       environment,
       configPath: parsed.configPath,
       legalDrafts: parsed.legalDrafts,
+      ...Object.fromEntries(["managedStructuredData", "structuredDataFile", "structuredDataTarget", "structuredDataGraph",
+        "placeAnswersFile", "placeInteractive", "patchRevision"]
+        .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
+      ...(parsed.placeInteractive ? { promptOutput: stderr } : {}),
       deployTarget: parsed.deployTarget,
       ...(parsed.stagingDeploymentId === undefined ? {} : { stagingDeploymentId: parsed.stagingDeploymentId }),
       allowFailedPreview: parsed.allowFailedPreview,
@@ -2513,7 +2669,8 @@ export async function runCli({
       completedPreviewRecovery = normalizePreviewRecovery(result);
     }
     progress.stop();
-    const json = serializeResult(result);
+    const maximumResultBytes = parsed.structuredDataGraph ? LIMITS.graphPreviewOutputBytes : LIMITS.githubOutputBytes;
+    const json = serializeResult(result, maximumResultBytes);
     if (!isValidationInvocation && environment.GITHUB_OUTPUT) {
       await writeGithubActionsOutput(environment.GITHUB_OUTPUT, result);
     }
@@ -2522,6 +2679,10 @@ export async function runCli({
     return 0;
   } catch (unknownError) {
     progress?.stop();
+    if (parsed?.managedStructuredData && unknownError instanceof ApiError
+      && unknownError.refusalKind() === REFUSAL_CREDENTIAL_REJECTED) {
+      stderr.write(`Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --managed-structured-data' again to renew this grant.\n`);
+    }
     if (parsed?.legalDrafts && unknownError instanceof ApiError
       && unknownError.refusalKind() === REFUSAL_CREDENTIAL_REJECTED) {
       stderr.write(`The legal draft grant was rejected. Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.\n`);

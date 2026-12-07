@@ -17,7 +17,14 @@ const QUOTE = "\"";
  * for `siteId` since it was written; parameterized on the two errors each
  * caller owns rather than copied, so there is one parser to review.
  */
-export function parseJsonWithDuplicateGuard(text, { onDuplicate, onInvalid }) {
+export function parseJsonWithDuplicateGuard(text, {
+  onDuplicate,
+  onInvalid,
+  onExcessDepth = onInvalid,
+  maximumDepth = 16,
+  checkDuplicates = () => true,
+  preserveObjectPrototype = false,
+}) {
   let offset = 0;
   const whitespace = () => {
     while (/[\t\n\r ]/u.test(text[offset] ?? "")) offset += 1;
@@ -40,14 +47,14 @@ export function parseJsonWithDuplicateGuard(text, { onDuplicate, onInvalid }) {
     }
     throw new Error("Unterminated JSON string.");
   };
-  const value = (depth = 0) => {
-    if (depth > 16) throw new Error("JSON nesting is too deep.");
+  const value = (path = []) => {
+    if (path.length > maximumDepth) throw onExcessDepth(path);
     whitespace();
     if (text[offset] === QUOTE) return string();
     if (text[offset] === "{") {
       offset += 1;
       whitespace();
-      const result = Object.create(null);
+      const result = preserveObjectPrototype ? {} : Object.create(null);
       const keys = new Set();
       if (text[offset] === "}") {
         offset += 1;
@@ -56,12 +63,18 @@ export function parseJsonWithDuplicateGuard(text, { onDuplicate, onInvalid }) {
       while (offset < text.length) {
         whitespace();
         const key = string();
-        if (keys.has(key)) throw onDuplicate(key);
+        const keyPath = [...path, key];
+        if (keys.has(key) && checkDuplicates(keyPath)) throw onDuplicate(key, keyPath);
         keys.add(key);
         whitespace();
         if (text[offset] !== ":") throw new Error("Expected ':' after a JSON key.");
         offset += 1;
-        result[key] = value(depth + 1);
+        const member = value(keyPath);
+        if (key === "__proto__" && preserveObjectPrototype) {
+          Object.defineProperty(result, key, { value: member, enumerable: true, configurable: true, writable: true });
+        } else {
+          result[key] = member;
+        }
         whitespace();
         if (text[offset] === "}") {
           offset += 1;
@@ -81,7 +94,7 @@ export function parseJsonWithDuplicateGuard(text, { onDuplicate, onInvalid }) {
         return result;
       }
       while (offset < text.length) {
-        result.push(value(depth + 1));
+        result.push(value([...path, result.length]));
         whitespace();
         if (text[offset] === "]") {
           offset += 1;

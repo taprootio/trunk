@@ -317,7 +317,16 @@ export async function login(invocation) {
   if (invocation.legalDrafts && (!legalDraftSiteId || (config.authoringSurface !== undefined && config.authoringSurface !== SURFACE_STANDARD))) {
     throw new SiteAuthoringError("auth.legal_site_required", "Select a standard site with taproot-site use before requesting legal draft access.");
   }
-  const loginCommand = `${CLI_BINARY_NAME} ${VERB_LOGIN}${legalDraftSiteId === undefined ? "" : " --legal-drafts"}`;
+  const managedStructuredDataSiteId = invocation.managedStructuredData ? config?.siteId : undefined;
+  if (invocation.managedStructuredData && (!managedStructuredDataSiteId
+    || (config.authoringSurface !== undefined && config.authoringSurface !== SURFACE_STANDARD))) {
+    throw new SiteAuthoringError("auth.managed_site_required",
+      "Select a standard site with taproot-site use before requesting managed structured data access.");
+  }
+  const scopeOption = invocation.legalDrafts ? " --legal-drafts"
+    : invocation.managedStructuredData ? " --managed-structured-data" : "";
+  const loginCommand = `${CLI_BINARY_NAME} ${VERB_LOGIN}${scopeOption}`;
+  const scope = { legalDraftSiteId, managedStructuredDataSiteId };
   const environment = invocation.environment ?? process.env;
   const apiOrigin = credentialApiOrigin(apiBaseUrl);
 
@@ -329,11 +338,14 @@ export async function login(invocation) {
   // now rather than at the write, which is the same failure arriving after the
   // damage. A residual write failure can still happen (the disk can fill during
   // the poll), which is what `unstoredCredentialFailure` below is for.
-  await assertCredentialCapacity(environment, apiOrigin, { siteId: legalDraftSiteId });
+  await assertCredentialCapacity(environment, apiOrigin, {
+    siteId: legalDraftSiteId ?? managedStructuredDataSiteId,
+    ...(managedStructuredDataSiteId === undefined ? {} : { purpose: "managed-structured-data" }),
+  });
 
   let authorization;
   try {
-    authorization = await startCliAuthorization(client, { keyName, legalDraftSiteId });
+    authorization = await startCliAuthorization(client, { keyName, ...scope });
   } catch (error) {
     // Announced only when the refusal survives translation: sign-in is the
     // earlier of the two calls that carry this CLI's version, so it is where
@@ -396,7 +408,7 @@ export async function login(invocation) {
       // total wall time.
       read: async () => {
         try {
-          return await claimCliAuthorization(client, authorization.deviceCode, {}, { legalDraftSiteId, now });
+          return await claimCliAuthorization(client, authorization.deviceCode, {}, scope);
         } catch (error) {
           // A throttle is the endpoint doing its job, not a verdict on this
           // authorization. Back off within the same deadline instead of
@@ -507,7 +519,7 @@ export async function login(invocation) {
           + `and revoke it before running '${loginCommand}' again.`,
       );
     }
-    if (error instanceof SiteAuthoringError && error.code === "site.cancelled" && legalDraftSiteId !== undefined) {
+    if (error instanceof SiteAuthoringError && error.code === "site.cancelled" && scopeOption !== "") {
       throw new SiteAuthoringError("site.cancelled", `${error.message} Run '${loginCommand}' again.`);
     }
     throw error;
@@ -519,7 +531,10 @@ export async function login(invocation) {
       environment,
       {
         apiOrigin,
-        ...(legalDraftSiteId === undefined ? {} : { purpose: claimed.purpose, siteId: claimed.siteId, capabilities: claimed.capabilities, legalDraftPlatformSite: claimed.legalDraftPlatformSite }),
+        ...(claimed.purpose === undefined ? {} : {
+          purpose: claimed.purpose, siteId: claimed.siteId, capabilities: claimed.capabilities,
+          ...(legalDraftSiteId === undefined ? {} : { legalDraftPlatformSite: claimed.legalDraftPlatformSite }),
+        }),
         accountId: claimed.accountId,
         key: claimed.key,
         keyId: claimed.keyId,
@@ -536,6 +551,14 @@ export async function login(invocation) {
     onProgress(`Use '${CLI_BINARY_NAME} --legal-drafts pages push' to save drafts; approve and publish them in Taproot.`);
     onProgress(`Discard this local grant with '${CLI_BINARY_NAME} --legal-drafts ${VERB_LOGOUT}'; revoke it in Account -> Settings -> API keys.`);
     return successResult(VERB_LOGIN, legalDraftSiteId, { accountId: claimed.accountId, keyId: claimed.keyId, keyPrefix: claimed.keyPrefix, keyExpiresAt: claimed.keyExpiresAt, userCode: authorization.userCode, verificationUrl, credentialPath, legalDrafts: true });
+  }
+  if (managedStructuredDataSiteId !== undefined) {
+    onProgress(`Stored managed structured data access for site ${managedStructuredDataSiteId} in ${credentialPath}.`);
+    return successResult(VERB_LOGIN, managedStructuredDataSiteId, {
+      accountId: claimed.accountId, keyId: claimed.keyId, keyPrefix: claimed.keyPrefix,
+      keyExpiresAt: claimed.keyExpiresAt, userCode: authorization.userCode, verificationUrl, credentialPath,
+      managedStructuredData: true,
+    });
   }
   onProgress(`Stored the sign-in in ${credentialPath}. The credential itself is never displayed.`);
   onProgress(`Run '${CLI_BINARY_NAME} ${VERB_SITES}' to see the sites you can author.`);

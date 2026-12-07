@@ -569,8 +569,8 @@
       "PlaceCountry": "",
       "PlaceCountryCode": "",
       "PlacePostalCode": "",
-      "PlaceLatitude": 0,
-      "PlaceLongitude": 0
+      "PlaceLatitude": null,
+      "PlaceLongitude": null
     },
     "ids": [
       "11111111-1111-4111-8111-111111111111"

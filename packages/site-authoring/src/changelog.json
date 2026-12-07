@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "0.67.0",
+      "note": "Add structured data overrides, guided place questions and JSON-LD preview.",
+      "behavior": [
+        "Write structuredData as one line of inline JSON in Markdown front matter, or as a top-level object in a ProseMirror page file. Pull includes saved values, pages push saves them with the page revision, and an explicit empty object clears the override.",
+        "Use places structured-data for a site-place patch, and pages structured-data for a persisted generated or integration-managed page. Validate a JSON file offline with validate --structured-data <file> --target <site-place|page>, then use set --dry-run to check the same target the write accepts.",
+        "Places select and pages push report saved answers and the questions available for the site's effective place category. Places select accepts --answers <file> or --interactive to save answers.",
+        "Use preview page --structured-data to inspect the actual graph with production URLs. For an integration-managed page, authorize the selected site with login --managed-structured-data, then add --managed-structured-data before the preview or patch command.",
+        "The help reference version is 92."
+      ],
+      "help": ["structured-data", "pages", "preview"]
+    },
+    {
       "version": "0.66.0",
       "note": "A free-form page can name a display author, an article, album, recipe, place review or free-form page can leave its author out of its structured data, and a site author can list profile links.",
       "behavior": [

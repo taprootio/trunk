@@ -17,6 +17,7 @@ import {
   VERB_PLACES_SELECT,
 } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
+import { placeDetails } from "../place-structured-data.js";
 import { openSession, successResult } from "../session.js";
 
 /**
@@ -34,7 +35,7 @@ import { openSession, successResult } from "../session.js";
 const MAXIMUM_QUERY_LENGTH = 200;
 const MAXIMUM_CATEGORY_LENGTH = 100;
 // Any UUID version: the server mints place ids from a sequential-style generator.
-const PLACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+export const PLACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const SESSION_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export async function placesSearch(invocation) {
@@ -74,7 +75,9 @@ export async function placesSelect(invocation) {
   const place = await withRefusalGuidance(onProgress, "place select", async () =>
     await selectPlace(client, siteId, { googlePlaceId, sessionToken }));
   onProgress(`Selected ${place.name}: use placeId ${place.placeId} in the page's front matter.`);
-  return successResult(VERB_PLACES_SELECT, siteId, { place });
+  const details = await withRefusalGuidance(onProgress, "place details", async () =>
+    await placeDetails(session, place.placeId, invocation));
+  return successResult(VERB_PLACES_SELECT, siteId, { place, placeDetails: details });
 }
 
 /**

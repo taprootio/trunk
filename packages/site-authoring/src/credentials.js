@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { atomicWriteFile } from "./atomic-file.js";
 import { readBoundedFile } from "./bounded-file.js";
-import { CAPABILITY_LEGAL_DRAFTS, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
+import { CAPABILITY_LEGAL_DRAFTS, CAPABILITY_MANAGED_STRUCTURED_DATA, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
 import { parseCliVersion } from "./cli-release.js";
 
 import {
@@ -174,28 +174,29 @@ function normalizeEntry(entry) {
     "A stored credential record has an invalid lastExchange.",
   );
   const legal = entry.purpose === "legal-drafts";
-  const legalExpiry = legal && typeof entry.keyExpiresAt === "string" ? Date.parse(entry.keyExpiresAt) : Number.NaN;
-  requireStoreShape(entry.purpose === undefined || legal, "A stored credential record has an invalid purpose.");
-  requireStoreShape(legal
+  const managed = entry.purpose === "managed-structured-data";
+  const scoped = legal || managed;
+  const expiry = scoped && typeof entry.keyExpiresAt === "string" ? Date.parse(entry.keyExpiresAt) : Number.NaN;
+  const capabilities = legal ? [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS] : [CAPABILITY_MANAGED_STRUCTURED_DATA];
+  requireStoreShape(entry.purpose === undefined || scoped, "A stored credential record has an invalid purpose.");
+  requireStoreShape(scoped
     ? isCanonicalUuid(entry.siteId)
-      && typeof entry.legalDraftPlatformSite === "boolean"
-      && entry.keyExpiresAt !== undefined
-      && Number.isFinite(legalExpiry)
-      && new Date(legalExpiry).toISOString().slice(0, 19) === entry.keyExpiresAt.slice(0, 19)
+      && (legal ? typeof entry.legalDraftPlatformSite === "boolean" : entry.legalDraftPlatformSite === undefined)
+      && Number.isFinite(expiry)
+      && new Date(expiry).toISOString().slice(0, 19) === entry.keyExpiresAt.slice(0, 19)
       && Array.isArray(entry.capabilities)
-      && entry.capabilities.length === SITE_AUTHORING_CAPABILITIES.length + 1
-      && new Set(entry.capabilities).size === entry.capabilities.length
-      && [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS].every((value) => entry.capabilities.includes(value))
+      && entry.capabilities.length === capabilities.length
+      && capabilities.every((value) => entry.capabilities.includes(value))
       && entry.lastExchange === undefined
     : entry.siteId === undefined && entry.capabilities === undefined && entry.legalDraftPlatformSite === undefined,
   "A stored credential record has invalid scope.");
   return Object.freeze({
     apiOrigin: entry.apiOrigin,
-    ...(legal ? {
+    ...(scoped ? {
       purpose: entry.purpose,
       siteId: entry.siteId,
       capabilities: Object.freeze([...entry.capabilities]),
-      legalDraftPlatformSite: entry.legalDraftPlatformSite,
+      ...(legal ? { legalDraftPlatformSite: entry.legalDraftPlatformSite } : {}),
     } : {}),
     accountId: entry.accountId,
     key: entry.key,
@@ -314,9 +315,9 @@ export async function readCredentialStore(environment = {}) {
  * site; the sign-in credential authorizes an account, and an operator has one
  * of those per Taproot they use.
  */
-export function selectCredential(credentials, apiOrigin, { siteId } = {}) {
+export function selectCredential(credentials, apiOrigin, { siteId, purpose = siteId === undefined ? undefined : "legal-drafts" } = {}) {
   return credentials.find((entry) => entry.apiOrigin === apiOrigin
-    && (siteId === undefined ? entry.purpose === undefined : entry.purpose === "legal-drafts" && entry.siteId === siteId));
+    && entry.purpose === purpose && entry.siteId === siteId);
 }
 
 function sameCredentialScope(left, right) {
@@ -522,7 +523,7 @@ async function withStoreLock(filePath, action, { sleep = defaultLockSleep } = {}
  * someone with a nearly full store to log out of a Taproot they no longer use;
  * under-refusing means orphaning a credential. The asymmetry picks the side.
  */
-export async function assertCredentialCapacity(environment, apiOrigin, { siteId } = {}) {
+export async function assertCredentialCapacity(environment, apiOrigin, { siteId, purpose = "legal-drafts" } = {}) {
   const store = await readCredentialStore(environment);
   const projected = normalizeEntry({
     apiOrigin,
@@ -542,8 +543,10 @@ export async function assertCredentialCapacity(environment, apiOrigin, { siteId 
       latestCliVersion: PROJECTION_LATEST_CLI_VERSION,
     },
     ...(siteId === undefined ? {} : {
-      purpose: "legal-drafts", siteId, legalDraftPlatformSite: false,
-      capabilities: [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS],
+      purpose, siteId,
+      ...(purpose === "legal-drafts" ? { legalDraftPlatformSite: false } : {}),
+      capabilities: purpose === "legal-drafts"
+        ? [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS] : [CAPABILITY_MANAGED_STRUCTURED_DATA],
       lastExchange: undefined,
     }),
     createdAt: PROJECTION_TIMESTAMP,
@@ -608,11 +611,11 @@ export async function updateCredentialMetadata(environment, apiOrigin, keyId, me
  * asked for is the state they end up in. The read-modify-write runs under the
  * same store lock the save takes.
  */
-export async function removeCredential(environment, apiOrigin, { sleep, siteId } = {}) {
+export async function removeCredential(environment, apiOrigin, { sleep, siteId, purpose } = {}) {
   const filePath = credentialStorePath(environment);
   return withStoreLock(filePath, async () => {
     const store = await readCredentialStore(environment);
-    const current = selectCredential(store.credentials, apiOrigin, { siteId });
+    const current = selectCredential(store.credentials, apiOrigin, { siteId, purpose });
     const remaining = store.credentials.filter((entry) => current === undefined || !sameCredentialScope(entry, current));
     if (remaining.length === store.credentials.length) return { path: store.path, removed: false };
     await writeCredentialStore(store.path, remaining);

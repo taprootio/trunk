@@ -214,3 +214,35 @@ test("login recovery preserves the requested grant and never reveals secrets", a
     }
   }
 });
+
+test("managed structured data consent stores a separate direct credential for the selected site", async (t) => {
+  const f = await fixture(t);
+  await saveCredential(f.environment, account(), { now: () => NOW });
+  await saveCredential(f.environment, legal(), { now: () => NOW });
+  const { legalDraftSiteId, legalDraftPlatformSite, ...baseClaim } = issued;
+  const client = clientFor({
+    ...baseClaim, managedStructuredDataSiteId: SITE, capabilities: ["delegation.managed-structured-data"],
+  });
+  client.request = async (_path, { body }) => {
+    assert.equal(body.managedStructuredDataSiteId, SITE);
+    assert.equal(body.legalDraftSiteId, undefined);
+    return {
+      deviceCode: DEVICE, userCode: "BCDF-2345", expiresInSeconds: 900, pollIntervalSeconds: 5,
+      managedStructuredDataSiteId: SITE,
+    };
+  };
+  const granted = await login({ ...f.invocation, client, managedStructuredData: true, awaitEnter: async () => false });
+  assert.equal(granted.managedStructuredData, true);
+  const scope = { siteId: SITE, purpose: "managed-structured-data" };
+  assert.equal((await findCredential(f.environment, ORIGIN, scope)).credential.key, SECRET);
+
+  assert.equal((await openSession({ ...f.invocation, client, managedStructuredData: true })).client, client);
+  await assert.rejects(
+    openSession({ ...f.invocation, resolvedConfig: { ...f.config, siteId: OTHER_SITE }, managedStructuredData: true }),
+    { code: "auth.managed_grant_missing" },
+  );
+  await logout({ ...f.invocation, managedStructuredData: true });
+  assert.equal((await findCredential(f.environment, ORIGIN, scope)).credential, undefined);
+  assert.equal((await findCredential(f.environment, ORIGIN, { siteId: SITE })).credential.key, SECRET);
+  assert.equal((await findCredential(f.environment, ORIGIN)).credential.key, account().key);
+});

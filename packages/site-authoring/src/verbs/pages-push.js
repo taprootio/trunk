@@ -1,3 +1,6 @@
+import { placeDetails } from "../place-structured-data.js";
+import { NEW_AUTHORING_PAGE, setStructuredData, translateStructuredDataRefusal } from "../structured-data-api.js";
+import { parseAuthoredPageJson, parseStructuredData, requireStructuredDataPlace, STRUCTURED_DATA_FRONT_MATTER_EXAMPLE, validateStructuredData } from "../structured-data.js";
 import {
   completedWritesForDescribe,
   describedImagesBlock,
@@ -62,6 +65,8 @@ import {
   legalIdentity,
   supportsAuthoredTags,
   workspaceDocumentFromPage,
+  TEMPLATE_ALBUM,
+  TEMPLATE_ARTICLE,
   TEMPLATE_LEGAL,
   TEMPLATE_PLACE_REVIEW,
   generatedPageDescription,
@@ -217,6 +222,7 @@ const RESOLUTION_METADATA_CODES = new Set([
   "pages.front_matter_unknown",
   "pages.front_matter_duplicate",
   "pages.display_author_invalid",
+  "pages.structured_data_inline_json_required",
   "pages.structured_data_person_invalid",
   "pages.metadata_missing",
   "pages.path_missing",
@@ -225,6 +231,24 @@ const RESOLUTION_METADATA_CODES = new Set([
 
 function documentError(code, message, field) {
   return new SiteAuthoringError(code, message, { field });
+}
+
+function structuredDataInlineJsonError(file) {
+  return documentError(
+    "pages.structured_data_inline_json_required",
+    `Write structuredData in '${file}' as one line of inline JSON, such as '${STRUCTURED_DATA_FRONT_MATTER_EXAMPLE}'.`,
+    "structuredData",
+  );
+}
+
+function hasInvalidInlineJson(value) {
+  if (value === undefined) return false;
+  try {
+    JSON.parse(value);
+  } catch {
+    return true;
+  }
+  return false;
 }
 
 function unquote(value) {
@@ -265,6 +289,7 @@ export function parseFrontMatter(source, file) {
   // it actually intends to send.
   const values = new Map();
   let tagsLine;
+  let previousStructuredDataValue;
   let fault;
   const record = (candidate) => {
     fault ??= candidate;
@@ -273,14 +298,16 @@ export function parseFrontMatter(source, file) {
     if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     const match = FRONT_MATTER_ENTRY.exec(line);
     if (!match) {
-      record(documentError(
+      record(hasInvalidInlineJson(previousStructuredDataValue) ? structuredDataInlineJsonError(file) : documentError(
         "pages.front_matter_invalid",
         `'${file}' has a front-matter line that is not 'key: value'.`,
         file,
       ));
+      previousStructuredDataValue = undefined;
       continue;
     }
     const [, key, rawValue] = match;
+    previousStructuredDataValue = key === "structuredData" ? rawValue.trim() : undefined;
     if (!FRONT_MATTER_KEYS.has(key)) {
       record(documentError(
         "pages.front_matter_unknown",
@@ -301,7 +328,11 @@ export function parseFrontMatter(source, file) {
       ));
       continue;
     }
-    const value = key === "articleEnd" ? rawValue.trim() : unquote(rawValue);
+    if (previousStructuredDataValue === "") {
+      record(structuredDataInlineJsonError(file));
+      continue;
+    }
+    const value = key === "articleEnd" || key === "structuredData" ? rawValue.trim() : unquote(rawValue);
     const seen = values.get(key);
     if (seen === undefined) {
       if (key === "tags") tagsLine = index + 1;
@@ -845,7 +876,20 @@ export async function convertWorkspacePageSource(options) {
   return (await convertedWorkspacePageSource(options)).document;
 }
 
-async function convertedWorkspacePageSource({ source, mediaManifest, content: injectedContent }) {
+function plannedStructuredData(document, structuredData, isNewPage) {
+  const template = documentTemplate(document);
+  const hasOptionalPlace = template === TEMPLATE_ARTICLE || template === TEMPLATE_ALBUM;
+  const placeId = template === TEMPLATE_PLACE_REVIEW ? document.data.placeId
+    : hasOptionalPlace ? document.data.place : undefined;
+  if (structuredData !== undefined && template === TEMPLATE_GENERATED) {
+    throw documentError("structured_data.target_invalid", "Use pages structured-data set for a generated page.", "structuredData");
+  }
+  // An omitted Article or Album place can inherit the existing version's association.
+  if (isNewPage || !hasOptionalPlace || placeId !== undefined) requireStructuredDataPlace(structuredData, placeId);
+  return { structuredData, placeId };
+}
+
+async function convertedWorkspacePageSource({ source, mediaManifest, content: injectedContent, isNewPage = false }) {
   const content = requireContentFunctions(await loadContentModule(injectedContent));
   const { file } = source;
   if (source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
@@ -872,22 +916,27 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
           firstLine: source.markdownFirstLine,
           resolveImage,
         });
-      return { document: normalizeReusablePlacements(document) };
+      const structuredData = source.fields.has("structuredData")
+        ? parseStructuredData(source.fields.get("structuredData"), "page")
+        : undefined;
+      return { document: normalizeReusablePlacements(document), ...plannedStructuredData(document, structuredData, isNewPage) };
     } catch (error) {
       // A lone refusal is rethrown as raised, so the file is attached to its problems here.
       throw attachProblemsFile(error, file);
     }
   }
-  let parsed;
-  try {
-    parsed = JSON.parse(source.text);
-  } catch {
-    throw documentError("pages.document_shape", `'${file}' is not valid JSON.`, file);
+  const parsed = parseAuthoredPageJson(source.text, () => documentError("pages.document_shape", `'${file}' is not valid JSON.`, file));
+  let structuredData;
+  if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "structuredData")) {
+    structuredData = validateStructuredData(parsed.structuredData, "page");
+    delete parsed.structuredData;
   }
   if (source.template !== TEMPLATE_FREE_FORM) {
     const document = typedDocumentFromJson(parsed, file);
-    const sourceBodyHash = supportsAuthoredTags(source.template) ? workspacePageSourceBodyHash(parsed) : undefined;
-    return { document: normalizeReusablePlacements(document), sourceBodyHash };
+    const sourceBodyHash = supportsAuthoredTags(source.template)
+      ? workspacePageSourceBodyHash(structuredData === undefined ? parsed : { ...parsed, structuredData })
+      : undefined;
+    return { document: normalizeReusablePlacements(document), sourceBodyHash, ...plannedStructuredData(document, structuredData, isNewPage) };
   }
   if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, "articleEnd")) {
     requireArticleEnd(TEMPLATE_FREE_FORM, parsed.articleEnd, file);
@@ -909,7 +958,10 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
       );
     }
   }
-  return { document: normalizeReusablePlacements(normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body) };
+  return {
+    document: normalizeReusablePlacements(normalizeColumnsBody(unwrapProseMirrorDocument(parsed, file)).body),
+    ...plannedStructuredData(parsed, structuredData, isNewPage),
+  };
 }
 
 /**
@@ -1526,7 +1578,9 @@ export async function planPages({
         );
         return;
       }
-      const { document: document_, sourceBodyHash } = await convertedWorkspacePageSource({ source, mediaManifest, content });
+      const { document: document_, sourceBodyHash, structuredData, placeId } = await convertedWorkspacePageSource({
+        source, mediaManifest, content, isNewPage: target === undefined && (online || manifest.pagesTruncated !== true),
+      });
       if (documentTemplate(document_) === TEMPLATE_LEGAL && target === undefined && manifestEntry?.pageId !== undefined) {
         throw documentError("pages.legal_missing", `'${file}' tracks a legal page that the site no longer lists. Pull and reconcile it before creating another page.`, file);
       }
@@ -1838,6 +1892,9 @@ export async function planPages({
         sourceFormat: source.sourceFormat,
         sourceHash: source.sourceHash,
         sourceBodyHash,
+        ...(structuredData === undefined ? {} : { structuredData }),
+        ...(placeId === undefined ? {} : { placeId }),
+        requiresStructuredDataValidation: structuredData !== undefined || target?.hasBoundPlaceStructuredData === true,
         tagIntent,
         ...(articleEndWrite === undefined ? {} : { articleEndWrite }),
         ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
@@ -1886,6 +1943,7 @@ export function plannedPageWriteIdentity(page) {
     page.pageId ?? "",
     page.revision ?? "",
     page.action,
+    ...(page.structuredData === undefined ? [] : [{ structuredData: page.structuredData }]),
     ...(page.articleEndWrite === undefined ? [] : [page.articleEndWrite]),
     ...(page.formPresentationWrite === undefined ? [] : [page.formPresentationWrite]),
     ...(page.tagIntent === undefined ? [] : [
@@ -1894,6 +1952,21 @@ export function plannedPageWriteIdentity(page) {
       page.tagFields?.expectedBodyRevision ?? "",
     ]),
   ];
+}
+
+export async function structuredDataWriteProblems(client, siteId, sending) {
+  const problems = [];
+  for (const page of sending) {
+    if (!page.requiresStructuredDataValidation) continue;
+    await collectProblems(problems, { area: CHECK_AREA.pages, file: page.file }, () =>
+      setStructuredData(client, siteId, "page", page.pageId ?? NEW_AUTHORING_PAGE, page.structuredData, {
+        expectedRevision: page.revision,
+        validateOnly: true,
+        // An empty Article or Album place detaches it. An omitted place keeps the current association.
+        proposedPlaceId: page.placeId ?? (page.pageId === undefined ? "" : undefined),
+      }));
+  }
+  return problems;
 }
 
 // The most page paths one compatibility refusal names; the rest are counted.
@@ -2146,8 +2219,22 @@ export async function pagesPush(invocation) {
       // The shared structure rule, so a push says what validate would about the pages it sends (TR01465).
       ...pushSiteFindings(sending, onProgress),
     };
+    const refusalSummary = dryRun ? "pages push --dry-run found problems and sent nothing" : "pages push sent nothing";
+    refuseProblems(plan.problems, refusalSummary);
+    // Apply already validated these writes before media upload and checked the plan's page identities above.
+    if (invocation.plannedPages === undefined) {
+      refuseProblems(await structuredDataWriteProblems(client, siteId, sending), refusalSummary);
+    }
+    const placeQuestions = [];
+    const seenPlaceIds = new Set();
+    for (const page of sending) {
+      if (page.placeId && !seenPlaceIds.has(page.placeId)) {
+        seenPlaceIds.add(page.placeId);
+        placeQuestions.push(await placeDetails(session, page.placeId));
+      }
+    }
+    const guidedPlaces = placeQuestions.length === 0 ? {} : reportedList("placeDetails", placeQuestions, LIST_BYTES);
     if (dryRun) {
-      refuseProblems(plan.problems, "pages push --dry-run found problems and sent nothing");
       const precheck = await startImagePrecheck(invocation, client, siteId, planned);
       const describedImages = invocation.describeMissingImages === true && precheck !== undefined
         ? describedImagesFor(precheck, planImageDescriptions(precheck.state, precheck.pages), undefined, onProgress)
@@ -2155,6 +2242,7 @@ export async function pagesPush(invocation) {
       onProgress("Dry run: nothing was sent.");
       const result = withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
         dryRun: true,
+        ...guidedPlaces,
         pages: {
           total: planned.length,
           unchanged: planned.filter((page) => page.unchanged).length,
@@ -2170,7 +2258,6 @@ export async function pagesPush(invocation) {
       }), precheck, onProgress);
       return appendReusablePlacementReport(result, reusablePlacements.report, onProgress);
     }
-    refuseProblems(plan.problems, "pages push sent nothing");
     // Before the video posters are copied, so a poster this push places is outside the check; the stored report
     // after staging covers it.
     const precheck = await startImagePrecheck(invocation, client, siteId, planned);
@@ -2198,6 +2285,9 @@ export async function pagesPush(invocation) {
           ...page.tagFields,
           ...page.articleEndWrite,
           ...page.formPresentationWrite,
+          ...(page.structuredData === undefined ? {} : { structuredDataPatchJson: JSON.stringify(page.structuredData) }),
+          ...(page.requiresStructuredDataValidation && page.revision !== undefined
+            ? { expectedBodyRevision: page.revision } : {}),
           // Only a name the site has not been told: repeating the author a page
           // already has would let a later change of that person's permissions
           // refuse a push that changes nothing about authorship.
@@ -2217,7 +2307,7 @@ export async function pagesPush(invocation) {
             ? await createPage(client, { siteId, ...fields })
             : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields });
         } catch (error) {
-          const formError = translateFormPresentationRefusal(error, page);
+          const formError = translateFormPresentationRefusal(translateStructuredDataRefusal(error), page);
           throw translateAuthorRefusal(translatePageTagRefusal(translateArticleEndRefusal(formError, page), page), page.file);
         }
         attempting = undefined;
@@ -2408,6 +2498,7 @@ export async function pagesPush(invocation) {
       );
     }
     const result = withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
+      ...guidedPlaces,
       pages: {
         total: planned.length,
         unchanged: planned.filter((page) => page.unchanged).length,

@@ -30,7 +30,7 @@ import {
 // must equal acceptance on save — a prefix admitted here but refused there
 // would turn a successful mint into an orphaned key.
 import { KEY_PREFIX } from "./credentials.js";
-import { CAPABILITY_LEGAL_DRAFTS, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
+import { CAPABILITY_LEGAL_DRAFTS, CAPABILITY_MANAGED_STRUCTURED_DATA, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
 import { isCanonicalUuid, normalizePreviewDiagnostic, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 import { normalizeAuthorHandle, normalizeAuthorListing, parseAuthorReference } from "./authors-contract.js";
 import { docsPublicationModeFromWire, siteKindFromWire, surfaceFromWire } from "./surface.js";
@@ -191,6 +191,7 @@ const AUTHORING_PREVIEW_FAILURES = new Set([
 const AUTHORING_PREVIEW_FIELDS = Object.freeze({
   draft: "AuthoringPreviewDraft",
   staging: "AuthoringPreviewStaging",
+  hosting: "Hosting",
   expiry: "AuthoringPreviewExpiry",
   readiness: "AuthoringPreviewReadiness",
   rollout: "AuthoringPreviewRollout",
@@ -208,6 +209,10 @@ const AUTHORING_PREVIEW_FIELD_ERRORS = Object.freeze({
     "preview.staging_unavailable",
     "The site's staging address is not ready for previews. If the site has never deployed to staging, run "
       + "'deploy --staging' once; otherwise check its staging host with 'taproot-site status'.",
+  ],
+  [AUTHORING_PREVIEW_FIELDS.hosting]: [
+    "preview.hosting_unavailable",
+    "Graph inspection needs an owned production domain. Check the site's Hosting settings.",
   ],
   [AUTHORING_PREVIEW_FIELDS.expiry]: ["preview.expired", "The authoring preview has expired."],
   [AUTHORING_PREVIEW_FIELDS.readiness]: ["preview.not_ready", "The authoring preview is not ready for a handoff."],
@@ -323,7 +328,8 @@ function equalPreviewIdentity(actual, expected) {
     && actual.capturedAtMilliseconds === expected.capturedAtMilliseconds
     && actual.expiresAtMilliseconds === expected.expiresAtMilliseconds
     && actual.draftRevision === expected.draftRevision
-    && actual.stagingHost === expected.stagingHost;
+    && actual.stagingHost === expected.stagingHost
+    && actual.graphOnly === expected.graphOnly;
 }
 
 /** proto3 omits a zero-valued enum, so absence resolves to the zero member. */
@@ -606,6 +612,8 @@ export function normalizePageSummary(value) {
     // Whether the page may appear on its author's Taproot profile (TR01403).
     showOnProfile: showOnProfileOf(summary),
     ...structuredDataPersonOf(summary),
+    ...(typeof summary.structuredDataPatchJson === "string" ? { structuredDataPatchJson: summary.structuredDataPatchJson } : {}),
+    ...(typeof summary.hasBoundPlaceStructuredData === "boolean" ? { hasBoundPlaceStructuredData: summary.hasBoundPlaceStructuredData } : {}),
     ...articleEndOf(summary),
     // The name the page's author goes by in a write: a site author's handle or
     // a member's email address, folded. Empty for a page with no author, for a
@@ -2410,6 +2418,29 @@ export function normalizeAuthoringPreview(value, expected = {}) {
       { field: "failureCode", status },
     );
   }
+  const graphOnly = preview.graphOnly === true;
+  if (expected.graphOnly !== undefined && graphOnly !== expected.graphOnly) {
+    throw new SiteAuthoringError("preview.status_contract", "Taproot returned a different authoring preview mode.", { field: "graphOnly" });
+  }
+  let structuredData;
+  if (graphOnly && status === AUTHORING_PREVIEW_STATUS_READY) {
+    try {
+      if (typeof preview.structuredDataJson !== "string"
+        || Buffer.byteLength(preview.structuredDataJson, "utf8") > LIMITS.graphPreviewBytes) {
+        throw new Error("Graph response is missing or too large.");
+      }
+      structuredData = JSON.parse(preview.structuredDataJson);
+      if (structuredData === null || typeof structuredData !== "object" || Array.isArray(structuredData)) {
+        throw new Error("Graph response is not an object.");
+      }
+    } catch {
+      throw new SiteAuthoringError("preview.status_contract", "Taproot returned an invalid rendered graph.", { field: "structuredDataJson" });
+    }
+  }
+  const structuredDataDiagnostics = Array.isArray(preview.structuredDataDiagnostics)
+    ? preview.structuredDataDiagnostics.filter((diagnostic) => typeof diagnostic === "string"
+      && /^structured_data\.[a-z_]+:[\w.\[\]@?-]{1,160}$/u.test(diagnostic))
+    : [];
   const normalized = {
     siteId: requireCanonicalUuid(preview.siteId, "preview.status_contract", "siteId"),
     pageId: requireCanonicalUuid(preview.pageId, "preview.status_contract", "pageId"),
@@ -2421,7 +2452,9 @@ export function normalizeAuthoringPreview(value, expected = {}) {
     expiresAtMilliseconds: expiresAt.milliseconds,
     draftRevision: preview.draftRevision,
     failureCode,
-    stagingHost: requireCanonicalStagingHost(preview.stagingHost),
+    ...(graphOnly
+      ? { graphOnly: true, ...(structuredData === undefined ? {} : { structuredData, structuredDataDiagnostics }) }
+      : { stagingHost: requireCanonicalStagingHost(preview.stagingHost) }),
     failureDiagnostic: normalizePreviewDiagnostic(preview.failureDiagnostic),
   };
   if (
@@ -2510,13 +2543,13 @@ export function normalizeAuthoringPreviewCreate(value, expected) {
   };
 }
 
-export async function createAuthoringPreview(client, siteId, pageId) {
+export async function createAuthoringPreview(client, siteId, pageId, { graphOnly = false } = {}) {
   return normalizeAuthoringPreviewCreate(
     await client.request(sitePath(siteId, `authoring-previews/pages/${encodeURIComponent(pageId)}`), {
       method: "POST",
-      body: { siteId, pageId },
+      body: { siteId, pageId, ...(graphOnly ? { graphOnly: true } : {}) },
     }),
-    { siteId, pageId },
+    { siteId, pageId, graphOnly },
   );
 }
 
@@ -2581,7 +2614,8 @@ function assertAuthoringPreviewState(preview, now) {
   }
 }
 
-export async function waitForAuthoringPreview(client, { created, onProgress, now }) {
+export async function waitForAuthoringPreview(client, { created, onProgress, now, credentialScope }) {
+  const revoke = `taproot-site ${credentialScope ? `${credentialScope} ` : ""}preview revoke ${created.pageId} ${created.snapshotId}`;
   let lastStatus = created.status;
   return await poll({
     client,
@@ -2608,12 +2642,12 @@ export async function waitForAuthoringPreview(client, { created, onProgress, now
       lastStatus === AUTHORING_PREVIEW_STATUS_QUEUED
         ? new SiteAuthoringError(
           "preview.timeout",
-          `The render service has not claimed this job before the bounded deadline. Revoke it with: taproot-site preview revoke ${created.pageId} ${created.snapshotId}`,
+          `The render service has not claimed this job before the bounded deadline. Revoke it with: ${revoke}`,
           { status: lastStatus },
         )
         : new SiteAuthoringError(
           "preview.timeout",
-          `The render service claimed this job but did not finish before the bounded deadline. Revoke it with: taproot-site preview revoke ${created.pageId} ${created.snapshotId}`,
+          `The render service claimed this job but did not finish before the bounded deadline. Revoke it with: ${revoke}`,
           { status: lastStatus },
         ),
   });
@@ -2823,7 +2857,7 @@ function requireBoundedSeconds(value, minimum, maximum, field) {
  * caller from the already-allowlisted API origin, so a compromised or
  * misconfigured server cannot steer the owner somewhere else to approve.
  */
-export async function startCliAuthorization(client, { keyName, legalDraftSiteId }, requestOptions = {}) {
+export async function startCliAuthorization(client, { keyName, legalDraftSiteId, managedStructuredDataSiteId }, requestOptions = {}) {
   const response = requireObject(
     // No site: TR00645 made the account-level sign-in the front door, so the
     // CLI no longer has to know a site id before it can authorize at all.
@@ -2833,7 +2867,12 @@ export async function startCliAuthorization(client, { keyName, legalDraftSiteId 
     await client.request(CLI_AUTHORIZATION_PATH, {
       ...requestOptions,
       method: "POST",
-      body: { keyName, cliVersion: CLI_VERSION, ...(legalDraftSiteId === undefined ? {} : { legalDraftSiteId }) },
+      body: {
+        keyName,
+        cliVersion: CLI_VERSION,
+        ...(legalDraftSiteId === undefined ? {} : { legalDraftSiteId }),
+        ...(managedStructuredDataSiteId === undefined ? {} : { managedStructuredDataSiteId }),
+      },
     }),
     "login.start_contract",
     "CLI authorization",
@@ -2850,6 +2889,9 @@ export async function startCliAuthorization(client, { keyName, legalDraftSiteId 
   }
   if (legalDraftSiteId !== undefined && response.legalDraftSiteId !== legalDraftSiteId) {
     throw new SiteAuthoringError("login.start_contract", "Taproot did not confirm the selected legal draft site. Update the server and try again.", { field: "legalDraftSiteId" });
+  }
+  if (managedStructuredDataSiteId !== undefined && response.managedStructuredDataSiteId !== managedStructuredDataSiteId) {
+    throw new SiteAuthoringError("login.start_contract", "Taproot did not confirm the selected managed structured data site.", { field: "managedStructuredDataSiteId" });
   }
   return {
     deviceCode: response.deviceCode,
@@ -2976,7 +3018,7 @@ export async function exchangeSiteAuthoringToken(client, { siteId, capabilities 
   };
 }
 
-function normalizeIssuedCredential(response, legalDraftSiteId) {
+function normalizeIssuedCredential(response, { legalDraftSiteId, managedStructuredDataSiteId }) {
   if (!isWellFormedCredential(response.rawKey)) {
     // The value is never quoted, here or anywhere: it is the secret.
     throw new SiteAuthoringError("login.claim_unusable", "Taproot returned an invalid issued key.", {
@@ -3002,7 +3044,7 @@ function normalizeIssuedCredential(response, legalDraftSiteId) {
     : requireCanonicalTimestamp(response.keyExpiresAt, "login.claim_unusable", "keyExpiresAt").value;
   if (legalDraftSiteId !== undefined) {
     const capabilities = response.capabilities;
-    if (response.legalDraftSiteId !== legalDraftSiteId || !Array.isArray(capabilities)
+    if (response.legalDraftSiteId !== legalDraftSiteId || response.managedStructuredDataSiteId || !Array.isArray(capabilities)
       || capabilities.length !== SITE_AUTHORING_CAPABILITIES.length + 1
       || new Set(capabilities).size !== capabilities.length
       || ![...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS].every((value) => capabilities.includes(value))
@@ -3010,13 +3052,23 @@ function normalizeIssuedCredential(response, legalDraftSiteId) {
       || keyExpiresAt === undefined) {
       throw new SiteAuthoringError("login.claim_unusable", "Taproot returned an invalid legal draft grant.");
     }
-  } else if (response.legalDraftSiteId || (Array.isArray(response.capabilities) && response.capabilities.length > 0)) {
+  } else if (managedStructuredDataSiteId !== undefined) {
+    if (response.managedStructuredDataSiteId !== managedStructuredDataSiteId || response.legalDraftSiteId
+      || !Array.isArray(response.capabilities) || response.capabilities.length !== 1
+      || response.capabilities[0] !== CAPABILITY_MANAGED_STRUCTURED_DATA || keyExpiresAt === undefined) {
+      throw new SiteAuthoringError("login.claim_unusable", "Taproot returned an invalid managed structured data grant.");
+    }
+  } else if (response.legalDraftSiteId || response.managedStructuredDataSiteId
+    || (Array.isArray(response.capabilities) && response.capabilities.length > 0)) {
     throw new SiteAuthoringError("login.claim_unusable", "Taproot returned an unexpected site grant.");
   }
   return {
     ...(legalDraftSiteId === undefined ? {} : {
       purpose: "legal-drafts", siteId: legalDraftSiteId, capabilities: [...response.capabilities],
       legalDraftPlatformSite: response.legalDraftPlatformSite ?? false,
+    }),
+    ...(managedStructuredDataSiteId === undefined ? {} : {
+      purpose: "managed-structured-data", siteId: managedStructuredDataSiteId, capabilities: [...response.capabilities],
     }),
     key: response.rawKey,
     keyId,
@@ -3033,7 +3085,7 @@ function normalizeIssuedCredential(response, legalDraftSiteId) {
  * `..._CONSUMED`, and the caller reports the orphaned credential honestly
  * rather than hiding it behind a network error.
  */
-export async function claimCliAuthorization(client, deviceCode, requestOptions = {}, { legalDraftSiteId } = {}) {
+export async function claimCliAuthorization(client, deviceCode, requestOptions = {}, scope = {}) {
   // Every `login.claim_contract` raised here — a non-object envelope, an
   // absent status, a status string this vocabulary does not know — is an
   // answer this client could not read, not proof the claim was refused. A
@@ -3057,7 +3109,7 @@ export async function claimCliAuthorization(client, deviceCode, requestOptions =
     );
   }
   if (status === CLI_AUTHORIZATION_CLAIM_STATUS_ISSUED) {
-    return { status, credential: normalizeIssuedCredential(response, legalDraftSiteId) };
+    return { status, credential: normalizeIssuedCredential(response, scope) };
   }
   if (status === CLI_AUTHORIZATION_CLAIM_STATUS_CONSUMED) {
     // A consumed answer names the credential an earlier claim minted, so the

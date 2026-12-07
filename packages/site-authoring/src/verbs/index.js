@@ -32,6 +32,12 @@ import {
   VERB_PLACES_CATEGORY_SET,
   VERB_PLACES_SEARCH,
   VERB_PLACES_SELECT,
+  VERB_PLACES_STRUCTURED_DATA_GET,
+  VERB_PLACES_STRUCTURED_DATA_SET,
+  VERB_PLACES_STRUCTURED_DATA_CLEAR,
+  VERB_PAGES_STRUCTURED_DATA_GET,
+  VERB_PAGES_STRUCTURED_DATA_SET,
+  VERB_PAGES_STRUCTURED_DATA_CLEAR,
   VERB_PLAN,
   VERB_PREVIEW_PAGE,
   VERB_PREVIEW_REVOKE,
@@ -82,6 +88,7 @@ import { redirectsPush } from "./redirects-push.js";
 import { sites } from "./sites.js";
 import { stagingReview } from "./staging-review.js";
 import { status } from "./status.js";
+import { structuredDataCommand } from "./structured-data.js";
 import { themePush } from "./theme-push.js";
 import { themeResolve } from "./theme-resolve.js";
 import { use } from "./use.js";
@@ -184,6 +191,12 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_PLAN]: plan,
   [VERB_PLACES_SEARCH]: placesSearch,
   [VERB_PLACES_SELECT]: placesSelect,
+  [VERB_PLACES_STRUCTURED_DATA_GET]: structuredDataCommand,
+  [VERB_PLACES_STRUCTURED_DATA_SET]: structuredDataCommand,
+  [VERB_PLACES_STRUCTURED_DATA_CLEAR]: structuredDataCommand,
+  [VERB_PAGES_STRUCTURED_DATA_GET]: structuredDataCommand,
+  [VERB_PAGES_STRUCTURED_DATA_SET]: structuredDataCommand,
+  [VERB_PAGES_STRUCTURED_DATA_CLEAR]: structuredDataCommand,
   [VERB_PLACES_CATEGORY_SET]: placesCategorySet,
   [VERB_PLACES_CATEGORY_CLEAR]: placesCategoryClear,
   [VERB_PLACES_CATEGORY_LIST]: placesCategoryList,

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 
 import { CLI_BINARY_NAME, LIMITS, STAGING_REVIEW_SESSION_NOTE } from "./constants.js";
+import { STRUCTURED_DATA_FRONT_MATTER_EXAMPLE } from "./structured-data.js";
+import structuredDataRules from "./structured-data-rules.json" with { type: "json" };
 import {
   canonicalizeComponentData,
   COMPONENT_TYPES,
@@ -82,6 +84,7 @@ import {
   getTypedPageReference,
   LEGAL_PLATFORM_LINK_GUIDANCE,
   MARKDOWN_PAGE_TYPES,
+  STRUCTURED_DATA_FIELD_HELP,
   TYPED_PAGE_TYPES,
 } from "./typed-page-reference.js";
 import { PAGE_TEMPLATES } from "./typed-pages.js";
@@ -100,7 +103,7 @@ import {
 
 export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
 
-export const REFERENCE_VERSION = 91;
+export const REFERENCE_VERSION = 92;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -408,6 +411,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "Describe one page type.",
   }),
   Object.freeze({
+    name: "structured-data",
+    usage: `${CLI_BINARY_NAME} help structured-data`,
+    summary: "Add, validate, and preview JSON-LD overrides for pages and places.",
+  }),
+  Object.freeze({
     name: "sections",
     usage: `${CLI_BINARY_NAME} help sections`,
     summary: "Describe free-form sections: fields, photo backgrounds, decorations, contexts, and where each block may sit.",
@@ -512,6 +520,25 @@ export const REFERENCE_TOPICS = Object.freeze([
 ]);
 
 const WORKFLOW_REFERENCES = Object.freeze({
+  "structured-data": Object.freeze({
+    title: "JSON-LD overrides",
+    summary: "Add Schema.org properties to the structured data Taproot publishes.",
+    usage: `${CLI_BINARY_NAME} help structured-data [--json]`,
+    details: Object.freeze([
+      `Markdown front matter takes one line of inline JSON, such as '${STRUCTURED_DATA_FRONT_MATTER_EXAMPLE}'.`,
+      'In .pm.json, put "structuredData" at the root beside template and data for a typed page, or beside type and content for free-form. Use the page target for the primary node and place for the attached place on an article, album or place review.',
+      "Saving structuredData replaces the entire saved patch. Omit the field to preserve it or use {} to clear it. When Taproot renders the graph, objects merge by property, arrays replace, and null removes a property. A page's place patch takes precedence over the site's shared place patch. Clear or replace the page's place patch when changing its attachment.",
+      `The protected page keys are ${structuredDataRules.protectedPage.join(", ")}.`,
+      `The protected place keys are ${structuredDataRules.protectedPlace.join(", ")}. This applies to site-place and page-place patches.`,
+      `Taproot protects ${structuredDataRules.protectedNested.join(", ")} at every level. Taproot also owns @type of direct ${structuredDataRules.protectedDirectObjectTypes.join(" and ")} objects.`,
+      `Use recognized Schema.org properties and supported nested types. Limit the whole patch to ${structuredDataRules.limits.maxBytes} UTF-8 bytes and each target to ${structuredDataRules.limits.maxDepth} object or array levels.`,
+      "Use 'validate' to check a workspace offline, 'pages push <path> --dry-run' to check the proposed patch and attachment on the site, then 'pages push <path>' to save them. Use 'preview page <path> --structured-data' to inspect the saved page's rendered graph.",
+      "Use 'places structured-data get|set|clear' for a site-place patch. The patch file is the place object itself. Use 'pages structured-data get|set|clear' for a persisted generated or integration-managed page. Those files take the page target only.",
+      "Check a standalone JSON file offline with 'validate --structured-data <file> --target <site-place|page>'. Add --dry-run to set to check the live target and patch. Use clear or set with a file containing {} to clear the saved override.",
+      "Legal drafts require the site's legal grant. Managed pages require the site's managed grant. Run 'login --managed-structured-data' for the selected site, then pass --managed-structured-data before the verb.",
+    ]),
+    example: Object.freeze({ structuredData: { page: { keywords: "Filipino food, Tacoma" }, place: { priceRange: null } } }),
+  }),
   import: Object.freeze({
     title: "Importing a WordPress site",
     summary: "Turn a WordPress export (WXR) into a published Taproot site with the templates, dates, media and redirects preserved, and a written account of everything that could not be mapped.",
@@ -1991,6 +2018,12 @@ const FREE_FORM_REFERENCE = Object.freeze({
             description: "false leaves the author out of the page's structured data; true restores it.",
           }),
           Object.freeze({
+            name: "structuredData",
+            ...STRUCTURED_DATA_FIELD_HELP,
+            requiredForNew: false,
+            inheritedForTracked: true,
+          }),
+          Object.freeze({
             name: "template",
             type: "string",
             requiredForNew: false,
@@ -2006,8 +2039,9 @@ const FREE_FORM_REFERENCE = Object.freeze({
           "Edit a pulled page as a raw ProseMirror document. The page must already have a manifest entry for metadata.",
         metadata: Object.freeze([]),
         metadataSource:
-          "Read from .taproot-site-manifest.json at the workspace root; the document file contains only the ProseMirror root. "
-          + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person.",
+          "Read page metadata from .taproot-site-manifest.json at the workspace root. "
+          + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person. "
+          + `For JSON-LD overrides add structuredData to the ProseMirror root beside type and content. See '${CLI_BINARY_NAME} help structured-data'.`,
       }),
     ]),
     systemPages:
@@ -2328,9 +2362,12 @@ function formatOmission(property) {
 }
 
 function formatMetadata(field) {
+  const defaultForNew = field.defaultForNew === undefined
+    ? "omitted for a new page"
+    : `default for a new page ${JSON.stringify(field.defaultForNew)}`;
   const requirement = field.requiredForNew
     ? "required for a new page; inherited for a tracked page"
-    : `optional; default for a new page ${JSON.stringify(field.defaultForNew)}; inherited for a tracked page`;
+    : `optional; ${defaultForNew}; inherited for a tracked page`;
   return `  ${field.name.padEnd(20)} ${field.type}; ${requirement}${field.description ? `; ${field.description}` : ""}`;
 }
 

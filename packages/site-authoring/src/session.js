@@ -258,6 +258,10 @@ export async function resolveSiteSession(invocation = {}) {
   // at all.
   const environmentToken = environment?.[PUBLISH_KEY_ENVIRONMENT_VARIABLE];
   if (environmentToken !== undefined) {
+    if (invocation.managedStructuredData) {
+      throw new SiteAuthoringError("auth.managed_environment_override",
+        `Unset ${PUBLISH_KEY_ENVIRONMENT_VARIABLE} to use the selected site's managed structured data grant.`);
+    }
     if (invocation.legalDrafts) {
       throw new SiteAuthoringError("auth.legal_environment_override", `Unset ${PUBLISH_KEY_ENVIRONMENT_VARIABLE} and run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' to use the selected site's legal draft grant.`);
     }
@@ -290,6 +294,25 @@ export async function resolveSiteSession(invocation = {}) {
     const session = resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, credential.key);
     // Only Taproot's platform legal site may use Taproot-owned legal roles (TR01433).
     return { ...session, open: () => ({ ...session.open(), legalDraftPlatformSite: credential.legalDraftPlatformSite === true }) };
+  }
+
+  if (invocation.managedStructuredData) {
+    const apiBaseUrl = await resolveApiBaseUrl(environment);
+    const config = await loadConfig(invocation);
+    if (!config.siteId) throw siteMissingError();
+    requireRecordedSurface(invocation, config);
+    const store = await readCredentialStore(environment);
+    const credential = selectCredential(store.credentials, credentialApiOrigin(apiBaseUrl), {
+      siteId: config.siteId, purpose: "managed-structured-data",
+    });
+    if (credential === undefined) {
+      throw new SiteAuthoringError("auth.managed_grant_missing",
+        `Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --managed-structured-data' to authorize this site.`);
+    }
+    if (Date.parse(credential.keyExpiresAt) <= now()) {
+      onProgress(`If Taproot refuses the saved grant, run '${CLI_BINARY_NAME} ${VERB_LOGIN} --managed-structured-data' again.`);
+    }
+    return resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgress }, credential.key);
   }
 
   let config;

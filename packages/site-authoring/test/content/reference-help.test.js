@@ -61,7 +61,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 91);
+  assert.equal(REFERENCE_VERSION, 92);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -209,13 +209,14 @@ test("the free-form reference exposes the production document vocabulary and aut
   const proseMirrorFormat = page.workspace.formats.find((format) => format.extension === ".pm.json");
   assert.deepEqual(
     markdownFormat.metadata.map((field) => field.name),
-    ["title", "path", "description", "author", "displayAuthor", "structuredDataPerson", "template"],
+    ["title", "path", "description", "author", "displayAuthor", "structuredDataPerson", "structuredData", "template"],
   );
   assert.deepEqual(proseMirrorFormat.metadata, []);
   assert.equal(
     proseMirrorFormat.metadataSource,
-    "Read from .taproot-site-manifest.json at the workspace root; the document file contains only the ProseMirror root. "
-      + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person.",
+    "Read page metadata from .taproot-site-manifest.json at the workspace root. "
+      + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person. "
+      + "For JSON-LD overrides add structuredData to the ProseMirror root beside type and content. See 'taproot-site help structured-data'.",
   );
   const metadata = Object.fromEntries(markdownFormat.metadata.map((field) => [field.name, field]));
   assert.deepEqual(metadata.description, {

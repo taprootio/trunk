@@ -57,7 +57,7 @@ export const PAGE_TEMPLATES = Object.freeze({
 export const PAGE_TEMPLATE_NAMES = Object.freeze(Object.keys(PAGE_TEMPLATES));
 
 /** Front-matter fields every template accepts. */
-export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "description", "template", "author"]);
+export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "description", "template", "author", "structuredData"]);
 
 /**
  * The page-level fields the other templates add. A free-form page's source is

@@ -1,3 +1,4 @@
+import { parseStructuredData } from "../structured-data.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1150,10 +1151,14 @@ export async function pull(invocation) {
   let pageBlockCatalog;
   let formKeys;
   const workspaceBodyFromPage = async (page, listedTemplateType) => {
-    const body = normalizeReusablePlacements(workspaceDocumentFromPage(page, listedTemplateType));
-    if (body === undefined || !placesFormIds(body)) return body;
-    formKeys ??= readFormIndex(client, siteId, pageBlockCatalog?.forms).then((index) => index.keyById);
-    return withFormKeys(body, await formKeys);
+    let body = normalizeReusablePlacements(workspaceDocumentFromPage(page, listedTemplateType));
+    if (body === undefined) return undefined;
+    if (placesFormIds(body)) {
+      formKeys ??= readFormIndex(client, siteId, pageBlockCatalog?.forms).then((index) => index.keyById);
+      body = withFormKeys(body, await formKeys);
+    }
+    if (page.structuredDataPatchJson === undefined || isGeneratedTemplateType(listedTemplateType)) return body;
+    return { ...body, structuredData: parseStructuredData(page.structuredDataPatchJson, "page") };
   };
   await ensureWorkspaceRoot(config);
 

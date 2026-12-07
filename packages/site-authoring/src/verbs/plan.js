@@ -64,6 +64,7 @@ import {
   plannedPageItem,
   plannedPageWriteIdentity,
   staleGeneratedSourcesField,
+  structuredDataWriteProblems,
 } from "./pages-push.js";
 import { comparePresentation, presentationMovedRefusal, presentationPullRequired, themePush } from "./theme-push.js";
 
@@ -321,6 +322,7 @@ async function preflight(session, invocation) {
     appendAll(problems, await placedVideoProblems(client, siteId, pages.planned));
     appendAll(problems, (await placedFormProblems(pages.planned, readFormIndex, () => workspaceFormKeys(workspaceDir))).problems);
     const sending = pages.planned.filter((page) => !page.unchanged);
+    appendAll(problems, await structuredDataWriteProblems(client, siteId, sending));
     // A page that would send a field this Taproot has not rolled out is not ready (TR01465). `apply` raises the
     // same refusal itself, before it compares plan hashes.
     const compatibility = pagePersonCompatibilityRefusal(session, pages.planned);
@@ -510,7 +512,7 @@ function planReport(planned) {
     ready: problems.length === 0,
     steps,
     checked: [
-      "every page source, against the live site's pages, revisions, video library, and the forms it places",
+      "every page source, against the live site's pages, revisions, video library, forms it places, and structured data rules",
       "media under media/ that pages reference and media upload has not sent",
       "the theme, appearance, and surface contexts, against the site's presentation revision",
       "the footer document, against the site's footer draft and the pages it still holds",

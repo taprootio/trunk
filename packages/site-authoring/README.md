@@ -521,7 +521,7 @@ that would be replaced by a new remote page.
 Pages are not only free-form. A source chooses its template with `template:` in
 its front matter — `article`, `recipe`, `album` or `place-review`; free-form is
 the default — and `pull` writes the other four as a `.pm.json` wrapper
-(`{ "template", "displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImageId", "data" }`) that `pages push`
+(`{ "template", "displayDate", "displayAuthor", "showOnProfile", "articleEnd", "coverImageId", "structuredData", "data" }`) that `pages push`
 sends back unchanged. Typed pages also carry `displayDate` (so an import keeps
 its original publication date), `displayAuthor`, `showOnProfile`, `articleEnd` (below) and `coverImage`, which the site requires to be an
 image the page itself uses (place it in the body too; `pages.cover_image_unused`). A page's template is fixed when
@@ -568,6 +568,10 @@ sends it, and a site edit to the same page conflicts only while that edit is unp
 description over 160 characters is a warning (`descriptionWarnings`), because
 search results cut it off; over 1000 is refused with
 `pages.description_too_long`, by the CLI and by Taproot.
+
+The optional [`structuredData` field](#structured-data) describes the page to
+search engines. In front matter it takes one line of inline JSON. In a
+`.pm.json` page it is a top-level JSON object in the source file.
 
 #### Columns inside a section
 
@@ -1257,6 +1261,127 @@ review of that place on the site: the place itself and other sites do not
 change. Place-review bylines use it from the site's next deployment, including
 reviews nobody has edited. `clear` removes it.
 Both need the same page-editing permission as `places select`.
+
+### Structured data
+
+Run `taproot-site help structured-data` for the patch format and protected keys.
+Articles, albums, place reviews, recipes, free-form pages and legal drafts can
+include a `structuredData` override. Legal draft edits require `--legal-drafts`.
+
+```markdown
+---
+title: Dinner in Tacoma
+path: dinner-in-tacoma
+template: article
+structuredData: {"page":{"keywords":"Filipino food, Tacoma"}}
+---
+
+Our visit.
+```
+
+Keep the patch on one line of inline JSON. A blank value or an indented
+continuation reports `pages.structured_data_inline_json_required`.
+In a typed `.pm.json` wrapper, put the patch alongside `template` and `data`.
+In a free-form `.pm.json`, put it alongside `type` and `content`.
+
+```json
+{
+  "template": "article",
+  "structuredData": { "page": { "keywords": "Filipino food, Tacoma" } },
+  "data": {
+    "body": {
+      "type": "doc",
+      "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Our visit." }] }]
+    }
+  }
+}
+```
+
+Use `page` for the primary node. Use `place` only on an article, album or
+place review with an attached place. A site-place patch supplies defaults to
+every page that uses that place on the site. A page's place properties win
+when both scopes set the same value. When Taproot renders the graph, objects
+merge by property, arrays replace, and `null` removes a property. Saving a
+supplied `structuredData` object replaces the entire saved patch. Supplying `structuredData: {}`
+clears the page patch and restores inheritance. Omitting the field preserves
+the saved patch. Clear or replace the page's place patch in the same edit
+when changing its attachment. In an article or album, use an empty
+`place:` to detach it.
+
+`pull` puts saved patches in the ProseMirror copy it creates. It preserves
+an existing Markdown source and records the server copy when changes
+need reconciliation. Run `taproot-site validate` to check the source offline.
+`pages push --dry-run` checks the proposed attachment and patch against the
+site. `pages push` saves the patch, attachment and body in the same page
+revision.
+
+Use JSON files for site-place patches and patches on persisted generated
+and integration-managed pages:
+
+```bash
+taproot-site validate --structured-data place.json --target site-place
+taproot-site places structured-data get <place-uuid>
+taproot-site places structured-data set <place-uuid> place.json --dry-run
+taproot-site places structured-data set <place-uuid> place.json
+taproot-site places structured-data clear <place-uuid>
+
+taproot-site validate --structured-data page.json --target page
+taproot-site pages structured-data get <page-uuid>
+taproot-site pages structured-data set <page-uuid> page.json --dry-run
+taproot-site pages structured-data set <page-uuid> page.json
+taproot-site pages structured-data clear <page-uuid>
+```
+
+A site-place file is the object that describes the place, such as
+`{"url":"https://example.com","servesCuisine":["Filipino","Latin"]}`. A
+generated or managed page takes a `page` object only. For generated
+collections this is the collection's own node. For a managed page it is
+Taproot's WebPage node. For an authored page, read its patch with `pull`
+and edit its `structuredData` field before running `pages push`.
+Managed patches require explicit site-owner consent.
+Run `taproot-site login --managed-structured-data` for the selected site and
+add `--managed-structured-data` before `pages structured-data` or
+`preview page` to use the grant.
+
+The patch can use recognized Schema.org properties and nested types. The
+whole patch can be up to 16 KiB, with up to eight object or array levels per
+target. Protected page keys include `@id`, `@type`, `url`,
+`author`, `reviewRating`, `itemReviewed`, `contentLocation`, and
+`breadcrumb`. For an attached place, `@id`, `@type`, and `name` are
+protected. Keys such as `@context`, `@graph`, and `aggregateRating` are
+reserved at every level. See `help structured-data` for the full key lists.
+A place's own `url` accepts an
+absolute HTTP or HTTPS website. Changes to category can suspend properties
+that no longer apply. The graph preview reports those omissions. Locked
+public shells, fallback folders and the platform 404 do not expose patches.
+Pass the revision returned by `get` as `--expected-revision` to `set` or
+`clear` to refuse a concurrent edit. An empty revision asserts the target
+has no stored patch.
+
+`places select` reports the questions and saved answers for the site's
+effective place category in `placeDetails.questions`. A push that attaches
+the place to a page reports the same questions. For example,
+`places select <googlePlaceId> <sessionToken> --answers answers.json` accepts
+`{"url":"https://example.com","servesCuisine":["Filipino","Latin"],"priceRange":"$$"}`
+for a restaurant. Use `null` to remove a guided answer. At a terminal, use
+`--interactive`, press Enter to skip a question, or type `/clear` to clear
+its answer. Enter one cuisine as text or several as a JSON list of strings.
+Editing a guided answer preserves the other properties. Saved answers
+stay editable when the property applies to the current category. Answers
+whose properties no longer apply appear with `inactive: true`. You can
+clear an inactive answer and enter a new value when it applies again.
+
+Run `taproot-site preview page <path-or-uuid> --structured-data` to inspect
+the actual renderer result in `structuredData`. It uses the site's owned
+production origin for canonical links and works before the site has staged.
+The complete graph goes to stdout. If the result exceeds the GitHub Actions
+output limit, its Actions metadata points to stdout for the graph.
+A public place review rendered as a `BlogPosting` reports
+`structured_data.review_fallback:page`. Check its place, rating and author
+credit to see whether it can publish a `Review`.
+After staging, open the page on the staging site and inspect the single
+`application/ld+json` script in the page source. A site-place change calls
+for a new staging run before promotion.
 
 ### Pages generated in 0.18.0
 

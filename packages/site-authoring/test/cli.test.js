@@ -1114,6 +1114,7 @@ test("emits versioned machine-readable reference topics", async (context) => {
     { arguments_: ["help", "forms", "--json"], topic: "workflow", field: "reference" },
     { arguments_: ["help", "media", "--json"], topic: "workflow", field: "reference" },
     { arguments_: ["help", "preview", "--json"], topic: "workflow", field: "reference" },
+    { arguments_: ["help", "structured-data", "--json"], topic: "workflow", field: "reference" },
     { arguments_: ["help", "theme", "--json"], topic: "presentation", field: "reference" },
     { arguments_: ["help", "appearance", "--json"], topic: "presentation", field: "reference" },
     { arguments_: ["help", "settings", "--json"], topic: "presentation", field: "reference" },
@@ -1156,6 +1157,35 @@ test("emits versioned machine-readable reference topics", async (context) => {
       }
     });
   }
+});
+
+test("CLI help explains JSON-LD override authoring and connects the relevant commands", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read();
+  };
+  const topic = await output("help", "structured-data");
+  for (const phrase of ["one line of inline JSON", 'beside template and data', "arrays replace", "null removes",
+    "protected page keys are @id, @type, url", "protected place keys are @id, @type, name",
+    "whole patch to 16384 UTF-8 bytes and each target to 8", "replaces the entire saved patch",
+    "validate --structured-data", "pages push <path> --dry-run", "preview page <path> --structured-data"]) {
+    assert.ok(topic.includes(phrase), phrase);
+  }
+  assert.match(await output("help"), /taproot-site help structured-data/u);
+  for (const group of ["places", "pages"]) {
+    assert.equal(await output(group, "structured-data", "--help"), topic);
+    for (const action of ["get", "set", "clear"]) {
+      assert.match(await output(group, "structured-data", action, "--help"), /taproot-site help structured-data/u);
+    }
+  }
+  for (const type of ["article", "album", "recipe", "place-review", "free-form", "legal"]) {
+    const page = await output("help", "page", type);
+    assert.match(page, /structuredData\b/u);
+    assert.match(page, /taproot-site help structured-data/u);
+  }
+  assert.match(await output("help", "page", "generated"), /Use pages structured-data for overrides/u);
+  assert.doesNotMatch(await output("help", "page", "free-form"), /default for a new page undefined/u);
 });
 
 test("preview reference documents the homepage spelling in human and JSON forms", async () => {
@@ -1252,6 +1282,7 @@ test("reference help reports stable usage errors with valid alternatives", async
       alternatives: [
         "pages",
         "page",
+        "structured-data",
         "sections",
         "components",
         "component",

@@ -1,6 +1,7 @@
 import { LEGAL_ROLE_MEMBERSHIP_TERMS, LEGAL_ROLE_OTHER_NOTICE, TAPROOT_OWNED_LEGAL_ROLES } from "./legal-roles.js";
 import { CLI_BINARY_NAME } from "./constants.js";
 import { RECIPE_STEP_CONTRACT } from "./recipe-step-contract.js";
+import { STRUCTURED_DATA_FRONT_MATTER_EXAMPLE } from "./structured-data.js";
 import {
   frontMatterKeysFor,
   PLACE_REVIEW_RATINGS,
@@ -20,6 +21,11 @@ import { PAGES_DIRECTORY } from "./workspace.js";
  * enforces them, so the reference cannot list a field the parser refuses. The
  * worked examples are checked against that same parser by the test suite.
  */
+
+export const STRUCTURED_DATA_FIELD_HELP = Object.freeze({
+  type: "inline JSON object",
+  description: `Use one line, for example ${STRUCTURED_DATA_FRONT_MATTER_EXAMPLE}. Omit the field to keep the saved patch or use {} to clear it. See '${CLI_BINARY_NAME} help structured-data'.`,
+});
 
 const FIELD_HELP = Object.freeze({
   title: { type: "string", required: true, description: "The page title." },
@@ -47,6 +53,7 @@ const FIELD_HELP = Object.freeze({
       + "address. Pages are authorless unless you name one, and an author already on the page is never replaced. "
       + "'authors list' shows who can be named; 'authors add' creates a site author without an account.",
   },
+  structuredData: { ...STRUCTURED_DATA_FIELD_HELP, required: false },
   tags: {
     type: "JSON array of names",
     required: false,
@@ -494,6 +501,10 @@ function legalReference() {
         description: "The rich-text document. A table of contents is built from its level-2 headings.",
       }),
       Object.freeze({
+        name: "structuredData",
+        description: `Optional JSON-LD patch beside template and data in .pm.json. See '${CLI_BINARY_NAME} help structured-data'.`,
+      }),
+      Object.freeze({
         name: "documentKey",
         description:
           "The document's stable identity, fixed after creation. The permanent version address exists only once the page has "
@@ -600,8 +611,9 @@ function typedReference(type) {
           extension: ".pm.json",
           purpose: generated
             ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
-              + "are the custom ones in data."
-            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, data }. tags is "
+              + `are the custom ones in data. Use pages structured-data for overrides. See '${CLI_BINARY_NAME} help structured-data'.`
+            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, structuredData?, data }. "
+              + "structuredData is an optional JSON-LD patch. tags is "
               + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
               + "writes now. Title, path and description come from the manifest.",
           dataFields: Object.freeze(details.dataFields),
