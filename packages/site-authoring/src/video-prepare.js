@@ -10,7 +10,7 @@ import { ALL_FORMATS, BufferTarget, Conversion, FilePathSource, Input, Mp4Output
  * alone and declared as it is, so the server's refusal names what the file actually is.
  */
 
-/** The most any licence's upload cap allows; a larger file is described, not remuxed. */
+/** The most any license's upload cap allows; a larger file is described, not remuxed. */
 export const DEFAULT_MAX_REMUX_BYTES = 250 * 1024 * 1024;
 
 const MAX_TOP_LEVEL_BOXES = 64;

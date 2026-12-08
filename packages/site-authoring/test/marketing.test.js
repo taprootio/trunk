@@ -349,7 +349,7 @@ test("marketing pull says why a site cannot list campaigns", async (t) => {
   const scripted = scriptedSite({ records: seededRecords() });
   const refusingFetch = async (url, init) => {
     if (new URL(url).pathname.endsWith("/campaigns")) {
-      return jsonResponse({ code: 9, message: "This site's licence does not include analytics." }, 400);
+      return jsonResponse({ code: 9, message: "This site's license does not include analytics." }, 400);
     }
     return await scripted.fetchImpl(url, init);
   };

@@ -1802,7 +1802,7 @@ export async function getPublishingReadiness(client, siteId, selection = {}) {
 /**
  * The server's plan for a candidate: the pages staging it generates, the
  * allowance left this period and when it resets. The CLI never computes any of
- * it; limit, remaining and period end are null for an unlimited licence.
+ * it; limit, remaining and period end are null for an unlimited license.
  */
 function pageEstimate(response) {
   if (!Number.isSafeInteger(response.plannedPageCount) || response.plannedPageCount < 0) return null;
@@ -1836,7 +1836,7 @@ export function describePageEstimate(estimate) {
   return `${generates} · ${left}${resets}`;
 }
 
-export const STAGING_HOSTING_SETUP_GUIDANCE = "Activate a staging hostname in the site's Settings under Licence & domain. "
+export const STAGING_HOSTING_SETUP_GUIDANCE = "Activate a staging hostname in the site's Settings under License & domain. "
   + "For a local Taproot stack, check the stack's staging hostname setup.";
 
 export async function getStagingPreviewStatus(client, siteId) {

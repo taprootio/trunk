@@ -1019,7 +1019,7 @@ const VERBS = Object.freeze([
     target: true,
     handoffOptions: true,
     note: "If deploy.hosting_unavailable names Hosting, check stagingHosting in status. Activate the staging "
-      + "hostname in Settings > Licence & domain. For a missing Taproot-provided address on a local stack, "
+      + "hostname in Settings > License & domain. For a missing Taproot-provided address on a local stack, "
       + "check its user-content domain configuration. deploy --staging does not report a review URL, because the URL is a live single-use credential and this "
       + "JSON is often saved to logs. Run 'staging review' to mint one, or pass --handoff to get a fresh "
       + "single-use one in stagingPreview.url (on a managed Docs site too, where it stages settings only): open it "
@@ -1131,7 +1131,7 @@ const VERBS = Object.freeze([
     summary:
       "Report the platform authoring switch, CLI release, deployments, readiness, image processing, and site health.",
     note: "stagingHosting reports staging host setup separately from candidate readiness. If the host is missing, "
-      + "check the site's Licence & domain settings and local staging host configuration. readiness shows a staged "
+      + "check the site's License & domain settings and local staging host configuration. readiness shows a staged "
       + "release update's state and message when there is one. stagingHosting identifies the current acknowledged stage "
       + "when available. Review the stage before using stagingHosting.productionRetryCommand from the same workspace or with the same --config. "
       + "siteHealth summarizes the stored Site Health report of the last production release, with its findings (a rule id, severity, page, and the value found); stagedSiteHealth summarizes the staged release's report."

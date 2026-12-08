@@ -448,7 +448,7 @@ export function capabilityRefusal(value) {
  * as a `google.rpc.ErrorInfo` detail (TR00445, TR01201), or undefined. Keyed on the
  * namespaced domain and reason, never the message sentence. `resetsAt` is the
  * server's `resets_at` re-serialized as an ISO-8601 UTC instant, or undefined
- * when it is absent (a licence that grants no deployments has no period) or
+ * when it is absent (a license that grants no deployments has no period) or
  * does not parse. `requestedPages` and `remainingPages` are present on the
  * allowance refusal only.
  */

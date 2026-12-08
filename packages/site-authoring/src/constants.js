@@ -309,7 +309,7 @@ export const LIMITS = Object.freeze({
   authorListingResponseBytes: 8 * 1024 * 1024,
   requestMilliseconds: 60_000,
   uploadMilliseconds: 5 * 60_000,
-  // A video is up to the licence's upload cap (at most 250 MB) over one PUT, which
+  // A video is up to the license's upload cap (at most 250 MB) over one PUT, which
   // takes minutes where an image takes seconds.
   videoUploadMilliseconds: 2 * 60 * 60_000,
   deploymentMilliseconds: 30 * 60_000,

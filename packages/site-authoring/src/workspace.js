@@ -318,7 +318,7 @@ export const WORKSPACE_LIMITS = Object.freeze({
   manifestBytes: 8 * 1024 * 1024,
   mediaBytes: 32 * 1024 * 1024,
   // A video is streamed unless it must be remuxed: this mirrors the API's own
-  // single-PUT ceiling (`VideoUploadLimits.MaxSingleUploadMb`, 5 GiB). The licence's
+  // single-PUT ceiling (`VideoUploadLimits.MaxSingleUploadMb`, 5 GiB). The license's
   // upload cap, which the server enforces, is far lower.
   videoBytes: 5 * 1024 * 1024 * 1024,
   // Pull holds the bodies of the pages this workspace already tracks until it

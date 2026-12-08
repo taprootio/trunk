@@ -55,7 +55,7 @@ async function resolveHost(invocation, config) {
     throw new SiteAuthoringError(
       "link.no_public_address",
       "This site does not have a public address yet, so there is nothing to build a link to. "
-        + "Set it in Settings, Licence & domain, or pass --domain <host>.",
+        + "Set it in Settings, License & domain, or pass --domain <host>.",
       { field: "domain" },
     );
   }

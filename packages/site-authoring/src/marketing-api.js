@@ -96,12 +96,12 @@ export async function listMarketingRecords(client, siteId, kind) {
   try {
     response = await client.request(sitePath(siteId, route), { maximumResponseBytes: MARKETING_RESPONSE_BYTES });
   } catch (error) {
-    // The site refuses with a precondition when it is not a Standard site or its licence leaves analytics out. The
+    // The site refuses with a precondition when it is not a Standard site or its license leaves analytics out. The
     // transport keeps only its own words for a refusal that names no field, so this says what both cases mean.
     if (error instanceof ApiError && error.grpcCode === GRPC_FAILED_PRECONDITION && error.fields.length === 0) {
       throw new SiteAuthoringError(
         "marketing.unavailable",
-        `This site cannot list ${noun}s: they need a Standard site on a licence that includes analytics.`,
+        `This site cannot list ${noun}s: they need a Standard site on a license that includes analytics.`,
         { status: error.status },
       );
     }

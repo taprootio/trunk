@@ -14402,7 +14402,7 @@ test("deploy --staging shows Taproot's reason when it cannot stage a page (TR014
   });
 });
 
-test("deploy --staging reports one page in the singular and an unlimited licence without a limit", async (site) => {
+test("deploy --staging reports one page in the singular and an unlimited license without a limit", async (site) => {
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
   });
@@ -14801,7 +14801,7 @@ test("deploy --staging explains a Hosting refusal even when the candidate is rea
   const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
   await assert.rejects(deploy(invocation), (error) =>
     error.code === "deploy.hosting_unavailable" && error.field === "Hosting"
-    && error.message.startsWith(serverDetail) && /Licence & domain/u.test(error.message));
+    && error.message.startsWith(serverDetail) && /License & domain/u.test(error.message));
   assert.equal(wire.matching("POST", DEPLOY).length, 1);
 });
 
@@ -16083,7 +16083,7 @@ test("status reports unavailable staging hosting independently from a ready cand
   assert.deepEqual(result.readiness.blockers, []);
   assert.equal(result.stagingHosting.ready, false);
   assert.equal(result.stagingHosting.hasStagedRelease, false);
-  assert.match(result.stagingHosting.guidance, /Licence & domain/u);
+  assert.match(result.stagingHosting.guidance, /License & domain/u);
   assert.ok(progress.some((line) => /Staging hosting: no ready address/u.test(line)));
 });
 

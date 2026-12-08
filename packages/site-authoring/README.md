@@ -939,7 +939,7 @@ encode: the command reads each file with mediabunny, rewrites an H.264 and AAC
 file that is not an MP4 with its index first as one (copying the tracks, never
 re-encoding), declares its codecs, and prints the server's one-line refusal as
 it came for anything it will not accept (a non-H.264 or non-AAC file, one over
-the licence's upload cap). A video is ready when its upload confirms; the CLI sets no poster (Node has no video decoder), so
+the license's upload cap). A video is ready when its upload confirms; the CLI sets no poster (Node has no video decoder), so
 choose one on the Videos page, where an upload made there gets one automatically, and set its
 title and caption there too: the poster, caption and shape are the video's own and show wherever
 it is placed. The command reports its `videoId`, title, caption and file name for a `video`
@@ -1389,14 +1389,14 @@ for a new staging run before promotion.
 
 ### Pages generated in 0.18.0
 
-A site's licence allows a number of pages generated per billing period, and
+A site's license allows a number of pages generated per billing period, and
 `deploy --staging` is charged by the pages it generates, not by the deployment.
 The deploy asks Taproot to plan the candidate first and reports the plan before
 it sends anything: `This will generate 74 pages · 940 of 1,000 left this period
 (resets 2026-11-01T00:00:00.000Z)`. The same figures are in `readiness.pageEstimate`
 (`plannedPageCount`, `pagesGeneratedLimit`, `pagesGeneratedRemaining`, `periodEnd`
 and `exceedsAllowance`; a limit and what remains are `null` on an unlimited
-licence). The number shown is the number charged. Promoting a staged release to
+license). The number shown is the number charged. Promoting a staged release to
 production generates nothing and costs no pages.
 
 A candidate that does not fit stops with `deploy.page_allowance_exceeded`, naming

@@ -383,7 +383,7 @@ function surfaceVideoRefusal(error, file) {
  * video container, so the caller takes the image path. The file is opened once for the size
  * and the prefix and held open across the PUT's retries, each of which streams it again from
  * the start; a file that had to be remuxed is sent from memory (it is at most the largest
- * licence cap).
+ * license cap).
  *
  * Unlike an image, a video has no content hash to short-circuit on, and a re-run would upload
  * every file again, each a new library entry and a new quota reservation. So an unchanged file
