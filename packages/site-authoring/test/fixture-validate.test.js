@@ -179,6 +179,40 @@ test("validate warns when the enabled recipe tag icon disappears into its backgr
   }
 });
 
+test("validate accepts plain search in the header context and names removed styles", async (context) => {
+  const { fixture } = await copiedFixture(context);
+  const stylesFile = path.join(fixture, "settings", "taproot-styles.json");
+  const headerFile = path.join(fixture, "settings", "site-header.json");
+  const styles = JSON.parse(await readFile(stylesFile, "utf8"));
+  const header = JSON.parse(await readFile(headerFile, "utf8"));
+  header.settings.context = "frame";
+  await writeFile(headerFile, JSON.stringify(header));
+
+  const style = "--esp-header-button-style";
+  const icon = "--esp-header-plain-icon-color";
+  const plain = { [style]: "plain", [icon]: "--esp-color-headings" };
+  styles.settings.lightTheme.contexts.frame = { componentProperties: plain };
+  const darkFrame = { componentProperties: plain };
+  styles.settings.darkTheme.contexts.frame = darkFrame;
+  for (const [property, value] of [
+    [style, "plain"],
+    [style, "outline"],
+    ["--esp-header-theme-toggle-style", "plain"],
+    ["--esp-header-menu-button-style", "plain"],
+  ]) {
+    darkFrame.componentProperties = { [property]: value, [icon]: plain[icon] };
+    await writeFile(stylesFile, JSON.stringify(styles));
+    const result = await runValidation(fixture);
+    assert.equal(result.requests, 0);
+    if (property === style && value === "plain") {
+      assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    } else {
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.ok(result.stdout.includes(`darkTheme.contexts.frame.componentProperties.${property}`), result.stdout);
+    }
+  }
+});
+
 test("the shipped example fixture validates without credentials, network, or writes", async () => {
   const before = await treeDigest(SHIPPED_FIXTURE);
   const result = await runValidation(SHIPPED_FIXTURE, { quiet: false });

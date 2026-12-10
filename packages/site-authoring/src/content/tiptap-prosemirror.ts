@@ -91,6 +91,7 @@ export interface RenderProseMirrorOptions {
   integrationPreview?: boolean;
   /** Normalize free-form root flow into full-bleed Espalier sections. */
   freeFormSections?: boolean;
+  readingProse?: boolean;
   imageDefaults?: {
     maxImagesPerRow?: number | null;
     placement?: TiptapImagePresentationPlacement | string | null;
@@ -926,6 +927,16 @@ function renderColumns(node: ProseMirrorNode, options: RenderOptionsWithLayout):
   );
 }
 
+function isReadingProseSection(
+  options: RenderProseMirrorOptions,
+  padding: string,
+  surface: string,
+  context: string | undefined,
+  hasBackground: boolean,
+): boolean {
+  return options.readingProse === true && padding === "standard" && surface === "none" && !context && !hasBackground;
+}
+
 function renderSection(
   nodes: readonly ProseMirrorNode[],
   attrs: Record<string, JsonValue | undefined>,
@@ -1000,6 +1011,13 @@ function renderSection(
     "div",
     {
       "data-section-content": true,
+      "data-reading-prose-section": isReadingProseSection(
+        options,
+        contentPadding,
+        surface,
+        context,
+        Boolean(background),
+      ),
       style: contentPadding !== "none" && surface === "none" ? `padding-inline: ${inset}` : undefined,
     },
     renderNodes(nodes, { ...options, fullWidthImages: contentPadding === "none" }, contentPlacement),
@@ -1602,10 +1620,12 @@ function withProseMeasure(
   ) return attrs;
   const presentation = freeFormSectionRegistry.rootNodes[nodeType as keyof typeof freeFormSectionRegistry.rootNodes];
   if (presentation.measure !== "prose") return attrs;
+  const width = options.readingProse ? "var(--taproot-prose-max-width, var(--esp-measure))" : "var(--esp-measure)";
+  const measure = `max-width: ${width}`;
   return {
     ...attrs,
     "data-content-measure": "prose",
-    style: attrs.style ? `${attrs.style}; max-width: var(--esp-measure)` : "max-width: var(--esp-measure)",
+    style: attrs.style ? `${attrs.style}; ${measure}` : measure,
   };
 }
 

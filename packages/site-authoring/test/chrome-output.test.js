@@ -15,15 +15,10 @@ const SCHEMES = ["light", "dark"];
 const UNREACHABLE_FLAGS = ["footerActionOutline"];
 // The themed paint flags come from the theme's own properties, so the budget runs once with them and once without.
 const THEMED = { componentProperties: { "--esp-button-focus-color": "--esp-color-text", "--esp-footer-heading-background": "--esp-color-layer-3" } };
-// ESP0289: a theme that draws both header controls as bare icons. The paint compiler turns these properties into the
-// themeTogglePlain and burgerPlain flags itself, so the witness runs once framed and once plain.
-const TOGGLE_PLAIN = { componentProperties: { "--esp-header-theme-toggle-style": "plain" } };
-const MENU_PLAIN = { componentProperties: { "--esp-header-menu-button-style": "plain" } };
-const PLAIN_CONTROLS = { componentProperties: { ...TOGGLE_PLAIN.componentProperties, ...MENU_PLAIN.componentProperties } };
-const CONTROL_STYLES = [undefined, PLAIN_CONTROLS, TOGGLE_PLAIN, MENU_PLAIN];
-// TR01485 F8: each scheme's controls are plain or framed on their own, so the witness also swaps which control is plain
-// between the two schemes. Each row is [light, dark].
-const CONTROL_SCHEMES = [[undefined, undefined], [PLAIN_CONTROLS, PLAIN_CONTROLS], [TOGGLE_PLAIN, MENU_PLAIN], [MENU_PLAIN, TOGGLE_PLAIN]];
+// With one shared style, the witness covers every plain and framed scheme pairing.
+const PLAIN_CONTROLS = { componentProperties: { "--esp-header-button-style": "plain" } };
+const CONTROL_STYLES = [undefined, PLAIN_CONTROLS];
+const CONTROL_SCHEMES = CONTROL_STYLES.flatMap(light => CONTROL_STYLES.map(dark => [light, dark]));
 // The longest measured ground Espalier can format: three unrounded components in their exponent form and a long alpha.
 // Every row gets its own, since a color is written once and only distinct ones cost bytes; `serial` makes them distinct.
 const worstGround = (serial) => {
@@ -158,9 +153,7 @@ test("bounds every reachable selection of the released and Taproot paint catalog
       readColor: () => undefined,
     }))],
   });
-  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", PLAIN_CONTROLS).flags.toSorted(), ["burgerPlain", "themeTogglePlain"]);
-  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", TOGGLE_PLAIN).flags, ["themeTogglePlain"]);
-  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", MENU_PLAIN).flags, ["burgerPlain"]);
+  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", PLAIN_CONTROLS).flags, ["headerButtonsPlain"]);
   assert.deepEqual(withCompilerFlags({ flags: [] }, "light", THEMED).flags, []);
   const maximalFacts = { header: [], footer: [] };
   const contextName = "budget-".repeat(30);

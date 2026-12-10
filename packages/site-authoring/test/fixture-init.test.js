@@ -8,6 +8,7 @@ import test from "node:test";
 import { CHROME_REPORT_NAME_RULE } from "../src/chrome-input.js";
 import { runCli } from "../src/cli.js";
 import { shippedFixtureDirectory } from "../src/fixture-contract.js";
+import { appearanceManifestEntry, footerManifestEntry } from "../src/footer-workspace.js";
 import { validateFixture } from "../src/verbs/validate.js";
 
 async function sourceWorkspace(t) {
@@ -68,6 +69,42 @@ async function invoke(cwd, args) {
   });
   return { exit, result: JSON.parse(stdout), stderr };
 }
+
+test("validate reports reading width, covered page types and incomplete pulled inventory offline", async t => {
+  const { source, manifest } = await sourceWorkspace(t);
+  const documents = {};
+  for (const entry of manifest.settings) {
+    const file = path.join(source, entry.file);
+    const document = JSON.parse(await readFile(file, "utf8"));
+    delete document.credential;
+    delete document.settings.credential;
+    if (entry.file === "settings/taproot-styles.json") document.settings.readingWidth = "47.5";
+    documents[entry.settingsType] = document.settings;
+    await writeFile(file, JSON.stringify(document));
+  }
+  const initialized = await invoke(source, ["validate", "--init", "../output"]);
+  assert.equal(initialized.exit, 0, initialized.stderr);
+  const fixture = await invoke(source, ["validate", initialized.result.initialized.directory]);
+  assert.equal(fixture.exit, 0, fixture.stderr);
+  const complete = fixture.result.validated.readingLayout;
+  assert.equal(complete.widthRem, 47.5);
+  assert.equal(complete.inventoryComplete, true);
+  assert.ok(complete.readingTemplates.includes("free-form pages"));
+  assert.ok(complete.readingTemplates.some(label => label.includes("folder listings")));
+  assert.ok(complete.usualWellTemplates.includes("recipes"));
+  assert.match(fixture.stderr, /Reading width 47.5rem applies/u);
+
+  manifest.footer = footerManifestEntry(documents.SETTING_TYPE_SITE_PUBLISHING_PREFERENCES.footerSettings);
+  manifest.appearance = appearanceManifestEntry(documents);
+  await rm(path.join(source, "manifest.fixture.json"));
+  for (const inventory of [{ pagesTruncated: true }, { settingsOnly: true, pagesTruncated: true, pages: [] }]) {
+    await writeFile(path.join(source, ".taproot-site-manifest.json"), JSON.stringify({ ...manifest, ...inventory }));
+    const pulled = await invoke(source, ["validate", source]);
+    assert.equal(pulled.exit, 0, pulled.stderr);
+    assert.deepEqual(pulled.result.validated.readingLayout, { ...complete, inventoryComplete: false });
+    assert.match(pulled.stderr, /Page inventory is incomplete/u);
+  }
+});
 
 test("init exports a self-contained version-7 fixture, remaps identities and origins, and preserves its source", async (t) => {
   const { source, manifest } = await sourceWorkspace(t);

@@ -504,18 +504,17 @@ const CONTEXT_CHROMA_AND_CONTRAST = Object.freeze([
 ]);
 
 /**
- * Example for the header control properties (ESP0289). The help text and the
+ * Example for the shared header control properties (ESP0291). The help text and the
  * tests share it, so the example cannot drift from what validate accepts.
  */
 export const HEADER_CONTROLS_EXAMPLE = Object.freeze({
-  "--esp-header-theme-toggle-style": "plain",
-  "--esp-header-menu-button-style": "plain",
+  "--esp-header-button-style": "plain",
   "--esp-header-plain-icon-color": "--esp-color-headings",
 });
 
-/** Where the properties Espalier 7.15.0 and 7.16.0 add are found, so a designer need not read the manifest. */
+/** Where to find component properties frequently used to decorate a Standard site. */
 const NEWER_PROPERTIES = Object.freeze([
-  "Espalier 7.15.0 and 7.16.0 added these settable properties. help theme <component> lists each with its range and default, and help theme --find <text> finds a property by a word in its name or description.",
+  "These component properties are available in Espalier 8.0.0. help theme <component> lists each with its range and default, and help theme --find <text> finds a property by a word in its name or description.",
   "Breadcrumb pills (esp-breadcrumb): --esp-breadcrumb-background, --esp-breadcrumb-border-color, --esp-breadcrumb-border-width, --esp-breadcrumb-shape. The link and current-page inks are fitted to an authored fill.",
   "Header buttons (esp-header-button): --esp-header-button-background, --esp-header-button-color, --esp-header-button-border-color, --esp-header-button-border-width, --esp-header-button-shadow, --esp-header-button-shape. Use shadow elevation 1 or 2: a step-3 shadow can be clipped by a standard header.",
   "Button shape (esp-button): --esp-button-shape. Shapes take pill, theme or square.",
@@ -523,7 +522,7 @@ const NEWER_PROPERTIES = Object.freeze([
   "Info cards (esp-info): --esp-info-background, --esp-info-color, --esp-info-border-color, --esp-info-border-width, --esp-info-border-style, --esp-info-icon-color. The text color is fitted to an authored fill.",
   "Elevation opacity (esp-root): --esp-shadow-1-opacity, --esp-shadow-2-opacity, --esp-shadow-3-opacity.",
   "Heading glow (esp-root): --esp-heading-glow-color, --esp-heading-glow-blur, --esp-heading-glow-opacity. A context can turn it off or back on.",
-  "Header controls (esp-header, 7.16.0): --esp-header-theme-toggle-style, --esp-header-menu-button-style, --esp-header-plain-icon-color. These are theme properties, set per scheme or in a context; Taproot has no setting for them. Set a style to plain to draw that control as a bare icon, which suits a header over a photograph or a tinted ground where a filled button looks heavy. The compiler fits the plain icon only against the solid grounds (layer 2 in the header bar, layer 1 for the full-screen drawer's close control), so check the icon and its focus ring against the real image in both schemes, including before scroll for a transparent header. Example componentProperties: " + JSON.stringify(HEADER_CONTROLS_EXAMPLE) + ".",
+  "Header controls (esp-header, 8.0.0). Set --esp-header-button-style to button (the default) or plain for the theme toggle, menu and search. Add it to componentProperties in each scheme or in the context used by your header. The compiler fits --esp-header-plain-icon-color against solid grounds and checks the glyph and its focus ring at 3:1. It measures layer 2 in the header bar and layer 1 for the full-screen drawer's close control. Check the rendered icons and keyboard focus in both schemes when the header is tinted, photographic or transparent, including before scroll. Example componentProperties: " + JSON.stringify(HEADER_CONTROLS_EXAMPLE) + ".",
   "The page sheet is not a theme property: its width, corners and canvas inset are Taproot page settings.",
   "The gutter beside a page sheet is the page canvas fill, --esp-page-canvas-background (esp-page), and it is a theme property: set it per scheme under componentProperties, to a semantic color token such as --esp-color-layer-3 or a { source, lightness } mapping, never a literal color. It is layer 1 until you set it. A named context changes the gutter only when it contains esp-page.",
 ]);
@@ -651,7 +650,11 @@ export function searchThemeProperties(text, { inDescriptions = false } = {}) {
   const term = text.trim();
   const needle = term.toLowerCase();
   if (needle === "") return undefined;
-  const matches = getSettableComponentProperties().filter((entry) =>
+  const properties = getSettableComponentProperties();
+  const searchable = inDescriptions ? properties.map((entry) => entry.name === "--esp-header-button-style"
+    ? { ...entry, description: entry.description + " In Taproot, this applies to the search button when enabled." }
+    : entry) : properties;
+  const matches = searchable.filter((entry) =>
     entry.name.toLowerCase().includes(needle) || (inDescriptions && entry.description?.toLowerCase().includes(needle) === true)
   );
   if (matches.length === 0) return undefined;
@@ -779,13 +782,10 @@ export function getAppearanceReference() {
     imageReferences:
       "Use site-owned image ids retained from pull or returned by media upload. URLs are server projections, never authored inputs.",
     logoContract:
-      "lightLogoId and darkLogoId supply expanded artwork. lightCompactLogoId and darkCompactLogoId supply compact artwork for Fixed headers above 1.0 when a regular logo resolves. "
-      + "Pending or failed compact art keeps the regular logo. Inactive choices are retained. For each slot, upload the highest-resolution file you have and assign it. Taproot makes WebP sizes from one image ID. "
-      + "An @2x or @3x suffix is just a filename, and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text. Profiles fall back to Taproot for light and to light for dark. "
-      + "Use PNG or WebP with genuine alpha, including inside letters. Trim padding and check the delivered mark in both schemes.",
+      "Set lightLogoId and darkLogoId for expanded art. Fixed headers above 1.0 can use lightCompactLogoId and darkCompactLogoId when a regular logo resolves. Pending or failed compact art keeps the regular logo, and inactive choices are retained. " +
+      "For each slot, upload the highest-resolution file you have and assign it. Use PNG or WebP with genuine alpha and trim its padding. Taproot makes WebP sizes from one ID. An @2x suffix is a filename, and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text. Profiles fall back to Taproot for light and to light for dark. Check both schemes.",
     faviconContract:
-      "Upload a square, simplified brand mark and set brand.faviconId in settings/brand.json, then run theme push. "
-      + "faviconUrl is read-only. Check that the published icon loads and reads at 16 and 32 pixels in light and dark tabs.",
+      "Set brand.faviconId to an uploaded square icon and run theme push. faviconUrl is read-only. Check the icon at 16 and 32 pixels in light and dark tabs.",
     logoContrastContract:
       "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo). The header and footer choose independently. Deleting the key resets it on theme push. Footer overrides and scale still apply. "
       + "validate flags brand.logo_on_surface as a layer2 brightness heuristic. Footer background art and unknown offline profile fallbacks are unchecked. "

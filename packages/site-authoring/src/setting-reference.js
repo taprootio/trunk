@@ -238,7 +238,7 @@ const TAPROOT_STYLES_ENTRIES = {
   ...PAGE_DECORATION_ENTRIES,
   readingWidth: entry(READING_LAYOUT_LABEL,
     `Width as a string from ${readingMin} to ${readingMax} in ${readingStep} rem steps. Empty uses the existing well.`,
-    READING_LAYOUT_RENDERS),
+    "Article prose, album introductions, place reviews, generated page titles, breadcrumb trails and introductions, and exposed single-column free-form text on Standard sites."),
   readingMediaWidth: entry(READING_LAYOUT_LABEL,
     "Choose text (the prose), wide (the page well) or bleed (viewport edges, including on a page with a sheet). Empty uses wide.",
     READING_LAYOUT_RENDERS),
@@ -306,7 +306,7 @@ const TAPROOT_STYLES_ENTRIES = {
   ),
   breadcrumbWidth: entry(
     `${BRAND} > Breadcrumb width`,
-    "Choose well (default) or reading. Reading follows the text width on pages that use a reading column.",
+    "Choose well (default) or reading on article-style pages. On generated pages, a configured reading width aligns the trail with the title.",
     "The breadcrumb trail on published Standard sites.",
   ),
   breadcrumbAlignment: entry(

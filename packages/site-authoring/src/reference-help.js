@@ -125,7 +125,7 @@ export {
   searchThemeProperties,
 };
 
-export const REFERENCE_VERSION = 97;
+export const REFERENCE_VERSION = 99;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({

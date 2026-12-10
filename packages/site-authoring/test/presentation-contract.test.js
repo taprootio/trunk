@@ -218,7 +218,6 @@ function csharpIntegerConstant(source, name) {
 
 test("the presentation references expose examples accepted by their executable validators", async () => {
   await assert.doesNotReject(() => assertPresentationExamples());
-  assert.match(getThemeReference().espalierVersion, /^7\.(?:[3-9]|1\d)\.0$/u);
   const normalizedFooter = validateFooterDocument(FOOTER_EXAMPLE);
   assert.equal(normalizedFooter.featureImage.alt, FOOTER_EXAMPLE.featureImage.alt);
   assert.equal(normalizedFooter.light.backgroundPresentation, "FOOTER_BACKGROUND_PRESENTATION_COVER");
@@ -357,7 +356,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-code-border-width", "--esp-code-shadow", "--esp-ordered-list-marker-frame",
     "--esp-footer-heading-background",
   ];
-  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn770.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
   }
   // Espalier 7.8.0 adds these (TR01425); the rows reach help theme from the manifest, and the footer one reaches help footer.
@@ -365,7 +364,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-button-shadow-color", "--esp-button-outline-background", "--esp-button-outline-border-color",
     "--esp-footer-heading-color",
   ];
-  if (["7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn780.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn780) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
     assert.ok(text.includes("--esp-footer-heading-color (esp-footer)"));
@@ -381,12 +380,12 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-byline-color", "--esp-header-shadow", "--esp-header-border-bottom-width", "--esp-footer-bottom-size",
     "--esp-badge-shape", "--esp-button-outline-hover-background",
   ];
-  if (["7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn790.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn790) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
   // Espalier 7.10.0 adds the filled button border color (TR01439, jereme.net feedback).
-  if (["7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.ok(reference.componentProperties.some((entry) => entry.name === "--esp-button-border-color"));
     assert.ok(text.includes("--esp-button-border-color ("), "help theme lists --esp-button-border-color");
   }
@@ -394,7 +393,7 @@ test("theme help publishes the installed settable properties, including shared h
   const addedIn7130 = [
     "--esp-table-border-width", "--esp-table-shadow", "--esp-pre-background", "--esp-pre-color", "--esp-pre-shadow",
   ];
-  if (["7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn7130.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn7130) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
@@ -405,7 +404,7 @@ test("theme help publishes the installed settable properties, including shared h
       ["width", "style", "color"].map((aspect) => `--esp-table-${part}-${aspect}`)
     ),
   ];
-  if (["7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.14.0", "7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn7140.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn7140) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
@@ -421,7 +420,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-info-border-style", "--esp-info-icon-color",
     ...[1, 2, 3].map((level) => `--esp-shadow-${level}-opacity`),
   ];
-  if (["7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+  if (["7.15.0", "7.16.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn7150.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn7150) {
       assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
@@ -429,23 +428,27 @@ test("theme help publishes the installed settable properties, including shared h
       assert.ok(reference.newerProperties.some((line) => line.includes(`${name},`) || line.includes(`${name}.`)), `help theme points at ${name}`);
     }
   }
-  // Espalier 7.16.0 adds the plain header controls (ESP0289) and the footer rules; they reach help theme from the manifest.
+  const headerControls = ["--esp-header-button-style", "--esp-header-plain-icon-color"];
   const addedIn7160 = [
-    "--esp-header-theme-toggle-style", "--esp-header-menu-button-style", "--esp-header-plain-icon-color",
     "--esp-footer-border-width", "--esp-footer-border-style", "--esp-footer-border-color",
     "--esp-footer-bottom-border-width", "--esp-footer-bottom-border-style", "--esp-footer-bottom-border-color",
   ];
-  if (["7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
-    assert.deepEqual(addedIn7160.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
-    for (const name of addedIn7160) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
-    // The pointer paragraph names the header controls and says Taproot has no setting for them.
-    const headerLine = reference.newerProperties.find((line) => line.startsWith("Header controls"));
-    assert.ok(headerLine, "help theme points at the header controls");
-    for (const name of addedIn7160.slice(0, 3)) assert.ok(headerLine.includes(name), `help theme points at ${name}`);
-    assert.match(headerLine, /theme properties, set per scheme or in a context; Taproot has no setting for them/u);
-    assert.match(headerLine, /layer 2 in the header bar.*layer 1 for the full-screen drawer's close control.*both schemes.*before scroll/u);
+  for (const name of [...headerControls, ...addedIn7160]) {
+    assert.ok(reference.componentProperties.some((entry) => entry.name === name), name);
+    assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
-  if (["7.17.0", "7.18.0"].includes(reference.espalierVersion)) {
+  const headerLine = reference.newerProperties.find((line) => line.startsWith("Header controls"));
+  for (const name of headerControls) assert.ok(headerLine.includes(name), `help theme points at ${name}`);
+  assert.match(headerLine, /theme toggle, menu and search.*3:1.*layer 2 in the header bar.*layer 1 for the full-screen drawer's close control.*both schemes.*before scroll/u);
+  const { default: defaultStyle, allowedValues } = reference.componentProperties.find(({ name }) => name === headerControls[0]);
+  assert.equal(defaultStyle, "button");
+  assert.deepEqual(allowedValues, ["button", "plain"]);
+  for (const name of ["--esp-header-theme-toggle-style", "--esp-header-menu-button-style"]) {
+    assert.ok(!reference.componentProperties.some((entry) => entry.name === name), name);
+  }
+  const searchHelp = await helpText(["help", "theme", "--find", "search"]);
+  assert.ok(searchHelp.includes("--esp-header-button-style (esp-header)"));
+  if (["7.17.0", "7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     const decorationProperties = [
       "--esp-breadcrumb-padding-block", "--esp-breadcrumb-padding-inline", "--esp-breadcrumb-gap",
       "--esp-info-link-decoration", "--esp-info-link-underline-offset", "--esp-info-link-underline-thickness",
@@ -459,7 +462,7 @@ test("theme help publishes the installed settable properties, including shared h
       assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
     }
   }
-  if (reference.espalierVersion === "7.18.0") {
+  if (["7.18.0", "8.0.0"].includes(reference.espalierVersion)) {
     const compactBreadcrumbs = [
       "--esp-breadcrumb-compact-padding-block", "--esp-breadcrumb-compact-padding-inline",
       "--esp-breadcrumb-compact-gap", "--esp-breadcrumb-compact-shape",

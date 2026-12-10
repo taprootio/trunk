@@ -2,6 +2,16 @@
 import contract from "./article-appearance.json" with { type: "json" };
 export const ARTICLE_APPEARANCE_FIELDS = Object.keys(contract);
 export { contract as ARTICLE_APPEARANCE_CONTRACT };
+export const READING_LAYOUT_PAGE_TYPES = new Map([
+    ["TEMPLATE_TYPE_ARTICLE", { mode: "media", label: "articles" }],
+    ["TEMPLATE_TYPE_ALBUM", { mode: "media", label: "albums" }],
+    ["TEMPLATE_TYPE_PLACE_REVIEW", { mode: "media", label: "place reviews" }],
+    ["TEMPLATE_TYPE_FREE_FORM", { mode: "prose", label: "free-form pages" }],
+    ["TEMPLATE_TYPE_GENERATED", { mode: "prose", label: "folder listings, the published archive and the place map" }],
+    ["TEMPLATE_TYPE_RECIPE", { mode: "well", label: "recipes" }],
+    ["TEMPLATE_TYPE_LEGAL", { mode: "well", label: "legal pages" }],
+    ["TEMPLATE_TYPE_INTEGRATION_MANAGED", { mode: "well", label: "integration-managed pages" }],
+]);
 export const DEFAULT_READING_MEDIA_WIDTH = contract.readingMediaWidth.defaultValue;
 export function isReadingLayoutField(field) {
     return field === "readingWidth" || field === "readingMediaWidth";

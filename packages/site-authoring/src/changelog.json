@@ -1,6 +1,27 @@
 {
   "entries": [
     {
+      "version": "0.74.0",
+      "note": "Use one button style for the theme toggle, menu and search.",
+      "behavior": [
+        "Espalier 8.0.0 replaces --esp-header-theme-toggle-style and --esp-header-menu-button-style with --esp-header-button-style. Choose button (the default) or plain in each scheme or header context.",
+        "The plain glyphs use --esp-header-plain-icon-color. Theme resolve checks the search glyph and focus ring at 3:1 against the solid header ground.",
+        "The help reference version is 99."
+      ],
+      "help": ["theme", "appearance"]
+    },
+    {
+      "version": "0.73.0",
+      "note": "Extend the reading width to generated and free-form pages.",
+      "behavior": [
+        "On generated and free-form pages, readingWidth narrows exposed text and measures the margins for artwork. Cards, images, banners and surfaced sections keep their widths.",
+        "Generated breadcrumb trails follow the title when readingWidth is set. readingMediaWidth still applies to article, album and place review media.",
+        "Validate reports reading layout coverage and whether the page inventory is complete.",
+        "The help reference version is 98."
+      ],
+      "help": ["appearance", "artwork", "settings"]
+    },
+    {
       "version": "0.72.0",
       "note": "Adaptive page artwork and clearer staging status.",
       "behavior": [

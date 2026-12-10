@@ -783,8 +783,7 @@ test("a plain header control and its full-screen drawer close control show their
   const site = await workspace(context, ({ lightTheme, darkTheme }) => {
     for (const theme of [lightTheme, darkTheme]) {
       theme.componentProperties = {
-        "--esp-header-theme-toggle-style": "plain",
-        "--esp-header-menu-button-style": "plain",
+        "--esp-header-button-style": "plain",
       };
     }
   });
@@ -812,6 +811,35 @@ test("a plain header control and its full-screen drawer close control show their
   assert.ok(text.stdout.includes(`header-plain-ground-drawer: ${describePaintDerivation("header-plain-ground-drawer")}`));
   const darkDrawer = groundRows(json, "dark").find(({ background }) => background === "header-plain-ground-drawer");
   assert.ok(text.stdout.includes(`measured on ${darkDrawer.color}`));
+});
+
+test("header search paint follows the shared style in the selected context", async (context) => {
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.contexts.frame = { componentProperties: {
+      "--esp-header-button-style": "plain",
+      "--esp-header-plain-icon-color": "--esp-color-headings",
+    } };
+    darkTheme.contexts.frame = { componentProperties: { "--esp-header-button-style": "button" } };
+  });
+  const header = { context: "frame" };
+  const searchRows = (json, scheme) => chromePairs(json, scheme, "header").filter(({ element }) => element === "search-button");
+
+  await chromeWorkspace(site, { header, publishing: { allowSearch: true } });
+  const active = await resolveJson(site);
+  assert.equal(active.exitCode, 0, active.stdout);
+  const plain = searchRows(active.json, "light");
+  assert.ok(plain.some(({ kind, state }) => kind === "graphic" && state === "rest"));
+  assert.ok(plain.some(({ kind, state }) => kind === "graphic" && state === "hover"));
+  assert.ok(plain.some(({ kind, state }) => kind === "ring" && state === "focus"));
+  assert.ok(plain.every(({ background, required, ratio }) => background === "header-plain-ground" && required === 3 && ratio >= 3));
+  const button = searchRows(active.json, "dark");
+  assert.ok(button.some(({ kind, state }) => kind === "graphic" && state === "rest"));
+  assert.ok(button.every(({ background }) => background !== "header-plain-ground"));
+
+  await chromeWorkspace(site, { header, publishing: { allowSearch: false } });
+  const inactive = await resolveJson(site);
+  assert.equal(inactive.exitCode, 0, inactive.stdout);
+  for (const scheme of ["light", "dark"]) assert.deepEqual(searchRows(inactive.json, scheme), []);
 });
 
 test("legacy WCAG ratios preserve clamping, display precision, and AA decisions for gamut-edge colors", async (context) => {

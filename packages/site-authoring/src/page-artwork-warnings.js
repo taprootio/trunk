@@ -1,17 +1,32 @@
 import { parseTheme } from "@taprootio/espalier/shared/theme";
 
+import { normalizeReadingLayoutValue, READING_LAYOUT_PAGE_TYPES } from "./article-appearance.js";
 import { parseArtworkLibrary } from "./artwork.js";
 import { artworkGeometryAspectRatio } from "./breadcrumb-artwork.js";
 import { pageArtworkColumnRem, pageArtworkWarnings, parsePageArtwork } from "./page-artwork.js";
-import { PAGE_TEMPLATES, TEMPLATE_FREE_FORM, TEMPLATE_GENERATED, TEMPLATE_LEGAL, TEMPLATE_RECIPE } from "./typed-pages.js";
 
 // TR01480: non-blocking notes about page artwork layers and the page texture. A save still goes ahead.
 
 const TEXTURE_FIELDS = ["pageBackgroundImageSize", "pageBackgroundImageBlendMode"];
-const WIDER_PAGE_TEMPLATES = new Set([
-  ...[TEMPLATE_FREE_FORM, TEMPLATE_GENERATED, TEMPLATE_LEGAL, TEMPLATE_RECIPE].map(name => PAGE_TEMPLATES[name].wireType),
-  "TEMPLATE_TYPE_INTEGRATION_MANAGED",
-]);
+const templateMode = page => READING_LAYOUT_PAGE_TYPES.get(page?.templateType)?.mode;
+
+export function reportReadingLayout(validated, manifest, onProgress) {
+  const value = validated.scalarOperations.find(({ setting }) => setting === "readingWidth")?.value;
+  const width = normalizeReadingLayoutValue("readingWidth", value);
+  if (!width) return undefined;
+
+  const readingTemplates = [];
+  const usualWellTemplates = [];
+  for (const { mode, label } of READING_LAYOUT_PAGE_TYPES.values()) {
+    (mode === "well" ? usualWellTemplates : readingTemplates).push(label);
+  }
+  const inventoryComplete = manifest.settingsOnly !== true && manifest.pagesTruncated !== true
+    && Array.isArray(manifest.pages);
+  onProgress(`Reading width ${width}rem applies to ${readingTemplates.join(", ")}.`);
+  onProgress(`The usual well applies to ${usualWellTemplates.join(", ")}.`);
+  if (!inventoryComplete) onProgress("Page inventory is incomplete. Run a full pull to check every recorded page type.");
+  return { widthRem: Number(width), readingTemplates, usualWellTemplates, inventoryComplete };
+}
 
 const warningKey = ({ index, code }) => `${index}:${code}`;
 const isPositive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -78,7 +93,7 @@ function layerFindings(effective, sources) {
   const findings = new Map(pageArtworkWarnings(layers.layers, { aspectOf, column: readingColumn })
     .map(warning => [warningKey(warning), warning]));
   const pages = sources.manifest?.pages;
-  if (widerColumn !== readingColumn && Array.isArray(pages) && pages.some(page => WIDER_PAGE_TEMPLATES.has(page?.templateType))) {
+  if (widerColumn !== readingColumn && Array.isArray(pages) && pages.some(page => templateMode(page) === "well")) {
     for (const warning of pageArtworkWarnings(layers.layers, { aspectOf, column: widerColumn })) {
       const key = warningKey(warning);
       const message = findings.has(key)

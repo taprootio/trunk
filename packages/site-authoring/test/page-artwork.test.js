@@ -257,7 +257,11 @@ test("artwork warnings use both widths on a site with reading and wider pages", 
     style: {},
   };
   const findings = pages => pageArtworkFindings(validated, { manifest: { pages } });
-  const readingOnly = findings([reading]);
+  const readingOnly = findings([
+    reading,
+    { templateType: "TEMPLATE_TYPE_FREE_FORM" },
+    { templateType: "TEMPLATE_TYPE_GENERATED" },
+  ]);
   assert.deepEqual(readingOnly.map(({ code, index }) => [code, index]), [["appearance.page_artwork_overlaps_content", 1]]);
   const mixed = findings([reading, recipe]);
   assert.deepEqual(mixed.map(({ code, index }) => [code, index]), [

@@ -43,6 +43,7 @@ import { evaluateLogoSurfaceChecks } from "../logo-surface-checks.js";
 import { loadThemeEngines } from "../theme-resolve.js";
 import { footerFitInputFromSettings } from "../footer-brand-inputs.js";
 import { appearanceManifestEntry, footerManifestEntry } from "../footer-workspace.js";
+import { reportReadingLayout } from "../page-artwork-warnings.js";
 import { FORMS_DIRECTORY } from "../forms-contract.js";
 import { authorWarnings, descriptionWarnings } from "../page-metadata.js";
 import { appendReusablePlacementReport, REUSABLE_CATALOG_UNAVAILABLE } from "../reusable-placements.js";
@@ -677,9 +678,10 @@ function withStatusPaints(warnings, records) {
 }
 
 /** The part of a success result both kinds of workspace share. */
-function validatedSummary(checked, pages) {
+function validatedSummary(checked, pages, manifest, onProgress) {
   const { presentation, navigation, redirects, forms } = checked;
   const reportedPages = boundedList(pages, MAXIMUM_REPORTED);
+  const readingLayout = reportReadingLayout(presentation, manifest, onProgress);
   return {
     validated: {
       ...(checked.settingsOnly ? {} : {
@@ -699,6 +701,7 @@ function validatedSummary(checked, pages) {
       }),
       themes: 2,
       appearanceSettings: presentation.scalarOperations.length,
+      ...(readingLayout === undefined ? {} : { readingLayout }),
       footer: true,
     },
     warnings: {
@@ -1022,7 +1025,7 @@ export async function validateFixture(invocation = {}, {
       videoIds: videoIds.size,
       deliveryOrigins: deliveryOrigins.size,
     },
-    ...validatedSummary(checked, validatedPages),
+    ...validatedSummary(checked, validatedPages, manifest, onProgress),
     hints,
     ...warnings,
     proves: [
@@ -1111,7 +1114,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
   const base = fitChromeAdditions(successResult(VERB_VALIDATE, siteId, {
     offline: !readSite,
     workspace: { manifest: MANIFEST_FILE_NAME, settingsOnly: checked.settingsOnly },
-    ...validatedSummary(checked, pages),
+    ...validatedSummary(checked, pages, manifest, onProgress),
     hints,
     ...warnings,
     ...settingsOnlyReason,

@@ -68,7 +68,7 @@ export const PAGE_LAYER_DETAILS = Object.freeze([
     + "Items vary independently. Motion only starts with the theme ready in browsers with scroll-driven animations. "
     + "Reduced motion and forced colors disable it. Edge-attached adaptive items retain vertical parallax and skip sway to stay attached.",
   "When an item shows. The default depends on the margin: the layer is the page width less the scrollbar, the content column is the "
-    + "reading width on supported pages when enabled, otherwise the 72 rem well or page sheet. A margin item waits until the layer "
+    + "reading width for articles, albums, place reviews, generated and free-form pages when set. Other pages use the 72 rem well or page sheet. A margin item waits until the layer "
     + "is at least the column plus twice the distance from the page edge to the far side of its painted extent (the drawing after "
     + "rotation, plus three times its blur on every side), and never less than "
     + `${PAGE_ARTWORK_COMPACT_REM} rem. Worked number: a left item at x 1 with width 12 and no rotation reaches 13 rem from the edge, so it `
