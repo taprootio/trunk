@@ -1,19 +1,25 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { encodeTheme, SEMANTIC_COLOR_NAMES, TOKEN_PAIRINGS } from "@taprootio/espalier/shared/theme";
+import {
+  describePaintDerivation,
+  encodeTheme,
+  SEMANTIC_COLOR_NAMES,
+  semanticToCSS,
+  TOKEN_PAIRINGS,
+} from "@taprootio/espalier/shared/theme";
 
 import { CAPABILITY_CONTENT, CAPABILITY_DESIGN } from "../src/capabilities.js";
-import { decodeChromePair } from "../src/chrome-output.js";
+import { decodeChromeGround, decodeChromePair } from "../src/chrome-output.js";
 import { runCli, VERB_CAPABILITIES, VERB_SURFACES } from "../src/cli.js";
-import { BADGE_FOCUS_RING, getSettableComponentProperties, supportsBadgeFocusRing } from "../src/espalier-shared.js";
+import { BADGE_FOCUS_RING, getSettableComponentProperties, loadEspalierShared, supportsBadgeFocusRing } from "../src/espalier-shared.js";
 import { LIMITS, SURFACE_DOCS_PRESENTATION, SURFACE_STANDARD } from "../src/constants.js";
 import { footerImageIds } from "../src/footer-contract.js";
 import { withinByteBudget } from "../src/problems.js";
 import { TEXT_USED_IN } from "../src/status-warning-paints.js";
-import { formatThemeResolve, loadThemeEngines, resolveThemePair } from "../src/theme-resolve.js";
+import { contrastFlag, formatThemeResolve, loadThemeEngines, resolveThemePair } from "../src/theme-resolve.js";
 import { decodeTokenPaint } from "../src/token-reach.js";
 import { themeResolve, withFittedContextUsage } from "../src/verbs/theme-resolve.js";
 import { readWorkspaceContextUsage } from "../src/workspace-context-usage.js";
@@ -236,6 +242,19 @@ test("resolves theme and chrome without reading a referenced breadcrumb artwork 
   const { exitCode, stderr, json, calls } = await resolveJson(site, ["--scheme", "light"]);
   assert.equal(exitCode, 0, stderr);
   assert.equal(json.schemes[0].scheme, "light");
+  assert.ok(json.chrome.light.some((entry) => entry.role === "header"));
+  assert.deepEqual(calls, []);
+});
+
+test("resolves theme and chrome without reading or judging the artwork library and its uses", async (context) => {
+  const site = await workspace(context, (settings) => {
+    settings.artworkLibrary = { paper: { file: "artwork/missing.png" } };
+    settings.cornerArtwork = { art: "not-in-the-library", fill: "--esp-color-border" };
+    settings.placeVerdictArtwork = { items: [{ art: "paper", context: "not-declared" }], size: 2 };
+  });
+  await chromeWorkspace(site);
+  const { exitCode, stderr, json, calls } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
   assert.ok(json.chrome.light.some((entry) => entry.role === "header"));
   assert.deepEqual(calls, []);
 });
@@ -627,6 +646,174 @@ test("flags pairs under WCAG AA with stable codes and the field to edit, and sti
   assert.match(table.stdout, /pairs are below WCAG AA \(flags: theme\.contrast_text_below_aa\)/u);
 });
 
+test("the terminal report explains a lowered chrome row after the flag cap cut its flag (TR01485 F6)", async (context) => {
+  // Many mid-tone zones fill the flag budget with semantic findings, which come before the chrome ones.
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.tones = { ...lightTheme.tones, "mid-band": 0.55 };
+    lightTheme.semanticMappings.background = { source: "primary", lightness: "tone:mid-band" };
+    lightTheme.explicitMappingTokens = [...lightTheme.explicitMappingTokens, "background"];
+    for (let index = 0; index < 40; index += 1) {
+      lightTheme.contexts[`zone-${index}`] = {};
+      darkTheme.contexts[`zone-${index}`] = {};
+    }
+  });
+  const pair = { element: "brand-text", foreground: "headings", background: "layer2", state: "rest", kind: "text", required: 4.5, ratio: 4 };
+  const loadFit = async () => ({
+    ROOT_SURFACE: "root",
+    themeFitReportSuite: () => ({
+      light: [{ surface: "root", tokens: [{ token: "headings", apca: { against: "layer2", targetLc: 60, targetFrom: "theme" } }], componentProperties: [] }],
+      dark: [],
+      paint: { light: [{ role: "header", context: null, pairs: [pair] }], dark: [] },
+    }),
+  });
+  const handlers = { "theme resolve": (invocation) => themeResolve(invocation, { loadFit }) };
+  const { json } = await resolveJson(site, [], { handlers });
+  assert.equal(json.flags.truncated, true);
+  assert.ok(!json.flags.items.some(({ role }) => role === "header"), "the chrome flag is past the cap");
+  const text = await run(site, ["theme", "resolve"], { handlers });
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /^ {2}brand-text\/rest: Its target was lowered by the theme \(Lc 60\) but never below WCAG AA 4\.50:1\.$/mu);
+});
+
+test("a pair under AA says when its APCA target was lowered, and names no lowering when it was not (TR01485 F6)", async (context) => {
+  // Espalier keeps a lowered pair at or above AA wherever AA is reachable, so a lowered pair under AA is built from the
+  // report's own shape, as the table test further down does. The unlowered pair goes through the real engine.
+  const pair = { token: "typeCaption", background: "background", ratio: 4.2, required: 4.5, aa: false, apcaLc: 60.4, apcaTarget: 60, apcaMet: true };
+  const base = "typeCaption on background is 4.2:1; needs 4.5:1.";
+  assert.equal(contrastFlag(pair, "light", null).message, base);
+  assert.equal(
+    contrastFlag({ ...pair, targetFrom: "theme" }, "light", null).message,
+    `${base} Its target was lowered by the theme (Lc 60) but never below WCAG AA 4.5:1.`,
+  );
+  assert.equal(
+    contrastFlag({ ...pair, targetFrom: "context" }, "light", "raised").message,
+    `${base} Its target was lowered by the context (Lc 60) but never below WCAG AA 4.5:1.`,
+  );
+  // A large-text pair names its own 3:1 floor, not the text one.
+  assert.match(
+    contrastFlag({ ...pair, token: "headings", ratio: 2.8, required: 3, targetFrom: "theme" }, "light", null).message,
+    /never below WCAG AA 3:1\.$/u,
+  );
+
+  const table = (pairs) => formatThemeResolve({
+    source: "workspace",
+    schemes: [{ scheme: "light", surfaces: [{ context: null, tokens: [], pairs, componentProperties: [] }] }],
+    contrast: { pairs: pairs.length, belowAa: pairs.length },
+    flags: { items: [] },
+  }).split("\n");
+  const [lowered] = table([{ ...pair, targetFrom: "theme" }]).filter((line) => line.includes("typeCaption"));
+  assert.match(lowered, /Lc 60\.4\/60\s+BELOW AA\. Its target was lowered by the theme \(Lc 60\) but never below WCAG AA 4\.5:1\.$/u);
+  const [plain] = table([{ ...pair, apcaTarget: 75, apcaMet: false }]).filter((line) => line.includes("typeCaption"));
+  assert.match(plain, /Lc 60\.4\/75\s+BELOW AA$/u);
+
+  // The same mid-tone canvas as the flag test above: the real flag carries no lowering when nothing lowered its target.
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.tones = { ...lightTheme.tones, "mid-band": 0.55 };
+    lightTheme.semanticMappings.background = { source: "primary", lightness: "tone:mid-band" };
+    lightTheme.explicitMappingTokens = [...lightTheme.explicitMappingTokens, "background"];
+  });
+  const { json } = await resolveJson(site, ["--scheme", "light"]);
+  const flag = json.flags.items.find(({ context: flagged, token, background }) => flagged === null && token === "text" && background === "background");
+  assert.match(flag.message, /^text on background is [\d.]+:1; needs 4\.5:1\.$/u);
+});
+
+// A header whose control border is the ink's own color reads worse under the ring than the fill does, so the ring
+// is measured on the border: the one case where the ground is neither a token nor the fill.
+const BORDER_GROUND_PROPERTIES = Object.freeze({
+  "--esp-header-button-background": "--esp-color-layer-2",
+  "--esp-header-button-color": "--esp-color-text",
+  "--esp-header-button-border-color": "--esp-color-text",
+  "--esp-header-button-border-width": "0.125rem",
+});
+
+/** The color Espalier reports for a ground that is `resolved`, serialized the way a measured ground is. */
+async function measuredColor(resolved) {
+  const { formatPaintColor, parsePaintColor } = await loadEspalierShared("paint-color.js");
+  return formatPaintColor(parsePaintColor(resolved));
+}
+
+/** Every row of the card whose ground is a derivation, decoded with its measured color. */
+function groundRows(json, scheme, role = "header") {
+  const card = json.chrome[scheme].find((entry) => entry.role === role);
+  return Object.keys(card.grounds ?? {}).map((index) => ({
+    color: decodeChromeGround(json.chromeCatalog, card, index).color,
+    ...decodeChromePair(json.chromeCatalog, card.pairs[index]),
+  }));
+}
+
+const tokenResolved = (json, scheme, cssName) =>
+  surfaceFor(json, scheme).tokens.find(({ token }) => semanticToCSS(token) === cssName).value;
+
+test("a header ring ground is explained in Espalier's words with the color measured on it, in JSON and text (TR01485 F8)", async (context) => {
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) theme.componentProperties = { ...BORDER_GROUND_PROPERTIES };
+  });
+  await chromeWorkspace(site);
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+
+  // The row tuple is unchanged; the measured colors sit on a sparse map beside it.
+  const header = json.chrome.light.find(({ role }) => role === "header");
+  assert.ok(header.pairs.every((row) => row.length === 3));
+  const ringRows = groundRows(json, "light").filter(({ background }) => background.startsWith("header-button-ring-ground"));
+  assert.ok(ringRows.length > 0, "the header's control rings are measured on a derived ground");
+  assert.ok(Object.keys(header.grounds).length < header.pairs.length, "rows without a derivation are absent");
+
+  // The border carries the ink's color, which is not the fill's, so that is the color measured.
+  const border = await measuredColor(tokenResolved(json, "light", "--esp-color-text"));
+  const fill = await measuredColor(tokenResolved(json, "light", "--esp-color-layer-2"));
+  assert.notEqual(border, fill);
+  assert.ok(ringRows.every(({ color }) => color === border), JSON.stringify(ringRows.map(({ color }) => color)));
+
+  // Each derivation is explained once, in the words Espalier gives it, not words the CLI wrote.
+  for (const id of new Set(ringRows.map(({ background }) => background))) {
+    assert.equal(json.chromeCatalog.derivations[id], describePaintDerivation(id));
+  }
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "light"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /Grounds measured/u);
+  for (const id of new Set(ringRows.map(({ background }) => background))) {
+    assert.ok(text.stdout.includes(`${id}: ${describePaintDerivation(id)}`), id);
+  }
+  assert.ok(text.stdout.includes(`measured on ${border}`), border);
+});
+
+test("a plain header control and its full-screen drawer close control show their grounds, and one derivation differs by scheme (TR01485 F8)", async (context) => {
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) {
+      theme.componentProperties = {
+        "--esp-header-theme-toggle-style": "plain",
+        "--esp-header-menu-button-style": "plain",
+      };
+    }
+  });
+  await chromeWorkspace(site, { header: { navDrawerStyle: "full-screen" } });
+  const { exitCode, json, stderr } = await resolveJson(site);
+  assert.equal(exitCode, 0, stderr);
+
+  for (const scheme of ["light", "dark"]) {
+    const rows = groundRows(json, scheme);
+    const bar = rows.find(({ background }) => background === "header-plain-ground");
+    const drawer = rows.find(({ background }) => background === "header-plain-ground-drawer");
+    assert.ok(bar !== undefined && drawer !== undefined, `${scheme}: plain bar and drawer rows are measured`);
+    // The drawer's close control sits on layer 1 here, and the bar on layer 2.
+    assert.equal(drawer.color, await measuredColor(tokenResolved(json, scheme, "--esp-color-layer-1")));
+    assert.equal(bar.color, await measuredColor(tokenResolved(json, scheme, "--esp-color-layer-2")));
+  }
+  // One derivation, two schemes, two colors, and one shared explanation.
+  const lightBar = groundRows(json, "light").find(({ background }) => background === "header-plain-ground").color;
+  const darkBar = groundRows(json, "dark").find(({ background }) => background === "header-plain-ground").color;
+  assert.notEqual(lightBar, darkBar);
+  assert.equal(json.chromeCatalog.derivations["header-plain-ground-drawer"], describePaintDerivation("header-plain-ground-drawer"));
+  assert.equal(Object.keys(json.chromeCatalog.derivations).filter((id) => id === "header-plain-ground").length, 1);
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "dark"]);
+  assert.ok(text.stdout.includes(`header-plain-ground-drawer: ${describePaintDerivation("header-plain-ground-drawer")}`));
+  const darkDrawer = groundRows(json, "dark").find(({ background }) => background === "header-plain-ground-drawer");
+  assert.ok(text.stdout.includes(`measured on ${darkDrawer.color}`));
+});
+
 test("legacy WCAG ratios preserve clamping, display precision, and AA decisions for gamut-edge colors", async (context) => {
   const site = await workspace(context, ({ lightTheme }) => {
     lightTheme.anchors.saturated = "oklch(0.5 0.25 35)";
@@ -1003,7 +1190,7 @@ test("--site reports verified context settings without reading page sources", as
   assert.deepEqual(json.contextUsage, {
     scope: "site",
     status: "unavailable",
-    contexts: [{ context: "raised", usedBy: { header: true, footer: true, listingCards: true, sections: null, ctas: null } }],
+    contexts: [{ context: "raised", usedBy: { header: true, footer: true, listingCards: true, placeCard: false, placeVerdict: false, saveButton: false, folders: null, sections: null, ctas: null } }],
     omitted: 0,
   });
   assert.equal(json.contextUsageSkipped, undefined);
@@ -1011,7 +1198,7 @@ test("--site reports verified context settings without reading page sources", as
   const text = await run(site, ["theme", "resolve", ...selection], options);
   assert.equal(text.exitCode, 0, text.stderr);
   assert.match(text.stdout, /Context usage \(site, page evidence unavailable\)\nPage sources were not read in site mode/u);
-  assert.match(text.stdout, /raised: header yes, footer yes, listing cards yes, sections unknown, calls to action unknown/u);
+  assert.match(text.stdout, /raised: header yes, footer yes, listing cards yes, place card no, place verdict no, save button no, folders unknown, sections unknown, calls to action unknown/u);
 });
 
 test("indexed chrome shares identities across schemes, preserves provenance and decodes the text report", async (context) => {
@@ -1224,12 +1411,10 @@ test("resolve reports the page links it could not measure, in JSON and in text",
   await writeFile(manifestPath, JSON.stringify(manifest));
   const result = await resolveJson(site);
   assert.equal(result.exitCode, 0, result.stderr);
-  // The default theme's surfaces fill the output bound. Surfaces are chosen first with no row reserve, so the
-  // dark "subtle" surface that a 2 KiB reserve used to omit is shown and the rows are dropped, count kept.
+  // The default theme's surfaces come close to the output bound, and how many fit depends on the installed
+  // Espalier's report size, so the count is what this fixes. The bound's order (surfaces first, then rows) is
+  // covered by the long-list test below (TR01420).
   assert.ok(result.json.skippedNavigationLinks.count >= 1);
-  assert.equal(result.json.skippedNavigationLinks.truncated, true);
-  assert.equal(result.json.omittedSurfaces, undefined);
-  assert.ok(surfaceFor(result.json, "dark", "subtle"));
   assert.match(formatThemeResolve(result.json), /page link\(s\) were not measured/u);
   const narrowed = await resolveJson(site, ["--scheme", "light"]);
   assert.equal(narrowed.exitCode, 0, narrowed.stderr);
@@ -1256,7 +1441,8 @@ test("resolve bounds a long skipped-link list within its report (TR01420)", asyn
   const copies = Array.from({ length: 50 }, (_, index) => ({ ...target, id: `eeeeeeee-0000-4000-8000-${String(index).padStart(12, "0")}`, children: [] }));
   navigation.navItems = copies;
   await writeFile(navPath, JSON.stringify(navigation));
-  const result = await resolveJson(site);
+  // The two-scheme default report fills its bound with surfaces and token paints before any skipped row (TR01485 F8).
+  const result = await resolveJson(site, ["--scheme", "light"]);
   assert.equal(result.exitCode, 0, result.stderr);
   const skipped = result.json.skippedNavigationLinks;
   assert.ok(skipped.count >= 50);
@@ -1346,8 +1532,8 @@ test("resolve scans all selected contexts once and reports unwarned listing-card
     },
   }) };
 
-  const raised = { header: true, footer: false, listingCards: true, sections: 1, ctas: 1 };
-  const subtle = { header: false, footer: true, listingCards: false, sections: 0, ctas: 0 };
+  const raised = { header: true, footer: false, listingCards: true, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 1, ctas: 1 };
+  const subtle = { header: false, footer: true, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 0, ctas: 0 };
   for (const selection of [[], ["--context", "raised"]]) {
     const expected = selection.length === 0 ? { raised, subtle } : { raised };
     const result = await resolveJson(site, selection, { handlers });
@@ -1359,7 +1545,7 @@ test("resolve scans all selected contexts once and reports unwarned listing-card
     const text = await run(site, ["theme", "resolve", ...selection], { handlers });
     assert.equal(text.exitCode, 0, text.stderr);
     assert.match(text.stdout, /Context usage \(workspace, page evidence complete\)/u);
-    assert.match(text.stdout, /raised: header yes, footer no, listing cards yes, sections 1, calls to action 1/u);
+    assert.match(text.stdout, /raised: header yes, footer no, listing cards yes, place card no, place verdict no, save button no, folders 0, sections 1, calls to action 1/u);
     assert.equal(text.stdout.includes("subtle: header no, footer yes"), selection.length === 0);
     assert.doesNotMatch(text.stdout, /taproot-site theme resolve --context <name>/u);
   }
@@ -1402,7 +1588,7 @@ for (const [kind, settingsOnly] of [
     assert.equal(result.json.contextUsage.status, "unavailable");
     assert.equal(result.json.contextUsage.reason, undefined);
     assert.deepEqual(result.json.contextUsage.contexts[0].usedBy, {
-      header: true, footer: true, listingCards: false, sections: null, ctas: null,
+      header: true, footer: true, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false, folders: null, sections: null, ctas: null,
     });
     assert.equal(result.json.contextUsageSkipped, undefined);
   });
@@ -1440,7 +1626,7 @@ for (const [unavailable, reason] of [
       scope: "workspace",
       status: "unavailable",
       reason,
-      contexts: [{ context: "raised", usedBy: { header: true, footer: true, listingCards: true, sections: null, ctas: null } }],
+      contexts: [{ context: "raised", usedBy: { header: true, footer: true, listingCards: true, placeCard: false, placeVerdict: false, saveButton: false, folders: null, sections: null, ctas: null } }],
       omitted: 0,
     });
     assert.equal(json.contextUsageSkipped, undefined);
@@ -1472,14 +1658,14 @@ test("context usage fits after the surfaces and preserves a filtered row for tex
     assert.equal(progress.length, room < markerSize ? 1 : 0);
     assert.ok(bytes(fitted) <= LIMITS.githubOutputBytes);
     const text = formatThemeResolve(fitted);
-    assert.match(text, /raised: header unknown, footer unknown, listing cards unknown, sections unknown, calls to action unknown/u);
+    assert.match(text, /raised: header unknown, footer unknown, listing cards unknown, place card unknown, place verdict unknown, save button unknown, folders unknown, sections unknown, calls to action unknown/u);
     assert.match(text, /omitted from the JSON output/u);
     assert.doesNotMatch(text, /taproot-site theme resolve --context <name>/u);
   }
 });
 
 test("unfiltered context usage counts omitted rows and offers the matching context-only command", () => {
-  const usedBy = { header: false, footer: false, listingCards: true, sections: null, ctas: null };
+  const usedBy = { header: false, footer: false, listingCards: true, placeCard: false, placeVerdict: false, saveButton: false, folders: null, sections: null, ctas: null };
   const short = { context: "cards", usedBy };
   const report = {
     scope: "site",
@@ -1525,6 +1711,23 @@ test("resolve says what uses a context-scoped warning only when the workspace ha
   assert.equal(unused.usedBy, null);
   assert.equal(unused.usedByNote, "no use found in this workspace");
   assert.match(formatThemeResolve(used.json), /Used by: 2 section/u);
+});
+
+test("a context used only by the place verdict counts as used in the inventory, the text and the warning (TR01473)", async (context) => {
+  const site = await collidingContextWorkspace(context);
+  await chromeWorkspace(site, { publishing: { placeVerdictContext: "highlight" } });
+  await addPageSources(site, { "index.pm.json": { type: "doc", content: [sectionNamed()] } });
+  const result = await resolveJson(site);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const row = result.json.contextUsage.contexts.find(({ context: name }) => name === "highlight");
+  assert.equal(row.usedBy.placeVerdict, true);
+  assert.deepEqual(
+    [row.usedBy.header, row.usedBy.footer, row.usedBy.listingCards, row.usedBy.placeCard, row.usedBy.saveButton],
+    [false, false, false, false, false],
+  );
+  assert.match(formatThemeResolve(result.json), /highlight: header no, footer no, listing cards no, place card no, place verdict yes, save button no/u);
+  const record = result.json.statusWarningPaints.find(({ warning }) => warning.includes("contexts.highlight: "));
+  assert.equal(record.usedBy.placeVerdict, true);
 });
 
 test("a context warning keeps its raw footer use when an unrelated footer field is invalid", async (context) => {
@@ -1727,6 +1930,9 @@ test("the verb asks for what theme push reads and nothing else, and is listed in
   for (const expected of [
     "--scheme <light|dark>",
     "--context <name>",
+    "--out <file.json>",
+    "cli.out_path_invalid",
+    "outFile",
     "--site",
     "--json",
     "theme.contrast_text_below_aa",
@@ -1861,4 +2067,501 @@ test("a footer heading color is measured over the heading fill, else over the fo
   const readable = await measure({ [FOOTER_HEADING_COLOR]: "--esp-color-text" });
   assert.ok(readable.pairs[0].ratio >= readable.pairs[0].required);
   assert.deepEqual(readable.warnings, []);
+});
+
+// --- theme resolve --out (TR01477) ---
+
+/** The theme whose full report overflows the output bound: 32 contexts and one very long component value. */
+async function busyThemeWorkspace(context) {
+  const width = `20.${"0".repeat(15_000)}rem`;
+  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
+    lightTheme.componentProperties = { "--esp-header-brand-logo-max-width": width };
+    for (let index = 0; index < 32; index += 1) {
+      lightTheme.contexts[`zone-${index}`] = {};
+      darkTheme.contexts[`zone-${index}`] = {};
+    }
+  });
+  await chromeWorkspace(site);
+  return site;
+}
+
+async function readReport(file) {
+  return JSON.parse(await readFile(file, "utf8"));
+}
+
+test("--out writes the complete report while stdout stays bounded and names the file", async (context) => {
+  const site = await busyThemeWorkspace(context);
+  const plain = await resolveJson(site);
+  assert.equal(plain.exitCode, 0, plain.stderr);
+  assert.ok(plain.json.omittedSurfaces.count > 0, "the plain report must overflow for this test to mean anything");
+
+  const file = path.join(site.root, "report.json");
+  const withOut = await resolveJson(site, ["--out", "report.json"]);
+  assert.equal(withOut.exitCode, 0, withOut.stderr);
+  assert.ok(Buffer.byteLength(withOut.stdout, "utf8") <= LIMITS.githubOutputBytes);
+  const saved = await readReport(file);
+  assert.deepEqual(withOut.json.outFile, { path: await realpath(file), bytes: (await readFile(file)).length });
+
+  const declared = ["light", "dark"].map((scheme) => [scheme, [null, ...Object.keys(site.settings[`${scheme}Theme`].contexts)]]);
+  for (const [scheme, contexts] of declared) {
+    const surfaces = saved.schemes.find((entry) => entry.scheme === scheme).surfaces;
+    assert.deepEqual(surfaces.map((surface) => surface.context).sort(), [...contexts].sort(), scheme);
+  }
+  assert.equal(saved.omittedSurfaces, undefined);
+  assert.equal(saved.omittedTokens, undefined);
+  assert.ok(Object.keys(saved.tokens).length > 0, "token paints are in the file");
+  assert.equal(saved.contextUsage.omitted, 0);
+  assert.equal(saved.contextUsage.contexts.length, Object.keys(site.settings.lightTheme.contexts).length);
+  assert.equal(saved.flags.truncated, undefined);
+  assert.equal(saved.outFile, undefined);
+});
+
+test("--out prints the same bounded report plus outFile, and the file holds the whole report, when it all fits", async (context) => {
+  const site = await workspace(context);
+  await chromeWorkspace(site);
+  const selection = ["--scheme", "light", "--context", "raised"];
+  const plain = await resolveJson(site, selection);
+  assert.equal(plain.exitCode, 0, plain.stderr);
+  assert.equal(plain.json.omittedSurfaces, undefined);
+
+  const withOut = await resolveJson(site, [...selection, "--out", "report.json"]);
+  assert.equal(withOut.exitCode, 0, withOut.stderr);
+  const { outFile, ...rest } = withOut.json;
+  assert.deepEqual(rest, plain.json);
+  assert.equal(typeof outFile.bytes, "number");
+  assert.deepEqual(await readReport(path.join(site.root, "report.json")), plain.json);
+
+  const plainText = await run(site, ["theme", "resolve", ...selection]);
+  const textWithOut = await run(site, ["theme", "resolve", ...selection, "--out", "report.json"]);
+  assert.equal(textWithOut.exitCode, 0, textWithOut.stderr);
+  const named = textWithOut.stdout.split("\n").filter((line) => line.startsWith("Wrote the complete report"));
+  assert.equal(named.length, 1);
+  assert.ok(named[0].includes(outFile.path) && named[0].includes(`${outFile.bytes} bytes`), named[0]);
+  assert.equal(textWithOut.stdout.split("\n").filter((line) => !line.startsWith("Wrote the complete report")).join("\n"), plainText.stdout);
+});
+
+test("--out lets a selection too large to print succeed with a compact summary that names the file", async (context) => {
+  const property = "--esp-header-brand-logo-max-width";
+  const width = `20.${"0".repeat(28_000)}rem`;
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.contexts.raised.componentProperties = { [property]: width };
+  });
+  await chromeWorkspace(site, { header: { context: "raised" }, footer: { context: "raised" } });
+  const selection = ["--scheme", "light", "--context", "raised"];
+  const refused = await resolveJson(site, selection);
+  assert.equal(refused.exitCode, 1, refused.stdout.slice(0, 300));
+  assert.equal(refused.json.error.code, "theme.resolve_surface_too_large");
+
+  const json = await resolveJson(site, [...selection, "--out", "report.json"]);
+  assert.equal(json.exitCode, 0, json.stdout.slice(0, 300));
+  assert.ok(Buffer.byteLength(json.stdout, "utf8") <= LIMITS.githubOutputBytes);
+  assert.deepEqual(json.json.schemes, []);
+  assert.ok(json.json.omittedSurfaces.items.some(({ scheme, context, reason }) =>
+    scheme === "light" && context === "raised" && reason === "surface_too_large"));
+  assert.equal(json.json.outFile.path, await realpath(path.join(site.root, "report.json")));
+  const saved = await readReport(path.join(site.root, "report.json"));
+  assert.equal(surfaceFor(saved, "light", "raised").componentProperties.find(({ name }) => name === property).authored, width);
+  assert.equal(saved.omittedSurfaces, undefined);
+
+  const text = await run(site, ["theme", "resolve", ...selection, "--out", "report.json"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /^Wrote the complete report \(\d+ bytes\) to .*report\.json\.$/mu);
+  assert.match(text.stdout, /^  light · context raised \[too large under the narrowest selectors\]$/mu);
+});
+
+/** A workspace with every kind of tracked JSON file the refusals guard, plus a sibling directory and links. */
+async function trackedFilesWorkspace(context) {
+  const site = await workspace(context);
+  await chromeWorkspace(site);
+  const workspaceDir = path.join(site.root, "site");
+  await mkdir(path.join(workspaceDir, "forms"), { recursive: true });
+  await writeFile(path.join(workspaceDir, "forms", "contact.json"), '{"form":"contact"}\n');
+  await writeFile(path.join(workspaceDir, "redirects.json"), '{"entries":[]}\n');
+  await writeFile(path.join(workspaceDir, "authors.json"), '{"authors":[]}\n');
+  await mkdir(path.join(workspaceDir, "marketing"), { recursive: true });
+  await writeFile(path.join(workspaceDir, "marketing", "campaigns.json"), '{"campaigns":[]}\n');
+  await writeFile(path.join(workspaceDir, "marketing", "placements.json"), '{"placements":[]}\n');
+  await mkdir(path.join(workspaceDir, "pages"), { recursive: true });
+  await writeFile(path.join(workspaceDir, "pages", "index.pm.json"), '{"type":"doc","content":[]}\n');
+  await mkdir(path.join(site.root, "directory.json"));
+  await mkdir(path.join(site.root, "real"));
+  await symlink(path.join(site.root, "real"), path.join(site.root, "linked"));
+  await link(path.join(workspaceDir, ".taproot-site-manifest.json"), path.join(site.root, "manifest-alias.json"));
+  return { ...site, workspaceDir };
+}
+
+async function snapshotFiles(root) {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const snapshot = {};
+  for (const entry of entries.filter((candidate) => candidate.isFile())) {
+    const file = path.join(entry.parentPath, entry.name);
+    snapshot[path.relative(root, file)] = await readFile(file, "utf8");
+  }
+  return snapshot;
+}
+
+const refusedOutPaths = [
+  ["a directory", "directory.json"],
+  ["a name that is not .json", "report.txt"],
+  ["the pull manifest", "site/.taproot-site-manifest.json"],
+  ["the media manifest", "site/.taproot-site-media.json"],
+  ["the CLI config", "taproot-site.json"],
+  ["a settings file", "site/settings/taproot-styles.json"],
+  ["the navigation document", "site/nav.json"],
+  ["the redirects document", "site/redirects.json"],
+  ["the authors document", "site/authors.json"],
+  ["the campaigns document", "site/marketing/campaigns.json"],
+  ["the placements document", "site/marketing/placements.json"],
+  ["an authored form", "site/forms/contact.json"],
+  ["a page source", "site/pages/index.pm.json"],
+  ["another name for a tracked file (a hard link)", "manifest-alias.json"],
+  ["a path through a symlinked directory", "linked/report.json"],
+  ["a directory that does not exist", "missing/report.json"],
+];
+for (const [name, target] of refusedOutPaths) {
+  test(`--out refuses ${name} and writes nothing`, async (context) => {
+    const site = await trackedFilesWorkspace(context);
+    const before = await snapshotFiles(site.root);
+    const result = await resolveJson(site, ["--out", target]);
+    assert.equal(result.exitCode, 2, result.stdout.slice(0, 300));
+    assert.equal(result.json.error.code, "cli.out_path_invalid");
+    assert.deepEqual(await snapshotFiles(site.root), before);
+  });
+}
+
+test("--out compares by file identity, so another spelling of a tracked file is refused", async (context) => {
+  const site = await trackedFilesWorkspace(context);
+  const manifest = path.join(site.workspaceDir, ".taproot-site-manifest.json");
+  const shouted = path.join(site.workspaceDir, ".TAPROOT-SITE-MANIFEST.json");
+  const caseInsensitive = await access(shouted).then(() => true, () => false);
+  if (!caseInsensitive) {
+    context.skip("This volume is case sensitive, so no other spelling names the same file.");
+    return;
+  }
+  const before = await readFile(manifest, "utf8");
+  const result = await resolveJson(site, ["--out", shouted]);
+  assert.equal(result.exitCode, 2, result.stdout.slice(0, 300));
+  assert.equal(result.json.error.code, "cli.out_path_invalid");
+  assert.equal(await readFile(manifest, "utf8"), before);
+});
+
+test("--out saves the pages it could not read even when no status warning names a context", async (context) => {
+  const site = await workspace(context);
+  await chromeWorkspace(site);
+  const badDecoration = { type: "doc", content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }] };
+  await addPageSources(
+    site,
+    { "bad.pm.json": badDecoration },
+    [{ file: "pages/bad.pm.json", title: "Bad", path: "bad", workspaceMode: "editable" }],
+  );
+
+  const result = await resolveJson(site, ["--out", "report.json"]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const saved = await readReport(path.join(site.root, "report.json"));
+  assert.equal(saved.statusWarningPaints, undefined);
+  assert.deepEqual(saved.contextUsageSkipped, {
+    items: [{ file: "pages/bad.pm.json", code: "content.attr_invalid" }],
+    total: 1,
+    truncated: false,
+  });
+});
+
+test("--out replaces an earlier report of its own and leaves no temporary file", async (context) => {
+  const site = await workspace(context);
+  const first = await resolveJson(site, ["--scheme", "light", "--context", "raised", "--out", "report.json"]);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const second = await resolveJson(site, ["--scheme", "dark", "--context", "raised", "--out", "report.json"]);
+  assert.equal(second.exitCode, 0, second.stderr);
+  const saved = await readReport(path.join(site.root, "report.json"));
+  assert.deepEqual(saved.schemes.map(({ scheme }) => scheme), ["dark"]);
+  assert.deepEqual((await readdir(site.root)).filter((name) => name.endsWith(".tmp")), []);
+});
+
+test("--out validates its argument as a usage fault before reading anything", async (context) => {
+  const site = await workspace(context);
+  for (const [extra, code] of [
+    [["--out"], "cli.out_path_invalid"],
+    [["--out", "--json"], "cli.out_path_invalid"],
+    [["--out", "report.txt"], "cli.out_path_invalid"],
+    [["--out", "a.json", "--out", "b.json"], "cli.duplicate_option"],
+  ]) {
+    const result = await resolveJson(site, extra);
+    assert.equal(result.exitCode, 2, JSON.stringify(extra));
+    assert.equal(result.json.error.code, code, JSON.stringify(extra));
+  }
+  assert.deepEqual((await readdir(site.root)).filter((name) => name.endsWith(".json")), ["taproot-site.json"]);
+});
+
+test("--out reports a write failure without leaving a partial file", { skip: process.getuid?.() === 0 }, async (context) => {
+  const site = await workspace(context);
+  const locked = path.join(site.root, "locked");
+  await mkdir(locked);
+  await chmod(locked, 0o500);
+  try {
+    const result = await resolveJson(site, ["--out", "locked/report.json"]);
+    assert.equal(result.exitCode, 1, result.stdout.slice(0, 300));
+    assert.equal(result.json.error.code, "cli.out_unwritable");
+    assert.deepEqual(await readdir(locked), []);
+  } finally {
+    await chmod(locked, 0o700);
+  }
+});
+
+/** The listing a workspace report counts pages from: a home page of many `highlight` sections and many unreadable pages. */
+async function crowdedUsageWorkspace(context, { sections, unreadable }) {
+  const site = await collidingContextWorkspace(context);
+  await chromeWorkspace(site);
+  const bad = { type: "doc", content: [{ type: "section", attrs: { decoration: { image: "x", repeat: "sideways" } }, content: [{ type: "paragraph" }] }] };
+  const badNames = Array.from({ length: unreadable }, (_, index) => `bad-${String(index).padStart(2, "0")}.pm.json`);
+  await addPageSources(
+    site,
+    {
+      "index.pm.json": { type: "doc", content: Array.from({ length: sections }, () => sectionNamed("highlight")) },
+      ...Object.fromEntries(badNames.map((name) => [name, bad])),
+    },
+    badNames.map((name) => ({ file: `pages/${name}`, title: name, path: name.replace(".pm.json", ""), workspaceMode: "editable" })),
+  );
+  return site;
+}
+
+test("--out keeps the uses and skipped pages the printed report cuts at twenty", async (context) => {
+  const site = await crowdedUsageWorkspace(context, { sections: 25, unreadable: 25 });
+  const selection = ["--scheme", "light", "--context", "highlight"];
+  const printed = await resolveJson(site, [...selection, "--out", "report.json"]);
+  assert.equal(printed.exitCode, 0, printed.stderr);
+  const plain = await resolveJson(site, selection);
+  const { outFile: _file, ...bounded } = printed.json;
+  assert.deepEqual(bounded, plain.json);
+
+  const record = (json) => json.statusWarningPaints.find(({ warning }) => warning.includes("contexts.highlight: "));
+  assert.equal(record(printed.json).usedIn.items.length, 20);
+  assert.deepEqual([record(printed.json).usedIn.total, record(printed.json).usedIn.truncated], [25, true]);
+  assert.equal(printed.json.contextUsageSkipped.items.length, 20);
+  assert.deepEqual([printed.json.contextUsageSkipped.total, printed.json.contextUsageSkipped.truncated], [25, true]);
+
+  const saved = await readReport(path.join(site.root, "report.json"));
+  assert.equal(record(saved).usedIn.items.length, 25);
+  assert.deepEqual([record(saved).usedIn.total, record(saved).usedIn.truncated], [25, false]);
+  assert.deepEqual(record(saved).usedIn.items.map(({ position }) => position), Array.from({ length: 25 }, (_, index) => index + 1));
+  assert.equal(saved.contextUsageSkipped.items.length, 25);
+  assert.deepEqual([saved.contextUsageSkipped.total, saved.contextUsageSkipped.truncated], [25, false]);
+});
+
+test("--out keeps the status paint records the printed report cuts at twelve", async (context) => {
+  const site = await collidingContextWorkspace(context, ({ lightTheme, darkTheme }) => {
+    for (const theme of [lightTheme, darkTheme]) {
+      for (let index = 0; index < 8; index += 1) {
+        theme.contexts[`zone-${index}`] = { canvas: "anchor:brand", ink: "primary", action: "anchor:gold" };
+      }
+    }
+  });
+  await chromeWorkspace(site);
+  const printed = await resolveJson(site, ["--out", "report.json"]);
+  assert.equal(printed.exitCode, 0, printed.stderr);
+  assert.ok(Buffer.byteLength(printed.stdout, "utf8") <= LIMITS.githubOutputBytes);
+  assert.equal(printed.json.statusWarningPaints.length, 12);
+  assert.equal(printed.json.statusWarningPaintsOmitted, 8);
+
+  const saved = await readReport(path.join(site.root, "report.json"));
+  assert.equal(saved.statusWarningPaints.length, 20);
+  assert.equal(saved.statusWarningPaintsOmitted, undefined);
+  assert.deepEqual(saved.statusWarningPaints.slice(0, 12).map(({ warning, family }) => [warning, family]),
+    printed.json.statusWarningPaints.map(({ warning, family }) => [warning, family]));
+});
+
+test("--out keeps the skipped navigation links the printed report cuts at fifty", async (context) => {
+  const site = await workspace(context);
+  const { navItems } = await chromeWorkspace(site);
+  const manifestPath = path.join(site.root, "site", ".taproot-site-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const target = navItems.find((item) => item.kind === "NAV_ITEM_KIND_PAGE");
+  manifest.pages.find((page) => page.resourceId === target.resourceId).status = "PAGE_STATUS_DRAFT";
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const navPath = path.join(site.root, "site", "nav.json");
+  const navigation = JSON.parse(await readFile(navPath, "utf8"));
+  navigation.navItems = Array.from({ length: 60 }, (_, index) => ({
+    ...target, id: `eeeeeeee-0000-4000-8000-${String(index).padStart(12, "0")}`, children: [],
+  }));
+  await writeFile(navPath, JSON.stringify(navigation));
+
+  const printed = await resolveJson(site, ["--out", "report.json"]);
+  assert.equal(printed.exitCode, 0, printed.stderr);
+  assert.ok(printed.json.skippedNavigationLinks.count >= 60);
+  assert.equal(printed.json.skippedNavigationLinks.truncated, true);
+  assert.ok(printed.json.skippedNavigationLinks.items.length < 50);
+
+  const saved = await readReport(path.join(site.root, "report.json"));
+  assert.equal(saved.skippedNavigationLinks.items.length, saved.skippedNavigationLinks.count);
+  assert.equal(saved.skippedNavigationLinks.truncated, undefined);
+  assert.ok(saved.skippedNavigationLinks.count >= 60);
+});
+
+test("--out with --site writes the site's complete report and a refusal reads nothing from the site", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.tones["ember-deep"] = 0.6;
+  });
+  const { headerSettings, sitePublishingPreferences } = await chromeWorkspace(site);
+  const presentation = {
+    siteId: site.siteId,
+    revision: "c".repeat(64),
+    styleSettings: {
+      ...site.settings,
+      lightTheme: encodeTheme(site.settings.lightTheme),
+      darkTheme: encodeTheme(site.settings.darkTheme),
+    },
+    headerSettings,
+    sitePublishingPreferences,
+  };
+  const reads = [];
+  const handlers = { "theme resolve": (invocation) => themeResolve({
+    ...invocation,
+    resolvedSession: {
+      siteId: site.siteId,
+      surface: SURFACE_STANDARD,
+      onProgress: () => {},
+      client: { async request(resource) { reads.push(resource); return presentation; } },
+    },
+  }) };
+  await mkdir(path.join(site.root, "directory.json"));
+  const refused = await resolveJson(site, ["--site", "--out", "directory.json"], { handlers });
+  assert.equal(refused.exitCode, 2, refused.stdout.slice(0, 300));
+  assert.equal(refused.json.error.code, "cli.out_path_invalid");
+  assert.deepEqual(reads, []);
+
+  const written = await resolveJson(site, ["--site", "--out", "site-report.json"], { handlers });
+  assert.equal(written.exitCode, 0, written.stderr);
+  assert.equal(written.json.source, "site");
+  const saved = await readReport(path.join(site.root, "site-report.json"));
+  assert.equal(saved.source, "site");
+  assert.equal(saved.omittedSurfaces, undefined);
+  assert.ok(reads.length > 0);
+});
+
+// TR01476: a theme lowers a paired ink's APCA target, and the report measures against what the page was fitted to.
+test("resolve reports a lowered contrast target against the declared Lc and says where it came from", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.contrastTargets = { typeCaption: 60 };
+    // A context that declares the table default takes the pair back to it.
+    lightTheme.contexts.inverted.contrastTargets = { typeCaption: 90, link: 60 };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+  const pair = (context, token) => surfaceFor(json, "light", context).pairs.find((entry) => entry.token === token);
+
+  const root = pair(null, "typeCaption");
+  assert.equal(root.apcaTarget, 60);
+  assert.equal(root.targetFrom, "theme");
+  assert.equal(root.apcaMet, true);
+  // The 4.5:1 floor of the pair's default tier still applies to a lowered target.
+  assert.equal(root.required, 4.5);
+  // Nothing declared: Espalier's default, and no targetFrom.
+  const untouched = pair(null, "text");
+  assert.equal(untouched.apcaTarget, 75);
+  assert.equal("targetFrom" in untouched, false);
+  // A context's declaration wins, and one equal to the default reports the default with no source.
+  const reset = pair("inverted", "typeCaption");
+  assert.equal(reset.apcaTarget, 90);
+  assert.equal("targetFrom" in reset, false);
+  const lowered = pair("inverted", "link");
+  assert.equal(lowered.apcaTarget, 60);
+  assert.equal(lowered.targetFrom, "context");
+  assert.equal(json.contrast.belowApca, [...json.schemes.flatMap((entry) => entry.surfaces)]
+    .flatMap((surface) => surface.pairs).filter((entry) => !entry.apcaMet).length);
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "light"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /typeCaption\s+background\s+\S+\s+4\.5:1\s+Lc \d+(?:\.\d)?\/60\s+ok \(target lowered by theme\)/u);
+  assert.match(text.stdout, /link\s+background\s+\S+\s+4\.5:1\s+Lc \d+(?:\.\d)?\/60\s+ok \(target lowered by context\)/u);
+});
+
+test("resolve reports a lowered target a mid-tone surface still misses, while WCAG AA passes", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.lightness.surface = 0.65;
+    lightTheme.contrastTargets = { typeCaption: 60 };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+  const pair = surfaceFor(json, "light").pairs.find((entry) => entry.token === "typeCaption" && entry.background === "background");
+  assert.equal(pair.aa, true);
+  assert.equal(pair.apcaTarget, 60);
+  assert.ok(pair.apcaLc < 60, `the fitted caption must miss the lowered target, got Lc ${pair.apcaLc}`);
+  assert.equal(pair.apcaMet, false);
+  assert.equal(pair.targetFrom, "theme");
+  // belowApca counts each pair against its own effective target.
+  assert.equal(json.contrast.belowApca, [...json.schemes.flatMap((entry) => entry.surfaces)]
+    .flatMap((surface) => surface.pairs).filter((entry) => !entry.apcaMet).length);
+
+  const text = await run(site, ["theme", "resolve", "--scheme", "light"]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.match(text.stdout, /typeCaption\s+background\s+\S+\s+\S+:1\s+Lc \d+(?:\.\d)?\/60\s+APCA below target \(target lowered by theme\)/u);
+});
+
+test("the text table says when WCAG passes and the APCA target is missed", () => {
+  const pair = { token: "typeCaption", background: "background", ratio: 5, required: 4.5, aa: true, apcaLc: 58.2, apcaTarget: 60 };
+  const result = {
+    source: "workspace",
+    schemes: [{ scheme: "light", surfaces: [{ context: null, tokens: [], pairs: [
+      { ...pair, apcaMet: false, targetFrom: "theme" },
+      { ...pair, token: "text", apcaTarget: 75, apcaMet: false },
+      { ...pair, token: "link", apcaLc: 60.4, apcaMet: true, targetFrom: "context" },
+    ], componentProperties: [] }] }],
+    contrast: { pairs: 3, belowAa: 0 },
+    flags: { items: [] },
+  };
+  const lines = formatThemeResolve(result).split("\n");
+  assert.match(lines.find((line) => line.includes("typeCaption")), /Lc 58\.2\/60\s+APCA below target \(target lowered by theme\)$/u);
+  assert.match(lines.find((line) => line.trimStart().startsWith("text ")), /Lc 58\.2\/75\s+APCA below target$/u);
+  assert.match(lines.find((line) => line.trimStart().startsWith("link ")), /Lc 60\.4\/60\s+ok \(target lowered by context\)$/u);
+});
+
+test("a fitted footer ink carries the target the footer context lowered", { skip: !hasFittedFooter }, async (context) => {
+  const site = await workspace(context, (settings) => {
+    const footer = pinPeachFooterLink(settings);
+    footer.contrastTargets = { link: 60 };
+    // The footer's ink is also fitted for the dark scheme's own footer context.
+  });
+  await chromeWorkspace(site, { footer: { context: "footer" } });
+  const { exitCode, json, stderr } = await resolveJson(site, PEACH_FOOTER_SCOPE);
+  assert.equal(exitCode, 0, stderr);
+  const ink = surfaceFor(json, "light", "footer").footerInks.find(({ token }) => token === "link");
+  assert.equal(ink.targetLc, 60);
+  assert.equal(ink.targetFrom, "context");
+  const human = await run(site, ["theme", "resolve", ...PEACH_FOOTER_SCOPE]);
+  assert.match(human.stdout, /footer link requested L .* Target Lc 60 \(lowered by context\)\./u);
+
+  // A footer context that sets the root's lowered target back to the default reports no source.
+  const reset = await workspace(context, (settings) => {
+    settings.lightTheme.contrastTargets = { link: 60 };
+    pinPeachFooterLink(settings).contrastTargets = { link: 75 };
+  });
+  await chromeWorkspace(reset, { footer: { context: "footer" } });
+  const back = await resolveJson(reset, PEACH_FOOTER_SCOPE);
+  assert.equal(back.exitCode, 0, back.stderr);
+  const restored = surfaceFor(back.json, "light", "footer").footerInks.find(({ token }) => token === "link");
+  assert.equal(restored.targetLc, 75);
+  assert.equal("targetFrom" in restored, false);
+});
+
+test("the text report shows the label ink and every further ink fitted to a breadcrumb fill", async (context) => {
+  const site = await workspace(context, ({ lightTheme }) => {
+    lightTheme.componentProperties = { ...lightTheme.componentProperties, "--esp-breadcrumb-background": "--esp-color-layer-2" };
+  });
+  const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light"]);
+  assert.equal(exitCode, 0, stderr);
+  const row = surfaceFor(json, "light").componentProperties.find(({ name }) => name === "--esp-breadcrumb-background");
+  assert.ok(row.ink);
+  assert.equal(row.inks.length, 1);
+  const text = await run(site, ["theme", "resolve", "--scheme", "light"]);
+  const lines = text.stdout.split("\n");
+  const start = lines.findIndex((line) => line.trim() === "--esp-breadcrumb-background");
+  const block = lines.slice(start, start + 6).join("\n");
+  assert.match(block, /Label ink Lc [\d.]+ → [\d.]+ \(target 75\) on this fill/u);
+  assert.match(block, /Ink breadcrumb-current-ink Lc [\d.]+ → [\d.]+ \(target 60\) on this fill/u);
+  // A fill with a single ink prints exactly what it did before.
+  const single = formatThemeResolve({ ...json, schemes: [{ scheme: "light", surfaces: [{
+    ...surfaceFor(json, "light"),
+    componentProperties: [{ ...row, inks: undefined }],
+  }] }] });
+  assert.equal((single.match(/Label ink /gu) ?? []).length, 1);
+  assert.equal(single.includes("Ink breadcrumb-current-ink"), false);
 });

@@ -138,9 +138,11 @@ test("both font help shapes show only the requested upright and weight axes", as
     const { fonts } = JSON.parse(await help(...topic, "--json"));
     const text = await help(...topic);
     assert.deepEqual(fonts.fixedValues, getFontCatalogReference(category).fixedValues);
-    assertFixedValues(text, fonts.fixedValues, ["fonts.requestedAxes"]);
+    assertFixedValues(text, fonts.fixedValues, ["fonts.requestedAxes", "fonts.requestedAxesOpticalSize"]);
     assert.match(text, /only ital \(at 0, the upright face\) and wght \(at the font field's configured weight\)/u);
-    assert.match(text, /never requests opsz, SOFT or WONK/u);
+    assert.match(text, /Publish never requests\s+SOFT, WONK, wdth or slnt/u);
+    assert.match(text, /opsz over the family's whole range/u);
+    assert.match(text, /larger file than the static face/u);
     // Espalier 7.7.0 adds the body family's bold face to every publish (TR01421).
     assert.match(text, /bold\s+companion\s+for\s+the\s+body\s+family\s+when\s+the\s+family\s+has\s+a\s+heavier\s+upright\s+face/u);
     assert.match(text, /ABeeZee,\s+still\s+renders\s+synthesized\s+bold/u);
@@ -190,4 +192,54 @@ test("recipe help matches the card's markup, Espalier's esp-info default and the
   assert.match(recipe, /border-block-start: .* dotted /u);
   assert.equal(tokenReach.find(({ label }) => label === "recipe tag badge border")?.token, "--esp-color-border");
   assert.ok(!tokenReach.some(({ label }) => /tag pill/u.test(label)));
+});
+
+test("help fonts marks exactly the families whose catalog entry lists the optical-size axis (TR01476)", async () => {
+  const catalog = JSON.parse(await readFile(
+    new URL("../node_modules/@taprootio/espalier/css/fonts/font-definitions.json", import.meta.url), "utf8"));
+  const expected = new Map(catalog.filter(({ axes }) => axes?.some(({ tag }) => tag === "opsz"))
+    .map(({ family, axes }) => [family, axes.find(({ tag }) => tag === "opsz")]));
+  assert.ok(expected.size > 0);
+  const marked = new Map();
+  for (const category of getFontCatalogReference().categories.map((entry) => entry.category)) {
+    const { fonts } = JSON.parse(await help("fonts", category, "--json"));
+    for (const entry of fonts.families) if (entry.opticalSize !== undefined) marked.set(entry.family, entry.opticalSize);
+  }
+  assert.deepEqual([...marked.keys()].sort(), [...expected.keys()].sort());
+  for (const [family, { min, max }] of expected) assert.deepEqual(marked.get(family), { min, max }, family);
+  const serif = await help("fonts", "serif");
+  assert.match(serif, /Fraunces\s+[\d ]+\[optical size 9\.\.144\]/u);
+});
+
+test("help fonts states the single-face rule with Young Serif and the not-400 exception Buda (TR01485)", async () => {
+  const text = await help("fonts");
+  assert.match(text, /700 for headings, brand and menu and 400 for body and monospace/u);
+  assert.match(text, /Young Serif lists only regular \(400\)[^.]*fontWeightHeadings is normal/u);
+  assert.match(text, /Buda has only 300, so its failing field is set to 300/u);
+  const { fonts: display } = JSON.parse(await help("fonts", "display", "--json"));
+  assert.deepEqual(display.families.find(({ family }) => family === "Buda")?.weights, [300]);
+  const serif = JSON.parse(await help("fonts", "serif", "--json")).fonts.families;
+  assert.deepEqual(serif.find(({ family }) => family === "Young Serif")?.weights, [400]);
+});
+
+test("the checked-in single-weight families are the catalog's, by the diagnostic's lookup and by help fonts (TR01485)", async () => {
+  const fixture = JSON.parse(await readFile(new URL("./fixtures/single-weight-font-families.json", import.meta.url), "utf8"));
+  // theme-proposals.js reads these profiles to decide which weights a family has.
+  const { default: profiles } = await import("@taprootio/espalier/css/fonts/font-fallback-profiles.json", { with: { type: "json" } });
+  const fromProfiles = {};
+  for (const [family, faces] of Object.entries(profiles.profiles)) {
+    const upright = Object.keys(faces).filter((weight) => /^\d+$/u.test(weight));
+    if (upright.length === 1) fromProfiles[family] = Number(upright[0]);
+  }
+  assert.deepEqual(fromProfiles, fixture.families);
+
+  const fromHelp = {};
+  for (const category of getFontCatalogReference().categories.map((entry) => entry.category)) {
+    for (const { family, weights } of JSON.parse(await help("fonts", category, "--json")).fonts.families) {
+      if (weights.length === 1) fromHelp[family] = weights[0];
+    }
+  }
+  assert.deepEqual(fromHelp, fixture.families);
+  assert.equal(fixture.families["Young Serif"], 400);
+  assert.equal(fixture.families.Buda, 300);
 });

@@ -16,6 +16,7 @@ import {
   EXTERNAL_WRITES_SETTING_LOCATION,
   GRPC_NOT_FOUND,
   HEX_DIGEST,
+  AUTHORING_PREVIEW_REVISIONS,
   HTTP_NOT_FOUND,
   LIMITS,
   REFUSAL_CAPABILITY_MISSING,
@@ -140,6 +141,9 @@ export const DEPLOYMENT_REQUEST_OUTCOMES = Object.freeze([
   DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED,
 ]);
 
+export const IMAGE_TYPE_PNG = "IMAGE_TYPE_PNG";
+export const IMAGE_TYPE_WEBP = "IMAGE_TYPE_WEBP";
+
 export const IMAGE_PROCESSING_STATE_UNKNOWN = "IMAGE_PROCESSING_STATE_UNKNOWN";
 export const IMAGE_PROCESSING_STATE_COMPLETE = "IMAGE_PROCESSING_STATE_COMPLETE";
 export const IMAGE_PROCESSING_STATE_FAILED = "IMAGE_PROCESSING_STATE_FAILED";
@@ -203,7 +207,7 @@ const AUTHORING_PREVIEW_FIELDS = Object.freeze({
 const AUTHORING_PREVIEW_FIELD_ERRORS = Object.freeze({
   [AUTHORING_PREVIEW_FIELDS.draft]: [
     "preview.no_draft",
-    "The requested page does not have a persisted draft to preview.",
+    "The requested page has no draft, approved or published revision to preview.",
   ],
   [AUTHORING_PREVIEW_FIELDS.staging]: [
     "preview.staging_unavailable",
@@ -240,7 +244,7 @@ const CANONICAL_HOST =
 const CANONICAL_HANDOFF = /^[A-Za-z0-9_-]{43}$/u;
 const AUTHORING_PREVIEW_PATH_PREFIX = "/_taproot/preview/pages";
 const AUTHORING_PREVIEW_LIFETIME_MILLISECONDS = 60 * 60_000;
-const AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS = 2 * 60_000;
+export const AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS = 2 * 60_000;
 const AUTHORING_PREVIEW_CLOCK_SKEW_MILLISECONDS = 5 * 60_000;
 
 const MAXIMUM_LIST_REQUESTS = 200;
@@ -328,6 +332,7 @@ function equalPreviewIdentity(actual, expected) {
     && actual.capturedAtMilliseconds === expected.capturedAtMilliseconds
     && actual.expiresAtMilliseconds === expected.expiresAtMilliseconds
     && actual.draftRevision === expected.draftRevision
+    && actual.revision === expected.revision
     && actual.stagingHost === expected.stagingHost
     && actual.graphOnly === expected.graphOnly;
 }
@@ -898,6 +903,21 @@ export function translateAuthorRefusal(error, file) {
 }
 
 /**
+ * Gives the site's refusal of a folder's card colors the stable code a stale workspace meets (TR01474): the themes it
+ * was pushed against may have lost the context since the workspace read them. The site's own wording stays.
+ */
+export function translateCardContextRefusal(error, file) {
+  if (!(error instanceof ApiError) || !error.hasField("CardContext")) return error;
+  const fallback = "The card colors must be a color context declared in both theme schemes.";
+  const detail = sanitizeDiagnostic(error.descriptionFor("CardContext") ?? fallback, fallback);
+  return new SiteAuthoringError(
+    "settings.context_unknown",
+    `'${file}': ${detail} Run 'taproot-site pull' to read the site's themes, then name a context both declare or set cardContext to an empty string.`,
+    { field: file },
+  );
+}
+
+/**
  * Reads who a page can be credited to: the site's authors without an account
  * and the members who can create pages (TR01196).
  */
@@ -1265,6 +1285,8 @@ export function normalizeImage(value) {
       "image processing state",
     ),
     uploadedName: text(image.uploadedName),
+    // Empty when the read does not report it, so a caller refuses only a type it knows is wrong.
+    imageType: text(image.imageType),
   };
 }
 
@@ -1431,6 +1453,14 @@ export async function listPlaceCategories(client) {
     .filter((name) => name !== "");
 }
 
+function imageListQuery(imageIds, libraryOnly, pageToken) {
+  // Asking by id reads exactly those images, whatever their purpose. The library lists the
+  // owner's own images only, so a copied embed poster is never in it.
+  return imageIds.length > 0
+    ? query([["imageIds", imageIds], ["libraryOnly", libraryOnly || undefined]])
+    : query([["pageSize", LIST_PAGE_SIZE], ["pageToken", pageToken]]);
+}
+
 /**
  * Processing is observed through `ListSiteImages`; `GetImageById` is
  * session-only under TR00602's read list, so a key-authorized client watches
@@ -1438,7 +1468,8 @@ export async function listPlaceCategories(client) {
  *
  * `imageIds` (at most 100) reads exactly those images instead of the library, in any
  * purpose: the way to watch an image the library never lists, such as the embed
- * poster the server copied for a push.
+ * poster the server copied for a push. `libraryOnly` narrows that read to the library's own images, so a poster
+ * is absent (TR01479).
  *
  * `requestOptions` carries a poller's `{ deadline, now }` into *every* page of
  * the listing. Without it a single read of a large library could spend far more
@@ -1446,16 +1477,12 @@ export async function listPlaceCategories(client) {
  * requests, each with its own request timeout and retry budget — and the
  * deadline would only be noticed once the read finally returned.
  */
-export async function listSiteImages(client, siteId, requestOptions = {}, { imageIds = [] } = {}) {
+export async function listSiteImages(client, siteId, requestOptions = {}, { imageIds = [], libraryOnly = false } = {}) {
   const images = [];
   let pageToken = "";
   let summary = { totalImages: 0, processingImages: 0 };
   for (let request = 0; request < MAXIMUM_LIST_REQUESTS; request += 1) {
-    // Asking by id reads exactly those images, whatever their purpose. The library lists the
-    // owner's own images only, so a copied embed poster is never in it.
-    const search = imageIds.length > 0
-      ? query([["imageIds", imageIds]])
-      : query([["pageSize", LIST_PAGE_SIZE], ["pageToken", pageToken]]);
+    const search = imageListQuery(imageIds, libraryOnly, pageToken);
     const response = requireObject(
       await client.request(sitePath(siteId, `images${search}`), requestOptions),
       "api.image_contract",
@@ -1839,35 +1866,10 @@ export function describePageEstimate(estimate) {
 export const STAGING_HOSTING_SETUP_GUIDANCE = "Activate a staging hostname in the site's Settings under License & domain. "
   + "For a local Taproot stack, check the stack's staging hostname setup.";
 
-export async function getStagingPreviewStatus(client, siteId) {
-  const response = requireObject(
-    await client.request(sitePath(siteId, "staging-preview/status")),
-    "api.staging_preview_contract",
-    "staging preview status",
-  );
-  const ready = response.ready === undefined ? false : response.ready;
-  const deploymentId = response.currentAcknowledgedStagingDeploymentId ?? "";
-  if (
-    response.siteId !== siteId || typeof ready !== "boolean"
-    || (response.hasStagedRelease !== undefined && typeof response.hasStagedRelease !== "boolean")
-    || (deploymentId !== "" && !isCanonicalUuid(deploymentId))
-    || (response.suggestAuthoringPromotionRetry !== undefined && typeof response.suggestAuthoringPromotionRetry !== "boolean")
-  ) {
-    throw new SiteAuthoringError(
-      "api.staging_preview_contract",
-      "Taproot returned an invalid staging preview status response.",
-    );
-  }
-  const releaseStatus = {
-    ...(response.hasStagedRelease === undefined ? {} : { hasStagedRelease: response.hasStagedRelease }),
-    ...(deploymentId === "" ? {} : { currentAcknowledgedStagingDeploymentId: deploymentId }),
-    ...(response.suggestAuthoringPromotionRetry === true ? { suggestAuthoringPromotionRetry: true } : {}),
-  };
-  if (!ready) return { ready: false, stagingUrl: "", ...releaseStatus };
-
+function normalizeStagingPreviewUrl(value) {
   let url;
   try {
-    url = new URL(response.stagingUrl);
+    url = new URL(value);
   } catch {
     throw new SiteAuthoringError(
       "api.staging_preview_contract",
@@ -1891,7 +1893,44 @@ export async function getStagingPreviewStatus(client, siteId) {
       { field: "stagingUrl" },
     );
   }
-  return { ready: true, stagingUrl: `https://${url.hostname}/`, ...releaseStatus };
+  return `https://${url.hostname}/`;
+}
+
+export async function getStagingPreviewStatus(client, siteId) {
+  const response = requireObject(
+    await client.request(sitePath(siteId, "staging-preview/status")),
+    "api.staging_preview_contract",
+    "staging preview status",
+  );
+  const ready = response.ready === undefined ? false : response.ready;
+  const deploymentId = response.currentAcknowledgedStagingDeploymentId ?? "";
+  if (
+    response.siteId !== siteId || typeof ready !== "boolean"
+    || (response.hasStagedRelease !== undefined && typeof response.hasStagedRelease !== "boolean")
+    || (deploymentId !== "" && !isCanonicalUuid(deploymentId))
+    || (response.suggestAuthoringPromotionRetry !== undefined && typeof response.suggestAuthoringPromotionRetry !== "boolean")
+    || (response.stagingPointerPending !== undefined && typeof response.stagingPointerPending !== "boolean")
+  ) {
+    throw new SiteAuthoringError(
+      "api.staging_preview_contract",
+      "Taproot returned an invalid staging preview status response.",
+    );
+  }
+  // Both fields are absent from an older server, and the acknowledgement time is also absent while a pointer is
+  // pending or none was ever acknowledged (TR01485 F11).
+  const acknowledgedAt = response.currentAcknowledgedStagingAt === undefined
+    ? undefined
+    : requireCanonicalTimestamp(response.currentAcknowledgedStagingAt, "api.staging_preview_contract", "currentAcknowledgedStagingAt");
+  const releaseStatus = {
+    ...(response.hasStagedRelease === undefined ? {} : { hasStagedRelease: response.hasStagedRelease }),
+    ...(deploymentId === "" ? {} : { currentAcknowledgedStagingDeploymentId: deploymentId }),
+    ...(acknowledgedAt === undefined ? {} : { currentAcknowledgedStagingAt: acknowledgedAt.value }),
+    ...(response.stagingPointerPending === undefined ? {} : { stagingPointerPending: response.stagingPointerPending }),
+    ...(response.suggestAuthoringPromotionRetry === true ? { suggestAuthoringPromotionRetry: true } : {}),
+  };
+  if (!ready) return { ready: false, stagingUrl: "", ...releaseStatus };
+
+  return { ready: true, stagingUrl: normalizeStagingPreviewUrl(response.stagingUrl), ...releaseStatus };
 }
 
 // The server accepts 2048, but the edge appends a check parameter before its own 2048 test.
@@ -2331,6 +2370,19 @@ async function awaitDeployment(client, { siteId, deploymentId, environment, onPr
   });
 }
 
+function normalizeAuthoringPreviewRevision(value) {
+  // proto3 omits an empty string, and every snapshot made before TR01477 was draft-backed.
+  const revision = (value ?? "") === "" ? "draft" : value;
+  if (!AUTHORING_PREVIEW_REVISIONS.includes(revision)) {
+    throw new SiteAuthoringError(
+      "preview.status_contract",
+      "Taproot returned an unsupported authoring-preview revision.",
+      { field: "revision" },
+    );
+  }
+  return revision;
+}
+
 /**
  * The preview API is capability-adjacent: every identity and lifetime returned
  * by it is checked before the CLI will mint or emit a browser URL. In
@@ -2418,6 +2470,7 @@ export function normalizeAuthoringPreview(value, expected = {}) {
       { field: "failureCode", status },
     );
   }
+  const revision = normalizeAuthoringPreviewRevision(preview.revision);
   const graphOnly = preview.graphOnly === true;
   if (expected.graphOnly !== undefined && graphOnly !== expected.graphOnly) {
     throw new SiteAuthoringError("preview.status_contract", "Taproot returned a different authoring preview mode.", { field: "graphOnly" });
@@ -2451,6 +2504,7 @@ export function normalizeAuthoringPreview(value, expected = {}) {
     expiresAt: expiresAt.value,
     expiresAtMilliseconds: expiresAt.milliseconds,
     draftRevision: preview.draftRevision,
+    revision,
     failureCode,
     ...(graphOnly
       ? { graphOnly: true, ...(structuredData === undefined ? {} : { structuredData, structuredDataDiagnostics }) }

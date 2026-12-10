@@ -142,8 +142,8 @@ test("context usage projects complete, partial and unavailable workspace invento
     scope: "workspace",
     status: "complete",
     contexts: [
-      { context: "band", usedBy: { header: true, footer: false, listingCards: true, sections: 0, ctas: 0 } },
-      { context: "empty", usedBy: { header: false, footer: false, listingCards: false, sections: 0, ctas: 0 } },
+      { context: "band", usedBy: { header: true, footer: false, listingCards: true, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 0, ctas: 0 } },
+      { context: "empty", usedBy: { header: false, footer: false, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 0, ctas: 0 } },
     ],
     omitted: 0,
   });
@@ -168,39 +168,39 @@ test("context usage projects complete, partial and unavailable workspace invento
     status: "unavailable",
     reason: "workspace.name_unsupported",
     contexts: complete.contexts.map(({ context, usedBy }) =>
-      ({ context, usedBy: { ...usedBy, sections: null, ctas: null } })),
+      ({ context, usedBy: { ...usedBy, folders: null, sections: null, ctas: null } })),
   });
 });
 
 for (const { label, header, publishing, expected } of [
   {
     label: "absent settings groups",
-    expected: { header: null, footer: null, listingCards: null },
+    expected: { header: null, footer: null, listingCards: null, placeCard: null, placeVerdict: null, saveButton: null },
   },
   {
     label: "verified fields with default values",
     header: {},
     publishing: { footerSettings: {} },
-    expected: { header: false, footer: false, listingCards: false },
+    expected: { header: false, footer: false, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false },
   },
   {
     label: "malformed context and footer flag alongside a valid listing context",
     header: { context: 4 },
     publishing: { footerSettings: { enabled: "true", context: "band" }, listingCardContext: "band" },
-    expected: { header: null, footer: null, listingCards: true },
+    expected: { header: null, footer: null, listingCards: true, placeCard: false, placeVerdict: false, saveButton: false },
   },
   {
     label: "an undeclared listing context and malformed footer context alongside a valid header",
     header: { context: "band" },
     publishing: { footerSettings: { enabled: true, context: null }, listingCardContext: "undeclared" },
-    expected: { header: true, footer: null, listingCards: null },
+    expected: { header: true, footer: null, listingCards: null, placeCard: false, placeVerdict: false, saveButton: false },
   },
 ]) {
   test(`context usage resolves ${label} independently`, () => {
     const contexts = new Set(["band"]);
     const settings = contextUsageSettings({ header, publishing }, contexts);
     const report = projectContextUsage({ scope: "site", contexts, settings });
-    assert.deepEqual(report.contexts[0].usedBy, { ...expected, sections: null, ctas: null });
+    assert.deepEqual(report.contexts[0].usedBy, { ...expected, folders: null, sections: null, ctas: null });
   });
 }
 

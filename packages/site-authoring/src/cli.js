@@ -8,6 +8,7 @@ import {
   CLI_UPGRADE_COMMAND,
   CLI_VERSION,
   DEFAULT_LOGIN_KEY_NAME,
+  DEPLOY_SELECTION_CHECK,
   DEPLOY_TARGET_PRODUCTION,
   DEPLOY_TARGET_RESET_STAGING,
   LIMITS,
@@ -80,6 +81,7 @@ import {
   asSiteAuthoringError,
   hasAsciiControl,
   isCanonicalUuid,
+  normalizePreviewRecoveries,
   normalizePreviewRecovery,
   SiteAuthoringError,
 } from "./errors.js";
@@ -94,13 +96,18 @@ import {
   getPageTypeReference,
   getSectionsReference,
   getSettingsReference,
+  getThemeComponentReference,
+  getThemeIndexReference,
   getThemeReference,
   getTokenReference,
   getWorkflowReference,
   listComponentTypeReferences,
   listDesignBlueprints,
   listPageTypeReferences,
+  listThemeComponentGroups,
+  PAGE_CHANGE_GUIDANCE,
   PAGE_SOURCE_CONFLICT_RULE,
+  searchThemeProperties,
   DESIGN_TYPES,
   PAGE_TYPES,
   REFERENCE_TOPICS,
@@ -111,6 +118,7 @@ import { LINK_SOURCES } from "./marketing-contract.js";
 import { assertCliCurrent } from "./session.js";
 import { ApiError } from "./transport.js";
 import { imageDescriptionOptions, imageListOptions, requireImageId } from "./image-description-contract.js";
+import { parseOutFileArgument } from "./out-file.js";
 import { formatThemeResolve } from "./theme-resolve.js";
 import { encodePageTokenReach } from "./token-reach.js";
 import { VERB_HANDLERS } from "./verbs/index.js";
@@ -302,6 +310,7 @@ const VERBS = Object.freeze([
       + "'changelog --since <the version you upgraded from>' to see every release's note and the behavior it changed, "
       + "and which help topics (help <topic>) to read again. With no --since it prints the installed release's entry. "
       + "It reads the package's own record, needs no sign-in or site, and still runs when this CLI is outdated. "
+      + "It accepts --config <path> before or after it and ignores it. "
       + "The result lists entries newest first, each { version, note, behavior, help }; complete is false when "
       + "--since starts before the oldest release the record covers. 'status' reports the installed release's note.",
   },
@@ -383,7 +392,7 @@ const VERBS = Object.freeze([
     positionals: "metaPagePath",
     summary: "Set a tracked page's title, description or author in the workspace; 'pages push' sends it.",
     note: "Names one page by its path ('/' for the homepage) and sets --title, --description, --author, "
-      + "--display-author, --structured-data-person, or any of "
+      + "--display-author, --structured-data-person, --card-context, or any of "
       + "them, in the workspace's record of that page. A .pm.json page keeps its title, description and author "
       + "there, so this is the supported way to change them; a Markdown page keeps them in its front matter, which "
       + "is edited instead. A free-form page may also name a --display-author (a site author's handle; '' clears "
@@ -397,7 +406,11 @@ const VERBS = Object.freeze([
       + "A generated page keeps its own in its source (data.customTitle and data.customDescription), which this "
       + "edits; an empty --title or --description there clears the custom value so the page uses its generated one. "
       + "A description longer than 160 characters is warned about (search results cut it off) and one longer than "
-      + "1000 is refused. Nothing is sent: run 'pages push', then 'approve'.",
+      + "1000 is refused. A folder's generated page also takes --card-context, the name of a theme context "
+      + "(see 'theme resolve'): the cards of the pages listed under that folder and its subfolders use its colors. "
+      + "An empty value inherits from the nearest parent folder that names colors, then from the site's card "
+      + "colors; it is refused on any page that is not a folder (pages.meta_page_readonly). "
+      + "Nothing is sent. " + PAGE_CHANGE_GUIDANCE,
   },
   {
     name: VERB_PAGES_DELETE,
@@ -533,7 +546,10 @@ const VERBS = Object.freeze([
       + "a default. A rejected credential, an outdated CLI or a paused platform fails the command after the pages were "
       + "saved, with completedWrites naming what was written; throttling or a denied write stops further writes and "
       + "exits 0. Once images are set, nextStep is approve while any selected page holds a draft and deploy --staging "
-      + "otherwise. "
+      + "otherwise. With page paths, nextStep names every selected page that still holds a draft, sent now or earlier "
+      + "(approve <path...>, then the Deployments page check) so a bare approve cannot take unrelated drafts; a batch "
+      + "too large to name gets a bounded step to approve the pages you passed a few paths at a time, and a legal "
+      + "page goes to the app. "
       + "Repeating the author a page already has sends no author update. "
       + "A page is created without an author unless its source names one ('author:' in the front matter, or 'pages "
       + "meta set --author'); the pages created that way are listed in pages.authorless with how to credit them, except one whose "
@@ -903,6 +919,8 @@ const VERBS = Object.freeze([
       + "is a readable table. JSON lists tokens, pairs and componentProperties in schemes[].surfaces[], plus contrast "
       + "and flags. Each component row records its authored and resolved values, whether a context overrides the "
       + "root, and the APCA measurements and adjustment for a paired color. WCAG ratios cover the semantic and site-chrome pairs. "
+      + "contrast.belowApca counts the pairs below their own effective target, not the default one. A pair's targetFrom "
+      + "(theme or context) says a theme or context lowered that target; no targetFrom means Espalier's default. "
       + "--scheme and --context narrow the output only; the whole pair is always validated. A result too large for "
       + "the output bound lists omittedSurfaces. Retry an omitted named context with --scheme and --context, "
       + "or an omitted root with --scheme. The root retry keeps its scheme's named contexts and chrome. "
@@ -913,6 +931,14 @@ const VERBS = Object.freeze([
       + "The command reports theme.resolve_surface_too_large when a single selected surface cannot fit "
       + "or every selected surface is individually oversized. "
       + "If the paint catalog does not fit, omittedTokens lists the missing paint entries. See taproot-site help tokens for the full catalog. "
+      + "--out <file.json> also writes the complete report, with nothing omitted, to that file: every scheme and context, every "
+      + "token paint, every flag and skipped link, each status warning's record with the pages that use its context, and the "
+      + "context usage, none of it shortened for the output bound. The result is then the same bounded report plus outFile "
+      + "(the path written and its size in bytes), and a selection too large to print becomes a compact summary that "
+      + "names the file instead of theme.resolve_surface_too_large. The path must end in .json, sit in a real directory "
+      + "(no symbolic link above the file) and not be a file this workspace tracks (pages, settings, forms, nav.json, "
+      + "redirects.json, the manifests or the config); any other path is refused with cli.out_path_invalid and nothing "
+      + "is written. --scheme and --context still narrow what the file holds. "
       + "--site reads the site's stored theme "
       + "instead of the workspace (the effective theme pull would write), which compares a workspace edit with what is "
       + "live: run it with and without --site. A pair under AA is a finding to read, not a failure: a brand color "
@@ -994,6 +1020,7 @@ const VERBS = Object.freeze([
     positionals: "pagePaths",
     note: "Positional arguments narrow the selection to those page paths;"
       + " with none, approve the drafts tracked by the workspace manifest."
+      + ` After a path-scoped approve, ${DEPLOY_SELECTION_CHECK}.`
       + " For a moved page, staging previews its automatic redirect. Production promotion makes it live and records history."
       + " The homepage is recorded with an empty path, so address it as '/'."
       + " A named page with no pending draft (already approved, or published with no new draft) is listed in"
@@ -1025,7 +1052,8 @@ const VERBS = Object.freeze([
       + "single-use one in stagingPreview.url (on a managed Docs site too, where it stages settings only): open it "
       + "once, then switch the site's theme toggle to review both schemes before deploy --production. Without "
       + "--handoff, stagingPreview.reason is staging.handoff_not_requested and stagingPreview.recovery names the "
-      + "command. If a requested handoff could not be minted, stagingPreview.reason names why and "
+      + "command. On a local stack, deploy --staging reports the same status.local_certificate_host warning in warnings "
+      + "before you open a review link. If a requested handoff could not be minted, stagingPreview.reason names why and "
       + "stagingPreview.recovery the next step; 'staging review' mints another. On a Standard site the result also "
       + "carries the automatic redirect check: routeCheck and redirects (see 'help redirects'). The edge can keep "
       + `serving the previous release for up to ${LIMITS.stagingPropagationCeilingSeconds} seconds after a deployment completes, so a Standard site's `
@@ -1058,19 +1086,32 @@ const VERBS = Object.freeze([
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_CONTENT],
     tokens: ["preview", "page"],
-    summary: "Render one persisted draft and mint a short-lived staging handoff.",
-    positionals: "pageSelector",
+    summary: "Render up to five pages under the draft theme and mint a short-lived staging handoff for each.",
+    positionals: "pageSelectors",
     graphPreview: true,
     json: true,
-    note: "Select the persisted draft by page path (as recorded by pull) or canonical lowercase UUID. "
-      + "The homepage is recorded with an empty path, so address it as '/'. "
-      + "Preview before approving: approve consumes the draft, so a page that has been approved has no draft "
-      + "left to render and answers preview.no_draft. Review it on staging after a deploy instead. A preview "
-      + "captured before approval stays revocable afterwards: preview revoke addresses the snapshot itself. "
-      + "The handoff URL in the result is single-use and expires two minutes after it is minted: opening it "
-      + "consumes it, and a reused, shared, or bookmarked preview URL answers Not found. Run preview page again "
-      + "for another. Use --structured-data to return the rendered JSON-LD graph for an editable persisted page "
-      + "using its owned production origin. This mode needs no staging deployment and issues no handoff. "
+    note: "Select each page by page path (as recorded by pull) or canonical lowercase UUID. "
+      + "The homepage is recorded with an empty path, so address it as '/'. This is the design loop for a Standard site with a ready staging "
+      + "address: theme push saves the draft theme without deploying, preview page renders the pages with it, and you "
+      + "deploy only for the final staging check. A page previews its draft if it has one, otherwise its approved "
+      + "revision, otherwise its published one, always under the site's draft settings and theme; the result's "
+      + "revision field says which (draft, approved or published), and a page with none of the three answers "
+      + "preview.no_draft. Pass up to five pages and every one gets a snapshot (preview.too_many_pages past five; "
+      + "naming one page twice, by path and by id or twice by either, is refused before anything is created). One "
+      + "page returns the flat result; several return previews[]. The handoffs are minted last, together, after "
+      + "every render is ready. The handoff URL in the result is single-use and expires two minutes after it is "
+      + "minted (each previews[] entry carries its own): opening it consumes it, and a reused, shared, or "
+      + "bookmarked preview URL answers Not found. The snapshot itself "
+      + "lasts one hour. Previewing a page again adds a new snapshot and leaves the earlier one working; the "
+      + "stored cap evicts only when it is reached: the oldest snapshot of the same page first, then the oldest the "
+      + "same authority holds on the site (evictedPreviews lists them). "
+      + "Run preview revoke on an earlier snapshot to stop its links. Several previews of one host can stay open in "
+      + "one browser profile, because each snapshot has its own cookie. A handoff works once, so to get another link run preview page "
+      + "again for a new snapshot. The stagingHost field names the host the handoff opens on; use it rather than "
+      + "guessing the host from the site's name. A snapshot captured before approval stays revocable afterwards: "
+      + "preview revoke addresses the snapshot itself. Use --structured-data to return the rendered JSON-LD graph "
+      + "for one editable persisted page using its owned production origin. This mode needs no staging deployment "
+      + "and issues no handoff. "
       + "--json is accepted"
       + " explicitly for agent invocations, though every operational success and failure is already JSON.",
   },
@@ -1118,7 +1159,9 @@ const VERBS = Object.freeze([
       + "The handoff URL is reported only in the final JSON as stagingPreview.url; keep it private. --path <page> opens the review on that page instead of the "
       + "home page: a page path as 'pull' records it ('about', '/posts/one'), optionally with a query. Open it once, then use the site's theme toggle to review both "
       + "schemes. deploy --staging and redirects check report no review URL unless you pass --handoff, so this is "
-      + "the usual way to get one, on a managed Docs site too. "
+      + "the usual way to get one, on a managed Docs site too. Right after a deployment the edge can still serve the previous "
+      + "release: stagingPreview.propagation then says to open the link promptly and reload after expectedBy, or, while a newer "
+      + "release awaits acknowledgement, that no time is known (state pending). "
       + STAGING_REVIEW_SESSION_NOTE,
   },
   {
@@ -1130,10 +1173,18 @@ const VERBS = Object.freeze([
     tokens: ["status"],
     summary:
       "Report the platform authoring switch, CLI release, deployments, readiness, image processing, and site health.",
-    note: "stagingHosting reports staging host setup separately from candidate readiness. If the host is missing, "
-      + "check the site's License & domain settings and local staging host configuration. readiness shows a staged "
-      + "release update's state and message when there is one. stagingHosting identifies the current acknowledged stage "
-      + "when available. Review the stage before using stagingHosting.productionRetryCommand from the same workspace or with the same --config. "
+    note: "stagingHosting reports staging host setup separately from candidate readiness; stagingHosting.url is the "
+      + "staging host. On the local stack the default has the form <siteId>.ontaproot.test, not the site's own .test "
+      + "name (the stack also accepts configured staging domains). Status needs Deployments permission: a Content-only "
+      + "author reads the host from the stagingHost field that preview page returns. If the host is missing, "
+      + "check the site's License & domain settings and local staging host configuration. On a local stack, warnings "
+      + "carries status.local_certificate_host when the development certificate does not cover a ready .test staging "
+      + "host, with the setup-staging-host.sh command to run from the Taproot checkout; no other certificate problem is reported. "
+      + "readiness shows candidate changes and any staged release update. Compare stagingHosting.currentAcknowledgedStagingDeploymentId "
+      + "with deployment.id from deploy --staging. stagingHosting.currentAcknowledgedStagingAt gives the acknowledgement "
+      + "time when available, and stagingHosting.stagingPointerPending marks a release still awaiting acknowledgement. "
+      + "Use the deploy result's stagingServed to verify edge delivery. Review the current acknowledged stage before using "
+      + "stagingHosting.productionRetryCommand from the same workspace or with the same --config. "
       + "siteHealth summarizes the stored Site Health report of the last production release, with its findings (a rule id, severity, page, and the value found); stagedSiteHealth summarizes the staged release's report."
       + " Both read what a release stored when it was generated, so edits made since are outside them; run 'health --staging' or 'health --production' for each finding's file and fix."
       + " Content permission is required; a refused or failed production read fails status rather than reporting a clean site, and a failed staged read is reported as unavailable.",
@@ -1235,7 +1286,8 @@ remain in the app.
 Verbs write one JSON result to stdout and human progress to stderr. validate
 (unless --site), help, whoami, and env are offline and read-only. login, logout, sites, use,
 whoami, and env need no configuration and no site. So does changelog, which
-also still runs when this CLI is outdated. The offline help family is
+also still runs when this CLI is outdated. help and changelog accept --config
+<path> before or after them and ignore it. The offline help family is
 human-readable by default; add --json for stable reference data. Exit codes: 0
 success, 1 failure, 2 usage fault.
 
@@ -1290,8 +1342,8 @@ function verbHelp(verb) {
     : verb.target ? " (--staging | --production)" : "";
   const positionalUsage = verb.positionals === "fixturePath"
     ? " [<directory>] | --structured-data <file> --target <site-place|page>"
-    : verb.positionals === "pageSelector"
-    ? " <page-path-or-id>"
+    : verb.positionals === "pageSelectors"
+    ? " <page-path-or-id> [<page-path-or-id>...]"
     : verb.positionals === "previewIds"
     ? " <page-id> <snapshot-id>"
     : verb.positionals === "environmentSelector"
@@ -1313,7 +1365,7 @@ function verbHelp(verb) {
     : verb.positionals === "deletePagePath"
     ? " <page-path>"
     : verb.positionals === "metaPagePath"
-    ? " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>] [--display-author <handle>] [--structured-data-person <true|false>]"
+    ? " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>] [--display-author <handle>] [--structured-data-person <true|false>] [--card-context <name>]"
     : verb.positionals === "authorHandle" && verb.authorSet
     ? " <handle> [--name <display-name>] [--email <address> | --no-email] [--link-page <path> | --link-url <address> | --no-link] [--image <path> | --no-image] [--same-as <url>]... [--no-same-as]"
     : verb.positionals === "authorHandle"
@@ -1355,7 +1407,8 @@ function verbHelp(verb) {
   --description <text> The page's description for search results and link previews; '' clears it.
   --author <ref>       Credit a page that has no author: a site author's handle or a member's email address.
   --display-author <handle>  Free-form pages only: name a site author in the page's structured data (no byline is shown); '' clears it.
-  --structured-data-person <true|false>  Free-form pages only: false leaves the page's author out of its structured data.`
+  --structured-data-person <true|false>  Free-form pages only: false leaves the page's author out of its structured data.
+  --card-context <name>  Folder pages only: the theme context whose colors the cards of this folder's pages use; '' inherits.`
     : "";
   const imageOptions = verb.imageListOptions
     ? `\n  --missing-description  Filter to images whose own default is missing.
@@ -1387,6 +1440,7 @@ function verbHelp(verb) {
   const resolveOptions = verb.resolveOptions
     ? `\n  --scheme <light|dark>  Describe one scheme (default: both).
   --context <name>       Describe one declared context only, not the root page.
+  --out <file.json>      Also write the complete report, nothing omitted, to a new .json file.
   --site                 Read the site's theme instead of the workspace's; needs a sign-in.
   --json                 Write the stable JSON result instead of the table.`
     : "";
@@ -1455,7 +1509,10 @@ function verbHelp(verb) {
       + `nothing to the workspace or the site (GITHUB_OUTPUT, when set, receives the JSON result). With --site it reads the site's presentation with the site-scoped credential from ${PUBLISH_KEY_ENVIRONMENT_VARIABLE} `
       + `or the sign-in '${CLI_BINARY_NAME} ${VERB_LOGIN}' stores. Header and footer JSON rows are `
       + "[identityIndex, ratio, required]. Resolve identityIndex through chromeCatalog.pairs and its elements, colors, "
-      + `states and kinds dictionaries.${upgradeGate}`
+      + "states and kinds dictionaries. A ground the paint compiler derives has its measured color in the card's sparse "
+      + "'grounds' map: the row's index in 'pairs' maps to an index into chromeCatalog.groundColors, and its explanation "
+      + "is in chromeCatalog.derivations (both omitted when no row has one)."
+      + upgradeGate
     : verb.name === VERB_VALIDATE
     ? "Validation uses no credential, network or write unless --site is given; it reads the configuration only to find "
       + "the workspace when no directory is given. With --init it reads the pulled workspace or selected configuration "
@@ -1602,28 +1659,46 @@ function usageError(code, message, options = {}) {
   return new SiteAuthoringError(code, message, { ...options, exitCode: 2 });
 }
 
-function parseReferenceArguments(arguments_) {
-  if (arguments_.length === 1 && arguments_[0] === "--version") return { mode: "version" };
-  if (arguments_.length === 1 && arguments_[0] === "--help") {
-    return { mode: "reference", topic: "topics", json: false };
-  }
+const REFERENCE_TOPICS_WITHOUT_SUBJECTS = new Set([
+  "pages", "sections", "components", "designs", "nav", "media", "preview", "structured-data", "tokens", "appearance",
+  "artwork", "settings", "footer", "fixture", "redirects", "forms", "marketing", "link", "walkthrough", "delivery", "import",
+]);
+const REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS = new Map([["theme", "component"], ["fonts", "category"]]);
 
+function parseReferenceFind(value) {
+  if (typeof value !== "string" || value.trim() === "" || value === "--json" || value === "--find") {
+    throw usageError("help.usage", "--find requires the text to search for.");
+  }
+  return value.trim();
+}
+
+function scanReferenceArguments(arguments_) {
   let json = false;
+  let find;
   const terms = [];
-  for (const argument of arguments_) {
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const argument = arguments_[index];
     if (argument === "--json") {
       if (json) throw usageError("help.usage", "--json may be supplied only once.");
       json = true;
       continue;
     }
-    if (argument.startsWith("-")) {
-      throw usageError("help.usage", "Reference help accepts only --json after its topic.");
+    if (argument === "--find") {
+      if (find !== undefined) throw usageError("help.usage", "--find may be supplied only once.");
+      find = parseReferenceFind(arguments_[index + 1]);
+      index += 1;
+      continue;
+    }
+    // A property name pasted as it is written (`--esp-heading-glow-blur`) is a search term, not an option.
+    if (argument.startsWith("-") && !argument.startsWith("--esp-")) {
+      throw usageError("help.usage", "Reference help accepts only --json after its topic, and --find with 'theme'.");
     }
     terms.push(argument);
   }
+  return { terms, json, find };
+}
 
-  if (terms.length === 0) return { mode: "reference", topic: "topics", json };
-  const [topic, subject, ...extra] = terms;
+function validateReferenceSubject(topic, subject, extra) {
   const topicNames = REFERENCE_TOPICS.map((entry) => entry.name);
   if (!topicNames.includes(topic)) {
     throw usageError(
@@ -1632,41 +1707,67 @@ function parseReferenceArguments(arguments_) {
       { alternatives: topicNames },
     );
   }
-  if (
-    (
-      topic === "pages"
-      || topic === "sections"
-      || topic === "components"
-      || topic === "designs"
-      || topic === "nav"
-      || topic === "media"
-      || topic === "preview"
-      || topic === "structured-data"
-      || topic === "theme"
-      || topic === "tokens"
-      || topic === "appearance"
-      || topic === "settings"
-      || topic === "footer"
-      || topic === "fixture"
-      || topic === "redirects"
-      || topic === "forms"
-      || topic === "marketing"
-      || topic === "link"
-      || topic === "walkthrough"
-      || topic === "delivery"
-      || topic === "import"
-    )
-    && (subject !== undefined || extra.length > 0)
-  ) {
+  if (REFERENCE_TOPICS_WITHOUT_SUBJECTS.has(topic) && subject !== undefined) {
     throw usageError("help.usage", `The '${topic}' topic does not accept a name.`);
   }
-  if (topic === "fonts" && extra.length > 0) {
-    throw usageError("help.usage", "The 'fonts' topic accepts at most one category.");
+  const optionalSubject = REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS.get(topic);
+  if (optionalSubject !== undefined && extra.length > 0) {
+    throw usageError("help.usage", `The '${topic}' topic accepts at most one ${optionalSubject}.`);
   }
-  if ((topic === "page" || topic === "component" || topic === "design") && (subject === undefined || extra.length > 0)) {
+  if (["page", "component", "design"].includes(topic) && (subject === undefined || extra.length > 0)) {
     throw usageError("help.usage", `The '${topic}' topic requires exactly one name.`);
   }
-  return { mode: "reference", topic, subject, json };
+}
+
+function parseReferenceArguments(arguments_) {
+  if (arguments_.length === 1) {
+    if (arguments_[0] === "--version") return { mode: "version" };
+    if (arguments_[0] === "--help") return { mode: "reference", topic: "topics", json: false };
+  }
+
+  const { terms, json, find } = scanReferenceArguments(arguments_);
+  if (terms.length === 0 && find === undefined) return { mode: "reference", topic: "topics", json };
+  const [topic, subject, ...extra] = terms;
+  if (find !== undefined && (topic !== "theme" || subject !== undefined)) {
+    throw usageError("help.usage", "--find searches every theme property: use 'help theme --find <text>' with no component.");
+  }
+  validateReferenceSubject(topic, subject, extra);
+  return { mode: "reference", topic, subject, json, ...(find === undefined ? {} : { find }) };
+}
+
+function themeReferenceResult(result, parsed) {
+  if (parsed.find !== undefined) {
+    const reference = searchThemeProperties(parsed.find, { inDescriptions: true });
+    if (!reference) {
+      throw usageError(
+        "help.theme_property_unknown",
+        `No settable theme property mentions '${parsed.find}'. List the groups with: ${CLI_BINARY_NAME} help theme --json.`,
+        { alternatives: listThemeComponentGroups() },
+      );
+    }
+    return { ...result, topic: "presentation", referenceKind: "theme-search", reference };
+  }
+  if (parsed.subject === undefined) {
+    // The JSON index lists each component's property names; the text listing stays complete (TR01476).
+    return {
+      ...result, topic: "presentation", referenceKind: "theme",
+      reference: parsed.json ? getThemeIndexReference() : getThemeReference(),
+    };
+  }
+  const reference = getThemeComponentReference(parsed.subject);
+  if (!reference) {
+    // Not a group name, so look for properties whose name contains it, such as esp-heading for the heading glow.
+    const search = searchThemeProperties(parsed.subject);
+    if (search) return { ...result, topic: "presentation", referenceKind: "theme-search", reference: search };
+    const alternatives = listThemeComponentGroups();
+    throw usageError(
+      "help.theme_component_unknown",
+      `Unknown theme component, and no property name contains it. Expected one of: ${alternatives.join(", ")}. `
+        + `To search every property's name and description, run: ${CLI_BINARY_NAME} help theme --find <text>.`,
+      { alternatives },
+    );
+  }
+  return { ...result, topic: "presentation", referenceKind: "theme-component", reference };
 }
 
 function referenceResult(parsed) {
@@ -1677,12 +1778,17 @@ function referenceResult(parsed) {
     verb: VERB_HELP,
     referenceVersion: REFERENCE_VERSION,
   };
+  const workflow = getWorkflowReference(parsed.topic);
+  if (workflow !== undefined) {
+    return { ...result, topic: "workflow", referenceKind: parsed.topic, reference: workflow };
+  }
   switch (parsed.topic) {
     case "topics":
       return { ...result, topic: "topics", topics: REFERENCE_TOPICS };
     case "pages":
       return {
         ...result, topic: "page-types", pageTypes: listPageTypeReferences(), sourceRule: PAGE_SOURCE_CONFLICT_RULE,
+        changeSequence: PAGE_CHANGE_GUIDANCE,
         pageBlockCatalog: {
           command: `${CLI_BINARY_NAME} ${VERB_PAGES_BLOCKS_PULL}`,
           description: "Refreshes Forms and reusable block choices in the site-bound workspace manifest using Content access.",
@@ -1732,24 +1838,6 @@ function referenceResult(parsed) {
       }
       return { ...result, topic: "design", design };
     }
-    case "nav":
-    case "redirects":
-    case "forms":
-    case "marketing":
-    case "link":
-    case "media":
-    case "preview":
-    case "structured-data":
-    case "fixture":
-    case "walkthrough":
-    case "delivery":
-    case "import":
-      return {
-        ...result,
-        topic: "workflow",
-        referenceKind: parsed.topic,
-        reference: getWorkflowReference(parsed.topic),
-      };
     case "fonts": {
       const fonts = getFontCatalogReference(parsed.subject);
       if (!fonts) {
@@ -1762,7 +1850,7 @@ function referenceResult(parsed) {
       return { ...result, topic: "fonts", fonts };
     }
     case "theme":
-      return { ...result, topic: "presentation", referenceKind: "theme", reference: helpThemeReference() };
+      return themeReferenceResult(result, parsed);
     case "tokens":
       return { ...result, topic: "tokens", ...getTokenReference() };
     case "appearance":
@@ -1853,6 +1941,8 @@ function parseMetaOption(arguments_, index, option) {
       "cli.meta_option",
       option === "--title"
         ? "--title requires one printable title (an empty one clears a generated page's custom title)."
+        : option === "--card-context"
+        ? "--card-context requires one theme context name (an empty one clears a folder's card colors)."
         : "--description requires one printable description (an empty one clears it).",
       { field: option.slice(2) },
     );
@@ -1918,6 +2008,60 @@ function parseThemeContext(arguments_, index) {
   return candidate;
 }
 
+/**
+ * `help` and `changelog` read no configuration, so a wrapper that always passes `--config` may put it before or after
+ * them; it is consumed here and ignored (TR01485 F12). Every other verb that reads none still refuses it.
+ */
+function withoutIgnoredConfig(arguments_, alreadyGiven) {
+  const remaining = [];
+  let given = alreadyGiven;
+  for (let index = 0; index < arguments_.length; index += 1) {
+    if (arguments_[index] !== "--config") {
+      remaining.push(arguments_[index]);
+      continue;
+    }
+    if (given) throw usageError("cli.duplicate_option", "--config may be supplied only once.");
+    given = true;
+    parseConfigOption(arguments_, index);
+    index += 1;
+  }
+  return remaining;
+}
+
+function requirePreviewSelectors(positionals, structuredDataGraph) {
+  if (
+    positionals.length === 0
+    || positionals.some((selector) => !isCanonicalUuid(selector) && isCanonicalUuid(selector.toLowerCase()))
+  ) {
+    throw usageError(
+      "preview.page_selector_invalid",
+      "preview page requires at least one page path or canonical lowercase page UUID.",
+      { field: "pageSelector" },
+    );
+  }
+  if (positionals.length > LIMITS.previewPages) {
+    throw usageError(
+      "preview.too_many_pages",
+      `preview page accepts at most ${LIMITS.previewPages} pages in one command; run another command for the rest.`,
+      { field: "pageSelector" },
+    );
+  }
+  if (new Set(positionals).size !== positionals.length) {
+    throw usageError(
+      "preview.page_duplicate",
+      "preview page was given the same page more than once. Name each page once.",
+      { field: "pageSelector" },
+    );
+  }
+  if (positionals.length > 1 && structuredDataGraph) {
+    throw usageError(
+      "preview.structured_data_single_page",
+      "preview page --structured-data inspects one page at a time.",
+      { field: "pageSelector" },
+    );
+  }
+}
+
 function parseArguments(arguments_) {
   if (!Array.isArray(arguments_) || arguments_.some((argument) => typeof argument !== "string")) {
     throw usageError("cli.usage", "The command line must be a list of strings.");
@@ -1957,14 +2101,13 @@ function parseArguments(arguments_) {
       `Expected one of: ${VERBS.map((candidate) => candidate.tokens.join(" ")).join(", ")}.`,
     );
   }
-  const rest = commandArguments.slice(verb.tokens.length);
+  let rest = commandArguments.slice(verb.tokens.length);
+  if (verb.name === VERB_HELP || verb.name === VERB_CHANGELOG) {
+    rest = withoutIgnoredConfig(rest, configPath !== undefined);
+    configPath = undefined;
+  }
   if (verb.name === VERB_HELP) {
     if (legalDrafts || managedStructuredData) throw usageError("cli.credential_scope", "Credential scope options apply only to site authoring commands.");
-    if (configPath !== undefined) {
-      throw usageError("cli.config_option", "--config applies only to operational verbs.", {
-        field: "configPath",
-      });
-    }
     return parseReferenceArguments(rest);
   }
   // `--config` names the configuration a verb reads, so it is refused only by
@@ -2002,6 +2145,7 @@ function parseArguments(arguments_) {
   let json = false;
   let themeScheme;
   let themeContext;
+  let outFile;
   let fromSite = false;
   let keyName;
   let planHash;
@@ -2010,6 +2154,7 @@ function parseArguments(arguments_) {
   const imageValues = {};
   let metaTitle;
   let metaDescription;
+  let metaCardContext;
   let metaAuthor;
   let metaDisplayAuthor;
   let metaStructuredDataPerson;
@@ -2201,6 +2346,12 @@ function parseArguments(arguments_) {
       index += 1;
       continue;
     }
+    if (verb.resolveOptions && argument === "--out") {
+      if (outFile !== undefined) throw usageError("cli.duplicate_option", "--out may be supplied only once.");
+      outFile = parseOutFileArgument(rest[index + 1]);
+      index += 1;
+      continue;
+    }
     if ((verb.resolveOptions || verb.siteOption) && argument === "--site") {
       if (fromSite) throw usageError("cli.duplicate_option", "--site may be supplied only once.");
       fromSite = true;
@@ -2223,6 +2374,15 @@ function parseArguments(arguments_) {
         }
         metaDescription = value;
       }
+      index += 1;
+      continue;
+    }
+    if (verb.metaOptions && argument === "--card-context") {
+      if (metaCardContext !== undefined) {
+        throw usageError("cli.duplicate_option", "--card-context may be supplied only once.");
+      }
+      // An empty value clears a folder's card colors so its pages inherit (TR01474).
+      metaCardContext = parseMetaOption(rest, index, argument);
       index += 1;
       continue;
     }
@@ -2371,19 +2531,7 @@ function parseArguments(arguments_) {
       { field: "fixturePath" },
     );
   }
-  if (
-    verb.positionals === "pageSelector"
-    && (
-      positionals.length !== 1
-      || (!isCanonicalUuid(positionals[0]) && isCanonicalUuid(positionals[0].toLowerCase()))
-    )
-  ) {
-    throw usageError(
-      "preview.page_selector_invalid",
-      "preview page requires exactly one page path or canonical lowercase page UUID.",
-      { field: "pageSelector" },
-    );
-  }
+  if (verb.positionals === "pageSelectors") requirePreviewSelectors(positionals, structuredDataGraph);
   if (
     verb.positionals === "previewIds"
     && (
@@ -2426,12 +2574,14 @@ function parseArguments(arguments_) {
     });
   }
   if (
-    verb.metaOptions && metaTitle === undefined && metaDescription === undefined && metaAuthor === undefined
-    && metaDisplayAuthor === undefined && metaStructuredDataPerson === undefined
+    verb.metaOptions
+    && [metaTitle, metaDescription, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson, metaCardContext]
+      .every(value => value === undefined)
   ) {
     throw usageError(
       "pages.meta_nothing_to_set",
-      "pages meta set needs --title, --description, --author, --display-author, --structured-data-person, or any of them.",
+      "pages meta set needs --title, --description, --author, --display-author, --structured-data-person, "
+        + "--card-context, or any of them.",
       { field: "title" },
     );
   }
@@ -2517,27 +2667,36 @@ function parseArguments(arguments_) {
     keyName,
     ...(themeScheme === undefined ? {} : { themeScheme }),
     ...(themeContext === undefined ? {} : { themeContext }),
+    ...(outFile === undefined ? {} : { outFile }),
     ...(fromSite ? { fromSite } : {}),
     ...(planHash === undefined ? {} : { planHash }),
     ...(archive ? { archive } : {}),
     ...linkValues,
     ...imageValues,
-    ...(metaTitle === undefined ? {} : { metaTitle }),
-    ...(metaDescription === undefined ? {} : { metaDescription }),
-    ...(metaAuthor === undefined ? {} : { metaAuthor }),
-    ...(metaDisplayAuthor === undefined ? {} : { metaDisplayAuthor }),
-    ...(metaStructuredDataPerson === undefined ? {} : { metaStructuredDataPerson }),
+    ...presentOptions({ metaTitle, metaDescription, metaCardContext, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson }),
     ...authorValues,
     positionals: verb.positionals
       ? {
         key: verb.positionals,
         values: positionals,
-        scalar: verb.positionals === "pageSelector" || verb.positionals === "fixturePath" || verb.positionals === "metaPagePath"
+        scalar: verb.positionals === "fixturePath" || verb.positionals === "metaPagePath"
           || verb.positionals === "deletePagePath" || verb.positionals === "siteSelector" || verb.positionals === "environmentSelector"
           || verb.positionals === "authorHandle" || verb.positionals === "imageId",
       }
       : undefined,
   };
+}
+
+function presentOptions(options) {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
+}
+
+function previewRecoveryForOutput(verb, result) {
+  if (verb !== VERB_PREVIEW_PAGE || result?.ok !== true) return undefined;
+  // A failed output write after the previews exist must still name every snapshot, never a URL (TR01477).
+  return Array.isArray(result.previews)
+    ? { batch: normalizePreviewRecoveries(result.previews.map((preview) => ({ siteId: result.siteId, ...preview }))) }
+    : { single: normalizePreviewRecovery(result) };
 }
 
 export async function runCli({
@@ -2549,6 +2708,7 @@ export async function runCli({
   handlers = VERB_HANDLERS,
   fetch,
   signal,
+  connectTls,
 } = {}) {
   let parsed;
   let progress;
@@ -2628,6 +2788,7 @@ export async function runCli({
       keyName: parsed.keyName,
       ...(parsed.themeScheme === undefined ? {} : { themeScheme: parsed.themeScheme }),
       ...(parsed.themeContext === undefined ? {} : { themeContext: parsed.themeContext }),
+      ...(parsed.outFile === undefined ? {} : { outFile: parsed.outFile }),
       ...(parsed.fromSite === undefined ? {} : { fromSite: parsed.fromSite }),
       ...(parsed.planHash === undefined ? {} : { planHash: parsed.planHash }),
       ...(parsed.archive ? { archive: true } : {}),
@@ -2636,13 +2797,14 @@ export async function runCli({
       ...(parsed.deliveryUrl === undefined ? {} : { deliveryUrl: parsed.deliveryUrl }),
       ...(parsed.propagationWaitSeconds === undefined ? {} : { propagationWaitSeconds: parsed.propagationWaitSeconds }),
       ...(parsed.browser === undefined ? {} : { browser: parsed.browser }),
-      ...(parsed.metaTitle === undefined ? {} : { metaTitle: parsed.metaTitle }),
-      ...(parsed.metaDescription === undefined ? {} : { metaDescription: parsed.metaDescription }),
-      ...(parsed.metaAuthor === undefined ? {} : { metaAuthor: parsed.metaAuthor }),
-      ...(parsed.metaDisplayAuthor === undefined ? {} : { metaDisplayAuthor: parsed.metaDisplayAuthor }),
-      ...(parsed.metaStructuredDataPerson === undefined
-        ? {}
-        : { metaStructuredDataPerson: parsed.metaStructuredDataPerson }),
+      ...presentOptions({
+        metaTitle: parsed.metaTitle,
+        metaDescription: parsed.metaDescription,
+        metaCardContext: parsed.metaCardContext,
+        metaAuthor: parsed.metaAuthor,
+        metaDisplayAuthor: parsed.metaDisplayAuthor,
+        metaStructuredDataPerson: parsed.metaStructuredDataPerson,
+      }),
       ...Object.fromEntries(AUTHOR_INVOCATION_FIELDS.filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       ...Object.fromEntries(["pageSize", "pageToken", "missingDescription", "imageDescription", "clearDescription", "expectedRevision", "onlyIfMissing"]
         .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
@@ -2665,10 +2827,10 @@ export async function runCli({
       }),
       fetch,
       signal,
+      // The seam the local-certificate probe dials through; a test points it at a loopback server (TR01477).
+      ...(connectTls === undefined ? {} : { connectTls }),
     }));
-    if (parsed.verb === VERB_PREVIEW_PAGE && result?.ok === true) {
-      completedPreviewRecovery = normalizePreviewRecovery(result);
-    }
+    completedPreviewRecovery = previewRecoveryForOutput(parsed.verb, result);
     progress.stop();
     const maximumResultBytes = parsed.structuredDataGraph ? LIMITS.graphPreviewOutputBytes : LIMITS.githubOutputBytes;
     const json = serializeResult(result, maximumResultBytes);
@@ -2689,7 +2851,8 @@ export async function runCli({
       stderr.write(`The legal draft grant was rejected. Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.\n`);
     }
     const error = asSiteAuthoringError(unknownError);
-    if (completedPreviewRecovery) error.withPreviewRecovery(completedPreviewRecovery);
+    if (completedPreviewRecovery?.batch) error.withPreviewRecoveries(completedPreviewRecovery.batch);
+    else if (completedPreviewRecovery?.single) error.withPreviewRecovery(completedPreviewRecovery.single);
     const result = failureResult(error);
     stdout.write(`${serializeResult(result)}\n`);
     stderr.write(`${humanFailure(error)}\n`);
@@ -2702,17 +2865,4 @@ export async function runCli({
     }
     return error.exitCode;
   }
-}
-
-/**
- * `help theme --json` must fit the GitHub output limit, so its property list drops two fields every
- * entry repeats (TR01464): `settable` is always true there, and a shared hook is the entry with no
- * `component`. `getThemeReference()` is a public export and keeps both fields.
- */
-function helpThemeReference() {
-  const reference = getThemeReference();
-  return {
-    ...reference,
-    componentProperties: reference.componentProperties.map(({ category: _category, settable: _settable, ...entry }) => entry),
-  };
 }

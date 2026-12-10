@@ -1,4 +1,4 @@
-import { CANONICAL_TIMESTAMP, LIMITS } from "./constants.js";
+import { AUTHORING_PREVIEW_REVISIONS, CANONICAL_TIMESTAMP, LIMITS } from "./constants.js";
 
 const DELETE_CODE_POINT = 0x7f;
 const C1_LAST_CODE_POINT = 0x9f;
@@ -51,7 +51,15 @@ export function normalizePreviewRecovery(preview) {
     pageId: preview.pageId,
     snapshotId: preview.snapshotId,
     expiresAt: preview.expiresAt,
+    ...(AUTHORING_PREVIEW_REVISIONS.includes(preview.revision) ? { revision: preview.revision } : {}),
   });
+}
+
+/** The recovery ids of every snapshot a batch created, bounded to the most one command can create. */
+export function normalizePreviewRecoveries(previews) {
+  if (!Array.isArray(previews)) return undefined;
+  const recoveries = previews.slice(0, LIMITS.previewPages).map(normalizePreviewRecovery).filter(Boolean);
+  return recoveries.length > 0 ? Object.freeze(recoveries) : undefined;
 }
 
 /** No renderer messages or content: only stable typed diagnostic tokens. */
@@ -104,6 +112,20 @@ const MAXIMUM_PROBLEMS = 5_000;
 export const MISSING_SETTING_MESSAGE =
   "is required and absent (restore it locally, or run 'taproot-site pull' if this workspace is stale)";
 
+function normalizeMissingSettingDetails(details) {
+  return Array.isArray(details)
+    ? details.slice(0, 256).filter((item) =>
+      item?.code === "theme.setting_missing"
+      && typeof item.field === "string" && typeof item.message === "string"
+    )
+      .map((item) => ({
+        code: item.code,
+        field: sanitizeDiagnostic(item.field, "").slice(0, 200),
+        message: MISSING_SETTING_MESSAGE,
+      }))
+    : undefined;
+}
+
 /**
  * The one error type this package throws. Every failure carries a stable
  * dotted code and an exit code: 2 for a usage fault the caller fixes by
@@ -116,17 +138,7 @@ export class SiteAuthoringError extends Error {
     this.code = typeof code === "string" && /^[a-z0-9_.-]+$/u.test(code)
       ? code
       : "site.failed";
-    this.details = Array.isArray(options.details)
-      ? options.details.slice(0, 256).filter((item) =>
-        item?.code === "theme.setting_missing"
-        && typeof item.field === "string" && typeof item.message === "string"
-      )
-        .map((item) => ({
-          code: item.code,
-          field: sanitizeDiagnostic(item.field, "").slice(0, 200),
-          message: MISSING_SETTING_MESSAGE,
-        }))
-      : undefined;
+    this.details = normalizeMissingSettingDetails(options.details);
     this.previewDiagnostic = normalizePreviewDiagnostic(options.previewDiagnostic);
     this.field = typeof options.field === "string" ? sanitizeDiagnostic(options.field, "") : undefined;
     this.status = typeof options.status === "string" ? sanitizeDiagnostic(options.status, "") : undefined;
@@ -211,6 +223,13 @@ export class SiteAuthoringError extends Error {
   withPreviewRecovery(preview) {
     const recovery = normalizePreviewRecovery(preview);
     if (recovery) this.previewRecovery = recovery;
+    return this;
+  }
+
+  /** The batch form of withPreviewRecovery: every snapshot created so far, so an agent can revoke each (TR01477). */
+  withPreviewRecoveries(previews) {
+    const recoveries = normalizePreviewRecoveries(previews);
+    if (recoveries) this.previewRecoveries = recoveries;
     return this;
   }
 }

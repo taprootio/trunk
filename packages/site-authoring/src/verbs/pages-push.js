@@ -11,7 +11,12 @@ import {
   planImageDescriptions,
   readImageRecords,
 } from "../site-health-precheck.js";
-import { taprootLacksPagePersonFields, taprootOutdatedError } from "../cli-release.js";
+import {
+  FOLDER_CARD_CONTEXT_RELEASE,
+  taprootLacksFolderCardContext,
+  taprootLacksPagePersonFields,
+  taprootOutdatedError,
+} from "../cli-release.js";
 import {
   createPage,
   getPage,
@@ -24,6 +29,7 @@ import {
   listSiteAuthors,
   posterFromImage,
   translateAuthorRefusal,
+  translateCardContextRefusal,
   updatePage,
   withRefusalGuidance,
 } from "../api.js";
@@ -35,7 +41,7 @@ import {
   projectAuthorsForWorkspace,
   readAuthorsDocument,
 } from "../authors-contract.js";
-import { VERB_PAGES_PUSH } from "../constants.js";
+import { BATCHED_APPROVAL_SEQUENCE, legalApprovalStep, pageApprovalSequence, VERB_PAGES_PUSH } from "../constants.js";
 import { normalizeColumnsBody, validateColumnsBody } from "../content/free-form-columns.js";
 import { autolinkWarnings } from "../content/link-warnings.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements, normalizeReusablePlacements, requireSupportedReusablePlacements } from "../reusable-placements.js";
@@ -50,7 +56,7 @@ import { pushSiteFindings } from "../site-check-findings.js";
 import { stableJson } from "../footer-draft-hash.js";
 import { articleEndBaselineAfterWrite, articleEndWriteIntent, preflightArticleEndWrites, translateArticleEndRefusal } from "../page-article-end.js";
 import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
-import { formPresentationWriteIntent, preflightFormPresentationWrites, translateFormPresentationRefusal } from "../page-form-presentation.js";
+import { formPresentationWriteIntent, preflightFolderCardContexts, preflightFormPresentationWrites, translateFormPresentationRefusal } from "../page-form-presentation.js";
 import { CHECK_AREA, appendAll, attachProblemsFile, collectProblems, planStale, problemsOf, refuseProblems, withFullProblems } from "../problems.js";
 import { RUNTIME_MIRROR_PATH_REASON, isRuntimeMirrorPath } from "../reserved-paths.js";
 import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
@@ -60,6 +66,7 @@ import {
   contentDocuments,
   COVER_IMAGE_UNUSED_MESSAGE,
   documentTemplate,
+  folderCardContext,
   generatedMarkdownFault,
   legalMarkdownFault,
   legalIdentity,
@@ -82,6 +89,7 @@ import {
   requireTemplateName,
   RETIRED_GENERATED_PAGE_KINDS,
   isFreeFormTemplateType,
+  isLegalTemplateType,
   sentDisplayAuthor,
   sentDisplayDate,
   sentShowOnProfile,
@@ -99,6 +107,7 @@ import {
   wireTemplate,
 } from "../typed-pages.js";
 import { legalRoleRefusal } from "../legal-roles.js";
+import { requireDeclaredCardContext } from "../theme-validation.js";
 import {
   hasNamedFreeFormSectionContext,
   sharedThemeContextNames,
@@ -185,6 +194,8 @@ import {
 // of any length.
 const ITEMS_BYTES = 32 * 1024;
 const LIST_BYTES = 8 * 1024;
+// A step that names every pushed page stays this small, so a large batch cannot push the result past its bound.
+const NEXT_STEP_BYTES = 2 * 1024;
 export { outcomeUnknown } from "../errors.js";
 
 /** The creates this workspace sent without hearing back, by page path. */
@@ -405,7 +416,7 @@ export function parseFrontMatter(source, file) {
 
 const STYLES_FILE = `${SETTINGS_DIRECTORY}/taproot-styles.json`;
 
-async function readSharedThemeContexts(workspaceDir, siteId) {
+export async function readSharedThemeContexts(workspaceDir, siteId) {
   const document_ = await readWorkspaceJson(workspaceDir, STYLES_FILE, WORKSPACE_LIMITS.settingsBytes);
   if (
     document_ === null
@@ -989,6 +1000,21 @@ export async function validateWorkspacePageSource({
   };
 }
 
+async function validateFolderCardContext(document_, { workspaceDir, siteId, file, getSharedThemeContexts }) {
+  const cardContext = folderCardContext(document_);
+  if (cardContext !== "") {
+    const contexts = typeof getSharedThemeContexts === "function"
+      ? await getSharedThemeContexts()
+      : await readSharedThemeContexts(workspaceDir, siteId);
+    // No contexts means the theme itself failed validation and was reported as its own problem.
+    requireDeclaredCardContext(contexts, cardContext, {
+      subject: `'${file}'`,
+      clearWith: "set cardContext to an empty string",
+      field: file,
+    });
+  }
+}
+
 /**
  * Validates a parsed page document through the same content and named-context
  * contracts used by live push. Offline fixtures invoke this directly after
@@ -1016,6 +1042,7 @@ export async function validateWorkspacePageDocument({
       `${file}:coverImageId`,
     );
   }
+  await validateFolderCardContext(document_, { workspaceDir, siteId, file, getSharedThemeContexts });
   for (const { doc, path, mayBeEmpty, restricted, recipeStep } of contentDocuments(document_)) {
     const location = path === "" ? file : `${file}:${path}`;
     const columns = validateColumnsBody(doc, { allowColumns: documentTemplate(document_) === TEMPLATE_FREE_FORM });
@@ -1918,6 +1945,32 @@ export async function planPages({
   return { targeted, sources, selected, planned, unresolved, staleGenerated, problems, conflictedFiles };
 }
 
+/**
+ * The pages a path-scoped push leaves waiting for approval: those sent now, and selected pages whose earlier draft is
+ * still on the site, so a retry after a partial failure names both (TR01485 F10).
+ */
+function pagesWaitingForApproval(planned, applied, livePages) {
+  const sent = new Set(applied.map(({ file }) => file));
+  return planned.filter((page) => page.unchanged
+    ? livePages.find((live) => live.pageId === page.pageId)?.hasDraft === true
+    : sent.has(page.file));
+}
+
+/**
+ * What follows a path-scoped push. A bare `approve` would take unrelated workspace drafts, so the step names the pages
+ * left waiting, and a legal page goes to the app, which `approve` refuses (TR01485 F10). A batch too large to name
+ * within `NEXT_STEP_BYTES` gets the batched step instead.
+ */
+function targetedApprovalStep(waiting) {
+  const legal = waiting.filter((page) => isLegalTemplateType(page.templateType));
+  const ordinary = waiting.filter((page) => !isLegalTemplateType(page.templateType));
+  const named = ordinary.length > 0 ? pageApprovalSequence(ordinary.map((page) => displayPagePath(page.pagePath))) : undefined;
+  return [
+    named !== undefined && Buffer.byteLength(named, "utf8") > NEXT_STEP_BYTES ? BATCHED_APPROVAL_SEQUENCE : named,
+    legal.length > 0 ? legalApprovalStep(legal.length) : undefined,
+  ].filter(Boolean).join("; ");
+}
+
 function missingPathError(file) {
   return documentError(
     "pages.path_missing",
@@ -1988,6 +2041,11 @@ function newPersonFieldsSent(page) {
   ];
 }
 
+function namedPaths(paths) {
+  const more = paths.length - COMPATIBILITY_PAGES_NAMED;
+  return `${paths.slice(0, COMPATIBILITY_PAGES_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
 /**
  * The compatibility gate for pages (TR01465): `cli.taproot_outdated` when the sign-in exchange reported a latest
  * release older than the one that accepts the page Person fields and this run would send one, else undefined. The
@@ -1996,7 +2054,7 @@ function newPersonFieldsSent(page) {
  * that work out the planned pages. `plan` reports it as a problem, and `apply` raises it before it compares the
  * plan hash.
  */
-export function pagePersonCompatibilityRefusal(session, planned) {
+function pagePersonCompatibilityRefusal(session, planned) {
   const reported = session?.release?.latestVersion;
   if (!taprootLacksPagePersonFields(reported)) return undefined;
   const pathsByField = new Map();
@@ -2006,14 +2064,36 @@ export function pagePersonCompatibilityRefusal(session, planned) {
     }
   }
   if (pathsByField.size === 0) return undefined;
-  const named = (paths) => `${paths.slice(0, COMPATIBILITY_PAGES_NAMED).join(", ")}${
-    paths.length > COMPATIBILITY_PAGES_NAMED ? ` and ${paths.length - COMPATIBILITY_PAGES_NAMED} more` : ""
-  }`;
   return taprootOutdatedError(
     [...pathsByField.keys()],
-    `The push would send ${[...pathsByField].map(([field, paths]) => `${field} for ${named(paths)}`).join("; ")}.`,
+    `The push would send ${[...pathsByField].map(([field, paths]) => `${field} for ${namedPaths(paths)}`).join("; ")}.`,
     reported,
   );
+}
+
+/**
+ * The same gate for the card colors a folder names (TR01474): a Taproot that predates them would take the page and
+ * ignore `cardContext`, so the colors would never apply. Clearing sends an empty name, which an older Taproot cannot
+ * hold, so only a named context is refused.
+ */
+export function folderCardContextCompatibilityRefusal(session, planned) {
+  const reported = session?.release?.latestVersion;
+  if (!taprootLacksFolderCardContext(reported)) return undefined;
+  const paths = planned
+    .filter((page) => !page.unchanged && folderCardContext(page.document) !== "")
+    .map((page) => displayPagePath(page.pagePath));
+  if (paths.length === 0) return undefined;
+  return taprootOutdatedError(
+    ["cardContext"],
+    `The push would send cardContext for ${namedPaths(paths)}.`,
+    reported,
+    FOLDER_CARD_CONTEXT_RELEASE,
+  );
+}
+
+/** The first compatibility refusal for the pages a run would send, or undefined. */
+export function pageCompatibilityRefusal(session, planned) {
+  return pagePersonCompatibilityRefusal(session, planned) ?? folderCardContextCompatibilityRefusal(session, planned);
 }
 
 /** What a dry run or a plan reports for one planned page. */
@@ -2072,6 +2152,34 @@ export function withImagePrecheck(result, precheck, onProgress) {
       "describedImages.skipped",
     ]),
   };
+}
+
+function pushTemplate(page, idByKey, session) {
+  const template = wireTemplate(withFormIds(page.document, idByKey));
+  // A Taproot that predates folder card colors would ignore the field, so no request carries it. Only an empty
+  // one can reach here: a name was already refused (TR01474).
+  if (taprootLacksFolderCardContext(session?.release?.latestVersion)) delete template.generatedPageData?.cardContext;
+  return template;
+}
+
+function requirePlannedPageWrites(plannedPages, planned, problems) {
+  // Under apply, the workspace read ledger has already held every source and
+  // manifest to the plan. What it cannot see is the site: every page the plan
+  // would send must still be the page, revision and action it listed, and
+  // nothing it did not list may be sent. A planned page can still turn out
+  // unchanged, when an upload deduplicates to the image it already shows, and
+  // is then skipped.
+  if (plannedPages !== undefined) {
+    const byFile = new Map(planned.map((page) => [page.file, page]));
+    for (const [file, expected] of plannedPages) {
+      const page = byFile.get(file);
+      if (page === undefined || stableJson(plannedPageWriteIdentity(page)) !== expected) {
+        throw withFullProblems(planStale(`'${file}'`, file), problems);
+      }
+    }
+    const unplanned = planned.find((page) => !page.unchanged && !plannedPages.has(page.file));
+    if (unplanned !== undefined) throw planStale(`'${unplanned.file}'`, unplanned.file);
+  }
 }
 
 export async function pagesPush(invocation) {
@@ -2172,6 +2280,7 @@ export async function pagesPush(invocation) {
     const tagCapabilities = await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
     const articleEndCapabilities = await preflightArticleEndWrites(client, siteId, plan, invocation.pageArticleEndCapabilities ?? tagCapabilities);
     await preflightFormPresentationWrites(client, siteId, plan, invocation.pageFormPresentationCapabilities ?? articleEndCapabilities ?? tagCapabilities);
+    await preflightFolderCardContexts(client, siteId, plan);
     appendAll(plan.problems, latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
     // A page that places a video names it by id, and only the library knows
     // whether that id is one of this site's videos. Asked once for the whole
@@ -2182,23 +2291,7 @@ export async function pagesPush(invocation) {
     const placedForms = await placedFormProblems(planned, readFormIndex, () => workspaceFormKeys(config.workspaceDir));
     appendAll(plan.problems, placedForms.problems);
 
-    // Under apply, the workspace read ledger has already held every source and
-    // manifest to the plan. What it cannot see is the site: every page the plan
-    // would send must still be the page, revision and action it listed, and
-    // nothing it did not list may be sent. A planned page can still turn out
-    // unchanged, when an upload deduplicates to the image it already shows, and
-    // is then skipped.
-    if (invocation.plannedPages !== undefined) {
-      const byFile = new Map(planned.map((page) => [page.file, page]));
-      for (const [file, expected] of invocation.plannedPages) {
-        const page = byFile.get(file);
-        if (page === undefined || stableJson(plannedPageWriteIdentity(page)) !== expected) {
-          throw withFullProblems(planStale(`'${file}'`, file), plan.problems);
-        }
-      }
-      const unplanned = planned.find((page) => !page.unchanged && !invocation.plannedPages.has(page.file));
-      if (unplanned !== undefined) throw planStale(`'${unplanned.file}'`, unplanned.file);
-    }
+    requirePlannedPageWrites(invocation.plannedPages, planned, plan.problems);
     // What this run actually looked at, so automation can tell a targeted
     // push from a whole-workspace one without inferring it from counts.
     const selection = {
@@ -2211,7 +2304,7 @@ export async function pagesPush(invocation) {
     // Warned about only for pages this push sends, so an unchanged page is not
     // re-reported every time.
     const sending = planned.filter((page) => !page.unchanged);
-    const compatibility = pagePersonCompatibilityRefusal(session, planned);
+    const compatibility = pageCompatibilityRefusal(session, planned);
     if (compatibility !== undefined) throw compatibility;
     const warnings = {
       ...autolinkWarnings(sending, onProgress),
@@ -2276,11 +2369,12 @@ export async function pagesPush(invocation) {
           continue;
         }
         onProgress(`${page.action === "created" ? "Creating" : "Updating"} '${page.pagePath}' from '${page.file}'.`);
+        const template = pushTemplate(page, placedForms.idByKey, session);
         const fields = {
           path: page.pagePath,
           title: page.title,
           shortDescription: page.description,
-          template: wireTemplate(withFormIds(page.document, placedForms.idByKey)),
+          template,
           ...wirePageFields(page.document, page.declaredPerson),
           ...page.tagFields,
           ...page.articleEndWrite,
@@ -2308,7 +2402,10 @@ export async function pagesPush(invocation) {
             : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields });
         } catch (error) {
           const formError = translateFormPresentationRefusal(translateStructuredDataRefusal(error), page);
-          throw translateAuthorRefusal(translatePageTagRefusal(translateArticleEndRefusal(formError, page), page), page.file);
+          throw translateCardContextRefusal(
+            translateAuthorRefusal(translatePageTagRefusal(translateArticleEndRefusal(formError, page), page), page.file),
+            page.file,
+          );
         }
         attempting = undefined;
         manifestDirty = true;
@@ -2482,9 +2579,13 @@ export async function pagesPush(invocation) {
     // With nothing set the next step is what it always was. After images were set, a page still holding a draft
     // (sent now, or sent earlier and not approved) is approved first: deploying would stage the older approved content.
     const imagesSet = describedImages !== undefined && describedImages.set.total > 0;
-    const awaitingApproval = applied.length > 0 || (imagesSet && planned.some((page) =>
+    // A path-scoped push names every selected page that still holds a draft; a whole-workspace one keeps the bare step.
+    const waiting = targeted ? pagesWaitingForApproval(planned, applied, livePages) : [];
+    const awaitingApproval = targeted ? waiting.length > 0 : applied.length > 0 || (imagesSet && planned.some((page) =>
       page.unchanged && livePages.find((live) => live.pageId === page.pageId)?.hasDraft === true));
-    const nextStep = awaitingApproval ? "approve" : imagesSet ? "deploy --staging" : undefined;
+    const nextStep = awaitingApproval
+      ? (targeted ? targetedApprovalStep(waiting) : "approve")
+      : imagesSet ? "deploy --staging" : undefined;
 
     // Pages are authorless unless a source names an author, and an owner
     // otherwise finds the missing byline only after publishing (TR01196).

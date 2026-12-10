@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { ARTICLE_APPEARANCE_CONTRACT } from "./article-appearance.js";
 import { APPEARANCE_SCALAR_FIELDS } from "./appearance-contract.js";
 import { BLOCK_SPACINGS, HEADING_SPACING_FIELDS } from "./block-flow.js";
-import { RECIPE_TAGS_BAR_COLOR_TOKENS } from "./brand-color.js";
 import { CONTENT_INSET_OPTIONS, CONTENT_WELL_MAX_REM, contentInsetPixels } from "./content-inset.js";
 import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
 import {
@@ -36,9 +35,10 @@ import { projectPulledTheme } from "./theme-projection.js";
  */
 
 const BRAND = "Brand & style > Brand";
+const BRAND_STYLE = "Brand & style";
 const HEADER = "Header & navigation";
 const FEATURES = "Features";
-const RECIPE_TAG_BAR_COLOR_USAGE = "Use a hex or bounded oklch color, or one of " + [...RECIPE_TAGS_BAR_COLOR_TOKENS].join(", ") + ".";
+const RECIPE_TAG_BAR_COLOR_USAGE = "Use a hex or bounded oklch color, or one of the --esp-color-* tokens in allowedTokens.";
 
 function entry(appLabel, description, renders, defaultValue) {
   return Object.freeze({
@@ -49,7 +49,7 @@ function entry(appLabel, description, renders, defaultValue) {
   });
 }
 
-function readOnlyEntry(appLabel, sourceField, renders) {
+function readOnlyEntry(appLabel, sourceField, renders = `Renders as ${sourceField} does.`) {
   return Object.freeze({
     ...entry(
       appLabel,
@@ -77,6 +77,12 @@ const HEADING_AFTER_DEFAULT = Object.freeze({
   source: "Taproot block flow and esp-root heading margins",
 });
 
+/** The two default renderings the eight heading spacing fields share, by the name help appearance gives them. */
+export const HEADING_SPACING_DEFAULTS = Object.freeze({
+  headingSpaceBefore: HEADING_BEFORE_DEFAULT,
+  headingSpaceAfter: HEADING_AFTER_DEFAULT,
+});
+
 function headingSpacingEntry(name) {
   const before = name.endsWith("Before");
   const side = before ? "above" : "below";
@@ -87,30 +93,21 @@ function headingSpacingEntry(name) {
   return Object.freeze({
     ...entry(
       `${BRAND} > Heading spacing > Heading ${level} space ${side} (Standard sites only)`,
-      `Exact gap ${side} a level ${level} heading in rem. Use a canonical string such as "0" or "2.5". Empty follows Block spacing.`,
-      "Between authored headings and eligible in-flow siblings in both color schemes. Published spacing follows the "
-        + "rendered heading level. Page preview uses the authored level. Select Taproot styles for the next stage or deploy."
-        + titleGap,
+      `Gap ${side} level ${level}, in rem. Empty follows Block spacing.`,
+      "Published spacing follows the rendered heading level." + titleGap,
     ),
     defaultRendering: before ? HEADING_BEFORE_DEFAULT : HEADING_AFTER_DEFAULT,
   });
 }
 
 /** Both schemes' image fields share a sentence shape. */
-const LOGO_RENDERS = "The brand slot of the header, at the height brandLogoSize sets, and the footer's brand once the "
-  + "footer is enabled with its brand on. On a standard site a scheme with no logo of its own uses the other "
-  + "scheme's, and a site with no logo shows its brand text alone. On a profile site an unset light logo is the "
-  + "Taproot logo and an unset dark logo is the light one. Assign the highest-resolution file you have: the "
-  + "platform keeps one normalized master and serves resized WebP renditions, so an @2x suffix is only a filename "
-  + "and a second, smaller copy is never needed.";
+const LOGO_RENDERS = "Header and enabled footer brand, sized by brandLogoSize. See the logo contract in help appearance.";
 
-/** The canvas image's rendering limits, stated once for both schemes. */
-const CANVAS_RENDERS = "Only the empty side margins of a page, the left and right canvas columns of the page "
-  + "shell, never behind the content. The browser's default background rules apply, so the image tiles at its natural "
-  + "pixel size from the top-left of each margin; nothing resizes it to the margin, and the file delivered is the "
-  + "largest rendition (a WebP up to 2000 px wide). A standard site's pages have margins 0 px wide at every "
-  + "viewport, so the canvas image does not appear on Standard sites. Use pageBackgroundImage to paint behind "
-  + "the main content.";
+const CANVAS_RENDERS = "Side gutters. Standard sites need a page sheet. See help settings.";
+const CANVAS_IMAGE_RENDERING = "The image shows in the gutters and tiles at its natural "
+  + "pixel size from the top-left of each margin; nothing resizes it, and the file delivered is the largest rendition "
+  + "(a WebP up to 2000 px wide). A Standard site's pages have no side margins, so it does not appear there unless a "
+  + "page sheet is set, then in its gutters. Use pageBackgroundImage to paint behind the main content.";
 
 const OPACITY_RENDERS = "Sets the opacity of the canvas image layer in the same side margins; it applies only while a "
   + "canvas image is set.";
@@ -129,6 +126,21 @@ export const PAGE_BACKGROUND_IMAGE_RENDERING =
   "One layer across the whole page box, behind the content. The header and "
   + "footer paint their own opaque backgrounds over it, so it shows behind the main content only.";
 
+/** The page texture's two theme fields (TR01480), described once for `help theme`, `help settings` and the README. */
+export const PAGE_TEXTURE_SIZE_HELP =
+  "How the page background image is sized: auto (its natural pixel size, the default), cover, contain, or one or two "
+  + "non-negative lengths in rem, em, %, vw, vh or px (or auto), such as 12rem or 12rem auto. Write rem: it follows the "
+  + "reader's text size, though Espalier also accepts px. A tile needs a delivered image at least twice its drawn "
+  + "width, so for a 12 rem tile paste the .taproot-site-media.json urls entry that is 384 px wide or more. Omit the key to "
+  + "clear it: an empty string is refused. It does nothing without a pageBackgroundImage.";
+
+export const PAGE_TEXTURE_BLEND_HELP =
+  "How the page background image blends with the page color behind it: normal, multiply, screen, overlay or "
+  + "soft-light. Use multiply over a light page, and screen or soft-light over a dark one, with the image in its own colors. "
+  + "To change content-colored areas as little as possible, or to give the image one tint, prepare a tinted transparent "
+  + "image instead. The layer is behind the content and under the header and footer, like the image itself. Omit the key to "
+  + "clear it: an empty string is refused. It does nothing without a pageBackgroundImage.";
+
 export const PAGE_BACKGROUND_VERSUS_CANVAS = Object.freeze({
   pageBackground:
     "Page style > Background image is the theme's pageBackgroundImage (with pageBackgroundImageOpacity) in "
@@ -137,10 +149,12 @@ export const PAGE_BACKGROUND_VERSUS_CANVAS = Object.freeze({
     + "field for it.",
   canvas:
     "Page canvas > Canvas image is lightCanvasImageId and darkCanvasImageId in settings/taproot-styles.json, with "
-    + "their opacity fields. " + CANVAS_RENDERS,
+    + "their opacity fields. " + CANVAS_IMAGE_RENDERING,
   shared:
-    "Neither sets a size, repeat or position, so both tile at the image's natural pixel size from the top-left. The "
-    + "published site copies the file the URL names into its own assets; it does not resize it.",
+    "The canvas image sets no size, repeat or position, so it tiles at its natural pixel size from the top-left. The "
+    + "page background image tiles the same way unless the theme sets pageBackgroundImageSize, and it may blend with the page "
+    + "color through pageBackgroundImageBlendMode (CLI only; the app's control keeps both when it saves). The published "
+    + "site copies the file the URL names into its own assets; it does not resize it.",
 });
 
 const ARTICLE_CODE_RENDERS = "Inline code in published article prose in both color schemes.";
@@ -155,7 +169,79 @@ function articleTitleSize(name, description, unit) {
     ARTICLE_TITLE_RENDERS);
 }
 
+/** The page sheet, corner and divider rules, stated once for `help settings` (TR01475). */
+export const PAGE_DECORATION_CONTRACT =
+  "Page sheet: pageSheetMaxWidth (rem) turns on one centered sheet around the main content, footer and a header that is not fixed (a fixed "
+  + "header stays viewport-wide) from 50em wide; below that the page is full width. Radius, block inset and elevation shape it, and the canvas image shows in "
+  + "the gutters beside it. Corner and divider artwork draw an image from the artwork library (artworkLibrary): "
+  + "cornerArtwork fills the four corners of article, place review and folder index content, sized by cornerArtworkSize, "
+  + "moved by cornerArtworkInset and hidden at 50em and narrower, and horizontalRuleArtwork replaces a rich-text divider's line, which stays a "
+  + "separator, arranged by horizontalRuleArrangement (art, between-rules or repeat). "
+  + "The page reserves space for the painted corners and clips artwork at the viewport edge. "
+  + "Divider rotations for between-rules and repeat are 0 or 180 degrees; opacity and blur apply to the whole divider. "
+  + "Without a side length, the rules fill available width. "
+  + "Verdict artwork starts with the item nearest the badge and mirrors the group on the end side. At 50em and narrower only "
+  + "the first item shows on each side, up to 2rem high. The row can wrap. Tint tokens follow the page, or the card context "
+  + "for an in-card verdict. Each item's own context overrides that lookup. placeVerdictContext styles the badge. "
+  + "See help artwork for the library, use keys and formats. Docs and profile sites are unaffected. "
+  + "Select Taproot styles for the next deploy.";
+
+const LISTING_CARD_CONTRACT =
+  "Card layout and image shape apply site-wide after deployment, including folder indexes, the archive and every Latest Posts list. "
+  + "Profile sites accept overlay for layout and theme for shape, or empty values. "
+  + "Use below to put titles under busy photos or keep them clear of an arch. Use square for straight corners or arch for rounded top corners. "
+  + "Folder collages use the card image shape. Featured images use featuredImageShape. "
+  + "If an overlay title is hard to read, check --esp-image-overlay-color. Scope the hero ink to the hero context, "
+  + "set the token in the listing card context, or match the Latest Posts block's banner scheme to the ink.";
+
+const PAGE_SHEET_LABEL = `${BRAND_STYLE} > Page sheet`;
+const PAGE_SHEET_RENDERS = "Standard site pages from 50em; see help settings.";
+const CORNER_RENDERS = "Article, place review and folder index pages above 50em.";
+const RULE_RENDERS = "Rich-text dividers; see help settings.";
+const PAGE_ARTWORK_RENDERS = "Behind the content of Standard site pages. See help artwork for when layers show.";
+const NEEDS_WIDTH = " Needs pageSheetMaxWidth.";
+
+const PAGE_DECORATION_ENTRIES = {
+  pageSheetMaxWidth: entry(PAGE_SHEET_LABEL,
+    "Width in rem, 30 to 100. Empty means full width.", PAGE_SHEET_RENDERS),
+  pageSheetRadius: entry(PAGE_SHEET_LABEL,
+    "Radius in rem, 0 to 4. Empty uses the theme's." + NEEDS_WIDTH, PAGE_SHEET_RENDERS),
+  pageSheetBlockInset: entry(PAGE_SHEET_LABEL,
+    "Canvas above and below, rem, 0 to 6." + NEEDS_WIDTH, PAGE_SHEET_RENDERS),
+  pageSheetElevation: entry(PAGE_SHEET_LABEL,
+    "Shadow: none, 1, 2 or 3." + NEEDS_WIDTH, PAGE_SHEET_RENDERS),
+  cornerArtwork: entry("Corner artwork (CLI)",
+    'Artwork use such as {"art":"ornament"}. Empty hides it. See help artwork.', CORNER_RENDERS),
+  cornerArtworkSize: entry("Corner artwork (CLI)", "Size in rem, 1 to 12. Empty means 4.", CORNER_RENDERS),
+  cornerArtworkInset: entry("Corner artwork (CLI)",
+    "Rem in from the content edge, -4 to 4; negative bleeds past it. Empty means 0.", "As cornerArtwork."),
+  horizontalRuleArtwork: entry("Divider artwork (CLI)",
+    "Artwork use without a context. Empty keeps the line. See help artwork.", RULE_RENDERS),
+  horizontalRuleArrangement: entry("Divider artwork (CLI)",
+    "art (default), between-rules or repeat. See help artwork.", "As horizontalRuleArtwork."),
+  horizontalRuleArtworkSize: entry("Divider artwork (CLI)",
+    "Block size in rem, 0.5 to 6. Empty means 2.", "As horizontalRuleArtwork."),
+  horizontalRuleLength: entry("Divider artwork (CLI)",
+    "Side rule cap in between-rules, 1–40rem. Empty fills the width.", "As horizontalRuleArtwork."),
+  pageArtwork: entry("Page artwork (CLI)",
+    "{ items, depths, seed } for up to 32 layers. See help artwork.", PAGE_ARTWORK_RENDERS),
+  featuredImageShape: entry(`${BRAND_STYLE} > Featured image shape`,
+    "theme leaves it alone, square removes its rounding, arch rounds its top.",
+    "The featured image of a page. Listing cards are separate: set listingCardImageShape for their images."),
+};
+
+const READING_LAYOUT_LABEL = `${BRAND_STYLE} > Reading layout`;
+const READING_LAYOUT_RENDERS = "Article prose, album introductions and place reviews on Standard sites.";
+const { min: readingMin, max: readingMax, step: readingStep } = ARTICLE_APPEARANCE_CONTRACT.readingWidth;
+
 const TAPROOT_STYLES_ENTRIES = {
+  ...PAGE_DECORATION_ENTRIES,
+  readingWidth: entry(READING_LAYOUT_LABEL,
+    `Width as a string from ${readingMin} to ${readingMax} in ${readingStep} rem steps. Empty uses the existing well.`,
+    READING_LAYOUT_RENDERS),
+  readingMediaWidth: entry(READING_LAYOUT_LABEL,
+    "Choose text (the prose), wide (the page well) or bleed (viewport edges, including on a page with a sheet). Empty uses wide.",
+    READING_LAYOUT_RENDERS),
   articleInlineCodeBackground: entry(ARTICLE_STYLE_LABEL,
     "Choose subtle (a tint from the current scheme's link color), transparent, layer1 or layer2. Empty uses the theme's regular inline code fill.",
     ARTICLE_CODE_RENDERS),
@@ -218,6 +304,16 @@ const TAPROOT_STYLES_ENTRIES = {
     "The mark after the last crumb. Use arrow-down-filled (default), same as the selected separator, or none.",
     "After the last folder crumb on published Standard sites, in both color schemes.",
   ),
+  breadcrumbWidth: entry(
+    `${BRAND} > Breadcrumb width`,
+    "Choose well (default) or reading. Reading follows the text width on pages that use a reading column.",
+    "The breadcrumb trail on published Standard sites.",
+  ),
+  breadcrumbAlignment: entry(
+    `${BRAND} > Breadcrumb alignment`,
+    "Choose start (default), center or end. The trail aligns within its chosen width.",
+    "The breadcrumb trail on published Standard sites.",
+  ),
   breadcrumbSeparatorArtwork: entry(
     "Breadcrumb artwork (CLI)",
     "A workspace SVG file reference {file, color} or the geometry returned by pull. It replaces the between-crumb preset when present. Empty restores the preset.",
@@ -228,30 +324,47 @@ const TAPROOT_STYLES_ENTRIES = {
     "A separate workspace SVG file reference {file, color} or the geometry returned by pull. Empty restores the trail end preset.",
     "After the last folder crumb on Standard sites, in both color schemes.",
   ),
+  artworkLibrary: entry(
+    "Artwork library (CLI)",
+    "Up to 16 named images (SVG geometry, PNG or WebP) that the corner, divider and verdict artwork draw. Empty removes it. See help artwork.",
+    "Nowhere on its own: each slot that uses an entry draws it. Applies after deployment.",
+  ),
+  placeVerdictArtwork: entry(
+    "Place verdict artwork (CLI)",
+    "{ items: [use, use?], size } sets a default height. Each item can override it with its own size. Both take 1–6rem. "
+    + "Empty hides it. See help artwork.",
+    "Mirrored on both sides of the place verdict after deployment.",
+  ),
+  footerArtwork: entry(
+    "Footer artwork (CLI)",
+    "Up to four artwork uses. [] clears them. Each layer adds height {wide 1–20rem, compact 0–12rem}, "
+      + "align (start, center or end) and repeat (x tiles edge to edge, none draws once). See help footer for examples.",
+    "Above the enabled footer after deployment. Compact heights apply at 50em and narrower. Hidden in forced colors.",
+  ),
   lightLogoId: entry(
     `${BRAND} > Logo`,
     "The site-owned image used as the brand logo in the light scheme.",
     LOGO_RENDERS,
   ),
-  lightLogoUrl: readOnlyEntry(`${BRAND} > Logo`, "lightLogoId", LOGO_RENDERS),
+  lightLogoUrl: readOnlyEntry(`${BRAND} > Logo`, "lightLogoId"),
   darkLogoId: entry(
     `${BRAND} > Logo`,
     "The site-owned image used as the brand logo in the dark scheme.",
     LOGO_RENDERS,
   ),
-  darkLogoUrl: readOnlyEntry(`${BRAND} > Logo`, "darkLogoId", LOGO_RENDERS),
+  darkLogoUrl: readOnlyEntry(`${BRAND} > Logo`, "darkLogoId"),
   lightCompactLogoId: entry(
     `${HEADER} > Compact logo`,
     "Optional site-owned light-scheme logo for a Fixed header above 1.0. Hidden controls retain saved choices.",
     COMPACT_LOGO_RENDERS,
   ),
-  lightCompactLogoUrl: readOnlyEntry(`${HEADER} > Compact logo`, "lightCompactLogoId", COMPACT_LOGO_RENDERS),
+  lightCompactLogoUrl: readOnlyEntry(`${HEADER} > Compact logo`, "lightCompactLogoId"),
   darkCompactLogoId: entry(
     `${HEADER} > Compact logo`,
     "Optional site-owned dark-scheme logo for a Fixed header above 1.0. Hidden controls retain saved choices.",
     COMPACT_LOGO_RENDERS,
   ),
-  darkCompactLogoUrl: readOnlyEntry(`${HEADER} > Compact logo`, "darkCompactLogoId", COMPACT_LOGO_RENDERS),
+  darkCompactLogoUrl: readOnlyEntry(`${HEADER} > Compact logo`, "darkCompactLogoId"),
   lightCanvasImageId: entry(
     "Brand & style > Page canvas > Canvas image",
     "The site-owned image painted in the side margins of a page in the light scheme.",
@@ -260,17 +373,15 @@ const TAPROOT_STYLES_ENTRIES = {
   lightCanvasImageUrl: readOnlyEntry(
     "Brand & style > Page canvas > Canvas image",
     "lightCanvasImageId",
-    CANVAS_RENDERS,
   ),
   darkCanvasImageId: entry(
     "Brand & style > Page canvas > Canvas image",
     "The site-owned image painted in the side margins of a page in the dark scheme.",
-    CANVAS_RENDERS,
+    "Renders as lightCanvasImageId does, in the dark scheme.",
   ),
   darkCanvasImageUrl: readOnlyEntry(
     "Brand & style > Page canvas > Canvas image",
     "darkCanvasImageId",
-    CANVAS_RENDERS,
   ),
   lightCanvasImageOpacity: entry(
     "Brand & style > Page canvas > Canvas image",
@@ -563,12 +674,78 @@ const PREFERENCES_ENTRIES = {
     "A whole number of pixels from 0 through 20; 0 draws no border. An empty string resets it to 1. Leave the field out to keep the site's value.",
     "The line around each card in folder indexes and the archive, and in any Latest Posts list that leaves its own borderWidth out. Applies after deployment.",
   ),
+  listingCardLayout: entry(
+    `${FEATURES} > Listing cards > Card layout`,
+    "overlay or below. Empty resets to overlay. Omit to keep it.",
+    "Title position on image cards. See help settings.",
+  ),
+  listingCardImageShape: entry(
+    `${FEATURES} > Listing cards > Card image shape`,
+    "theme, square or arch. Empty resets to theme. Omit to keep it.",
+    "Image shape on listing cards and folder collages. See help settings.",
+  ),
   listingCardContext: entry(
     `${FEATURES} > Listing cards > Card colors`,
     "Name a context declared by both lightTheme and darkTheme, or leave it empty to follow the page. Leave the field out to keep the site's value. "
       + "A context that no longer exists in both themes fails settings.context_unknown, and dropping one the listing cards still use fails theme.context_in_use. "
       + "A profile site renders in its owner's own theme, so it accepts only an empty value.",
-    "The card fill, border and shadow colors of every generated listing and every Latest Posts list. Define a context whose border and shadow roles differ from the page to give cards their own. Applies after deployment.",
+    "The card fill, border and shadow colors of every generated listing and every Latest Posts list. Define a context whose border and shadow roles differ from the page to give cards their own. "
+      + "A folder can override it for its own cards (help page generated); this setting is the fallback. Applies after deployment.",
+  ),
+  placeCardContext: entry(
+    `${FEATURES} > Place reviews > Place card colors`,
+    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. Same checks as listingCardContext; a profile site accepts only empty.",
+    "The fill, border and ink of the address card on every place review (the context's --esp-info-* properties). Applies after deployment.",
+  ),
+  placeVerdictContext: entry(
+    `${FEATURES} > Place reviews > Verdict colors`,
+    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. Same checks as listingCardContext; a profile site accepts only empty.",
+    "The verdict badge on every place review (the context's --esp-badge-* properties). The verdict is a badge on every site. Applies after deployment.",
+  ),
+  placeCardLayout: entry(
+    `${FEATURES} > Place reviews > Place card layout`,
+    "address (default), summary to fold price, cuisines and links into the card, or split to use a heading, a plain address and links at the inline end. Empty resets it.",
+    "The card on every place review. Applies after deployment.",
+  ),
+  placeCardWidth: entry(
+    `${FEATURES} > Place reviews > Place card width`,
+    "Choose fit (default) or full to fill the review column at every width.",
+    "The card on every place review. Applies after deployment.",
+  ),
+  placeVerdictLabel: entry(
+    `${FEATURES} > Place reviews > Verdict label`,
+    "The placement of the visible label when the verdict is after the review: start (default), center, end or hidden. Empty resets it to start.",
+    "Applies when the verdict is after the review. A hidden label is still announced by assistive technology.",
+  ),
+  placeVerdictAlignment: entry(
+    `${FEATURES} > Place reviews > Verdict alignment`,
+    "Where the verdict row sits horizontally: start (default), center or end. Empty resets it to start.",
+    "Aligns the badge and its artwork within the available row.",
+  ),
+  placeTaxonomy: entry(
+    "Place taxonomy destinations",
+    'Map each category slug to optional destination, hideCategory and tags. For example, {"restaurant":{"hideCategory":true,"tags":{"filipino":"<page resource ID>"}}}. Use page IDs from pull. Clear with an empty object.',
+    "Links a category or tag to a public page on the site. For a category and tag together, point to a Latest Posts page filtered with tagMatch all. Missing destinations leave labels readable. Applies after deployment.",
+  ),
+  placeVerdictPosition: entry(
+    `${FEATURES} > Place reviews > Verdict position`,
+    "top (default), card or end. Empty resets it.",
+    "The verdict on every place review. Applies after deployment.",
+  ),
+  saveButtonStyle: entry(
+    `${FEATURES} > Place reviews > Save button style`,
+    "Choose filled or outline. An empty value resets this setting to filled; omit to keep the site's value.",
+    "The Save button on every place review. Outline adds a border and a bookmark icon. Applies after deployment.",
+  ),
+  saveButtonContext: entry(
+    `${FEATURES} > Place reviews > Save button colors`,
+    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. Same checks as listingCardContext; a profile site accepts only empty.",
+    "The Save button on every place review (the context's --esp-button-* properties, such as shape and outline fill). Applies after deployment.",
+  ),
+  saveButtonAlignment: entry(
+    `${FEATURES} > Place reviews > Save button alignment`,
+    "Choose inline (default) or end. Empty resets to inline. Omit to keep the site's value. A profile site accepts only inline or empty.",
+    "Where the Save button sits in the byline on every place review. Applies after deployment.",
   ),
   tagDestinations: entry(
     "Tag destinations",
@@ -609,6 +786,8 @@ let seededThemeArtifact;
 export function describeSettingField(settingsType, name) {
   const known = SETTING_FIELD_REFERENCE[settingsType]?.[name];
   if (known === undefined) throw new TypeError(`No setting reference for ${settingsType} ${name}.`);
+  // The workspace holds the layers as an array, so the documented default is the empty one (TR01481).
+  if (name === "footerArtwork") return { ...known, default: [] };
   const scalar = SCALARS_BY_KEY.get(`${settingsType}:${name}`);
   if (scalar?.name === "contentInset") {
     const viewportWidths = [375, 1280];
@@ -663,6 +842,13 @@ export const THEME_CONTROLS = Object.freeze([
     renders: PAGE_BACKGROUND_IMAGE_RENDERING,
   }),
   Object.freeze({
+    appLabel: "Page texture size and blend (CLI)",
+    fields: Object.freeze(["pageBackgroundImageSize", "pageBackgroundImageBlendMode"]),
+    renders: "The page background image's tile size and blend with the page color. The app has no control for them; "
+      + "Brand & style > Page style > Background image keeps both when it saves its image or opacity. "
+      + PAGE_BACKGROUND_IMAGE_RENDERING,
+  }),
+  Object.freeze({
     appLabel: "Brand & style > Brand > Brand font and Brand weight",
     fields: Object.freeze(["fontBrand", "fontWeightBrand"]),
   }),
@@ -705,6 +891,8 @@ export function getSettingsReference() {
       paths: ["settings.lightTheme", "settings.darkTheme"],
     })),
     pageBackgroundVersusCanvas: PAGE_BACKGROUND_VERSUS_CANVAS,
+    pageDecorationContract: PAGE_DECORATION_CONTRACT,
+    listingCardContract: LISTING_CARD_CONTRACT,
     reusableBlocks: {
       file: REUSABLE_BLOCKS_FILE,
       surface: "standard",
@@ -768,5 +956,5 @@ export function formatSettingsReference(reference) {
   ).join("\n");
   const contrast = reference.pageBackgroundVersusCanvas;
   const blocks = reference.reusableBlocks;
-  return `${reference.title}\nUsage: ${reference.usage}\n\n${blocks.file} (Standard sites)\n  Pull with '${blocks.pull}' and send changes with '${blocks.push}'.\n  ${blocks.cta}\n  ${blocks.form}\n  ${blocks.presence}\n  ${blocks.evidence}\n\nPage background image versus canvas image:\n  - ${contrast.pageBackground}\n  - ${contrast.canvas}\n  - ${contrast.shared}\n\nApp controls stored inside the theme (help theme describes each field):\n${controls}\n\n${groups}\n`;
+  return `${reference.title}\nUsage: ${reference.usage}\n\n${blocks.file} (Standard sites)\n  Pull with '${blocks.pull}' and send changes with '${blocks.push}'.\n  ${blocks.cta}\n  ${blocks.form}\n  ${blocks.presence}\n  ${blocks.evidence}\n\nPage background image versus canvas image:\n  - ${contrast.pageBackground}\n  - ${contrast.canvas}\n  - ${contrast.shared}\n\nPage sheet and artwork: ${reference.pageDecorationContract}\n\nListing cards: ${reference.listingCardContract}\n\nApp controls stored inside the theme (help theme describes each field):\n${controls}\n\n${groups}\n`;
 }

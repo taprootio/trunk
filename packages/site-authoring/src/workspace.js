@@ -1025,11 +1025,12 @@ export async function openWorkspaceFileStream(workspaceDir, relativePath, maximu
   }
 }
 
-export async function readWorkspaceJson(workspaceDir, relativePath, maximumBytes) {
+export async function readWorkspaceJson(workspaceDir, relativePath, maximumBytes, parse = JSON.parse) {
   const bytes = await readWorkspaceFile(workspaceDir, relativePath, maximumBytes);
   try {
-    return JSON.parse(bytes.toString("utf8"));
-  } catch {
+    return parse(bytes.toString("utf8"));
+  } catch (error) {
+    if (error instanceof SiteAuthoringError) throw error;
     throw new SiteAuthoringError(
       "workspace.invalid_json",
       `Workspace file '${relativePath}' is not valid JSON.`,

@@ -136,8 +136,13 @@ easy to confuse:
 | Brand & style > Brand > Logo                  | `lightLogoId` / `darkLogoId`                                                                                      | The header brand and the enabled footer's inherited logo. Each footer scheme may override it with `logoId`.                   |
 | Brand & style > Brand > Favicon               | `brand.json` `faviconId`                                                                                          | The icon set in every page's head and `/favicon.ico`.                                                                         |
 
-Both background layers tile at the image's natural pixel size from the top-left;
-neither sets a size, repeat or position.
+The canvas image tiles at its natural pixel size from the top-left and sets no
+size, repeat or position. The page background image tiles the same way unless
+the theme sets `pageBackgroundImageSize` (for example `12rem`), and it may blend
+with the page color through `pageBackgroundImageBlendMode` (`multiply`,
+`screen`, `overlay` or `soft-light`). Both are CLI-only theme fields: omit a key
+to clear it (an empty string is refused), and the app's Background image control
+keeps them when it saves.
 
 `taproot-site validate` checks the pulled workspace `taproot-site.json` names,
 with no credential, no network, and no write: every page source (metadata,
@@ -349,7 +354,10 @@ upward from the current directory through a bounded number of parents.
 Exactly one must be found: none is `config.not_found`, more than one is
 `config.ambiguous`, and `--config <path>` placed before the verb selects one
 explicitly and bypasses discovery. `login`, `logout`, `sites`, `use`,
-`whoami`, `env`, and `changelog` need no configuration and no site.
+`whoami`, `env`, and `changelog` need no configuration and no site. `help` and
+`changelog` accept `--config <path>` before or after them and ignore it, so a
+wrapper that always passes it can use one form; another offline verb that
+reads no configuration still refuses it.
 
 ```json
 {
@@ -405,9 +413,17 @@ each step names the reference it relies on.
    never build a theme from memory or an example.
 3. **Edit both schemes and the appearance.** `help theme` lists every field,
    the role slots, how anchor references resolve and what wins when a pin and
-   a role disagree; `help appearance` covers the default scheme, header, logos
-   and favicon; `help fonts` lists the font families, by category, that the
-   font fields can name.
+   a role disagree. `help theme <component>` lists one group's properties; a
+   name that is no group falls back to the properties whose name contains it
+   (`help theme esp-heading` finds the heading glow, in `esp-root`), and
+   `help theme --find <text>` also searches every description.
+   `help appearance` covers the default scheme, header, logos and favicon;
+   `help fonts` lists the font families, by category, that the font fields can
+   name, with each family's weights. An unset weight is 700 for headings, brand
+   and menu and 400 for body and monospace, so a family without that face is
+   refused (`theme.font_weight_unavailable`) until the slot's own weight field
+   names a face it has: for a single-face family that is its one weight
+   (`normal` for 400).
 4. **Prepare media locally.** Raster files only (PNG, JPEG, GIF, WebP),
    relative to the workspace root; make the transparent logo at the highest
    resolution you have (one file, not a 1x and `@2x` pair: the platform
@@ -480,6 +496,16 @@ taproot-site deploy --staging
 taproot-site health --staging
 taproot-site deploy --production
 ```
+
+A bare `deploy --staging` stages the site's whole default selection, which can include
+approved work unrelated to the page you changed, and `status` reports only counts and
+readiness. After a page-scoped `pages push <path>` and `approve <path>`, open the site's
+Deployments page and check the selected pages, settings groups and navigation. Run the
+bare command only when that whole selection is wanted; otherwise stage from the
+Deployments page's selective controls. The `pages meta set` and path-scoped `approve`
+results and progress say the same in `nextStep`, and `help pages` carries it as
+`changeSequence`. A legal page is the exception, because `approve` refuses it: its
+sequence is `--legal-drafts pages push <path>`, then approve and publish it in the app.
 
 After `deploy --staging`, `health --staging` reads the Site Health warnings the
 staged release stored, and `deploy --staging` returns the same report as
@@ -834,6 +860,19 @@ the link, unapprove the index on the site's Pages page (the CLI cannot
 unapprove), then save any page to delete it. A description over 160 characters is warned about,
 since search results cut it off, and one over 1000 is refused.
 
+A folder index also takes `cardContext`, the name of a theme context both themes
+declare (`pages meta set <folder> --card-context <name>`; an empty name clears it).
+The cards of the pages listed in that folder and its subfolders use that context's
+colors; an empty one inherits the nearest parent folder that names colors, then the
+site's `listingCardContext`. `pull` writes the saved `cardContext` into every generated
+source (`""` when the page names none), and a source that never named it is sent without it, so the site keeps the
+colors it holds. Only a folder may name one (`pages.meta_page_readonly`,
+`pages.document_shape`), `pages push` and `pages meta set` refuse an undeclared name
+(`settings.context_unknown`, listing the contexts both themes declare), and `theme push` refuses dropping a context a folder
+in the workspace still names (`theme.context_in_use`; `theme resolve` counts them as
+`usedBy.folders`). A Taproot that has not rolled out CLI release 0.68.0 refuses a
+named context with `cli.taproot_outdated` and is sent no empty default.
+
 `pages push [page-path...]` validates and sends the selected pages, or every
 workspace page when none is named; the homepage is addressed as `/`. Every
 selected page is checked before anything is sent, and a refusal lists every
@@ -1039,7 +1078,16 @@ staging gate and mints a browser handoff URL, reported only in the final JSON
 result. **Each handoff is single-use.** Opening the URL consumes it; a reused,
 shared, or bookmarked preview URL answers `Not found`, which is the handoff
 being spent rather than the preview being broken. Run `preview page` again
-for another. The handoff also expires two minutes after it is minted;
+for another. Several previews of the same site can stay open in one browser
+profile, because each snapshot sets its own cookie; when the stored cap is
+reached, eviction takes the oldest snapshot of the page being previewed first, then
+the oldest the same authority holds on the site, and `evictedPreviews` in the result
+names what it took. The
+result's `stagingHost` is the staging address the link opens on: read the host
+there, or from `status` (`stagingHosting.url`, which needs Deployments
+permission), not from the site's own name. On the local stack the default host
+has the form `<siteId>.ontaproot.test`, and the stack also accepts configured
+staging domains. The handoff also expires two minutes after it is minted;
 `preview revoke <page-id> <snapshot-id>` releases a preview early. It
 addresses the snapshot, so it still works after `approve` has consumed the
 draft; revoking an already revoked snapshot succeeds again, and an unknown or
@@ -1050,7 +1098,11 @@ It stages; nothing reaches an audience until `deploy --staging` publishes the
 candidate and `deploy --production` promotes that completed staging
 deployment. `status` reports the platform authoring switch, the CLI release,
 deployments, readiness, image processing, and site health under Content
-permission. `siteHealth` reads the last successful production deployment's stored
+permission. Compare the `deployment.id` returned by `deploy --staging` with
+`status`'s `stagingHosting.currentAcknowledgedStagingDeploymentId` to identify
+which release staging acknowledged. `stagingHosting.stagingPointerPending`
+reports an update awaiting acknowledgement. The deploy result's `stagingServed`
+reports edge delivery. `siteHealth` reads the last successful production deployment's stored
 report, and `stagedSiteHealth` summarizes the staged release's (its status, counts,
 deployment and check time, or `available: false` with the reason, or `covered: false`
 on a managed Docs site); `health` has the findings and their fixes. `siteHealth`
@@ -1107,6 +1159,20 @@ Resolve these indexes through `elements`, `colors`, `colors`, `states`, and
 `kinds`, respectively. All indexes are zero-based and belong to the same
 response. Context display names longer than 128 characters carry
 `contextTruncated` and `contextLength`. Context filtering uses the full name.
+
+A ground the paint compiler derives (a control's fill, a plain control's
+ground, a focus ring's ground) is not a token, so its measured color and
+meaning ride beside the rows instead of inside them: a chrome card may carry a
+sparse `grounds` map from a row's index in its `pairs` to an index into
+`chromeCatalog.groundColors`, the response's list of unrounded measured colors
+(each distinct color is written once, so rows on one ground share it), and
+`chromeCatalog.derivations` maps each derivation id used as a `colors` entry to
+Espalier's one-sentence explanation. All three are omitted when no row has a
+derived ground, and the row tuple does not change. The text table
+prints the same facts under "Grounds measured". A contrast flag that names a
+derived ground repeats its explanation and measured color, and one whose APCA
+target the theme or context lowered says so, with the WCAG AA floor it never
+drops below.
 The authoring result fits 64 KiB, preserves all selected chrome measurements
 and reserves at least 24 KiB for legacy surfaces. The indexed report is
 produced by the authoring CLI. Retry an omitted named context with
@@ -1224,6 +1290,18 @@ one already running; it carries `expectedBy`, or `waitedSeconds` when the last r
 did not name the previous release), and a managed Docs site always reports `unverified`. The check reads from the machine running the CLI, so a reviewer in another
 region can still see the previous release until the two-minute ceiling. The
 deployment itself is never failed by this wait. The redirect note no longer says there is no propagation delay.
+
+`staging review` mints a link but does not wait, and the edge can still serve the
+previous release just after a deployment. When the staging status shows a release
+acknowledged within the two-minute ceiling, the result's `stagingPreview` carries
+`propagation` with `state: "unverified"`, the same `ceilingSeconds` and an
+`expectedBy`: open the link promptly (it works once) and reload the staging page after
+that time, or mint a new link then. When a newer release is still awaiting
+acknowledgement, `propagation` has `state: "pending"` and a `message` but no
+`expectedBy`, because the edge route is written before acknowledgement and that
+write can be retried. It reads the staging status only (Staging view permission),
+never the deployment history, and a server that reports neither field adds nothing. An absent `propagation` means
+no warning was emitted, not that the edge is verified.
 
 ### Forms by id in 0.20.0
 
@@ -1614,7 +1692,11 @@ have committed), `write_denied`, `not_read` and `already_described`. A rejected 
 an outdated CLI or a paused platform fails the command after the pages were saved, with
 `completedWrites` naming what was written; throttling or a denied write stops further
 writes and exits 0. After images are set, `nextStep` is `approve` while any selected page
-holds a draft, and `deploy --staging` otherwise.
+holds a draft, and `deploy --staging` otherwise. With page paths, `nextStep` names every
+selected page that still holds a draft, sent now or earlier (`approve <path...>`, then the
+Deployments page check), so a bare `approve` cannot take unrelated drafts. A batch too
+large to name gets a bounded step to approve the pages you passed a few paths at a time,
+and a legal page goes to the app.
 
 ### Attributed quotes in 0.36.2
 

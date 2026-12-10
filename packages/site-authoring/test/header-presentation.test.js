@@ -95,3 +95,18 @@ test("header logoVariant pull omission and strict authored enum keep the same de
     assert.throws(() => buildAppearanceScalarOperations(documents, new Set()), error => error?.code === "theme.setting_invalid" && error?.field === "site-header.logoVariant" && /light, dark/u.test(error.message));
   }
 });
+
+test("placeVerdictArtwork is sent only when present; an empty string clears (TR01473)", () => {
+  const documents = appearanceDocuments(undefined);
+  delete documents[SETTINGS_TYPE_TAPROOT_STYLES].placeVerdictArtwork;
+  const names = operations => operations.map(operation => operation.setting);
+  assert.ok(!names(buildAppearanceScalarOperations(documents, new Set())).includes("placeVerdictArtwork"));
+  documents[SETTINGS_TYPE_TAPROOT_STYLES].placeVerdictArtwork = "";
+  const cleared = buildAppearanceScalarOperations(documents, new Set()).find(operation => operation.setting === "placeVerdictArtwork");
+  assert.equal(cleared?.value, "");
+});
+
+test("a server without placeVerdictArtwork projects no field for it", () => {
+  const styles = SETTINGS_GROUPS.find(group => group.settingsType === SETTINGS_TYPE_TAPROOT_STYLES);
+  assert.ok(!Object.hasOwn(projectSettingsGroup(styles, { styleSettings: {} }), "placeVerdictArtwork"));
+});

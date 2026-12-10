@@ -340,6 +340,7 @@ function resolveDirectSiteSession(invocation, { config, apiBaseUrl, now, onProgr
     siteId: config.siteId,
     open: () => ({
       config,
+      apiBaseUrl,
       client: invocation.client ?? new SiteApiClient(buildClientOptions(invocation, apiBaseUrl, key)),
       legalDrafts: Boolean(invocation.legalDrafts),
       siteId: config.siteId,
@@ -494,6 +495,7 @@ async function openStoredSiteSession(invocation, { environment, apiBaseUrl, conf
   });
   return {
     config,
+    apiBaseUrl,
     client,
     siteId: config.siteId,
     legalDrafts: false,

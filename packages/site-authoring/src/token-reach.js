@@ -1,4 +1,5 @@
 import {
+  describePaintDerivation,
   ROLE_DERIVED_INK,
   ROLE_DERIVED_SURFACE,
   ROLE_TOKEN_PLAN,
@@ -240,4 +241,15 @@ export function describeChromeToken(name, role) {
     paints.filter((paint) => paint.folder === folder).map(({ label }) => label)
   ));
   return labels.size === 0 ? name : `${name} (${[...labels].slice(0, 4).join(", ")})`;
+}
+
+/**
+ * A ground named in a chrome finding. A ground the paint compiler derives is not a token, so it is explained in
+ * Espalier's own words with the color that was measured (TR01485 F8); any other ground reads as a token does.
+ */
+export function describeChromeGround(name, role, groundColor) {
+  const explanation = describePaintDerivation(name);
+  if (explanation === undefined) return describeChromeToken(name, role);
+  const measured = groundColor === undefined ? "" : ` measured as ${groundColor}`;
+  return `${name}${measured} (${explanation.replace(/\.$/u, "")})`;
 }

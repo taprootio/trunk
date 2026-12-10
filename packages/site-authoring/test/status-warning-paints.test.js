@@ -75,9 +75,21 @@ test("context usage counts header, footer, sections and call-to-action contexts,
     ),
   });
   const counts = ({ usedIn: _usedIn, ...rest }) => rest;
-  assert.deepEqual(counts(usage.get("band")), { header: true, footer: true, listingCards: false, sections: 2, ctas: 1 });
-  assert.deepEqual(counts(usage.get("other")), { header: false, footer: false, listingCards: false, sections: 0, ctas: 1 });
+  assert.deepEqual(counts(usage.get("band")), { header: true, footer: true, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 2, ctas: 1 });
+  assert.deepEqual(counts(usage.get("other")), { header: false, footer: false, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 0, ctas: 1 });
   assert.equal(usage.has(""), false);
+});
+
+test("a folder page that names a context as its card colors counts as a folder use (TR01474)", () => {
+  const folder = (cardContext) => ({ template: "generated", data: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX", cardContext } });
+  const usage = usageOf({
+    contexts: new Set(["band", "other"]),
+    pages: pagesOf(folder("band"), folder("band"), folder(""), { template: "generated", data: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX" } }),
+  });
+  assert.equal(usage.get("band").folders, 2);
+  // Folders alone make a use, and a folder that names nothing makes none.
+  assert.equal(usage.has("other"), false);
+  assert.equal(usage.get("band").sections, 0);
 });
 
 test("a context only the listing cards use is still a use", () => {

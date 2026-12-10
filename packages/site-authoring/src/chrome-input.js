@@ -12,6 +12,7 @@ import { validateFooterDocument } from "./footer-contract.js";
 import { resolveFooterLogoPairs } from "./footer-branding.js";
 import { resolveHeaderLogoPairs } from "./header-presentation.js";
 import { logoInputsFromSettings } from "./logo-inputs.js";
+import { capSkippedLinks } from "./report-caps.js";
 import { resolveNavigationItems } from "./site-navigation-groups.js";
 import { sharedDeclaredThemeContextNames } from "./theme-contexts.js";
 import { validateNavigationWorkspaceDocument } from "./verbs/nav-push.js";
@@ -26,7 +27,6 @@ export const CHROME_OFFLINE_PAGE_LIMITATION =
   + "(approved and published pages count as links; draft pages are reported in skippedNavigationLinks)";
 
 export const SKIPPED_LINK_REASONS = Object.freeze(["draft_page", "missing_page", "unknown_path"]);
-const MAXIMUM_SKIPPED_ITEMS = 50;
 const MAXIMUM_SKIPPED_LABEL = 80;
 const LINKED_PAGE_STATUSES = new Set([PAGE_STATUS_PUBLISHED, PAGE_STATUS_APPROVED]);
 const NAVIGATION_KINDS = {
@@ -180,8 +180,8 @@ function sanitizedPath(path) {
   return typeof path === "string" ? sanitizeDiagnostic(path, "") || null : null;
 }
 
-/** The page links the check could not resolve, with the full count and a bounded list. */
-function skippedLinks(inventory, navItems, footerSettings) {
+/** The page links the check could not resolve, with the full count and a list bounded unless `complete` (TR01477). */
+function skippedLinks(inventory, navItems, footerSettings, complete) {
   const skipped = [];
   const note = ({ label, resourceId }, location) => skipped.push({
     label: [...sanitizeDiagnostic(String(label || ""), "(unlabeled link)")].slice(0, MAXIMUM_SKIPPED_LABEL).join(""),
@@ -196,11 +196,8 @@ function skippedLinks(inventory, navItems, footerSettings) {
       if (!inventory.paths.has(target.resourceId)) note({ ...target, label: target.label || "footer link" }, "footer");
     }
   }
-  return {
-    count: skipped.length,
-    items: skipped.slice(0, MAXIMUM_SKIPPED_ITEMS),
-    ...(skipped.length > MAXIMUM_SKIPPED_ITEMS ? { truncated: true } : {}),
-  };
+  const all = { count: skipped.length, items: skipped };
+  return complete ? all : capSkippedLinks(all);
 }
 
 /** Text for the verbs that print a chrome report; empty when nothing was skipped. */
@@ -256,7 +253,7 @@ function checkedFooterSettings(publishing, resources) {
 }
 
 /** The report uses the appearance and resources already accepted by the caller. */
-export function buildChromeInput({ appearance, resources, nameReportEnabled }) {
+export function buildChromeInput({ appearance, resources, nameReportEnabled, completeSkippedLinks = false }) {
   const { style, header, footerPresentation } = appearance;
   const publishing = resources.presentation === undefined
     ? appearance.publishing
@@ -296,6 +293,6 @@ export function buildChromeInput({ appearance, resources, nameReportEnabled }) {
     brandColorSourceFields: resolveBrandColorSourceFields(header),
     badgeSettings: settingsOnly ? undefined : resources.badgeSettings ?? publishing,
     navigationUnavailable: navItems === undefined,
-    skippedNavigationLinks: inventory === undefined || settingsOnly ? undefined : skippedLinks(inventory, navItems, footerSettings),
+    skippedNavigationLinks: inventory === undefined ? undefined : skippedLinks(inventory, navItems, footerSettings, completeSkippedLinks),
   };
 }

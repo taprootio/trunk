@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { appearanceImageIds } from "../appearance-contract.js";
+import { ARTWORK_LIBRARY_FIELD, artworkLibraryImageIds } from "../artwork.js";
 import { footerImageIds } from "../footer-contract.js";
 import { SETTINGS_TYPE_BRAND, SETTINGS_TYPE_SITE_HEADER, SETTINGS_TYPE_TAPROOT_STYLES } from "../settings-catalog.js";
 import {
@@ -8,6 +9,8 @@ import {
   getPage,
   PAGE_STATUS_DRAFT,
   IMAGE_PROCESSING_STATE_COMPLETE,
+  IMAGE_TYPE_PNG,
+  IMAGE_TYPE_WEBP,
   listSiteImages,
   isGonePage,
   listSitePages,
@@ -27,14 +30,14 @@ import {
 } from "../constants.js";
 import { sharedThemeContextNames } from "../content/free-form-sections.js";
 import { SiteAuthoringError } from "../errors.js";
-import { computeFooterContentHash, computeFooterDraftHash, stableJson } from "../footer-draft-hash.js";
-import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
+import { computeFooterContentHash, computeFooterDraftHash, footerDraftVersion, stableJson } from "../footer-draft-hash.js";
+import { FOOTER_SETTINGS_FILE, footerLayoutCompatibilityRefusal } from "../footer-workspace.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements } from "../reusable-placements.js";
 import { preflightArticleEndWrites } from "../page-article-end.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
 import { liveFormIndexReader } from "../form-references.js";
-import { preflightFormPresentationWrites } from "../page-form-presentation.js";
+import { preflightFolderCardContexts, preflightFormPresentationWrites } from "../page-form-presentation.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { reusableWorkspaceReport } from "../reusable-blocks.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedAreas, omittedProblemDigest, problemTotal, problemsError, problemsOf, problemsWithinBudget, withFullProblems, withinByteBudget } from "../problems.js";
@@ -56,7 +59,7 @@ import { navigationMovedRefusal, requireNavigationBaseline } from "../navigation
 import { navPush, validateNavigationWorkspaceDocument } from "./nav-push.js";
 import {
   liveAuthorsRefresher,
-  pagePersonCompatibilityRefusal,
+  pageCompatibilityRefusal,
   pagesPush,
   placedFormProblems,
   placedVideoProblems,
@@ -137,14 +140,18 @@ const DIFFERENCES_BYTES = 8 * 1024;
 // Room for the envelope successResult adds and the problem-count fields.
 const RESULT_ENVELOPE_BYTES = 4 * 1024;
 
-/** What the site holds of each image, read by id in the batches one read accepts. */
-async function readImageStates(client, siteId, ids) {
+/**
+ * What the site holds of each image, read by id in the batches one read accepts. `types` collects each image's type
+ * for a caller that judges format.
+ */
+async function readImageStates(client, siteId, ids, types = new Map(), { libraryOnly = false } = {}) {
   const unique = [...new Set(ids)];
   const states = new Map();
   for (let start = 0; start < unique.length; start += IMAGE_IDS_PER_READ) {
     const imageIds = unique.slice(start, start + IMAGE_IDS_PER_READ);
-    for (const image of (await listSiteImages(client, siteId, {}, { imageIds })).images) {
+    for (const image of (await listSiteImages(client, siteId, {}, { imageIds, libraryOnly })).images) {
       states.set(image.imageId, image.processingState);
+      types.set(image.imageId, image.imageType);
     }
   }
   return states;
@@ -176,6 +183,82 @@ function step(name, status, detail = {}) {
 function stepStatus(problems, name, changed) {
   if (problems.some((problem) => problem.area === STEP_AREAS[name]) || omittedAreas(problems).has(STEP_AREAS[name])) return BLOCKED;
   return changed ? READY : NOTHING_TO_DO;
+}
+
+async function checkPlanArtworkImages(client, siteId, style, imageStates, imageTypes, problems) {
+  // The save refuses a library image that is not PNG or WebP, or one that is not a library image at all (a video
+  // poster), after pages and footer may already be written. The by-id read above returns posters too, so a
+  // library-only read tells the two apart.
+  const artworkIds = artworkLibraryImageIds(style[ARTWORK_LIBRARY_FIELD]);
+  const libraryIds = new Set((await readImageStates(client, siteId, artworkIds, new Map(), { libraryOnly: true })).keys());
+  for (const imageId of artworkIds) {
+    const type = imageTypes.get(imageId);
+    // An id the site does not hold at all is reported as missing above.
+    const foreign = imageStates.has(imageId) && !libraryIds.has(imageId);
+    if (!foreign && (type === undefined || type === "" || type === IMAGE_TYPE_PNG || type === IMAGE_TYPE_WEBP)) continue;
+    appendAll(problems, problemsOf(new SiteAuthoringError(
+      "theme.artwork_file_invalid",
+      `Artwork library image ${imageId} is ${foreign ? "not one of the site's library images" : "not PNG or WebP"}, so the save `
+        + "would be refused. Upload a PNG or WebP image with media upload and name that one.",
+      { field: `taproot-styles.${ARTWORK_LIBRARY_FIELD}` },
+    ), { area: CHECK_AREA.presentation }));
+  }
+}
+
+function checkPlanFooterConcurrency(liveFooterDraftHash, expectedDraftHash, problems) {
+  if (liveFooterDraftHash !== undefined && liveFooterDraftHash !== expectedDraftHash) {
+    appendAll(problems, problemsOf(new SiteAuthoringError(
+      "footer.concurrent_modification",
+      "The footer changed on the site after this workspace was pulled, so footer push would be refused. Pull, "
+        + "reconcile the footer document, and plan again.",
+      { field: "expectedFooterDraftHash" },
+    ), { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }));
+  }
+}
+
+function planFooterCompatibility(workspaceFooter, footerChanged, theme, reportedVersion, problems) {
+  const footerCompatibility = footerChanged || theme?.changed === true || theme?.replaying === true
+    ? footerLayoutCompatibilityRefusal(workspaceFooter, reportedVersion)
+    : undefined;
+  if (footerCompatibility !== undefined) {
+    appendAll(problems, problemsOf(footerCompatibility, { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }));
+  }
+  return footerCompatibility;
+}
+
+function checkPlanFooter(presentation, theme, manifest, session, problems) {
+  // Compared as written, the way theme push's own guard compares it.
+  const workspaceFooter = presentation?.publishing.footerSettings;
+  const footerChanged = workspaceFooter !== undefined
+    && computeFooterContentHash(workspaceFooter) !== manifest.footer?.expectedContentHash;
+  const reportedVersion = session.release?.latestVersion;
+  const footerCompatibility = planFooterCompatibility(workspaceFooter, footerChanged, theme, reportedVersion, problems);
+  const liveFooterDraftHash = theme === undefined
+    ? undefined
+    : computeFooterDraftHash(theme.current.sitePublishingPreferences?.footerSettings ?? {}, footerDraftVersion(reportedVersion));
+  if (footerChanged) checkPlanFooterConcurrency(liveFooterDraftHash, manifest.footer?.expectedDraftHash, problems);
+  return { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash };
+}
+
+async function readPlanPresentation({ client, siteId, presentation, manifest, surface, plannedPages, workspaceDir, onProgress, problems }) {
+  onProgress("Reading the site's presentation.");
+  let theme;
+  if (presentation !== undefined) {
+    // A name the site's library lacks blocks the theme step; it must not end the report.
+    const artworkProblems = [];
+    theme = await comparePresentation(client, siteId, presentation, manifest, surface, {
+      onProgress, plannedPages, workspaceDir, artworkProblems,
+    });
+    for (const refusal of artworkProblems) appendAll(problems, problemsOf(refusal, { area: CHECK_AREA.presentation }));
+    await reusableWorkspaceReport(presentation.reusableBlocks, presentation.style, theme.reusableTargets, onProgress);
+    // Only a theme step that would run can be refused.
+    if (theme.changed && theme.baseline === undefined) {
+      appendAll(problems, problemsOf(presentationPullRequired(), { area: CHECK_AREA.presentation }));
+    } else if (theme.changed && theme.stale && !theme.replaying) {
+      appendAll(problems, problemsOf(presentationMovedRefusal(theme), { area: CHECK_AREA.presentation }));
+    }
+  }
+  return theme;
 }
 
 /**
@@ -241,6 +324,8 @@ async function preflight(session, invocation) {
       content: invocation.content,
       areas: PLANNED_AREAS,
       deferReusableTargets: true,
+      // The site's own library and uses count: comparePresentation judges artwork references below.
+      deferArtworkReferences: true,
       onProgress,
     });
     appendAll(problems, offline.problems);
@@ -256,13 +341,14 @@ async function preflight(session, invocation) {
       [SETTINGS_TYPE_SITE_HEADER]: presentation.header,
     });
     const footerImages = offline.footer === undefined ? [] : footerImageIds(offline.footer.footerSettings);
+    const imageTypes = new Map();
     const imageStates = await readImageStates(client, siteId, [
       // The read refuses an id that is not one; such an entry reads as not held.
       ...Object.values(mediaManifest.media).map((entry) => entry?.imageId)
         .filter((value) => typeof value === "string" && IMAGE_IDENTIFIER.test(value)),
       ...appearanceImages,
       ...footerImages,
-    ]);
+    ], imageTypes);
     const videos = Object.values(mediaManifest.videos ?? {})
         .some((entry) => typeof entry?.videoId === "string" && entry.pendingConfirm !== true)
       ? await listVideos(client, siteId)
@@ -315,6 +401,7 @@ async function preflight(session, invocation) {
     const pageTagCapabilities = await preflightPageTagWrites(client, siteId, pages);
     const pageArticleEndCapabilities = await preflightArticleEndWrites(client, siteId, pages, pageTagCapabilities);
     const pageFormPresentationCapabilities = await preflightFormPresentationWrites(client, siteId, pages, pageArticleEndCapabilities ?? pageTagCapabilities);
+    await preflightFolderCardContexts(client, siteId, pages);
     appendAll(problems, pages.problems);
     const reusablePlacements = await checkLiveReusablePlacements(client, siteId, pages.planned, onProgress);
     appendAll(problems, reusablePlacements.problems);
@@ -325,8 +412,8 @@ async function preflight(session, invocation) {
     appendAll(problems, await structuredDataWriteProblems(client, siteId, sending));
     // A page that would send a field this Taproot has not rolled out is not ready (TR01465). `apply` raises the
     // same refusal itself, before it compares plan hashes.
-    const compatibility = pagePersonCompatibilityRefusal(session, pages.planned);
-    if (compatibility !== undefined) appendAll(problems, problemsOf(compatibility, { area: CHECK_AREA.pages }));
+    const pageCompatibility = pageCompatibilityRefusal(session, pages.planned);
+    if (pageCompatibility !== undefined) appendAll(problems, problemsOf(pageCompatibility, { area: CHECK_AREA.pages }));
 
     // An image a page names must be one the site holds; an image this plan
     // uploads is the media step's to supply.
@@ -350,36 +437,13 @@ async function preflight(session, invocation) {
       ), { area: CHECK_AREA.pages, file }));
     }
 
-    onProgress("Reading the site's presentation.");
-    let theme;
-    if (offline.presentation !== undefined) {
-      theme = await comparePresentation(client, siteId, offline.presentation, manifest, session.surface, {
-        onProgress, plannedPages: pages.planned,
-      });
-      await reusableWorkspaceReport(offline.presentation.reusableBlocks, offline.presentation.style, theme.reusableTargets, onProgress);
-      // Only a theme step that would run can be refused.
-      if (theme.changed && theme.baseline === undefined) {
-        appendAll(problems, problemsOf(presentationPullRequired(), { area: CHECK_AREA.presentation }));
-      } else if (theme.changed && theme.stale && !theme.replaying) {
-        appendAll(problems, problemsOf(presentationMovedRefusal(theme), { area: CHECK_AREA.presentation }));
-      }
-    }
+    const theme = await readPlanPresentation({
+      client, siteId, presentation: offline.presentation, manifest, surface: session.surface, plannedPages: pages.planned, workspaceDir, onProgress, problems,
+    });
 
-    // Compared as written, the way theme push's own guard compares it.
-    const workspaceFooter = offline.presentation?.publishing.footerSettings;
-    const footerChanged = workspaceFooter !== undefined
-      && computeFooterContentHash(workspaceFooter) !== manifest.footer?.expectedContentHash;
-    const liveFooterDraftHash = theme === undefined
-      ? undefined
-      : computeFooterDraftHash(theme.current.sitePublishingPreferences?.footerSettings ?? {});
-    if (footerChanged && liveFooterDraftHash !== undefined && liveFooterDraftHash !== manifest.footer?.expectedDraftHash) {
-      appendAll(problems, problemsOf(new SiteAuthoringError(
-        "footer.concurrent_modification",
-        "The footer changed on the site after this workspace was pulled, so footer push would be refused. Pull, "
-          + "reconcile the footer document, and plan again.",
-        { field: "expectedFooterDraftHash" },
-      ), { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }));
-    }
+    const { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash } = checkPlanFooter(
+      offline.presentation, theme, manifest, session, problems,
+    );
 
     // A settings save refuses an image the site no longer holds processed.
     const unheld = (imageIds) => imageIds.filter((imageId) => imageStates.get(imageId) !== IMAGE_PROCESSING_STATE_COMPLETE);
@@ -387,6 +451,7 @@ async function preflight(session, invocation) {
       for (const imageId of unheld(appearanceImages)) {
         appendAll(problems, problemsOf(settingsImageMissing(imageId, "the appearance settings"), { area: CHECK_AREA.presentation }));
       }
+      await checkPlanArtworkImages(client, siteId, presentation.style, imageStates, imageTypes, problems);
     }
     if (footerChanged) {
       for (const imageId of unheld(footerImages)) {
@@ -480,7 +545,7 @@ async function preflight(session, invocation) {
     return {
       steps,
       problems,
-      compatibility,
+      compatibility: pageCompatibility ?? footerCompatibility,
       pendingMedia,
       planHash,
       reusablePlacements: reusablePlacements.report,

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { taprootLacksFooterGroupLayout } from "./cli-release.js";
 import { SiteAuthoringError } from "./errors.js";
 import { resolveFooterLogoScale } from "./footer-branding.js";
 import { footerAlignmentProfileValues, normalizeFooterLogoBox } from "./footer-alignment.js";
@@ -10,6 +11,11 @@ import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
 // the baseline hashes raw hand-editable JSON, and unbounded nesting would
 // otherwise exhaust the stack into an undiagnosable generic failure.
 const MAXIMUM_CONTENT_DEPTH = 64;
+const LEGACY_FOOTER_DRAFT_VERSION = "footer-draft-v10";
+
+export function footerDraftVersion(reportedLatestVersion) {
+  return taprootLacksFooterGroupLayout(reportedLatestVersion) ? LEGACY_FOOTER_DRAFT_VERSION : FOOTER_DRAFT_VERSION;
+}
 
 /**
  * The pull baseline over everything `footer push` owns: a stable, type- and
@@ -24,8 +30,24 @@ const MAXIMUM_CONTENT_DEPTH = 64;
  */
 export function computeFooterContentHash(settings = {}) {
   requireBoundedDepth(settings);
-  const content = isContentObject(settings) ? projectFooterContent(settings) : settings;
+  const content = isContentObject(settings) ? withoutDefaultGroupLayouts(projectFooterContent(settings)) : settings;
   return createHash("sha256").update(`footer-content-v3${stableJson(content)}`, "utf8").digest("hex");
+}
+
+// An empty or stack layout is the absent one (TR01481), so adding it to a pulled group is not an unpushed edit.
+// Any other value, including a mistaken one, keeps changing the hash.
+function withoutDefaultGroupLayouts(content) {
+  if (!Array.isArray(content.linkColumns)) return content;
+  const linkColumns = content.linkColumns.map(column => {
+    if (!isContentObject(column) || !Array.isArray(column.groups)) return column;
+    const groups = column.groups.map(group => {
+      if (!isContentObject(group) || (group.layout !== "" && group.layout !== "stack")) return group;
+      const { layout: _layout, ...rest } = group;
+      return rest;
+    });
+    return { ...column, groups };
+  });
+  return { ...content, linkColumns };
 }
 
 function isContentObject(value) {
@@ -72,12 +94,35 @@ export function stableJson(value) {
   }}`;
 }
 
+function appendLinkGroups(canonical, linkGroups, version) {
+  const groups = Array.isArray(linkGroups) ? linkGroups : [];
+  append(canonical, groups.length);
+  for (const group of groups) {
+    append(canonical, normalizeId(group?.id));
+    append(canonical, group?.heading ?? "");
+    // Older servers left layout out of the hash. In the current format an empty layout hashes as stack.
+    if (version !== LEGACY_FOOTER_DRAFT_VERSION) append(canonical, group?.layout === "inline" ? "inline" : "stack");
+    appendLinks(canonical, group?.links);
+  }
+}
+
+function appendLinkColumns(canonical, linkColumns, version) {
+  const columns = Array.isArray(linkColumns) ? linkColumns : [];
+  append(canonical, columns.length);
+  for (const column of columns) {
+    append(canonical, normalizeId(column?.id));
+    append(canonical, column?.span ?? 1);
+    appendAlignment(canonical, column?.alignment);
+    appendLinkGroups(canonical, column?.groups, version);
+  }
+}
+
 // Byte-for-byte port of FooterDraftConcurrency.ComputeHash. The token protects
 // footer content independently of theme-owned presentation fields.
 // Response-only image URLs stay outside the canonical form.
-export function computeFooterDraftHash(settings = {}) {
+export function computeFooterDraftHash(settings = {}, version = FOOTER_DRAFT_VERSION) {
   const canonical = [];
-  append(canonical, FOOTER_DRAFT_VERSION);
+  append(canonical, version);
   append(canonical, settings.enabled === true);
   append(canonical, settings.showBrand ?? true);
   append(canonical, settings.showBrandText ?? true);
@@ -91,20 +136,7 @@ export function computeFooterDraftHash(settings = {}) {
   appendAlignment(canonical, settings.asideAlignment);
   appendAlignment(canonical, settings.bottomAlignment, true);
 
-  const columns = Array.isArray(settings.linkColumns) ? settings.linkColumns : [];
-  append(canonical, columns.length);
-  for (const column of columns) {
-    append(canonical, normalizeId(column?.id));
-    append(canonical, column?.span ?? 1);
-    appendAlignment(canonical, column?.alignment);
-    const groups = Array.isArray(column?.groups) ? column.groups : [];
-    append(canonical, groups.length);
-    for (const group of groups) {
-      append(canonical, normalizeId(group?.id));
-      append(canonical, group?.heading ?? "");
-      appendLinks(canonical, group?.links);
-    }
-  }
+  appendLinkColumns(canonical, settings.linkColumns, version);
 
   appendRichText(canonical, settings.asideHeadingContent);
   appendRichText(canonical, settings.asideBodyContent);

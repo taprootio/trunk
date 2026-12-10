@@ -1,4 +1,5 @@
 import {
+  AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS,
   getStagingPreviewStatus,
   mintStagingPreviewHandoff,
   STAGING_HOSTING_SETUP_GUIDANCE,
@@ -7,6 +8,7 @@ import {
 import { STAGING_REVIEW_SESSION_NOTE, VERB_STAGING_REVIEW } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { openSession, successResult } from "../session.js";
+import { stagingReviewPropagation } from "../staging-served.js";
 
 export const STAGING_REVIEW_GUIDANCE = "Open the URL once in a browser, then switch the site's theme toggle between "
   + "light and dark to review both schemes; no page draft is needed to review a presentation change. "
@@ -49,8 +51,13 @@ export async function stagingReview(invocation) {
     onProgress("Minting a fresh single-use staging review handoff.");
     const handoff = await mintStagingPreviewHandoff(client, siteId, { now, returnPath: invocation.reviewPath });
     onProgress(`Staging review handoff minted for ${handoff.stagingUrl}. ${STAGING_REVIEW_GUIDANCE}`);
+    // The edge can still serve the previous release just after a deployment, so a fresh link may open the old one.
+    // Measured from the server's mint time, since the client clock may be minutes off and the mint accepts that.
+    const mintedAt = Date.parse(handoff.handoffExpiresAt) - AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS;
+    const propagation = stagingReviewPropagation(staging, mintedAt);
+    if (propagation !== undefined) onProgress(`Warning: ${propagation.message}`);
     return successResult(VERB_STAGING_REVIEW, siteId, {
-      stagingPreview: { ...handoff, review: STAGING_REVIEW_GUIDANCE },
+      stagingPreview: { ...handoff, review: STAGING_REVIEW_GUIDANCE, ...(propagation === undefined ? {} : { propagation }) },
     });
   });
 }

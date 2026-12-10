@@ -154,12 +154,15 @@ const GENERATED_KEYS = [
   "customTitle",
   "breadcrumbTitle",
   "customDescription",
+  "cardContext",
   "introductionBody",
 ];
 const GENERATED_TEXT_KEYS = [
   "customTitle",
   "breadcrumbTitle",
   "customDescription",
+  // The card colors a folder gives the pages listed under it; empty inherits (TR01474).
+  "cardContext",
 ];
 const EMPTY_DOCUMENT = Object.freeze({ type: "doc", content: Object.freeze([]) });
 
@@ -261,6 +264,11 @@ export function generatedPageTitle(data, reportedTitle) {
 /** The description a generated page is sent with: the owner's, else the one the site last reported. */
 export function generatedPageDescription(data, reportedDescription) {
   return data.customDescription.trim() === "" ? reportedDescription : data.customDescription.trim();
+}
+
+/** The card colors a folder source names, and empty for any other page (TR01474). */
+export function folderCardContext(document_) {
+  return documentTemplate(document_) === TEMPLATE_GENERATED ? document_.data.cardContext ?? "" : "";
 }
 
 /** The template a canonical workspace document represents. */
@@ -526,6 +534,9 @@ const DATA_BUILDERS = Object.freeze({
       ["customTitle", raw.customTitle ?? ""],
       ["breadcrumbTitle", raw.breadcrumbTitle ?? ""],
       ["customDescription", raw.customDescription ?? ""],
+      // A pull always writes it (the wire projection defaults it to ""); a source file that never named it stays
+      // without it, so a push does not send an empty name that would clear the folder's saved colors (TR01474).
+      ["cardContext", raw.cardContext],
       ["introductionBody", raw.introductionBody],
     ]),
   [TEMPLATE_ALBUM]: (raw) =>
@@ -586,6 +597,19 @@ function optionalPlace(value, file, path) {
 }
 
 /** Strict checks on a source document's `data`, returning it in canonical form. */
+function canonicalFolderContext(data, file, path) {
+  // The API trims the name too, and takes one only for a folder (TR01474).
+  const cardContext = data.cardContext?.trim();
+  if (cardContext && data.kind !== GENERATED_PAGE_KIND_FOLDER_INDEX) {
+    throw fail(
+      "pages.document_shape",
+      `'${file}' ${path}.cardContext is set only on a folder page, and this page is not one. Leave it empty.`,
+      `${file}:${path}.cardContext`,
+    );
+  }
+  return cardContext;
+}
+
 function canonicalSourceData(template, data, file) {
   const path = "data";
   if (template === TEMPLATE_LEGAL) {
@@ -635,9 +659,11 @@ function canonicalSourceData(template, data, file) {
     // The API trims a description, so the length that counts is the trimmed one.
     const customDescription = data.customDescription?.trim();
     requireDescriptionLength(customDescription, `${file}:${path}.customDescription`);
+    const cardContext = canonicalFolderContext(data, file, path);
     return DATA_BUILDERS[template]({
       ...data,
       customDescription,
+      cardContext,
       introductionBody: OPTIONAL_INTRODUCTION(data.introductionBody, file, `${path}.introductionBody`),
     });
   }

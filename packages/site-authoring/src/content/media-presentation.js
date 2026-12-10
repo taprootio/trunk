@@ -135,9 +135,14 @@ export function normalizeBorderWidthOverride(value) {
 export function normalizeFrameWidthOverride(value) {
     return normalizeCssLengthOverride(value, { percent: false });
 }
+/**
+ * The frame color: a theme's `--esp-image-border-color` (Espalier 7.15.0), else the border color the frame
+ * always used. Video frames reset the property in the page shell so they keep the border color (TR01475).
+ */
+export const IMAGE_FRAME_COLOR = "var(--esp-image-border-color, var(--esp-color-border))";
 /** CSS value for the border hook given a width; zero collapses to none. */
 export function imageBorderValue(width) {
-    return /^0(?:\.0+)?(?:[a-z%]+)?$/i.test(width) ? "none" : `${width} solid var(--esp-color-border)`;
+    return /^0(?:\.0+)?(?:[a-z%]+)?$/i.test(width) ? "none" : `${width} solid ${IMAGE_FRAME_COLOR}`;
 }
 /** The site-default border as CSS, from the stored pixel width. */
 export function siteDefaultBorderValue(widthPx) {

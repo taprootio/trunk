@@ -8,7 +8,7 @@ import {
   SETTINGS_GROUPS,
   SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
 } from "../src/settings-catalog.js";
-import { requireSurfaceContexts } from "../src/theme-validation.js";
+import { requireFolderCardContexts, requireSurfaceContexts } from "../src/theme-validation.js";
 
 // TR01438: the site's listing card default is pulled, validated and written like any other presentation choice.
 
@@ -37,6 +37,45 @@ test("a pull keeps the stored listing card choices and answers grow for a site t
   assert.equal(stored.listingCardBorderWidth, 0);
   assert.equal(stored.listingCardContext, "band");
   assert.equal(project({ listingCardInteraction: "wobble" }).listingCardInteraction, "grow");
+});
+
+test("a pull keeps the stored card layout and image shape and answers overlay and theme for an unknown one (TR01483)", () => {
+  assert.deepEqual(
+    ["listingCardLayout", "listingCardImageShape"].map(name => Object.hasOwn(project({}), name)),
+    [false, false],
+  );
+  const stored = project({ listingCardLayout: "below", listingCardImageShape: "arch" });
+  assert.equal(stored.listingCardLayout, "below");
+  assert.equal(stored.listingCardImageShape, "arch");
+  const unknown = project({ listingCardLayout: "grid", listingCardImageShape: "round" });
+  assert.equal(unknown.listingCardLayout, "overlay");
+  assert.equal(unknown.listingCardImageShape, "theme");
+});
+
+test("a push writes the card layout and image shape, and an empty string writes their defaults (TR01483)", () => {
+  assert.deepEqual(
+    operations({ listingCardLayout: "below", listingCardImageShape: "arch" }).map(({ setting, value }) => [setting, value]),
+    [["listingCardLayout", "below"], ["listingCardImageShape", "arch"]],
+  );
+  assert.deepEqual(
+    operations({ listingCardLayout: "", listingCardImageShape: "" }).map(({ setting, value }) => [setting, value]),
+    [["listingCardLayout", "overlay"], ["listingCardImageShape", "theme"]],
+  );
+});
+
+test("a push refuses a card layout or image shape the site cannot render, naming the field and choices (TR01483)", () => {
+  for (
+    const [values, field, choices] of [
+      [{ listingCardLayout: "grid" }, "site-publishing-preferences.listingCardLayout", ["overlay", "below"]],
+      [{ listingCardImageShape: "round" }, "site-publishing-preferences.listingCardImageShape", ["theme", "square", "arch"]],
+    ]
+  ) {
+    assert.throws(
+      () => operations(values),
+      error => error?.field === field && choices.every(choice => error.message.includes(choice)),
+      field,
+    );
+  }
 });
 
 test("a workspace without the listing card fields writes none of them, so an older pull still pushes", () => {
@@ -86,4 +125,28 @@ test("the listing card context must be declared by both themes, and one still in
     () => requireSurfaceContexts({ lightTheme: both, darkTheme: other, listingCardContext: "band" }, current),
     error => error?.code === "theme.context_in_use" && /listing card still uses context 'band'/u.test(error.message),
   );
+});
+
+test("a theme cannot drop a context a folder in the workspace still names as its card colors (TR01474)", () => {
+  const both = { contexts: { band: {} } };
+  const other = { contexts: { other: {} } };
+  const current = { styleSettings: { lightTheme: encodeTheme(both), darkTheme: encodeTheme(both) } };
+  const folders = [{ path: "/recipes", file: "pages/recipes.pm.json", context: "band" }];
+
+  requireFolderCardContexts({ lightTheme: both, darkTheme: both }, current, folders);
+  // Dropped from one scheme is dropped: the pair must both declare it.
+  assert.throws(
+    () => requireFolderCardContexts({ lightTheme: both, darkTheme: other }, current, folders),
+    error => error?.code === "theme.context_in_use" && error.field === "pages/recipes.pm.json"
+      && /'\/recipes'/u.test(error.message) && /--card-context ""/u.test(error.message),
+  );
+  // A name the site's themes never declared is the page push's to refuse, not this push's.
+  requireFolderCardContexts(
+    { lightTheme: other, darkTheme: other },
+    current,
+    [{ path: "/news", file: "pages/news.pm.json", context: "never-declared" }],
+  );
+  // No folder, or nothing to compare with, refuses nothing.
+  requireFolderCardContexts({ lightTheme: other, darkTheme: other }, current, []);
+  requireFolderCardContexts({ lightTheme: other, darkTheme: other }, undefined, folders);
 });

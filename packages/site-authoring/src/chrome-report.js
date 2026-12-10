@@ -11,9 +11,9 @@ import { BADGE_FOCUS_RING, loadEspalierShared, supportsBadgeFocusRing } from "./
 import { normalizePageTagBadges } from "./page-tag-badge-modes.js";
 import { normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./recipe-page-options.js";
 import { SETTINGS_TYPE_SITE_HEADER, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
-import { CONTRAST_TEXT_BELOW_AA, THEME_STYLES_FILE } from "./theme-resolve.js";
+import { CONTRAST_TEXT_BELOW_AA, describeLoweredTarget, THEME_STYLES_FILE } from "./theme-resolve.js";
 import { loadFitReport } from "./theme-validation.js";
-import { describeChromeToken } from "./token-reach.js";
+import { describeChromeGround, describeChromeToken } from "./token-reach.js";
 
 export { CHROME_UNAVAILABLE_MESSAGE } from "./chrome-output.js";
 
@@ -22,6 +22,12 @@ const THEME_RESOLVE_GUIDANCE = `See ${CLI_BINARY_NAME} theme resolve.`;
 
 const RECIPE_BAR_ICON = "recipe-tag-icon";
 export const RECIPE_TAG_ICON_CONTRAST = "theme.recipe_tag_icon_contrast";
+
+function badgeFocusRing(surface, hasFocusRing, parsed, parsePaintColor) {
+  const authored = surface.componentProperties.find(({ name }) => name === BADGE_FOCUS_RING);
+  if (!hasFocusRing) return null;
+  return authored === undefined ? parsed("--esp-color-link") : parsePaintColor(authored.resolved);
+}
 
 async function measureBadgePaint(suite, settings, rootSurface) {
   if (settings === undefined) return { light: [], dark: [] };
@@ -42,6 +48,8 @@ async function measureBadgePaint(suite, settings, rootSurface) {
   };
 
   return Object.fromEntries(SCHEMES.map(scheme => [scheme, (suite[scheme] ?? []).flatMap(surface => {
+    // Badge rows here are speculative. Assigned header and footer contexts are measured separately.
+    if (surface.purpose === "artwork") return [];
     const context = surface.surface === rootSurface ? null : surface.surface;
     const colors = new Map(surface.tokens.map(({ token, resolved }) => [semanticToCSS(token), resolved]));
     const parsed = (token) => {
@@ -53,9 +61,7 @@ async function measureBadgePaint(suite, settings, rootSurface) {
     const barPaint = resolveBarColor(settings.recipeTagsBarBackground, RECIPE_TAGS_BAR_PAINT_DEFAULTS.background, colors);
     // The tag bar paints over the recipe card's layer 1, including when its authored fill is translucent.
     const bar = barPaint && card ? compositePaint(barPaint, card) : null;
-    const authoredRing = surface.componentProperties.find(({ name }) => name === BADGE_FOCUS_RING);
-    const ring = !hasFocusRing ? null
-      : authoredRing === undefined ? parsed("--esp-color-link") : parsePaintColor(authoredRing.resolved);
+    const ring = badgeFocusRing(surface, hasFocusRing, parsed, parsePaintColor);
     const icon = resolveBarColor(settings.recipeTagsBarColor, RECIPE_TAGS_BAR_PAINT_DEFAULTS.ink, colors);
     const pairs = [];
     const add = (element, foreground, ink, background, ground, state, kind) => {
@@ -72,6 +78,19 @@ async function measureBadgePaint(suite, settings, rootSurface) {
     if (barIcon) add(RECIPE_BAR_ICON, "recipeTagsBarColor", icon, "recipe-tag-bar", bar, "rest", "graphic");
     return pairs.length ? [{ role: "tag-badges", context, pairs }] : [];
   })]));
+}
+
+/**
+ * The lowered APCA target that applies to this measured pair, if the fit report lowered one (TR01485 F6). It must be a
+ * text pair on the ground the fit target was measured against, in the same scheme and surface: a focus ring on the
+ * same ink and ground answers to a 3:1 ring floor, which no text target changes.
+ */
+function loweredTargetFor(suite, rootSurface, scheme, context, pair) {
+  if (pair.kind !== "text") return undefined;
+  const surface = suite[scheme]?.find((entry) => entry.surface === (context ?? rootSurface));
+  const token = surface?.tokens.find(({ token: name, apca }) => name === pair.foreground && apca?.against === pair.background);
+  const { targetFrom, targetLc } = token?.apca ?? {};
+  return targetFrom === undefined ? undefined : { targetFrom, targetLc };
 }
 
 function fieldFor(role, context, scheme, pair, brandColorSourceFields) {
@@ -103,13 +122,50 @@ async function extraPaintEntries(nameReportEnabled) {
   };
 }
 
+function chromeContrastFinding(suite, rootSurface, scheme, role, context, pair, brandColorSourceFields) {
+  const { element, foreground, background, state, kind, required } = pair;
+  const { field, file } = fieldFor(role, context, scheme, pair, brandColorSourceFields);
+  const ratio = displayChromeRatio(pair.ratio, required);
+  const shownRatio = ratio.toFixed(2);
+  const shownRequirement = required.toFixed(2);
+  const location = role === "tag-badges" && context !== null ? ` in context '${displayChromeContext(context).context}'` : "";
+  const decorative = element === RECIPE_BAR_ICON;
+  const code = decorative ? RECIPE_TAG_ICON_CONTRAST : CONTRAST_TEXT_BELOW_AA;
+  const paint = `${describeChromeToken(foreground, role)} over ${describeChromeGround(background, role, pair.groundColor)}`;
+  // The paint suite's pair carries no lowered target, so it comes from the fit report, as theme resolve reads it.
+  const lowered = loweredTargetFor(suite, rootSurface, scheme, context, pair);
+  const loweredNote = lowered === undefined ? "" : ` ${describeLoweredTarget(lowered.targetFrom, lowered.targetLc, shownRequirement)}`;
+  const flag = {
+    code,
+    area: "presentation",
+    file,
+    field,
+    token: foreground,
+    background,
+    scheme,
+    context,
+    ratio,
+    required,
+    message: `${role} ${element}/${state}${location} paints ${paint} at ${shownRatio}:1. ${decorative ? "Aim for" : "It needs"} ${shownRequirement}:1.${loweredNote} ${THEME_RESOLVE_GUIDANCE}`,
+    role,
+    element,
+    state,
+    kind,
+    // The text report prints the lowering beside the chrome row from these (TR01485 F6).
+    ...lowered,
+  };
+  const warning =
+    `chrome: ${code}; ${field}; ${scheme} ${role} ${element}/${state}${location}; ${shownRatio}:1 < ${shownRequirement}:1. ${paint}.${loweredNote} ${THEME_RESOLVE_GUIDANCE}`;
+  return { flag, warning };
+}
+
 /** Measure optional chrome without changing the command that accepted the appearance. */
 export async function completeChromeReport(inputs, { loadFit = loadFitReport } = {}) {
   let navigationUnavailable = true;
   let skippedNavigationLinks;
   try {
-    const { themes, appearance, resources, nameReportEnabled } = inputs;
-    const input = buildChromeInput({ appearance, resources, nameReportEnabled });
+    const { themes, appearance, resources, nameReportEnabled, completeSkippedLinks } = inputs;
+    const input = buildChromeInput({ appearance, resources, nameReportEnabled, completeSkippedLinks });
     ({ navigationUnavailable, skippedNavigationLinks } = input);
     const light = parseTheme(themes.light);
     const dark = parseTheme(themes.dark);
@@ -127,35 +183,9 @@ export async function completeChromeReport(inputs, { loadFit = loadFitReport } =
         pairs += measured.filter(({ element }) => element !== RECIPE_BAR_ICON).length;
         for (const pair of measured) {
           if (pair.ratio >= pair.required) continue;
-          const { element, foreground, background, state, kind, required } = pair;
-          const { field, file } = fieldFor(role, context, scheme, pair, input.brandColorSourceFields);
-          const ratio = displayChromeRatio(pair.ratio, required);
-          const shownRatio = ratio.toFixed(2);
-          const shownRequirement = required.toFixed(2);
-          const location = role === "tag-badges" && context !== null ? ` in context '${displayChromeContext(context).context}'` : "";
-          const decorative = element === RECIPE_BAR_ICON;
-          const code = decorative ? RECIPE_TAG_ICON_CONTRAST : CONTRAST_TEXT_BELOW_AA;
-          const paint = `${describeChromeToken(foreground, role)} over ${describeChromeToken(background, role)}`;
-          flags.push({
-            code,
-            area: "presentation",
-            file,
-            field,
-            token: foreground,
-            background,
-            scheme,
-            context,
-            ratio,
-            required,
-            message: `${role} ${element}/${state}${location} paints ${paint} at ${shownRatio}:1. ${decorative ? "Aim for" : "It needs"} ${shownRequirement}:1. ${THEME_RESOLVE_GUIDANCE}`,
-            role,
-            element,
-            state,
-            kind,
-          });
-          warnings.push(
-            `chrome: ${code}; ${field}; ${scheme} ${role} ${element}/${state}${location}; ${shownRatio}:1 < ${shownRequirement}:1. ${paint}. ${THEME_RESOLVE_GUIDANCE}`,
-          );
+          const { flag, warning } = chromeContrastFinding(suite, fit.ROOT_SURFACE, scheme, role, context, pair, input.brandColorSourceFields);
+          flags.push(flag);
+          warnings.push(warning);
         }
       }
     }

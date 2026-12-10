@@ -93,6 +93,46 @@ test("returns only the non-secret identity needed to recover a created preview",
   }
 });
 
+test("returns the recovery ids of every snapshot a batch created and never a handoff URL", () => {
+  const entry = (digit, revision) => ({
+    siteId: "11111111-1111-4111-8111-111111111111",
+    pageId: `${digit.repeat(8)}-2222-4222-8222-222222222222`,
+    snapshotId: `${digit.repeat(8)}-3333-4333-8333-333333333333`,
+    expiresAt: "2026-08-24T20:00:00.000Z",
+    revision,
+    url: "https://preview.example/handoff=must-not-escape",
+  });
+  const error = new SiteAuthoringError("preview.render_failed", "failed")
+    .withPreviewRecoveries([entry("4", "draft"), entry("5", "approved"), { pageId: "not-a-uuid" }, entry("6", "published")]);
+
+  const { previews } = failureResult(error).error;
+
+  assert.deepEqual(previews.map((item) => [item.pageId.slice(0, 1), item.revision]), [["4", "draft"], ["5", "approved"], ["6", "published"]]);
+  assert.equal(serializeResult(failureResult(error)).includes("must-not-escape"), false);
+  assert.equal("preview" in failureResult(error).error, false);
+});
+
+test("keeps every batch handoff URL out of GITHUB_OUTPUT", async (testContext) => {
+  const root = await temporaryRoot(testContext);
+  const outputPath = path.join(root, "github-output");
+  await writeFile(outputPath, "");
+  const previews = ["one", "two", "three"].map((name) => ({
+    pageId: `${name}-page`,
+    url: `https://preview.example/_taproot/preview/pages/${name}?handoff=secret-${name}`,
+    handoffExpiresAt: "2026-08-24T20:02:00.000Z",
+  }));
+
+  await writeGithubActionsOutput(outputPath, { schemaVersion: 1, ok: true, verb: "preview page", previews });
+
+  const written = await readFile(outputPath, "utf8");
+  assert.equal(written.includes("handoff=secret"), false);
+  assert.equal(written.includes("preview.example"), false);
+  const lines = written.split("\n");
+  const kept = JSON.parse(lines[lines.findIndex((line) => line.startsWith("taproot_site_result<<")) + 1]);
+  assert.deepEqual(kept.previews.map((preview) => preview.pageId), ["one-page", "two-page", "three-page"]);
+  assert.equal(kept.previews.every((preview) => preview.handoffExpiresAt !== undefined), true);
+});
+
 test("never carries a credential or a capability URL into the machine-readable result", () => {
   const secrets = ["tr_live_site_key", "https://objects.example/put?signature=secret"];
   const rejected = new ApiError(400, {

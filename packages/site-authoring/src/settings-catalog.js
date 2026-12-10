@@ -1,16 +1,41 @@
 import { parseTheme } from "@taprootio/espalier/shared/theme";
 
-import { ARTICLE_APPEARANCE_FIELDS } from "./article-appearance.js";
+import { ARTICLE_APPEARANCE_FIELDS, isReadingLayoutField, normalizeReadingLayoutValue } from "./article-appearance.js";
 import { HEADING_SPACING_FIELDS, normalizeHeadingSpacing } from "./block-flow.js";
-import { BREADCRUMB_ARTWORK_FIELDS, decodeBreadcrumbArtwork } from "./breadcrumb-artwork.js";
-import { normalizeBreadcrumbSeparator, normalizeBreadcrumbTrailEnd } from "./breadcrumb-separators.js";
+import {
+  ARTWORK_LIBRARY_FIELD,
+  ARTWORK_VERDICT_FIELD,
+  artworkFieldSlot,
+  parseArtworkLibrary,
+  parseArtworkUse,
+  parseVerdictArtwork,
+} from "./artwork.js";
+import { ARTWORK_USE_FIELDS, BREADCRUMB_ARTWORK_FIELDS, decodeBreadcrumbArtwork } from "./breadcrumb-artwork.js";
+import {
+  normalizeBreadcrumbAlignment,
+  normalizeBreadcrumbSeparator,
+  normalizeBreadcrumbTrailEnd,
+  normalizeBreadcrumbWidth,
+} from "./breadcrumb-separators.js";
 import { normalizeContentInset } from "./content-inset.js";
+import { FOOTER_ARTWORK_FIELD, parseFooterArtwork } from "./footer-artwork.js";
 import { SiteAuthoringError } from "./errors.js";
 import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
 import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
 import { parseHeaderHeightMultiplier, resolveLogoVariant } from "./header-presentation.js";
-import { latestPostsInteraction } from "./latest-posts-settings.js";
+import { latestPostsInteraction, listingCardImageShape, listingCardLayout } from "./latest-posts-settings.js";
+import { PAGE_ARTWORK_FIELD, parsePageArtwork } from "./page-artwork.js";
 import { normalizePageTagBadges } from "./page-tag-badge-modes.js";
+import {
+  normalizePlaceCardLayout,
+  normalizePlaceCardWidth,
+  normalizePlaceVerdictPosition,
+  normalizePlaceVerdictAlignment,
+  normalizePlaceVerdictLabel,
+  normalizeSaveButtonAlignment,
+} from "./place-review-options.js";
+import { normalizeSaveButtonStyle } from "./save-button-styles.js";
+import { PLACE_TAXONOMY_FIELD, parsePlaceTaxonomy } from "./place-taxonomy.js";
 import { normalizeRecipeJumpControl, normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./recipe-page-options.js";
 import { projectPulledTheme } from "./theme-projection.js";
 
@@ -55,6 +80,58 @@ function stringFields(...names) {
   return names.map((name) => ({ name, wireType: "string" }));
 }
 
+/** The parsed JSON of a stored value, or the text itself when it is not JSON. */
+function storedJson(value) {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * The reader for a library, a use or the verdict wrapper: the stored JSON text as an object, and an unset value as the
+ * empty string.
+ */
+function normalizeArtworkValue(name) {
+  return value => {
+    if (value === undefined || value === null || value === "") return "";
+    if (name === ARTWORK_LIBRARY_FIELD) {
+      const library = parseArtworkLibrary(value);
+      if (library.ok) return library.canonical === "" ? "" : library.library;
+    } else if (name === ARTWORK_VERDICT_FIELD) {
+      const verdict = parseVerdictArtwork(value);
+      if (verdict.ok) return verdict.verdict;
+    } else {
+      const use = parseArtworkUse(value, artworkFieldSlot(name));
+      if (use.ok) return use.use;
+    }
+    // A value stored in a retired form is not this contract's to refuse. The workspace shows it as stored, so offline
+    // validation names the new form and a push that replaces it succeeds (TR01479).
+    return storedJson(value);
+  };
+}
+
+/** The reader for page layers: the stored JSON text as an object, and an unset value as the empty string. */
+function normalizePageArtwork(value) {
+  if (value === undefined || value === null || value === "") return "";
+  const layers = parsePageArtwork(value);
+  if (layers.ok) return layers.canonical === "" ? "" : JSON.parse(layers.canonical);
+  return storedJson(value);
+}
+
+/**
+ * The footer's artwork layers as the workspace holds them: an array, with `[]` for none. Taproot omits an empty
+ * string over the wire, so an absent value reads as `[]` too (TR01481).
+ */
+function normalizeFooterArtwork(value) {
+  if (value === undefined || value === null || value === "") return [];
+  const parsed = parseFooterArtwork(value);
+  // A stored value this contract refuses shows as stored, so offline validation names the fault.
+  return parsed.ok ? parsed.layers : storedJson(value);
+}
+
 export const SETTINGS_GROUPS = Object.freeze([
   Object.freeze({
     settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
@@ -87,6 +164,8 @@ export const SETTINGS_GROUPS = Object.freeze([
       { name: "contentInset", wireType: "string", normalize: normalizeContentInset },
       { name: "breadcrumbSeparator", wireType: "string", normalize: normalizeBreadcrumbSeparator },
       { name: "breadcrumbTrailEnd", wireType: "string", normalize: normalizeBreadcrumbTrailEnd },
+      { name: "breadcrumbWidth", wireType: "string", normalize: normalizeBreadcrumbWidth, optional: true },
+      { name: "breadcrumbAlignment", wireType: "string", normalize: normalizeBreadcrumbAlignment, optional: true },
       ...BREADCRUMB_ARTWORK_FIELDS.map(name => ({
         name,
         wireType: "string",
@@ -94,11 +173,25 @@ export const SETTINGS_GROUPS = Object.freeze([
           if (value === undefined || value === null || value === "") return "";
           const artwork = decodeBreadcrumbArtwork(value);
           if (artwork === undefined) {
-            throw new SiteAuthoringError("api.setting_contract", "Taproot returned invalid breadcrumb artwork.", { field: name });
+            throw new SiteAuthoringError("api.setting_contract", "Taproot returned invalid artwork.", { field: name });
           }
           return artwork;
         },
       })),
+      // The library and the slots that use it come back as the stored text and are written as objects, the way the
+      // workspace holds them. A server older than the setting omits them; keep the verdict slot and the library absent
+      // then (TR01473, TR01479).
+      { name: ARTWORK_LIBRARY_FIELD, wireType: "string", optional: true, normalize: normalizeArtworkValue(ARTWORK_LIBRARY_FIELD) },
+      ...ARTWORK_USE_FIELDS.map(name => ({
+        name,
+        wireType: "string",
+        optional: name === "placeVerdictArtwork",
+        normalize: normalizeArtworkValue(name),
+      })),
+      // The layers come back as the stored text and are written as an object, the way the workspace holds them. A server
+      // older than the setting omits it (TR01480).
+      { name: PAGE_ARTWORK_FIELD, wireType: "string", optional: true, normalize: normalizePageArtwork },
+      { name: FOOTER_ARTWORK_FIELD, wireType: "string", normalize: normalizeFooterArtwork },
       { name: "lightCanvasImageOpacity", wireType: "double" },
       { name: "darkCanvasImageOpacity", wireType: "double" },
     ]),
@@ -189,6 +282,22 @@ export const SETTINGS_GROUPS = Object.freeze([
       { name: "listingCardInteraction", wireType: "string", normalize: latestPostsInteraction, optional: true },
       { name: "listingCardBorderWidth", wireType: "int", optional: true },
       { name: "listingCardContext", wireType: "string", optional: true },
+      // Where a card's title sits and the shape of its image (TR01483). An unset choice reads as overlay and theme.
+      { name: "listingCardLayout", wireType: "string", normalize: listingCardLayout, optional: true },
+      { name: "listingCardImageShape", wireType: "string", normalize: listingCardImageShape, optional: true },
+      // Place review surfaces (TR01473). An unset style stays absent so it reads as filled.
+      { name: "placeCardContext", wireType: "string", optional: true },
+      { name: "placeVerdictContext", wireType: "string", optional: true },
+      { name: "saveButtonStyle", wireType: "string", normalize: normalizeSaveButtonStyle, optional: true },
+      { name: "saveButtonContext", wireType: "string", optional: true },
+      { name: "saveButtonAlignment", wireType: "string", normalize: normalizeSaveButtonAlignment, optional: true },
+      // The card layout and verdict position (TR01482). An unset value stays absent so it reads as the default.
+      { name: "placeCardLayout", wireType: "string", normalize: normalizePlaceCardLayout, optional: true },
+      { name: "placeCardWidth", wireType: "string", normalize: normalizePlaceCardWidth, optional: true },
+      { name: "placeVerdictPosition", wireType: "string", normalize: normalizePlaceVerdictPosition, optional: true },
+      { name: "placeVerdictAlignment", wireType: "string", normalize: normalizePlaceVerdictAlignment, optional: true },
+      { name: "placeVerdictLabel", wireType: "string", normalize: normalizePlaceVerdictLabel, optional: true },
+      { name: PLACE_TAXONOMY_FIELD, wireType: "document", normalize: value => parsePlaceTaxonomy(value ?? ""), optional: true },
       { name: "footerSettings", wireType: "document", zero: {} },
     ]),
   }),
@@ -240,6 +349,20 @@ function decodeTheme(value, field) {
   return theme;
 }
 
+function projectHeaderHeight(value, name) {
+  const height = parseHeaderHeightMultiplier(value);
+  if (!height) {
+    throw new SiteAuthoringError("api.setting_contract", "Taproot returned an invalid header height multiplier.", { field: name });
+  }
+  return height.canonical;
+}
+
+const headerStringProjectors = new Map([
+  ["logoVariant", resolveLogoVariant],
+  ["headerHeightMultiplier", projectHeaderHeight],
+  ["headerMinHeightMultiplier", projectHeaderHeight],
+]);
+
 /**
  * Projects one `GetSettings` response down to the fields this CLI covers,
  * materializing the zero value for every field proto3 omitted. Fields outside
@@ -253,19 +376,11 @@ export function projectSettingsGroup(group, response) {
   const source = message !== null && typeof message === "object" && !Array.isArray(message) ? message : {};
   const projected = {};
   for (const field of group.fields) {
-    if (field.name === "logoVariant") {
-      const variant = resolveLogoVariant(source[field.name]);
-      if (variant !== "") projected[field.name] = variant;
-      continue;
-    }
-    if (field.name === "headerHeightMultiplier" || field.name === "headerMinHeightMultiplier") {
-      const height = parseHeaderHeightMultiplier(source[field.name]);
-      if (!height) {
-        throw new SiteAuthoringError("api.setting_contract", "Taproot returned an invalid header height multiplier.", {
-          field: field.name,
-        });
-      }
-      if (height.canonical !== "") projected[field.name] = height.canonical;
+    const projectString = headerStringProjectors.get(field.name);
+    if (projectString !== undefined || isReadingLayoutField(field.name)) {
+      const raw = source[field.name];
+      const value = projectString === undefined ? normalizeReadingLayoutValue(field.name, raw) : projectString(raw, field.name);
+      if (value !== "") projected[field.name] = value;
       continue;
     }
     if (field.optional && source[field.name] === undefined) continue;

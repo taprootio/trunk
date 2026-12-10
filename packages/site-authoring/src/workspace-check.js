@@ -19,6 +19,10 @@ import { assessReusablePlacements } from "./reusable-placements.js";
 import { normalizeRedirectPath, REDIRECTS_FILE_NAME, validateRedirectsDocument } from "./redirects-contract.js";
 import { boundedByBytes } from "./session.js";
 import { SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
+import { reportInertFooterArtwork } from "./footer-artwork-warnings.js";
+import { reportPageArtworkWarnings } from "./page-artwork-warnings.js";
+import { reportInertPageSheetFields } from "./page-sheet-warnings.js";
+import { reportInertRuleArrangement } from "./rule-arrangement-warnings.js";
 import { missingTagDestinations, reportTagDestinationWarnings } from "./tag-destination-warnings.js";
 import { validateFooterWorkspaceDocument } from "./verbs/footer-push.js";
 import { validateNavigationWorkspaceDocument } from "./verbs/nav-push.js";
@@ -39,6 +43,17 @@ import {
 import { SiteAuthoringError } from "./errors.js";
 
 const ALL_AREAS = new Set(Object.values(CHECK_AREA));
+
+function reportPresentationWarnings(presentation, manifest, mediaManifest, onProgress) {
+  const tagDestinationWarnings = reportTagDestinationWarnings(
+    missingTagDestinations(presentation?.publishing, manifest), onProgress,
+  );
+  reportInertPageSheetFields(presentation?.style, onProgress);
+  if (presentation !== undefined) reportPageArtworkWarnings(presentation, { manifest, mediaManifest }, onProgress);
+  reportInertRuleArrangement(presentation?.style, onProgress);
+  reportInertFooterArtwork(presentation?.style?.footerArtwork, presentation?.publishing?.footerSettings, onProgress);
+  return tagDestinationWarnings;
+}
 
 /**
  * The one validator for a whole authoring workspace (TR01002, TR00823).
@@ -65,6 +80,7 @@ export async function checkWorkspace({
   content,
   areas = ALL_AREAS,
   deferReusableTargets = false,
+  deferArtworkReferences = false,
   platformLegalSite = false,
   onProgress = () => {},
 }) {
@@ -88,7 +104,8 @@ export async function checkWorkspace({
     ? undefined
     : await collectProblems(problems, { area: CHECK_AREA.presentation }, async () => {
       const validated = await validateThemeWorkspace(
-        workspaceDir, siteId, knownImageIds, binding.settingsEntityIds, { authoringSurface: manifest.authoringSurface, mediaManifest },
+        workspaceDir, siteId, knownImageIds, binding.settingsEntityIds,
+        { authoringSurface: manifest.authoringSurface, mediaManifest, deferArtworkReferences },
       );
       if (validated.publishing.tagDestinations !== undefined) {
         // A fixture declares its own tag names and has no live tag catalog.
@@ -114,9 +131,7 @@ export async function checkWorkspace({
       }
       return validated;
     });
-  const tagDestinationWarnings = reportTagDestinationWarnings(
-    missingTagDestinations(presentation?.publishing, manifest), onProgress,
-  );
+  const tagDestinationWarnings = reportPresentationWarnings(presentation, manifest, mediaManifest, onProgress);
 
   onProgress("Validating the closed footer document and its page and image targets.");
   const footer = knownImageIds === undefined

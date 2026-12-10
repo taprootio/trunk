@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -106,6 +107,56 @@ test("init exports a self-contained version-7 fixture, remaps identities and ori
     );
   }
   assert.equal(await readFile(path.join(source, ".taproot-site-manifest.json"), "utf8"), before);
+});
+
+test("init exports a pulled raster library entry as its image id and validates offline (TR01479)", async (t) => {
+  const { source } = await sourceWorkspace(t);
+  // Pull writes `{ file }` when the local file is the uploaded one.
+  const bytes = Buffer.from("raster-bytes-of-the-uploaded-file");
+  const imageId = "a0000000-0000-4000-8000-0000000000b9";
+  await mkdir(path.join(source, "artwork"));
+  await writeFile(path.join(source, "artwork", "paper.png"), bytes);
+  const mediaFile = path.join(source, ".taproot-site-media.json");
+  const media = JSON.parse(await readFile(mediaFile, "utf8"));
+  media.media["artwork/paper.png"] = {
+    imageId,
+    contentType: "image/png",
+    contentHash: createHash("sha256").update(bytes).digest("hex"),
+  };
+  await writeFile(mediaFile, JSON.stringify(media));
+  const stylesFile = path.join(source, "settings", "taproot-styles.json");
+  const styles = JSON.parse(await readFile(stylesFile, "utf8"));
+  styles.settings.artworkLibrary = { paper: { file: "artwork/paper.png" } };
+  await writeFile(stylesFile, JSON.stringify(styles));
+
+  const initialized = await invoke(source, ["validate", "--init", "../output"]);
+  assert.equal(initialized.exit, 0, initialized.stderr);
+  const output = initialized.result.initialized.directory;
+  const exported = JSON.parse(await readFile(path.join(output, "settings", "taproot-styles.json"), "utf8"));
+  const entry = exported.settings.artworkLibrary.paper;
+  assert.deepEqual(Object.keys(entry), ["imageId"]);
+  assert.notEqual(entry.imageId, imageId);
+  const fixture = JSON.parse(await readFile(path.join(output, "manifest.fixture.json"), "utf8"));
+  assert.ok(fixture.fixture.imageIds.includes(entry.imageId));
+  assert.equal((await invoke(source, ["validate", output])).exit, 0);
+});
+
+test("init collects the raster id of a serialized artwork library (TR01479)", async (t) => {
+  const { source } = await sourceWorkspace(t);
+  const imageId = "a0000000-0000-4000-8000-0000000000b8";
+  const stylesFile = path.join(source, "settings", "taproot-styles.json");
+  const styles = JSON.parse(await readFile(stylesFile, "utf8"));
+  styles.settings.artworkLibrary = JSON.stringify({ paper: { imageId } });
+  await writeFile(stylesFile, JSON.stringify(styles));
+  const initialized = await invoke(source, ["validate", "--init", "../output"]);
+  assert.equal(initialized.exit, 0, initialized.stderr);
+  const output = initialized.result.initialized.directory;
+  const exported = JSON.parse(await readFile(path.join(output, "settings", "taproot-styles.json"), "utf8"));
+  const mapped = exported.settings.artworkLibrary.paper.imageId;
+  assert.notEqual(mapped, imageId);
+  const fixture = JSON.parse(await readFile(path.join(output, "manifest.fixture.json"), "utf8"));
+  assert.ok(fixture.fixture.imageIds.includes(mapped));
+  assert.equal((await invoke(source, ["validate", output])).exit, 0);
 });
 
 test("init redacts unparseable URL-shaped prose without aborting the export", async (t) => {

@@ -414,7 +414,13 @@ const TYPE_DETAILS = Object.freeze({
       "body: ProseMirror document (required, not empty)",
     ],
     note:
-      "Google review snippets require a valid reviewer name under 100 characters, a supported place type, and a rating. "
+      "A site can color the address card, the verdict badge and the Save button through placeCardContext, placeVerdictContext and saveButtonContext, "
+      + "choose a filled or outline Save button with saveButtonStyle and move it to the far edge of the byline with saveButtonAlignment, "
+      + "fold the facts into the card with `placeCardLayout` set to `summary` or `split`, and link facts to public listing pages with `placeTaxonomy` (help settings), "
+      + "move the verdict into the card or after the review with placeVerdictPosition, and draw artwork either side of the verdict with placeVerdictArtwork (help artwork). "
+      + "Set placeVerdictAlignment for the badge and its artwork, and placeVerdictLabel for the label shown after the review. "
+      + "Use --esp-badge-size, --esp-badge-font-family and --esp-overline-letter-spacing in the verdict context (help theme). "
+      + "Google review snippets require a valid reviewer name under 100 characters, a supported place type, and a rating. "
       + "A public review with missing or ineligible review data still publishes article markup. For public reviews "
       + "without a credited reviewer, validate and deploy --staging report an advisory. Pull first to refresh a tracked page.",
   },
@@ -432,6 +438,7 @@ const TYPE_DETAILS = Object.freeze({
         customTitle: "Trail notes",
         breadcrumbTitle: "",
         customDescription: "Field notes from the trails I walk most often.",
+        cardContext: "",
         introductionBody: PARAGRAPH("Everything I have written about walking."),
       },
     ),
@@ -441,11 +448,16 @@ const TYPE_DETAILS = Object.freeze({
       "breadcrumbTitle: string; empty uses the generated label (used on pages beneath this one)",
       "customDescription: string, at most 1000 characters, about 160 shown in search results; empty uses the "
       + "introduction's first paragraph, else the generated description",
+      "cardContext: a folder index only; the name of a theme context declared by both themes (see 'theme resolve'). The "
+      + "cards of the pages listed in this folder and its subfolders use that context's colors. Empty inherits the nearest "
+      + "parent folder that names colors, then the site's listingCardContext, then the page's own colors. A source that "
+      + "leaves it out is sent without it, so the site keeps the colors it holds; an empty string clears them. Any "
+      + "other generated page refuses a name (pages.document_shape), and an undeclared one fails settings.context_unknown",
       "introductionBody: ProseMirror document (optional), shown above the generated listing",
     ],
     note:
       "The manifest's title and description for a generated page are what the site reports, recorded for reference; "
-      + "edit customTitle and customDescription here (or with 'pages meta set'), not the manifest. "
+      + "edit customTitle, customDescription and a folder's cardContext here (or with 'pages meta set'), not the manifest. "
       + "pages push updates the page and refuses to create one (pages.generated_create), move it (pages.generated_move) "
       + "or change its identity (pages.generated_identity). The site derives the page's title and description from "
       + "customTitle, customDescription and introductionBody, so what a push sends for them is ignored. A source the site "

@@ -3,12 +3,13 @@ import { VERB_FOOTER_PUSH } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { FOOTER_PRESENTATION_FIELDS, projectFooterContent } from "../footer-content.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
-import { computeFooterDraftHash } from "../footer-draft-hash.js";
+import { computeFooterDraftHash, footerDraftVersion } from "../footer-draft-hash.js";
 import { readFooterFitInput } from "../footer-brand-inputs.js";
 import { evaluateOfflineSiteChecks } from "../site-check-findings.js";
 import {
   advanceFooterManifest,
   compareFooterContent,
+  footerLayoutCompatibilityRefusal,
   FOOTER_SETTINGS_FILE,
   readFooterWorkspaceContext,
   readPresentationBaseline,
@@ -88,9 +89,18 @@ export function footerLinkWarnings(pages, footerSettings, onProgress, budget = F
   return { footerLinkWarnings: { count: links.length, ...reported } };
 }
 
+function retainFooterPresentation(saved, footerSettings) {
+  for (const field of FOOTER_PRESENTATION_FIELDS) {
+    if (Object.hasOwn(footerSettings, field)) saved[field] = footerSettings[field];
+    else delete saved[field];
+  }
+}
+
 export async function footerPush(invocation) {
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
+  const reportedVersion = session.release?.latestVersion;
+  const draftVersion = footerDraftVersion(reportedVersion);
   const dryRun = invocation.dryRun === true;
   // One advisory line before this verb does any work, and only when the
   // exchange said the platform is paused. It changes nothing else: the write
@@ -105,6 +115,8 @@ export async function footerPush(invocation) {
       knownImageIds: context.knownImageIds,
     },
   );
+  const compatibility = footerLayoutCompatibilityRefusal(footerSettings, reportedVersion);
+  if (compatibility !== undefined) throw compatibility;
   onProgress(context.manifest.settingsOnly === true
     ? "Validated the footer document and site-owned image references locally. Taproot will check page targets when saving."
     : "Validated the complete footer document, stable page targets, and site-owned image references locally.");
@@ -128,7 +140,7 @@ export async function footerPush(invocation) {
         field: "footerSettings",
       });
     }
-    const preview = compareFooterContent(context.footer, projectFooterSettingsForWorkspace(current), footerSettings);
+    const preview = compareFooterContent(context.footer, projectFooterSettingsForWorkspace(current), footerSettings, draftVersion);
     reportFooterPreview(preview, onProgress);
     onProgress("Dry run: nothing was written.");
     return successResult(VERB_FOOTER_PUSH, siteId, {
@@ -164,11 +176,8 @@ export async function footerPush(invocation) {
   let footerDraftHash;
   try {
     saved = projectFooterSettingsForWorkspace(response.footerSettings);
-    for (const field of FOOTER_PRESENTATION_FIELDS) {
-      if (Object.hasOwn(footerSettings, field)) saved[field] = footerSettings[field];
-      else delete saved[field];
-    }
-    footerDraftHash = computeFooterDraftHash(saved);
+    retainFooterPresentation(saved, footerSettings);
+    footerDraftHash = computeFooterDraftHash(saved, draftVersion);
     const nextDocument = structuredClone(document_);
     nextDocument.settings.footerSettings = saved;
     // The authorable document lands before its token. If either local write

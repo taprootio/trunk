@@ -1,4 +1,5 @@
 import { sanitizeDiagnostic } from "./errors.js";
+import { MAXIMUM_STATUS_RECORDS } from "./report-caps.js";
 import { getPaintingComponents } from "./token-reach.js";
 
 /**
@@ -11,7 +12,6 @@ import { getPaintingComponents } from "./token-reach.js";
  */
 
 const STATUS_FAMILIES = Object.freeze(["danger", "success", "warning", "info"]);
-const MAXIMUM_RECORDS = 12;
 // Everything before these words is the list of names the warning is about.
 const NAMES_END = / (?:are hard to distinguish|cannot be separated|may not separate)/u;
 const ACTION_ALIAS = /actionBackground is sourced from the "([a-z]+)" status family/u;
@@ -34,6 +34,10 @@ const longestUsageCounts = {
   header: false,
   footer: false,
   listingCards: false,
+  placeCard: false,
+  placeVerdict: false,
+  saveButton: false,
+  folders: Number.MAX_SAFE_INTEGER,
   sections: Number.MAX_SAFE_INTEGER,
   ctas: Number.MAX_SAFE_INTEGER,
 };
@@ -49,14 +53,15 @@ export function warningUsageByteReserve(records) {
 
 /**
  * The warnings whose record groups fit the bound, each with its families. A warning keeps all of its records or
- * none: once a group would pass the bound, it and every later one are left out.
+ * none: once a group would pass the bound, it and every later one are left out. `complete` (TR01477) keeps every
+ * group, for the report written to a file.
  */
-function retainedGroups(warnings) {
+function retainedGroups(warnings, complete = false) {
   const retained = [];
   let count = 0;
   for (const warning of new Set(warnings ?? [])) {
     const families = familiesIn(warning);
-    if (count + families.length > MAXIMUM_RECORDS) break;
+    if (!complete && count + families.length > MAXIMUM_STATUS_RECORDS) break;
     count += families.length;
     retained.push({ warning, families });
   }
@@ -72,9 +77,9 @@ export function hasContextScopedStatusWarning(warnings) {
 }
 
 /** The context names the context-scoped status warnings mention, the only ones a usage count needs to keep. */
-export function contextScopedNames(warnings) {
+export function contextScopedNames(warnings, { complete = false } = {}) {
   const names = new Set();
-  for (const { warning, families } of retainedGroups(warnings)) {
+  for (const { warning, families } of retainedGroups(warnings, complete)) {
     const name = families.length > 0 ? CONTEXT_SCOPE.exec(warning)?.[1] : undefined;
     if (name !== undefined) names.add(name);
   }
@@ -96,16 +101,33 @@ function usageFields(warning, usage, listed) {
 
 const USE_KIND_LABEL = Object.freeze({ section: "section", cta: "call to action" });
 
+const USAGE_SURFACES = [
+  ["header", "header"],
+  ["footer", "footer"],
+  ["listingCards", "listing cards"],
+  ["placeCard", "place card"],
+  ["placeVerdict", "place verdict"],
+  ["saveButton", "save button"],
+];
+const USAGE_COUNTS = [
+  ["folders", "folder(s)"],
+  ["sections", "section(s)"],
+  ["ctas", "call(s) to action"],
+];
+
 /** The text line saying what uses the warning's context, or none. */
 function usageLine(record) {
   if (record.usedBy === undefined) return [];
   if (record.usedBy === null) return [`  Used by: ${record.usedByNote}`];
-  const { header, footer, listingCards, sections, ctas } = record.usedBy;
-  const parts = [header ? "header" : "", footer ? "footer" : "", listingCards ? "listing cards" : "", sections > 0 ? `${sections} section(s)` : "", ctas > 0 ? `${ctas} call(s) to action` : ""];
+  const parts = USAGE_SURFACES.filter(([key]) => record.usedBy[key]).map(([, label]) => label);
+  for (const [key, label] of USAGE_COUNTS) {
+    const count = record.usedBy[key];
+    if (count > 0) parts.push(`${count} ${label}`);
+  }
   const { items = [], total = 0 } = record.usedIn ?? {};
   const where = items.map(({ file, kind, position }) => `${file} ${USE_KIND_LABEL[kind] ?? kind} ${position}`);
   if (total > items.length) where.push(`and ${total - items.length} more`);
-  return [`  Used by: ${parts.filter(Boolean).join(", ")}${where.length > 0 ? `: ${where.join(", ")}` : ""}`];
+  return [`  Used by: ${parts.join(", ")}${where.length > 0 ? `: ${where.join(", ")}` : ""}`];
 }
 
 /**
@@ -154,8 +176,8 @@ export function usageUnavailableLine(unavailable) {
  * once a warning's group would pass the bound, it and every later one are left out (see omittedStatusWarnings).
  * With `usage` (see buildContextUsage), records for a context also say what uses that context.
  */
-export function statusWarningPaints(warnings, { paintsFor = getPaintingComponents, usage, usedIn = true } = {}) {
-  return retainedGroups(warnings).flatMap(({ warning, families }) =>
+export function statusWarningPaints(warnings, { paintsFor = getPaintingComponents, usage, usedIn = true, complete = false } = {}) {
+  return retainedGroups(warnings, complete).flatMap(({ warning, families }) =>
     families.map((family, index) => ({
       warning,
       family,

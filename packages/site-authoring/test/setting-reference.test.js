@@ -2,17 +2,25 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { APPEARANCE_SCALAR_FIELDS } from "../src/appearance-contract.js";
+import { APPEARANCE_SCALAR_FIELDS, appearanceScalarInput, checkPlaceTaxonomyTargets } from "../src/appearance-contract.js";
 import { ARTICLE_APPEARANCE_FIELDS } from "../src/article-appearance.js";
 import { HEADING_SPACING_FIELDS } from "../src/block-flow.js";
 import { resolveHeaderHeightMultiplier } from "../src/header-presentation.js";
-import { getAppearanceReference, getFooterReference, getThemeReference } from "../src/presentation-reference.js";
+import {
+  getAppearanceReference,
+  getFooterReference,
+  getThemeComponentReference,
+  getThemeReference,
+  withSharedValues,
+} from "../src/presentation-reference.js";
 import {
   getSettingsReference,
   PAGE_BACKGROUND_IMAGE_RENDERING,
+  describeSettingField,
   SETTING_FIELD_REFERENCE,
 } from "../src/setting-reference.js";
-import { projectSettingsGroup, SETTINGS_GROUPS } from "../src/settings-catalog.js";
+import { parsePlaceTaxonomy } from "../src/place-taxonomy.js";
+import { projectSettingsGroup, SETTINGS_GROUPS, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, SETTINGS_TYPE_TAPROOT_STYLES } from "../src/settings-catalog.js";
 import { MONOREPO_ONLY, monorepoPath } from "./monorepo.js";
 
 /**
@@ -35,6 +43,24 @@ test("every catalogued setting has an app control and a one-sentence description
       assert.match(field.write, /\S/u, `${field.path} says nothing about how it is written`);
     }
   }
+});
+
+test("place taxonomy pulls the same canonical document it accepts for authoring", () => {
+  const resource = "11111111-1111-4111-8111-111111111111";
+  const group = SETTINGS_GROUPS.find(group => group.settingsType === SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES);
+  const definition = APPEARANCE_SCALAR_FIELDS.find(definition => definition.name === "placeTaxonomy");
+  const input = { restaurant: { tags: { filipino: resource }, hideCategory: true }, cafe: { hideCategory: false } };
+  const expected = { restaurant: { hideCategory: true, tags: { filipino: resource } } };
+  const projected = projectSettingsGroup(group, { sitePublishingPreferences: { placeTaxonomy: JSON.stringify(input) } });
+  assert.deepEqual(projected.placeTaxonomy, expected);
+  assert.deepEqual(appearanceScalarInput(definition, input), expected);
+  assert.equal(parsePlaceTaxonomy({ restaurant: { destination: "/travel" } }), undefined);
+  assert.equal(parsePlaceTaxonomy({ restaurant: { tags: { filipino: resource + "\n" } } }), undefined);
+  assert.throws(() => appearanceScalarInput(definition, '{"restaurant":{},"restaurant":{}}'), { code: "theme.setting_invalid" });
+  assert.throws(() => checkPlaceTaxonomyTargets(input, {}, { pages: [] }), {
+    code: "theme.tag_destination_page_unknown", field: "site-publishing-preferences.placeTaxonomy.restaurant.tags.filipino",
+  });
+  assert.doesNotThrow(() => checkPlaceTaxonomyTargets(input, input, { pages: [] }));
 });
 
 test("no setting reference outlives its catalog field", () => {
@@ -104,7 +130,7 @@ const DOMAIN_SETTINGS = monorepoPath("api", "src", "Taproot.Domain", "Entities",
 const SETTINGS_SERVICE = monorepoPath("api", "src", "Taproot.API", "gRPC", "SettingsService.cs");
 const SETTINGS_PROTO = monorepoPath("protos", "Settings.proto");
 const HEADER_HEIGHT_FIELDS = new Set(["headerHeightMultiplier", "headerMinHeightMultiplier"]);
-const OPTIONAL_EMPTY_SETTINGS = new Set([...HEADER_HEIGHT_FIELDS, "logoVariant"]);
+const OPTIONAL_EMPTY_SETTINGS = new Set([...HEADER_HEIGHT_FIELDS, "logoVariant", "readingWidth", "readingMediaWidth"]);
 
 function lowerInitial(name) {
   return name[0].toLowerCase() + name.slice(1);
@@ -168,6 +194,71 @@ function responseAssignments(source, marker) {
     .map(([, name, value]) => [lowerInitial(name), compactExpression(value)]));
 }
 
+function responseMethod(source, name) {
+  const match = source.match(new RegExp(
+    `^ {4}(?:private|internal) [^\\n]*\\b${name}\\([\\s\\S]*?\\n {4}\\{([\\s\\S]*?)\\n {4}\\}`,
+    "mu",
+  ));
+  assert.ok(match, `response mapper ${name}`);
+  return match[1];
+}
+
+function assignedResponseFields(body) {
+  return Object.fromEntries([...body.matchAll(/^ {8}response\.([A-Z]\w*) = ([^;]+);/gmu)]
+    .map(([, name, value]) => [lowerInitial(name), compactExpression(value)]));
+}
+
+function mappedResponseFields(source, method) {
+  const body = responseMethod(source, method);
+  const fields = assignedResponseFields(body);
+  // Walk the response-writing helpers reached from the entry point.
+  for (const [, helper] of body.matchAll(/^ {8}(\w+)\(response, \w+\);$/gmu)) {
+    Object.assign(fields, mappedResponseFields(source, helper));
+  }
+  return fields;
+}
+
+function readResponseMapper(name) {
+  return readFileSync(monorepoPath("api", "src", "Taproot.API", "gRPC", `${name}.cs`), "utf8");
+}
+
+function settingsResponseProjections(service) {
+  const readers = {
+    styleSettings: "ReadStyleSettingsAsync",
+    brandSettings: "ReadBrandSettingsAsync",
+    headerSettings: "ReadHeaderSettingsAsync",
+    sitePublishingPreferences: "ReadPublishingPreferencesAsync",
+  };
+  for (const [field, method] of Object.entries(readers)) {
+    assert.match(service, new RegExp(`response\\.${upperInitial(field)} = await ${method}\\(`, "u"));
+  }
+
+  const style = responseMethod(service, readers.styleSettings);
+  const header = responseMethod(service, readers.headerSettings);
+  const publishing = responseMethod(service, readers.sitePublishingPreferences);
+  assert.match(style, /var response = StyleSettingsMapping\.ToProto\(styleSettings, styleUrls, compactUrls\);/u);
+  assert.match(style, /if \(includeArtworkLibrary\)\s*\{\s*StyleSettingsMapping\.AddArtwork\(response, styleSettings\);/u);
+  assert.match(header, /return HeaderSettingsMapping\.ToProto\(headerSettings\);/u);
+  assert.match(publishing, /SitePreferencesMapping\.AddCardAndRecipeSettings\(response, sitePrefs\);/u);
+
+  const styleMapper = readResponseMapper("StyleSettingsMapping");
+  return {
+    styleSettings: {
+      ...mappedResponseFields(styleMapper, "ToProto"),
+      ...mappedResponseFields(styleMapper, "AddArtwork"),
+    },
+    brandSettings: responseAssignments(
+      responseMethod(service, readers.brandSettings),
+      "var response = new Services\\.Settings\\.V1\\.BrandSettings",
+    ),
+    headerSettings: mappedResponseFields(readResponseMapper("HeaderSettingsMapping"), "ToProto"),
+    sitePublishingPreferences: {
+      ...responseAssignments(publishing, "var response = new SitePublishingPreferencesSettings"),
+      ...mappedResponseFields(readResponseMapper("SitePreferencesMapping"), "AddCardAndRecipeSettings"),
+    },
+  };
+}
+
 // A direct projection is the default. List the transport conversions that
 // this contract models before reusing the domain value in the wire document.
 function assertResponseFields(assignments, names, local, conversions = {}) {
@@ -228,6 +319,8 @@ function assertFooterResponse(service, messages) {
   }
 }
 
+const NAMED_ARTWORK_FIELDS = ["artworkLibrary", "cornerArtwork", "horizontalRuleArtwork", "placeVerdictArtwork", "pageArtwork", "footerArtwork"];
+
 const RESPONSE_CONVERSIONS = {
   styleSettings: {
     ...Object.fromEntries([
@@ -237,7 +330,8 @@ const RESPONSE_CONVERSIONS = {
     ].map((name) => [name, `styleSettings.${upperInitial(name)} ?? ""`])),
     ...Object.fromEntries([
       "lightLogo", "darkLogo", "lightCompactLogo", "darkCompactLogo", "lightCanvasImage", "darkCanvasImage",
-    ].map((name) => [`${name}Url`, `ResolveImageUrl(styleSettings.${upperInitial(name)}Id, ${name.includes("Compact") ? "compactUrls" : "styleUrls"})`])),
+    ].map((name) => [`${name}Url`, `SettingsService.ResolveImageUrl(styleSettings.${upperInitial(name)}Id, ${name.includes("Compact") ? "compactUrls" : "styleUrls"})`])),
+    ...Object.fromEntries(NAMED_ARTWORK_FIELDS.map(name => [name, `styleSettings.${upperInitial(name)} ?? ""`])),
     defaultScheme: "styleSettings.DefaultScheme ?? DefaultColorScheme.Light",
     blockSpacing: "BlockSpacing.Resolve(styleSettings.BlockSpacing)",
     ...Object.fromEntries(HEADING_SPACING_FIELDS.map(name => [
@@ -246,6 +340,8 @@ const RESPONSE_CONVERSIONS = {
     contentInset: "ContentInsetValues.Resolve(styleSettings.ContentInset)",
     breadcrumbSeparator: "BreadcrumbSeparatorValues.ResolveSeparator(styleSettings.BreadcrumbSeparator)",
     breadcrumbTrailEnd: "BreadcrumbSeparatorValues.ResolveTrailEnd(styleSettings.BreadcrumbTrailEnd)",
+    breadcrumbWidth: "BreadcrumbLayoutValues.ResolveWidth(styleSettings.BreadcrumbWidth)",
+    breadcrumbAlignment: "BreadcrumbLayoutValues.ResolveAlignment(styleSettings.BreadcrumbAlignment)",
   },
   brandSettings: {
     faviconId: 'brandSettings.FaviconId ?? ""',
@@ -278,6 +374,19 @@ const RESPONSE_CONVERSIONS = {
     listingCardInteraction: "ListingCardValues.ResolveInteraction(sitePrefs.ListingCardInteraction)",
     listingCardBorderWidth: "ListingCardValues.ResolveBorderWidth(sitePrefs.ListingCardBorderWidth)",
     listingCardContext: 'sitePrefs.ListingCardContext ?? ""',
+    listingCardLayout: "ListingCardValues.ResolveLayout(sitePrefs.ListingCardLayout)",
+    listingCardImageShape: "ListingCardValues.ResolveImageShape(sitePrefs.ListingCardImageShape)",
+    saveButtonStyle: "PlaceReviewValues.ResolveSaveButtonStyle(sitePrefs.SaveButtonStyle)",
+    saveButtonAlignment: "PlaceReviewValues.ResolveSaveButtonAlignment(sitePrefs.SaveButtonAlignment)",
+    placeCardLayout: "PlaceReviewValues.ResolveCardLayout(sitePrefs.PlaceCardLayout)",
+    placeCardWidth: "PlaceReviewValues.ResolveCardWidth(sitePrefs.PlaceCardWidth)",
+    placeTaxonomy: 'sitePrefs.PlaceTaxonomy ?? ""',
+    placeVerdictPosition: "PlaceReviewValues.ResolveVerdictPosition(sitePrefs.PlaceVerdictPosition)",
+    placeVerdictAlignment: "PlaceReviewValues.ResolveVerdictAlignment(sitePrefs.PlaceVerdictAlignment)",
+    placeVerdictLabel: "PlaceReviewValues.ResolveVerdictLabel(sitePrefs.PlaceVerdictLabel)",
+    placeCardContext: 'sitePrefs.PlaceCardContext ?? ""',
+    placeVerdictContext: 'sitePrefs.PlaceVerdictContext ?? ""',
+    saveButtonContext: 'sitePrefs.SaveButtonContext ?? ""',
     commentsMode: "MapSiteCommentsMode(sitePrefs.CommentsMode)",
     timeZone: "SiteTimeZone.Resolve(sitePrefs.TimeZone)",
     tiptapImageMaxHeightVh: "TiptapImageMaxHeight.Resolve(sitePrefs.TiptapImageMaxHeightVh)",
@@ -343,12 +452,12 @@ test("documented defaults agree with new Standard site settings after the respon
     ["HeaderSettings", "Defaults", "headerSettings"],
     ["SitePublishingPreferences", "Defaults", "sitePrefs"],
   ];
+  const projections = settingsResponseProjections(service);
   const expected = new Map();
   for (const [index, group] of SETTINGS_GROUPS.entries()) {
     const [record, factory, local] = projectionSources[index];
     const sourceFields = readRecord(record, factory);
-    const responseName = upperInitial(group.responseProperty);
-    const assignments = responseAssignments(service, `response\\.${responseName} = new [^\\n]+`);
+    const assignments = projections[group.responseProperty];
     assertResponseFields(assignments, group.fields.filter(({ name }) => !["tagDestinations", "recipeMetadataDestinations"].includes(name)).map(({ name }) => name),
       local, RESPONSE_CONVERSIONS[group.responseProperty]);
     const responseFields = {};
@@ -404,6 +513,23 @@ test("documented defaults agree with new Standard site settings after the respon
   }
 });
 
+test("the page texture and gutter are findable: both texture fields, the CLI-only control and the canvas property", () => {
+  const surfaceAssets = getThemeReference().groups.find((group) => group.name === "surface-assets");
+  const names = surfaceAssets.fields.map((field) => field.name);
+  assert.ok(names.includes("pageBackgroundImageSize"));
+  assert.ok(names.includes("pageBackgroundImageBlendMode"));
+  const control = getSettingsReference().themeControls
+    .find((candidate) => candidate.fields.includes("pageBackgroundImageSize"));
+  assert.deepEqual(control.fields, ["pageBackgroundImageSize", "pageBackgroundImageBlendMode"]);
+  assert.match(control.appLabel, /\(CLI\)/u);
+  // The gutter is a theme property of esp-page, not a Taproot setting.
+  const page = getThemeComponentReference("esp-page").componentProperties;
+  assert.ok(page.some((property) => property.name === "--esp-page-canvas-background"));
+  assert.ok(getThemeReference().newerProperties.some((line) => line.includes("--esp-page-canvas-background")));
+  const entry = getSettingsReference().groups[0].fields.find((field) => field.path === "settings.pageArtwork");
+  assert.match(entry.appLabel, /\(CLI\)/u);
+});
+
 test("the canvas image and the page background image are told apart, with where each renders", () => {
   const reference = getSettingsReference();
   const { pageBackground, canvas } = reference.pageBackgroundVersusCanvas;
@@ -457,7 +583,8 @@ test("help appearance shares settings metadata for writable fields and read-only
   const appearance = getAppearanceReference();
   const settings = getSettingsReference();
   const catalogued = new Map(settings.groups.flatMap((group) => group.fields.map((field) => [field.path, field])));
-  for (const field of [...appearance.fields, ...appearance.readOnlyProjections]) {
+  const resolved = appearance.fields.map((field) => withSharedValues(appearance, field));
+  for (const field of [...resolved, ...appearance.readOnlyProjections]) {
     assert.match(field.description, /\S/u, `${field.path} has no description`);
     const source = catalogued.get(field.path);
     if (source !== undefined) {
@@ -465,5 +592,21 @@ test("help appearance shares settings metadata for writable fields and read-only
         assert.deepEqual(field[key], source[key], `${field.path}.${key}`);
       }
     }
+  }
+});
+
+test("the Save button style normalizes to the two styles and defaults to filled (TR01473)", async () => {
+  const { normalizeSaveButtonStyle } = await import("../src/save-button-styles.js");
+  assert.equal(normalizeSaveButtonStyle("outline"), "outline");
+  assert.equal(normalizeSaveButtonStyle("filled"), "filled");
+  for (const value of ["", undefined, "ghost", 3]) assert.equal(normalizeSaveButtonStyle(value), "filled");
+});
+
+test("every artwork slot entry in help appearance and help settings points to help artwork", () => {
+  const appearance = getAppearanceReference().fields;
+  for (const name of ["artworkLibrary", "cornerArtwork", "horizontalRuleArtwork", "placeVerdictArtwork"]) {
+    const field = appearance.find((entry) => entry.path.endsWith(`.${name}`));
+    assert.ok(field?.description.includes("help artwork"), `help appearance ${name}`);
+    assert.ok(describeSettingField(SETTINGS_TYPE_TAPROOT_STYLES, name).description.includes("help artwork"), `help settings ${name}`);
   }
 });

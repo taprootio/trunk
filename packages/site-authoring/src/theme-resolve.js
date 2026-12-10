@@ -13,7 +13,7 @@ import {
 } from "@taprootio/espalier/shared/theme";
 
 import { CHROME_NAVIGATION_UNAVAILABLE_MESSAGE, describeSkippedLinks } from "./chrome-input.js";
-import { CHROME_UNAVAILABLE_MESSAGE, decodeChromePair, floorTo } from "./chrome-output.js";
+import { CHROME_UNAVAILABLE_MESSAGE, decodeChromeGround, decodeChromePair, floorTo } from "./chrome-output.js";
 import { SiteAuthoringError } from "./errors.js";
 import { loadEspalierShared } from "./espalier-shared.js";
 import { notCountedLine, statusPaintLines, TEXT_USED_IN, withTextUsedIn } from "./status-warning-paints.js";
@@ -88,7 +88,8 @@ function surfaceField(scheme, context) {
  * large-text or UI pair never lands under 3:1 in a real theme and a second code could not be reached. `required`
  * still says which minimum the pair missed.
  */
-function contrastFlag(pair, scheme, context) {
+export function contrastFlag(pair, scheme, context) {
+  const lowered = pair.targetFrom === undefined ? "" : ` ${describeLoweredTarget(pair.targetFrom, pair.apcaTarget, pair.required)}`;
   return {
     code: CONTRAST_TEXT_BELOW_AA,
     area: "presentation",
@@ -100,8 +101,47 @@ function contrastFlag(pair, scheme, context) {
     context,
     ratio: pair.ratio,
     required: pair.required,
-    message: `${pair.token} on ${pair.background} is ${pair.ratio}:1; needs ${pair.required}:1.`,
+    message: `${pair.token} on ${pair.background} is ${pair.ratio}:1; needs ${pair.required}:1.${lowered}`,
   };
+}
+
+/**
+ * Why a pair can sit under AA beside a lowered APCA target: lowering the target never lowers the WCAG ratio of the
+ * ink's default tier. `targetFrom` is who lowered it, `theme` or `context` (TR01485 F6).
+ */
+export function describeLoweredTarget(targetFrom, targetLc, required) {
+  const source = targetFrom === "context" ? "the context" : "the theme";
+  return `Its target was lowered by ${source} (Lc ${targetLc}) but never below WCAG AA ${required}:1.`;
+}
+
+/** The derived grounds of one chrome card: each explained once, with the color every row was measured on (TR01485 F8). */
+function chromeGroundLines(catalog, card) {
+  const byDerivation = new Map();
+  card.pairs.forEach((row, index) => {
+    const ground = decodeChromeGround(catalog, card, index);
+    if (ground === undefined) return;
+    const { element, state } = decodeChromePair(catalog, row);
+    if (!byDerivation.has(ground.derivation)) byDerivation.set(ground.derivation, { explanation: ground.explanation, rows: [] });
+    byDerivation.get(ground.derivation).rows.push(`    ${element}/${state} measured on ${ground.color}`);
+  });
+  if (byDerivation.size === 0) return [];
+  return ["  Grounds measured", ...[...byDerivation].flatMap(([derivation, { explanation, rows }]) => [
+    `  ${derivation}: ${explanation}`,
+    ...rows,
+  ])];
+}
+
+/**
+ * The chrome flags that carry a lowered target, kept off the JSON so the terminal table still explains a row when
+ * the flag cap cut its flag (TR01485 F6).
+ */
+export const TEXT_CHROME_LOWERED = Symbol("theme-resolve.textChromeLowered");
+
+/** The lowered-target explanation of each below-AA text row on one chrome card; its flag carries the lowering (TR01485 F6). */
+function chromeLoweredLines(flags, scheme, card) {
+  return flags
+    .filter((flag) => flag.targetFrom !== undefined && flag.scheme === scheme && flag.role === card.role && flag.context === card.context)
+    .map((flag) => `  ${flag.element}/${flag.state}: ${describeLoweredTarget(flag.targetFrom, flag.targetLc, flag.required.toFixed(2))}`);
 }
 
 function measureLc(color, foreground, background) {
@@ -113,13 +153,15 @@ function emittedLc(color, foreground, background) {
 }
 
 function describeTokenContrast(color, token, raw) {
-  const { requested, resolved, apca: { against, againstColor, targetLc }, anchor } = token;
+  const { requested, resolved, apca: { against, againstColor, targetLc, targetFrom }, anchor } = token;
   return {
     requested,
     resolved,
     against,
     againstColor,
     targetLc,
+    // Espalier emits it only for a lowered target, so absent means the table default (TR01476).
+    ...(targetFrom === undefined ? {} : { targetFrom }),
     requestedLc: measureLc(color, raw.requested, raw.contrast.background),
     resolvedLc: emittedLc(color, resolved, againstColor),
     ...(anchor === undefined ? {} : { reference: anchor.reference, deltaE: anchor.deltaE }),
@@ -186,10 +228,14 @@ function describeSurface(color, report, scheme, context, trace) {
     };
   });
   const pairs = [];
+  const fitted = new Map(report.tokens.map((token) => [token.token, token.apca]));
   for (const [ink, pairing] of Object.entries(TOKEN_PAIRINGS)) {
     const foreground = resolved.get(ink);
     const background = resolved.get(pairing.bg);
     if (foreground === undefined || background === undefined) continue;
+    // The target the page was fitted to: the table default unless the theme or this context lowered it.
+    const { targetLc, targetFrom } = fitted.get(ink) ?? pairing;
+    // A lowered ink still holds the AA ratio of its default tier.
     const required = pairing.targetLc <= LARGE_TEXT_LC ? AA_LARGE_RATIO : AA_TEXT_RATIO;
     const ratio = wcagRatio(foreground.srgb, background.srgb);
     const lc = measureLc(color, foreground.parsed, background.parsed);
@@ -200,8 +246,9 @@ function describeSurface(color, report, scheme, context, trace) {
       required,
       aa: ratio >= required,
       apcaLc: floorTo(lc, 1),
-      apcaTarget: pairing.targetLc,
-      apcaMet: lc >= pairing.targetLc,
+      apcaTarget: targetLc,
+      ...(targetFrom === undefined ? {} : { targetFrom }),
+      apcaMet: lc >= targetLc,
     });
   }
   const flags = pairs.filter((pair) => !pair.aa).map((pair) => contrastFlag(pair, scheme, context));
@@ -351,12 +398,28 @@ function formatComponentContrast({ apca, adjusted, targetLc }) {
     + `(${apca.againstColor}), ${adjusted ? "adjusted" : "unchanged"}`;
 }
 
-/** The label ink Espalier fits to a fill property, as the fit report traces it (TR01437). */
-function formatComponentInk({ ink }) {
-  if (ink === undefined || ink === null) return "";
-  return `Label ink Lc ${floorTo(ink.fromLc, 1)} → ${floorTo(ink.toLc, 1)} (target ${ink.targetLc}) on this fill `
+/** One ink Espalier fits to a fill property, as the fit report traces it (TR01437). */
+function describeInk(ink) {
+  return `Lc ${floorTo(ink.fromLc, 1)} → ${floorTo(ink.toLc, 1)} (target ${ink.targetLc}) on this fill `
     + `(${ink.againstColor}), WCAG ${floorTo(ink.wcagRatio, 2)}:1, ${ink.requested === ink.resolved ? "unchanged" : "fitted"} `
     + `to ${ink.resolved}`;
+}
+
+/** The label ink, then any further inks fitted to the same fill, such as the current-page breadcrumb ink (TR01476). */
+function formatComponentInks({ ink, inks }) {
+  const lines = [];
+  if (ink !== undefined && ink !== null) lines.push(`Label ink ${describeInk(ink)}`);
+  for (const further of inks ?? []) lines.push(`Ink ${further.property.replace(/^--_esp-/u, "")} ${describeInk(further)}`);
+  return lines;
+}
+
+/** The last column of the pair table: AA first, then whether the APCA target was met and who lowered it. */
+function formatPairStatus(pair) {
+  if (!pair.aa) {
+    return pair.targetFrom === undefined ? "BELOW AA" : `BELOW AA. ${describeLoweredTarget(pair.targetFrom, pair.apcaTarget, pair.required)}`;
+  }
+  const source = pair.targetFrom === undefined ? "" : ` (target lowered by ${pair.targetFrom})`;
+  return pair.apcaMet ? `ok${source}` : `APCA below target${source}`;
 }
 
 function displayLc(value, target) {
@@ -369,12 +432,12 @@ function colorLightness(oklch) {
 }
 
 function formatTokenContrast({ token, contrast }, context) {
-  const { requested, resolved, against, targetLc, requestedLc, resolvedLc, passingStop } = contrast;
+  const { requested, resolved, against, targetLc, targetFrom, requestedLc, resolvedLc, passingStop } = contrast;
   const ground = context === null ? against : `${context} ${against}`;
   const renderedLightness = colorLightness(resolved);
   const sentences = [
     `${token} requested L ${colorLightness(requested)} reaches Lc ${displayLc(requestedLc, targetLc)} against ${ground}.`,
-    `Target Lc ${targetLc}.`,
+    `Target Lc ${targetLc}${targetFrom === undefined ? "" : ` (lowered by ${targetFrom})`}.`,
     `Renders at L ${renderedLightness}.`,
   ];
   if (resolvedLc < targetLc) sentences.push(`Rendered contrast still falls short at Lc ${displayLc(resolvedLc, targetLc)}.`);
@@ -395,18 +458,23 @@ function surfaceName(context) {
 export const TEXT_CONTEXT_USAGE = Symbol("theme-resolve.textContextUsage");
 export const CONTEXT_USAGE_OMITTED_LINE = "Context usage was omitted from the JSON output.";
 
+function formatContextUsageRow(context, usedBy) {
+  const setting = (value) => value === null ? "unknown" : value ? "yes" : "no";
+  const { header, footer, listingCards, placeCard, placeVerdict, saveButton, folders, sections, ctas } = usedBy;
+  return `  ${context}: header ${setting(header)}, footer ${setting(footer)}, listing cards ${setting(listingCards)}, `
+    + `place card ${setting(placeCard)}, place verdict ${setting(placeVerdict)}, save button ${setting(saveButton)}, `
+    + `folders ${folders ?? "unknown"}, sections ${sections ?? "unknown"}, calls to action ${ctas ?? "unknown"}`;
+}
+
 function contextUsageLines(result) {
   const report = result[TEXT_CONTEXT_USAGE] ?? result.contextUsage;
   if (report === undefined) return result.contextUsageOmitted ? [CONTEXT_USAGE_OMITTED_LINE] : [];
   const { scope, status, contexts, reason, omitted, narrowWith } = report;
-  const setting = (value) => value === null ? "unknown" : value ? "yes" : "no";
   const lines = [`Context usage (${scope}, page evidence ${status}${reason === undefined ? "" : `: ${reason}`})`];
   if (scope === "site") lines.push("Page sources were not read in site mode.");
   if (status === "partial") lines.push("Counts cover the page sources that were read and validated.");
   for (const { context, usedBy } of contexts) {
-    const { header, footer, listingCards, sections, ctas } = usedBy;
-    lines.push(`  ${context}: header ${setting(header)}, footer ${setting(footer)}, listing cards ${setting(listingCards)}, `
-      + `sections ${sections ?? "unknown"}, calls to action ${ctas ?? "unknown"}`);
+    lines.push(formatContextUsageRow(context, usedBy));
   }
   if (omitted > 0) {
     lines.push(result.contextUsage === undefined
@@ -417,6 +485,22 @@ function contextUsageLines(result) {
   return lines;
 }
 
+function appendComponentProperties(lines, componentProperties) {
+  if (componentProperties.length > 0) {
+    lines.push("", "Component properties");
+    for (const property of componentProperties) {
+      const override = property.overridesRoot ? "yes" : "no";
+      const contrast = formatComponentContrast(property);
+      lines.push(
+        `  ${property.name}`,
+        `    Authored ${JSON.stringify(property.authored)} → resolved ${property.resolved}. Root override ${override}.`,
+      );
+      if (contrast !== "") lines.push(`    ${contrast}`);
+      for (const ink of formatComponentInks(property)) lines.push(`    ${ink}`);
+    }
+  }
+}
+
 /**
  * The human table for a result. Tokens keep Espalier's own order, so a
  * background and its layers read together; a pinned or inherited value is
@@ -424,6 +508,9 @@ function contextUsageLines(result) {
  */
 export function formatThemeResolve(result) {
   const lines = [`Compiled colors from the ${result.source === "site" ? "site's" : "workspace"} theme.`];
+  if (result.outFile !== undefined) {
+    lines.push(`Wrote the complete report (${result.outFile.bytes} bytes) to ${result.outFile.path}.`);
+  }
   for (const { scheme, surfaces } of result.schemes) {
     for (const surface of surfaces) {
       lines.push("", `${scheme} · ${surfaceName(surface.context)}`);
@@ -455,7 +542,7 @@ export function formatThemeResolve(result) {
           `${pair.ratio}:1`,
           `${pair.required}:1`,
           `Lc ${pair.apcaLc}/${pair.apcaTarget}`,
-          pair.aa ? "ok" : "BELOW AA",
+          formatPairStatus(pair),
         ]),
       ]));
       if (surface.badgePaint?.length) {
@@ -467,20 +554,7 @@ export function formatThemeResolve(result) {
           ]),
         ]));
       }
-      if (surface.componentProperties.length > 0) {
-        lines.push("", "Component properties");
-        for (const property of surface.componentProperties) {
-          const override = property.overridesRoot ? "yes" : "no";
-          const contrast = formatComponentContrast(property);
-          lines.push(
-            `  ${property.name}`,
-            `    Authored ${JSON.stringify(property.authored)} → resolved ${property.resolved}. Root override ${override}.`,
-          );
-          if (contrast !== "") lines.push(`    ${contrast}`);
-          const ink = formatComponentInk(property);
-          if (ink !== "") lines.push(`    ${ink}`);
-        }
-      }
+      appendComponentProperties(lines, surface.componentProperties);
     }
   }
   for (const [scheme, entries] of Object.entries(result.chrome ?? {})) {
@@ -499,6 +573,7 @@ export function formatThemeResolve(result) {
           ];
         }),
       ]));
+      lines.push(...chromeLoweredLines(result[TEXT_CHROME_LOWERED] ?? result.flags.items, scheme, entry), ...chromeGroundLines(result.chromeCatalog, entry));
     }
   }
   if (result.statusWarningPaints !== undefined || result.statusWarningPaintsOmitted !== undefined) {

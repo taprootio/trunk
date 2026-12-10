@@ -826,10 +826,14 @@ export function pageContextUsage(checked, problems) {
   const walkFailure = checked.pages === undefined
     ? problems.find((problem) => problem.area === CHECK_AREA.pages && problem.file === undefined)
     : undefined;
+  const publishing = checked.presentation.publishing ?? {};
   return buildContextUsage({
     header: checked.presentation.header,
     footerSettings: checked.footer?.footerSettings,
-    listingCardContext: checked.presentation.publishing?.listingCardContext,
+    listingCardContext: publishing.listingCardContext,
+    placeCardContext: publishing.placeCardContext,
+    placeVerdictContext: publishing.placeVerdictContext,
+    saveButtonContext: publishing.saveButtonContext,
     contexts: contextScopedNames(checked.presentation.themes.warnings),
     pages: (checked.reusablePlacements?.checkedPages ?? checked.pages?.planned ?? []).filter((page) => !codes.has(page.file)),
     skipped: [...codes].map(([file, code]) => ({ file, code })),

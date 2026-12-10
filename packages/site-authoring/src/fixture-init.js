@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 
+import { readBreadcrumbArtworkSettings } from "./appearance-contract.js";
+import { ARTWORK_LIBRARY_FIELD, parseArtworkLibrary } from "./artwork.js";
 import { authoredTagSlug } from "./authored-tag-names.js";
 import { loadSiteConfig } from "./config.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
@@ -9,7 +11,11 @@ import { FIXTURE_CONTRACT_VERSION, FIXTURE_MANIFEST_FILE_NAME } from "./fixture-
 import { appearanceManifestEntry, footerManifestEntry } from "./footer-workspace.js";
 import { formFileName } from "./forms-contract.js";
 import { formsManifestEntry, readWorkspaceForms } from "./forms-workspace.js";
-import { SETTINGS_GROUPS, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+  SETTINGS_TYPE_TAPROOT_STYLES,
+} from "./settings-catalog.js";
 import { tagDestinationEntries } from "./tag-destination-warnings.js";
 import { validateWorkspacePageSource } from "./verbs/pages-push.js";
 import { validateThemeWorkspace } from "./verbs/theme-push.js";
@@ -29,6 +35,23 @@ import {
 
 function refuse(message, field = "fixturePath") {
   throw new SiteAuthoringError("fixture.init_invalid", message, { field });
+}
+
+async function exportFixtureArtwork(workspaceDir, settingsType, settings, exported, mediaManifest) {
+  // The fixture carries no workspace files, so a `{ file }` library entry leaves as the stored `{ svg }` or
+  // `{ imageId }` form. An id is then remapped and declared like any other image setting (TR01479).
+  if (
+    settingsType === SETTINGS_TYPE_TAPROOT_STYLES && exported[ARTWORK_LIBRARY_FIELD] !== null
+    && typeof exported[ARTWORK_LIBRARY_FIELD] === "object"
+  ) {
+    exported[ARTWORK_LIBRARY_FIELD] =
+      (await readBreadcrumbArtworkSettings(workspaceDir, settings, { mediaManifest }))[ARTWORK_LIBRARY_FIELD];
+  }
+  // A serialized library is read into entries, so `sanitize` collects its raster ids like the object form.
+  if (typeof exported[ARTWORK_LIBRARY_FIELD] === "string" && exported[ARTWORK_LIBRARY_FIELD] !== "") {
+    const parsed = parseArtworkLibrary(exported[ARTWORK_LIBRARY_FIELD]);
+    if (parsed.ok) exported[ARTWORK_LIBRARY_FIELD] = parsed.library;
+  }
 }
 
 /** Export only authored fixture inputs, never credentials, internal state or deployment receipts. */
@@ -166,13 +189,15 @@ export async function initializeFixture(invocation, validate) {
     if (original.entityId !== siteId || original.settingsType !== group.settingsType) {
       refuse("A settings document belongs to a different site or group.", file);
     }
+    const exported = Object.fromEntries(
+      group.fields.filter((field) => Object.hasOwn(original.settings, field.name))
+        .map((field) => [field.name, original.settings[field.name]]),
+    );
+    await exportFixtureArtwork(workspaceDir, group.settingsType, original.settings, exported, mediaManifest);
     const document = sanitize({
       entityId: original.entityId,
       settingsType: original.settingsType,
-      settings: Object.fromEntries(
-        group.fields.filter((field) => Object.hasOwn(original.settings, field.name))
-          .map((field) => [field.name, original.settings[field.name]]),
-      ),
+      settings: exported,
     });
     add(file, document);
     settings.push({ settingsType: group.settingsType, file, entityId: document.entityId });
@@ -185,7 +210,7 @@ export async function initializeFixture(invocation, validate) {
       [...identities].filter(([, mapped]) => imageIds.has(mapped)).map(([original]) => original),
     ),
     undefined,
-    { fixtureExport: true },
+    { fixtureExport: true, mediaManifest },
   );
   for (
     const [file, limit] of [["nav.json", WORKSPACE_LIMITS.navigationBytes], [

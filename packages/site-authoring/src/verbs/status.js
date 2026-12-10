@@ -15,6 +15,7 @@ import {
 import { SiteAuthoringError } from "../errors.js";
 import { installedWhatsNew } from "../changelog.js";
 import { isBehindLatest } from "../cli-release.js";
+import { localCertificateWarning } from "../local-certificate.js";
 import {
   changelogCommandSince,
   CLI_BINARY_NAME,
@@ -168,16 +169,12 @@ async function summarizeStagedHealth(client, siteId, stagedDeploymentId, onProgr
   };
 }
 
-async function reportStagingHosting(client, siteId, stagedReleaseUpdateState, onProgress) {
-  let hosting;
-  try {
-    hosting = await getStagingPreviewStatus(client, siteId);
-  } catch (error) {
-    const reason = `Staging hosting status could not be read (${readFailureCode(error)}).`;
-    onProgress(reason);
-    return { readyKnown: false, reason };
-  }
+function reportAcknowledgedStage(hosting, stagedReleaseUpdateState, onProgress) {
   const releaseStatus = hosting.hasStagedRelease === undefined ? {} : { hasStagedRelease: hosting.hasStagedRelease };
+  if (hosting.stagingPointerPending !== undefined) releaseStatus.stagingPointerPending = hosting.stagingPointerPending;
+  if (hosting.currentAcknowledgedStagingAt !== undefined) {
+    releaseStatus.currentAcknowledgedStagingAt = hosting.currentAcknowledgedStagingAt;
+  }
   const deploymentId = hosting.currentAcknowledgedStagingDeploymentId;
   if (deploymentId !== undefined) {
     releaseStatus.currentAcknowledgedStagingDeploymentId = deploymentId;
@@ -190,16 +187,53 @@ async function reportStagingHosting(client, siteId, stagedReleaseUpdateState, on
       onProgress("Run it from the same workspace and reuse your leading --config if you supplied one.");
     }
   }
+  return releaseStatus;
+}
+
+/** The hosting report and, on the local stack, the warning when its host is outside the development certificate. */
+async function reportStagingHosting({ client, siteId, apiBaseUrl, connectTls }, stagedReleaseUpdateState, onProgress) {
+  let hosting;
+  try {
+    hosting = await getStagingPreviewStatus(client, siteId);
+  } catch (error) {
+    const reason = `Staging hosting status could not be read (${readFailureCode(error)}).`;
+    onProgress(reason);
+    return { stagingHosting: { readyKnown: false, reason }, warnings: [] };
+  }
+  const releaseStatus = reportAcknowledgedStage(hosting, stagedReleaseUpdateState, onProgress);
   if (!hosting.ready) {
     onProgress(`Staging hosting: no ready address. ${STAGING_HOSTING_SETUP_GUIDANCE}`);
-    return { ready: false, guidance: STAGING_HOSTING_SETUP_GUIDANCE, ...releaseStatus };
+    return { stagingHosting: { ready: false, guidance: STAGING_HOSTING_SETUP_GUIDANCE, ...releaseStatus }, warnings: [] };
   }
   onProgress(`Staging hosting: ${hosting.stagingUrl}`);
-  return { ready: true, url: hosting.stagingUrl, ...releaseStatus };
+  const warning = await localCertificateWarning({ apiBaseUrl, siteId, stagingUrl: hosting.stagingUrl, connect: connectTls });
+  if (warning !== undefined) onProgress(`Warning: ${warning.message}`);
+  return {
+    stagingHosting: { ready: true, url: hosting.stagingUrl, ...releaseStatus },
+    warnings: warning === undefined ? [] : [warning],
+  };
+}
+
+function publicReadiness(readiness, blockers) {
+  const { stagedReleaseUpdateState, stagedReleaseUpdateMessage } = readiness;
+  return {
+    state: readiness.state,
+    navigationReadiness: reportNavigationReadiness(readiness.navigationReadiness),
+    approvedPageCount: readiness.approvedPageCount,
+    blockedPageCount: readiness.blockedPageCount,
+    hasCandidateChanges: readiness.hasCandidateChanges,
+    ...(stagedReleaseUpdateState === "" ? {} : { stagedReleaseUpdateState }),
+    ...(stagedReleaseUpdateMessage === "" ? {} : { stagedReleaseUpdateMessage }),
+    redirectsChanged: readiness.redirectsChanged,
+    formsChanged: readiness.formsChanged,
+    videosChanged: readiness.videosChanged,
+    blockers: blockers.items,
+    ...(blockers.truncated ? { blockersTruncated: true } : {}),
+  };
 }
 
 export async function status(invocation) {
-  const { client, siteId, surface, platform, release, onProgress } = await openSession(invocation);
+  const { client, siteId, surface, platform, release, apiBaseUrl, onProgress } = await openSession(invocation);
   const presentationOnly = surface === SURFACE_DOCS_PRESENTATION;
   // Said first, and before any wire read: an operator running `status` because
   // writes are being refused should not have to wait on network calls to
@@ -218,10 +252,21 @@ export async function status(invocation) {
     const selection = presentationOnly
       ? { ...reviewed, stagedPageIds: [], includeNavigation: false }
       : reviewed;
-    const readiness = await getPublishingReadiness(client, siteId, selection);
+    const readiness = await getPublishingReadiness(client, siteId, {
+      ...selection,
+      // Use the same empty page selection as deploy for a settings-only candidate.
+      useExactPageSelection: selection.stagedPageIds.length === 0,
+    });
     const { stagedReleaseUpdateState, stagedReleaseUpdateMessage } = readiness;
     if (stagedReleaseUpdateMessage !== "") onProgress(stagedReleaseUpdateMessage);
-    const stagingHosting = await reportStagingHosting(client, siteId, stagedReleaseUpdateState, onProgress);
+    const { stagingHosting, warnings } = await reportStagingHosting(
+      { client, siteId, apiBaseUrl, connectTls: invocation.connectTls },
+      stagedReleaseUpdateState,
+      onProgress,
+    );
+    if (stagingHosting.stagingPointerPending === true) {
+      onProgress("A staging release is awaiting acknowledgement.");
+    }
     onProgress("Reading the deployment log.");
     const {
       deployments,
@@ -298,22 +343,9 @@ export async function status(invocation) {
       cliRelease: cliReleaseReport,
       ...(presentationOnly ? { authoringSurface: SURFACE_DOCS_PRESENTATION } : {}),
       ...(authoredTagWrites === undefined ? {} : { authoredTagWrites }),
-      readiness: {
-        state: readiness.state,
-        navigationReadiness: reportNavigationReadiness(readiness.navigationReadiness),
-        approvedPageCount: readiness.approvedPageCount,
-        blockedPageCount: readiness.blockedPageCount,
-        hasCandidateChanges: readiness.hasCandidateChanges,
-        hasSuccessfulStagingDeployment: readiness.hasSuccessfulStagingDeployment,
-        ...(stagedReleaseUpdateState === "" ? {} : { stagedReleaseUpdateState }),
-        ...(stagedReleaseUpdateMessage === "" ? {} : { stagedReleaseUpdateMessage }),
-        redirectsChanged: readiness.redirectsChanged,
-        formsChanged: readiness.formsChanged,
-        videosChanged: readiness.videosChanged,
-        blockers: blockers.items,
-        ...(blockers.truncated ? { blockersTruncated: true } : {}),
-      },
+      readiness: publicReadiness(readiness, blockers),
       stagingHosting,
+      ...(warnings.length === 0 ? {} : { warnings }),
       deployments: {
         // One page of the log, not the site's history. `listTruncated` says so
         // rather than letting `total` read as a count of every deployment the

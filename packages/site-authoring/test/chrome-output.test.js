@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { describePaintDerivation } from "@taprootio/espalier/shared/theme";
+
 import { resolveBrandColors, resolveBrandColorToken, resolveFooterBrandColors } from "../src/brand-color.js";
 import { chromeFeatures, standaloneFooterActionEntries } from "../src/chrome-features.js";
-import { decodeChromePair, displayChromeContext, indexChromePaint } from "../src/chrome-output.js";
+import { decodeChromeGround, decodeChromePair, displayChromeContext, indexChromePaint } from "../src/chrome-output.js";
 import taprootCatalog from "../src/chrome-paint-catalog-taproot.json" with { type: "json" };
 import { loadEspalierShared } from "../src/espalier-shared.js";
 import { CHROME_BYTE_BUDGET } from "../src/verbs/theme-resolve.js";
@@ -13,6 +15,21 @@ const SCHEMES = ["light", "dark"];
 const UNREACHABLE_FLAGS = ["footerActionOutline"];
 // The themed paint flags come from the theme's own properties, so the budget runs once with them and once without.
 const THEMED = { componentProperties: { "--esp-button-focus-color": "--esp-color-text", "--esp-footer-heading-background": "--esp-color-layer-3" } };
+// ESP0289: a theme that draws both header controls as bare icons. The paint compiler turns these properties into the
+// themeTogglePlain and burgerPlain flags itself, so the witness runs once framed and once plain.
+const TOGGLE_PLAIN = { componentProperties: { "--esp-header-theme-toggle-style": "plain" } };
+const MENU_PLAIN = { componentProperties: { "--esp-header-menu-button-style": "plain" } };
+const PLAIN_CONTROLS = { componentProperties: { ...TOGGLE_PLAIN.componentProperties, ...MENU_PLAIN.componentProperties } };
+const CONTROL_STYLES = [undefined, PLAIN_CONTROLS, TOGGLE_PLAIN, MENU_PLAIN];
+// TR01485 F8: each scheme's controls are plain or framed on their own, so the witness also swaps which control is plain
+// between the two schemes. Each row is [light, dark].
+const CONTROL_SCHEMES = [[undefined, undefined], [PLAIN_CONTROLS, PLAIN_CONTROLS], [TOGGLE_PLAIN, MENU_PLAIN], [MENU_PLAIN, TOGGLE_PLAIN]];
+// The longest measured ground Espalier can format: three unrounded components in their exponent form and a long alpha.
+// Every row gets its own, since a color is written once and only distinct ones cost bytes; `serial` makes them distinct.
+const worstGround = (serial) => {
+  const component = `1.23456789012${String(serial).padStart(5, "0")}e-17`;
+  return `color(srgb ${component} ${component} ${component} / 0.9999999999999999)`;
+};
 
 test("indexes only selected paint identities and retains order, requirements and the raw AA outcome", () => {
   const text = { element: "brand-text", foreground: "headings", background: "layer2", state: "rest", kind: "text" };
@@ -45,6 +62,47 @@ test("indexes only selected paint identities and retains order, requirements and
     chrome: { light: [] },
     chromeCatalog: { elements: [], colors: [], states: [], kinds: [], pairs: [] },
   });
+});
+
+test("a derived ground keeps its measured color on its row and its explanation once in the catalog (TR01485 F8)", () => {
+  const token = { element: "brand-text", foreground: "headings", background: "layer2", state: "rest", kind: "text" };
+  const ring = { element: "theme-toggle", foreground: "header-button-ink", background: "header-button-ring-ground", state: "focus", kind: "ring" };
+  const light = "color(srgb 0.1 0.2 0.3 / 1)";
+  const dark = "color(srgb 0.9 0.8 0.7 / 1)";
+  const entries = {
+    light: [{ role: "header", context: null, pairs: [
+      { ...token, ratio: 7, required: 4.5, groundColor: "color(srgb 1 1 1 / 1)" },
+      { ...ring, ratio: 2.5, required: 3, groundColor: light },
+      { ...ring, element: "search-button", ratio: 2.5, required: 3, groundColor: light },
+    ] }],
+    dark: [{ role: "header", context: null, pairs: [
+      { ...ring, ratio: 3.5, required: 3, groundColor: dark },
+      { ...ring, element: "burger", ratio: 3.5, required: 3 },
+    ] }],
+  };
+
+  const { chrome, chromeCatalog } = JSON.parse(JSON.stringify(indexChromePaint(entries)));
+  // Only a ground Espalier describes is explained; a token ground carries no color even when one was measured.
+  assert.deepEqual(chromeCatalog.derivations, { "header-button-ring-ground": describePaintDerivation("header-button-ring-ground") });
+  // Each distinct color is written once, sorted, and a row names it by index, so two rows on one color share it.
+  assert.deepEqual(chromeCatalog.groundColors, [light, dark]);
+  assert.deepEqual(chrome.light[0].grounds, { 1: 0, 2: 0 });
+  assert.deepEqual(chrome.dark[0].grounds, { 0: 1 });
+  // The row stays a three-value tuple, and one identity shares its row index across schemes with a different color each.
+  assert.ok(Object.values(chrome).flat().every((card) => card.pairs.every((row) => row.length === 3)));
+  assert.equal(chrome.light[0].pairs[1][0], chrome.dark[0].pairs[0][0]);
+  assert.deepEqual(decodeChromeGround(chromeCatalog, chrome.light[0], 1), {
+    derivation: "header-button-ring-ground",
+    explanation: describePaintDerivation("header-button-ring-ground"),
+    color: light,
+  });
+  assert.equal(decodeChromeGround(chromeCatalog, chrome.light[0], 2).color, light);
+  assert.equal(decodeChromeGround(chromeCatalog, chrome.dark[0], 0).color, dark);
+  assert.equal(decodeChromeGround(chromeCatalog, chrome.light[0], 0), undefined);
+  assert.equal(decodeChromeGround(chromeCatalog, chrome.dark[0], 1), undefined);
+  // With no derived ground measured, neither the list nor the explanations appear.
+  assert.equal(indexChromePaint({ light: [{ role: "header", context: null, pairs: [{ ...token, ratio: 7, required: 4.5, groundColor: light }] }] })
+    .chromeCatalog.groundColors, undefined);
 });
 
 test("labels a truncated context without changing root or names that fit", () => {
@@ -87,13 +145,28 @@ function optionalBrandSettings() {
 
 test("bounds every reachable selection of the released and Taproot paint catalogs", async () => {
   const [
-    { PAINT_CATALOG, enabledPaintEntries }, { resolveConfiguredBrandColor }, { firstPaintByIdentity }, { paintRequiredRatio },
+    { PAINT_CATALOG, PAINT_FLAG_DERIVERS, enabledPaintEntries }, { resolveConfiguredBrandColor }, { firstPaintByIdentity }, { paintRequiredRatio },
   ] = await Promise.all(["paint-catalog.js", "configured-brand-color.js", "paint-identity.js", "paint-color.js"].map(loadEspalierShared));
   const extras = { footer: [...taprootCatalog.footer, ...standaloneFooterActionEntries(PAINT_CATALOG.footer)] };
+  // The compiler appends the flags its derivers read from the surface's compiled theme values, then selects entries.
+  const withCompilerFlags = (facts, scheme, theme) => ({
+    ...facts,
+    flags: [...facts.flags, ...PAINT_FLAG_DERIVERS.flatMap((derive) => derive({
+      scheme,
+      context: null,
+      readProperty: (name) => theme?.componentProperties?.[name],
+      readColor: () => undefined,
+    }))],
+  });
+  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", PLAIN_CONTROLS).flags.toSorted(), ["burgerPlain", "themeTogglePlain"]);
+  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", TOGGLE_PLAIN).flags, ["themeTogglePlain"]);
+  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", MENU_PLAIN).flags, ["burgerPlain"]);
+  assert.deepEqual(withCompilerFlags({ flags: [] }, "light", THEMED).flags, []);
   const maximalFacts = { header: [], footer: [] };
   const contextName = "budget-".repeat(30);
   const navItems = maximalNavigation();
   let maxBytes = 0;
+  let sawGround = false;
   for (const navDrawerStyle of ["full-screen", "panel"]) {
     for (const footer of ["embedded", "standalone", "off"]) {
       for (const headerColors of optionalBrandSettings()) {
@@ -101,7 +174,8 @@ test("bounds every reachable selection of the released and Taproot paint catalog
         const footerBrand = resolveFooterBrandColors(headerBrand);
         const colors = { header: headerBrand, footer: footerBrand };
         const hasConfiguredBrand = Object.values(headerColors).some(Boolean);
-        for (const [brand, themed] of ["text", "light-only", "dark-only"].flatMap(name => [[name, false], [name, true]])) {
+        for (const [brand, themed, controls] of ["text", "light-only", "dark-only"].flatMap(name =>
+          [[name, false], [name, true]]).flatMap(row => CONTROL_SCHEMES.map((schemes) => [...row, schemes]))) {
           const features = chromeFeatures({
             themes: themed ? { light: THEMED, dark: THEMED } : undefined,
             headerSettings: {
@@ -116,17 +190,22 @@ test("bounds every reachable selection of the released and Taproot paint catalog
             } },
             searchEnabled: true, hasIconSprite: true, nameReportEnabled: footer !== "off",
           });
-          if (!hasConfiguredBrand && brand === "text") {
-            for (const [role, facts] of Object.entries(features)) maximalFacts[role].push(facts.light);
+          if (!hasConfiguredBrand && brand === "text" && controls === CONTROL_SCHEMES[0]) {
+            for (const [role, facts] of Object.entries(features)) {
+              maximalFacts[role].push(...CONTROL_STYLES.map((style) => withCompilerFlags(facts.light, "light", style)));
+            }
           }
-          const entries = Object.fromEntries(SCHEMES.map((scheme) => [scheme, Object.entries(features).map(([role, facts]) => {
+          let serial = 0;
+          const entries = Object.fromEntries(SCHEMES.map((scheme, schemeIndex) => [scheme, Object.entries(features).map(([role, facts]) => {
             const brandColor = resolveConfiguredBrandColor(colors[role][scheme], colors[role].generic);
             assert.equal(Boolean(brandColor), hasConfiguredBrand, "header and footer use the same configured-brand fallback");
-            const builtIn = enabledPaintEntries(role, facts[scheme], PAINT_CATALOG, { brandColor });
-            const extension = enabledPaintEntries(role, facts[scheme], extras, { brandColor });
-            // Ratios are within 1..21 and floored to two decimal places. 20.99 fills all five bytes.
+            const selected = withCompilerFlags(facts[scheme], scheme, controls[schemeIndex]);
+            const builtIn = enabledPaintEntries(role, selected, PAINT_CATALOG, { brandColor });
+            const extension = enabledPaintEntries(role, selected, extras, { brandColor });
+            // Ratios are within 1..21 and floored to two decimal places. 20.99 fills all five bytes. Every pair carries its
+            // own longest ground, and the index keeps it only on the rows whose ground Espalier explains.
             const pairs = [...firstPaintByIdentity([...builtIn, ...extension]).values()]
-              .map((pair) => ({ ...pair, ratio: 20.99, required: paintRequiredRatio(pair.kind) }));
+              .map((pair) => ({ ...pair, ratio: 20.99, required: paintRequiredRatio(pair.kind), groundColor: worstGround(serial += 1) }));
             if (role === "footer" && footer === "embedded") {
               assert.equal(pairs.some(({ element }) => element === "brand-link"), brand === "text" || brand === `${scheme}-only`);
             }
@@ -139,11 +218,14 @@ test("bounds every reachable selection of the released and Taproot paint catalog
               if (card.contextTruncated) card.contextLength = Number.MAX_SAFE_INTEGER;
             }
           }
+          sawGround ||= Object.values(payload.chrome).flat().some((card) => card.grounds !== undefined);
           maxBytes = Math.max(maxBytes, Buffer.byteLength(JSON.stringify(payload)));
         }
       }
     }
   }
+
+  assert.ok(sawGround, "the witness reaches a derived ground, so its measured colors are inside the byte count");
 
   // Gates only add pairs. Check every catalog row against the maximal settings, with the three
   // explicit render exclusions. Drawer-only, missing navigation or roles, disabled controls,

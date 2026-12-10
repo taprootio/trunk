@@ -51,6 +51,7 @@ export async function previewRevoke(invocation) {
       return successResult(VERB_PREVIEW_REVOKE, siteId, {
         pageId: revoked.pageId,
         snapshotId: revoked.snapshotId,
+        revision: revoked.revision,
         status: revoked.status,
         expiresAt: revoked.expiresAt,
       });

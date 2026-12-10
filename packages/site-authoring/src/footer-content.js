@@ -1,6 +1,6 @@
 // Generated from shared/footer-content.ts by scripts/sync-field-validation.mjs. Do not edit.
 import { isSafeUrl } from "./url-safety.js";
-export const FOOTER_DRAFT_VERSION = "footer-draft-v10";
+export const FOOTER_DRAFT_VERSION = "footer-draft-v11";
 /** These fields belong to presentation; footer content saves and dirty checks leave them alone. */
 export const FOOTER_PRESENTATION_FIELDS = ["context", "logoVariant"];
 /** Preserve raw content values; callers decide whether their document needs normalization. */

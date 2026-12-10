@@ -187,10 +187,16 @@ export const HEADING_FLOW_NEIGHBORS = [
     { surface: "preview", selector: "taproot-feature-grid:empty, taproot-card-grid:empty, taproot-product-grid:empty, taproot-testimonial:empty, taproot-image-row:empty, .taproot-social-links:empty", edge: "excluded" },
 ];
 export const HEADING_GROUP_END_PROPERTY = "--taproot-heading-group-gap-end";
-export function buildHeadingSpacingCss(settings, surface = "published") {
+const READING_IMAGE_RUN = '.taproot-reading-media[data-reading-media-edge="images"]';
+const READING_GROUPED_RUN = `${READING_IMAGE_RUN}:has(> esp-image[data-tiptap-image-grouped])`;
+const READING_FLOW_NEIGHBORS = [
+    { surface: "both", selector: '.taproot-reading-media[data-reading-media-edge="barrier"]', edge: "barrier" },
+    { surface: "both", selector: `${READING_IMAGE_RUN}, .taproot-reading-media[data-reading-media-edge="contained"]`, edge: "self-contained" },
+];
+export function buildHeadingSpacingCss(settings, surface = "published", readingLayout = false) {
     if (!hasHeadingSpacing(settings))
         return "";
-    const entries = HEADING_FLOW_NEIGHBORS.filter(entry => entry.surface === "both" || entry.surface === surface);
+    const entries = headingFlowNeighbors(surface, readingLayout);
     const matching = (selected) => `:where(${selected.map(entry => entry.selector).join(", ")})`;
     const allowed = matching(entries.filter(entry => entry.edge !== "excluded"));
     const barrier = matching(entries.filter(entry => entry.edge === "barrier"));
@@ -214,16 +220,28 @@ export function buildHeadingSpacingCss(settings, surface = "published") {
                 pair(`${from}${heading} + ${blocked}::before`, contain);
             }
             else {
-                pair(`${from}${neighbor}:has(+ ${heading})`, "margin-block-end: 0;");
-                pair(`${from}${neighbor} + ${heading}`, `margin-block-start: ${value}rem;`);
-                pair(`${from}${blocked}:has(+ ${heading})::after`, contain);
-                pair(`${from}esp-image[data-tiptap-image]:not([banner]):has(+ ${heading})`, `${HEADING_GROUP_END_PROPERTY}: ${value}rem;`);
-                pair(`${from}esp-image[data-tiptap-image-grouped]:not([banner]) + ${heading}`, "margin-block-start: 0;");
-                if (surface === "preview") {
-                    pair(`${from}[data-testimonial-google]:has(+ ${heading}) .testimonial-attribution:last-child`, "margin-block-end: 0;");
-                }
+                appendHeadingBeforeRules(pair, { from, neighbor, blocked, heading, value, contain, readingLayout, surface });
             }
         }
     }
     return rules.join("\n");
+}
+function headingFlowNeighbors(surface, readingLayout) {
+    const candidates = readingLayout ? [...HEADING_FLOW_NEIGHBORS, ...READING_FLOW_NEIGHBORS] : HEADING_FLOW_NEIGHBORS;
+    return candidates.filter(entry => entry.surface === "both" || entry.surface === surface);
+}
+function appendHeadingBeforeRules(pair, { from, neighbor, blocked, heading, value, contain, readingLayout, surface }) {
+    pair(`${from}${neighbor}:has(+ ${heading})`, "margin-block-end: 0;");
+    pair(`${from}${neighbor} + ${heading}`, `margin-block-start: ${value}rem;`);
+    pair(`${from}${blocked}:has(+ ${heading})::after`, contain);
+    pair(`${from}esp-image[data-tiptap-image]:not([banner]):has(+ ${heading})`, `${HEADING_GROUP_END_PROPERTY}: ${value}rem;`);
+    pair(`${from}esp-image[data-tiptap-image-grouped]:not([banner]) + ${heading}`, "margin-block-start: 0;");
+    if (readingLayout) {
+        // The last image reads this value by inheritance from its media wrapper.
+        pair(`${from}${READING_IMAGE_RUN}:has(+ ${heading})`, `${HEADING_GROUP_END_PROPERTY}: ${value}rem;`);
+        pair(`${from}${READING_GROUPED_RUN} + ${heading}`, "margin-block-start: 0;");
+    }
+    if (surface === "preview") {
+        pair(`${from}[data-testimonial-google]:has(+ ${heading}) .testimonial-attribution:last-child`, "margin-block-end: 0;");
+    }
 }

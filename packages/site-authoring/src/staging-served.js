@@ -168,16 +168,55 @@ export async function readStagingReleaseBefore(client, siteId, now) {
  * What a deployment reports when the served release cannot be confirmed: only
  * the ceiling is known. `reason` says why, so a skipped check does not read as a
  * failed one.
+ *
+ * `variant` picks who reads it (TR01485 F11). "deployment" is `deploy --staging`: wait
+ * until `expectedBy`. "handoff" is a review link just minted: open it promptly (it
+ * works once) and reload after `expectedBy`. "pending" has no `expectedBy`, because
+ * the edge route is written before the release is acknowledged and that write can
+ * retry, so no deadline is knowable.
  */
-export function unverifiedStagingServed(startedAt, reason = "The CLI could not confirm that staging serves the new release.") {
+export function unverifiedStagingServed(
+  startedAt,
+  reason = "The CLI could not confirm that staging serves the new release.",
+  variant = "deployment",
+) {
+  if (variant === "pending") {
+    return {
+      state: "pending",
+      message: `${reason} The staging page may show either release; run staging review again once the deployment completes.`,
+    };
+  }
   const ceiling = LIMITS.stagingPropagationCeilingSeconds;
   const expectedBy = new Date(startedAt + ceiling * 1000).toISOString();
+  const advice = variant === "handoff"
+    ? `open the link promptly (it works once, for two minutes) and reload the staging page after ${expectedBy}, or run staging review again after that time for a new link.`
+    : `wait until ${expectedBy} before reviewing.`;
   return {
     state: "unverified",
     ceilingSeconds: ceiling,
     expectedBy,
-    message: `${reason} The edge can serve the previous release for up to ${ceiling} seconds after a deployment completes; wait until ${expectedBy} before reviewing.`,
+    message: `${reason} The edge can serve the previous release for up to ${ceiling} seconds after a deployment completes; ${advice}`,
   };
+}
+
+/**
+ * The warning a minted review link carries, from staging status alone (it needs only Staging view permission, unlike
+ * the deployment history). A newer pointer awaiting acknowledgement gives the pending state; a release acknowledged
+ * within the ceiling gives the handoff variant; anything else, including an older server that reports neither field,
+ * gives nothing (TR01485 F11).
+ */
+export function stagingReviewPropagation({ currentAcknowledgedStagingAt, stagingPointerPending }, nowMilliseconds) {
+  if (stagingPointerPending === true) {
+    return unverifiedStagingServed(
+      nowMilliseconds,
+      "A newer staging release is still awaiting acknowledgement.",
+      "pending",
+    );
+  }
+  if (currentAcknowledgedStagingAt === undefined) return undefined;
+  const acknowledgedAt = Date.parse(currentAcknowledgedStagingAt);
+  if (nowMilliseconds >= acknowledgedAt + LIMITS.stagingPropagationCeilingSeconds * 1000) return undefined;
+  return unverifiedStagingServed(acknowledgedAt, "The current staging release was acknowledged moments ago.", "handoff");
 }
 
 /**

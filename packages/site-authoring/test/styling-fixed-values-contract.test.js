@@ -21,7 +21,10 @@ function headingDefault(reference, field) {
   assert.ok(entry, field);
   assert.equal(entry.default, "");
   assert.ok(entry.defaultRendering, field);
-  return entry.defaultRendering;
+  // help appearance names a shared default (sharedValues.<name>); help settings carries it inline.
+  return typeof entry.defaultRendering === "string"
+    ? reference.sharedValues[entry.defaultRendering.slice("sharedValues.".length)]
+    : entry.defaultRendering;
 }
 
 async function help(topic, json = false) {
@@ -169,9 +172,10 @@ test("header logo caps and height factors agree with installed Espalier", () => 
   const wideLogoRem = parseFloat(width.default) / 5;
   assert.ok(where.includes(`default ${width.default} cap`));
   assert.ok(where.includes(`${wideLogoRem}rem (about ${Math.round(wideLogoRem * 16)}px)`));
-  const base = css.match(/--_esp-header-base-height:\s*var\(--esp-header-height, calc\(([\d.]+) \* var\((--esp-size-[\w-]+)\)\)\)/u);
+  // Espalier 7.16.0 sizes the logo from the authored bar height, before any plain-control reserve (ESP0289).
+  const base = css.match(/--_esp-header-authored-height:\s*var\(--esp-header-height, calc\(([\d.]+) \* var\((--esp-size-[\w-]+)\)\)\)/u);
   assert.deepEqual(barBase, { factor: Number(base?.[1]), token: base?.[2] });
-  assert.equal(brandLogoSize.standard, Number(css.match(/calc\(([\d.]+) \* var\(--_esp-header-base-height\)\)/u)?.[1]));
+  assert.equal(brandLogoSize.standard, Number(css.match(/calc\(([\d.]+) \* var\(--_esp-header-authored-height\)\)/u)?.[1]));
   assert.match(css, /--_esp-header-expanded-logo-size:\s*calc\(var\(--_esp-header-base-logo-size\) \* var\(--_esp-header-height-multiplier\)\)/u);
   assert.match(css, /--_esp-header-compact-logo-size:\s*calc\(var\(--_esp-header-base-logo-size\) \* var\(--_esp-header-min-height-multiplier\)\)/u);
 });
@@ -250,7 +254,7 @@ test("help tokens notes the installed header and footer border hairline defaults
   const footer = installedCss("footer/esp-footer.js");
   assert.match(header, /--esp-header-border, solid var\(--esp-color-border\)/u);
   assert.match(header, /--esp-header-border-width, 0 0 var\(--esp-header-border-bottom-width, 1px\) 0\)/u);
-  assert.match(footer, /border-block-start: var\(--esp-footer-border, 1px solid var\(--esp-color-border\)\)/u);
+  assert.match(footer, /border-block-start: var\(--esp-footer-border, var\(--esp-footer-border-width, 1px\) var\(--esp-footer-border-style, solid\) var\(--esp-footer-border-color, var\(--esp-color-border\)\)\)/u);
   const { tokens: { border }, paintCatalog } = await help("tokens", true);
   const text = await help("tokens");
   const hairlines = border.paintNotes.filter(({ text: note }) => note.includes("hairline"));

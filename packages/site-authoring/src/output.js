@@ -17,6 +17,7 @@ import {
 import {
   hasAsciiControl,
   normalizePreviewDiagnostic,
+  normalizePreviewRecoveries,
   normalizePreviewRecovery,
   sanitizeDiagnostic,
   SiteAuthoringError,
@@ -25,6 +26,15 @@ import { problemsWithinBudget } from "./problems.js";
 
 const SAFE_SCALAR = /^[a-z][a-z0-9]*(?: [a-z][a-z0-9]*)?$/u;
 const MAXIMUM_OUTPUT_PATH_LENGTH = 4_096;
+
+function projectPreviewFailure(error, fields) {
+  const previewDiagnostic = normalizePreviewDiagnostic(error.previewDiagnostic);
+  if (previewDiagnostic) fields.diagnostic = previewDiagnostic;
+  const previewRecovery = normalizePreviewRecovery(error.previewRecovery);
+  if (previewRecovery) fields.preview = previewRecovery;
+  const previewRecoveries = normalizePreviewRecoveries(error.previewRecoveries);
+  if (previewRecoveries) fields.previews = previewRecoveries;
+}
 
 /**
  * The machine-readable failure. `refusal` is present only when the API
@@ -68,10 +78,7 @@ export function failureResult(error) {
     result.error.problemCount = count;
     if (problems.length < count) result.error.problemsTruncated = true;
   }
-  const previewDiagnostic = normalizePreviewDiagnostic(error.previewDiagnostic);
-  if (previewDiagnostic) result.error.diagnostic = previewDiagnostic;
-  const previewRecovery = normalizePreviewRecovery(error.previewRecovery);
-  if (previewRecovery) result.error.preview = previewRecovery;
+  projectPreviewFailure(error, result.error);
   const refusal = typeof error.refusalKind === "function" ? error.refusalKind() : undefined;
   if (typeof refusal === "string" && refusal !== REFUSAL_UNCLASSIFIED) result.error.refusal = refusal;
   if (refusal === REFUSAL_CLI_OUTDATED) {
@@ -135,6 +142,18 @@ export async function appendInspectedGithubOutput(outputPath, stats, contents) {
   }
 }
 
+function removePreviewHandoffs(safeResult) {
+  if (safeResult.verb === "preview page") {
+    delete safeResult.url;
+    for (const preview of safeResult.previews ?? []) delete preview.url;
+    if (safeResult.structuredData !== undefined
+      && Buffer.byteLength(JSON.stringify(safeResult), "utf8") > LIMITS.githubOutputBytes) {
+      delete safeResult.structuredData;
+      safeResult.structuredDataAvailableOnStdout = true;
+    }
+  }
+}
+
 export async function writeGithubActionsOutput(outputPath, result) {
   if (
     typeof outputPath !== "string"
@@ -161,14 +180,7 @@ export async function writeGithubActionsOutput(outputPath, result) {
   }
   // Browser handoffs are bearer capabilities, never workflow outputs.
   const safeResult = structuredClone(result);
-  if (safeResult.verb === "preview page") {
-    delete safeResult.url;
-    if (safeResult.structuredData !== undefined
-      && Buffer.byteLength(JSON.stringify(safeResult), "utf8") > LIMITS.githubOutputBytes) {
-      delete safeResult.structuredData;
-      safeResult.structuredDataAvailableOnStdout = true;
-    }
-  }
+  removePreviewHandoffs(safeResult);
   if (safeResult.stagingPreview) delete safeResult.stagingPreview.url;
   if (["media images list", "media images get", "media images describe"].includes(safeResult.verb)) {
     const images = safeResult.image ? [safeResult.image] : safeResult.images?.items ?? [];

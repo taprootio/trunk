@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { unservedFooterLinks } from "../src/chrome-input.js";
+import { computeFooterContentHash } from "../src/footer-draft-hash.js";
+import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../src/footer-contract.js";
 
 const page = (id, fields) => ({ pageId: id, resourceId: id, path: fields.path, title: fields.path, ...fields });
 const ids = {
@@ -48,4 +50,44 @@ test("an inline footer link is named by its words, and a column link by its labe
     ["Drafts", "page_not_approved"],
     ["Privacy policy", "legal_page_not_published"],
   ]);
+});
+
+// TR01481: a link group's layout is stack (written as nothing) or inline.
+const groupDocument = (group) => ({
+  enabled: true,
+  linkColumns: [{
+    id: "66666666-6666-4666-8666-666666666666",
+    groups: [{
+      id: "77777777-7777-4777-8777-777777777777",
+      heading: "Explore",
+      links: [{ id: "88888888-8888-4888-8888-888888888888", label: "About", externalUrl: "https://example.com/about" }],
+      ...group,
+    }],
+  }],
+});
+const firstGroup = (document_) => document_.linkColumns[0].groups[0];
+
+test("an inline footer group keeps its layout and a stack or empty one writes none", () => {
+  assert.equal(firstGroup(validateFooterDocument(groupDocument({ layout: "inline" }))).layout, "inline");
+  for (const layout of ["stack", "", undefined]) {
+    assert.equal(Object.hasOwn(firstGroup(validateFooterDocument(groupDocument({ layout }))), "layout"), false, String(layout));
+  }
+  // A pulled document (stored values tolerated) keeps the inline choice too.
+  assert.equal(firstGroup(projectFooterSettingsForWorkspace(groupDocument({ layout: "inline" }))).layout, "inline");
+});
+
+test("an unknown footer group layout is refused with its path", () => {
+  assert.throws(
+    () => validateFooterDocument(groupDocument({ layout: "grid" })),
+    (error) => /linkColumns\[0\]\.groups\[0\]\.layout/u.test(`${error.field} ${error.message}`),
+  );
+});
+
+test("an empty or stack group layout does not change the footer content hash, and inline does", () => {
+  const plain = computeFooterContentHash(groupDocument({}));
+  assert.equal(computeFooterContentHash(groupDocument({ layout: "" })), plain);
+  assert.equal(computeFooterContentHash(groupDocument({ layout: "stack" })), plain);
+  assert.notEqual(computeFooterContentHash(groupDocument({ layout: "inline" })), plain);
+  // A mistaken value is still an edit, so footer push and theme push see it.
+  assert.notEqual(computeFooterContentHash(groupDocument({ layout: "grid" })), plain);
 });

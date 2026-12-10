@@ -245,6 +245,21 @@ test("the shipped example fixture validates without credentials, network, or wri
   assert.match(result.stderr, /Validated 6 page\(s\), 3 navigation item\(s\)/u);
 });
 
+test("validate warns once when a sheet shape field has no page sheet width", async (context) => {
+  const { fixture } = await copiedFixture(context, "inert sheet fixture");
+  const file = path.join(fixture, "settings", "taproot-styles.json");
+  const document_ = JSON.parse(await readFile(file, "utf8"));
+  Object.assign(document_.settings, { pageSheetMaxWidth: "", pageSheetBlockInset: "2" });
+  await writeFile(file, `${JSON.stringify(document_, undefined, 2)}\n`);
+
+  const result = await runValidation(fixture, { quiet: false });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const warnings = result.stderr.split("\n").filter(line => line.includes("appearance.page_sheet_inert"));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /pageSheetBlockInset/u);
+});
+
 test("validate reports a fit lint the theme's own validation cannot see", async (context) => {
   const { fixture } = await copiedFixture(context, "fit lint fixture");
   const file = path.join(fixture, "settings", "taproot-styles.json");

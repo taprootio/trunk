@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildTokenPaintCatalog, decodeTokenPaint } from "../src/token-reach.js";
+import { describePaintDerivation } from "@taprootio/espalier/shared/theme";
+
+import { buildTokenPaintCatalog, decodeTokenPaint, describeChromeGround, describeChromeToken } from "../src/token-reach.js";
 
 test("a form field's layer is explained on every layer a field can paint", () => {
   const { tokens, paintCatalog } = buildTokenPaintCatalog(["layer2", "layer3", "layer4"]);
@@ -26,4 +28,19 @@ test("help tokens names the one layer each chrome surface paints (Espalier 7.6.0
   assert.deepEqual(paintedBy("esp-footer", "surface layer fill"), ["layer2"]);
   assert.deepEqual(paintedBy("esp-header", "surface layer fill"), ["layer2"]);
   assert.deepEqual(paintedBy("esp-menu", "drawer background"), ["layer1"]);
+});
+
+test("a chrome ground the paint compiler derives is explained with its measured color, and a token reads as before (TR01485 F8)", () => {
+  const color = "color(srgb 0.12345678901234568 0.5 0.987654321 / 1)";
+  const derived = describeChromeGround("header-button-ring-ground", "header", color);
+  assert.equal(
+    derived,
+    `header-button-ring-ground measured as ${color} (${describePaintDerivation("header-button-ring-ground").replace(/\.$/u, "")})`,
+  );
+  assert.ok(!derived.includes(".)"), derived);
+  assert.match(describeChromeGround("header-plain-ground", "header"), /^header-plain-ground \(The ground a plain header control sits on/u);
+  // A token, and a derived id Espalier does not describe, name no explanation.
+  for (const name of ["layer2", "footer-heading-fill"]) {
+    assert.equal(describeChromeGround(name, "footer", color), describeChromeToken(name, "footer"), name);
+  }
 });

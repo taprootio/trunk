@@ -20,6 +20,28 @@ test("the release inventory stages the heading spacing corpus for the Trunk test
   assert.ok(release.packageFiles.includes("test/fixtures/heading-spacing-corpus.json"));
 });
 
+test("the release inventory stages the round 2 artwork files", { skip: MONOREPO_ONLY }, () => {
+  const expectedFiles = [
+    "src/footer-artwork-warnings.js",
+    "src/footer-artwork.js",
+    "src/page-artwork-reference.js",
+    "src/page-artwork-warnings.js",
+    "src/page-artwork.js",
+    "src/place-review-options.js",
+    "src/rule-arrangement-warnings.js",
+    "test/decorating-guide-examples.test.js",
+    "test/fixtures/article-appearance-vectors.json",
+    "test/fixtures/footer-artwork-vectors.json",
+    "test/fixtures/page-artwork-vectors.json",
+    "test/footer-artwork.test.js",
+    "test/page-artwork.test.js",
+  ];
+  const release = JSON.parse(readFileSync(monorepoPath("release/trunk/site-authoring-release-manifest.json"), "utf8"));
+  for (const file of expectedFiles) {
+    assert.ok(release.packageFiles.includes(file), file);
+  }
+});
+
 function packedFiles(output) {
   const packResult = JSON.parse(output);
   let packs = [];
@@ -52,7 +74,7 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   assert.deepEqual(packageJson.scripts, { test: "node --import ./test-support/isolated-home.js --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
-  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.14.0", mediabunny: "1.61.1" });
+  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "7.18.0", mediabunny: "1.61.1" });
   assert.equal(packageJson.devDependencies, undefined);
   // The public release identity (TR00635). The Trunk stager refuses a package
   // without public access, provenance, and the public repository pointer, and
@@ -124,6 +146,9 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/article-appearance.js",
     "src/article-appearance.json",
     "src/article-end-settings.js",
+    // The artwork library and block (TR01479): the synced contract, and the text of 'help artwork'.
+    "src/artwork-reference.js",
+    "src/artwork.js",
     // The one durable single-file write (TR00645), shared by the workspace and
     // the credential store so the fsync/rename discipline exists once.
     "src/atomic-file.js",
@@ -201,6 +226,8 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/fixture-init.js",
     "src/font-catalog.js",
     "src/footer-alignment.js",
+    "src/footer-artwork-warnings.js",
+    "src/footer-artwork.js",
     "src/footer-brand-inputs.js",
     "src/footer-branding.js",
     "src/footer-content.js",
@@ -228,6 +255,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/latest-posts-settings.js",
     "src/latest-posts-tags.js",
     "src/legal-roles.js",
+    "src/local-certificate.js",
     "src/logo-inputs.js",
     "src/logo-surface-checks.js",
     "src/marketing-api.js",
@@ -235,17 +263,24 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/marketing-workspace.js",
     "src/navigation-readiness.js",
     "src/navigation-workspace.js",
+    "src/out-file.js",
     "src/output.js",
     "src/page-article-end.js",
+    "src/page-artwork-reference.js",
+    "src/page-artwork-warnings.js",
+    "src/page-artwork.js",
     "src/page-block-catalog.js",
     "src/page-form-presentation.js",
     "src/page-metadata.js",
+    "src/page-sheet-warnings.js",
     "src/page-structure-checks.js",
     "src/page-tag-badge-modes.js",
     "src/page-tag-writes.js",
     "src/page-type-tags.js",
+    "src/place-review-options.js",
     "src/place-structured-data-questions.json",
     "src/place-structured-data.js",
+    "src/place-taxonomy.js",
     // The images a page places, over the wire form, held to the API's extractor by a shared corpus (TR01364).
     "src/placed-image-ids.js",
     "src/presentation-reference.js",
@@ -257,9 +292,12 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/redirects-contract.js",
     "src/redirects-workspace.js",
     "src/reference-help.js",
+    "src/report-caps.js",
     "src/reserved-paths.js",
     "src/reusable-blocks.js",
     "src/reusable-placements.js",
+    "src/rule-arrangement-warnings.js",
+    "src/save-button-styles.js",
     "src/session.js",
     "src/setting-reference.js",
     "src/settings-catalog.js",

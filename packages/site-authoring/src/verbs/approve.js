@@ -5,7 +5,7 @@ import {
   publishDrafts,
   withRefusalGuidance,
 } from "../api.js";
-import { VERB_APPROVE } from "../constants.js";
+import { DEPLOY_SELECTION_CHECK, VERB_APPROVE } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { boundedByBytes, boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { isLegalTemplateType } from "../typed-pages.js";
@@ -66,6 +66,11 @@ export async function approve(invocation) {
       return normalized;
     }))
     : undefined;
+
+  // A path-scoped approve names its pages, but a bare deploy --staging stages the site's whole default selection, which
+  // can include unrelated approved work, so the author checks the Deployments page first (TR01485 F10).
+  const afterApprove = requestedPaths === undefined ? "deploy --staging" : DEPLOY_SELECTION_CHECK;
+  const deployGuidance = requestedPaths === undefined ? "" : ` Next: ${DEPLOY_SELECTION_CHECK}.`;
 
   return await withRefusalGuidance(onProgress, "approve", async () => {
     onProgress("Listing the site's pages to find approvable drafts.");
@@ -154,14 +159,14 @@ export async function approve(invocation) {
         legalDrafts.length > 0
           ? "No ordinary drafts to approve; approve the skipped legal drafts in the app."
           : skipped.length > 0
-          ? "Nothing to approve: the requested page(s) have no pending draft."
+          ? `Nothing to approve: the requested page(s) have no pending draft.${deployGuidance}`
           : "No page in this workspace is carrying a draft; there is nothing to approve.",
       );
       return successResult(VERB_APPROVE, siteId, {
         approved: { total: 0, items: [] },
         ...skippedResult,
         stagedNotDeployed: true,
-        nextStep: legalDrafts.length > 0 ? "approve legal drafts in the app" : "deploy --staging",
+        nextStep: legalDrafts.length > 0 ? "approve legal drafts in the app" : afterApprove,
       });
     }
 
@@ -188,7 +193,7 @@ export async function approve(invocation) {
     }
 
     const reported = boundedList(approved, MAXIMUM_REPORTED);
-    onProgress(`Approved ${approved.length} page(s). Stage the selection, then promote it to publish.`);
+    onProgress(`Approved ${approved.length} page(s). Stage the selection, then promote it to publish.${deployGuidance}`);
     onProgress("If a page moved, staging previews its automatic redirect and production promotion makes it live.");
     return successResult(VERB_APPROVE, siteId, {
       approved: {
@@ -199,7 +204,7 @@ export async function approve(invocation) {
       ...skippedResult,
       // Said explicitly so a caller cannot read "approve" as "live".
       stagedNotDeployed: true,
-      nextStep: "deploy --staging",
+      nextStep: afterApprove,
     });
   });
 }

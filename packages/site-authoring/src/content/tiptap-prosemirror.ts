@@ -17,6 +17,7 @@ import { columnsAttributes, isColumnEligibleBlock } from "./free-form-columns.js
 import freeFormSectionRegistry from "./free-form-section-registry.json" with { type: "json" };
 import { imageDescriptionIssues } from "./image-description-validation.js";
 import { isSafeUrl } from "./url-safety.js";
+
 import { isExternalLink, NEW_TAB_CUE_HTML, relWithNewTabTokens } from "./external-link.js";
 import {
   explicitImageMaxHeight,
@@ -84,6 +85,8 @@ export interface SelectedIntegrationPlacement {
 }
 
 export interface RenderProseMirrorOptions {
+  /** Wraps each top-level block or consecutive image run in a layout track. */
+  wrapRootBlock?: (nodes: readonly ProseMirrorNode[], html: string) => string;
   integrationPlacements?: readonly SelectedIntegrationPlacement[];
   integrationPreview?: boolean;
   /** Normalize free-form root flow into full-bleed Espalier sections. */
@@ -103,7 +106,7 @@ export interface RenderProseMirrorOptions {
     codeBlockDecoration?: (node: ProseMirrorNode) => string;
     taprootImage?: (
       node: ProseMirrorNode,
-      context: { groupColumns?: number; fullWidth: boolean },
+      context: { groupColumns?: number; fullWidth: boolean; root: boolean },
     ) => string | undefined;
     /** Emits an adopted fragment's canonical bytes; without it the node renders nothing. */
     integrationFragment?: (node: ProseMirrorNode) => string | undefined;
@@ -122,6 +125,11 @@ export interface RenderProseMirrorOptions {
   siteHosts?: ReadonlySet<string>;
   /** Recipe step links carry their stored, validated title. */
   linkTitles?: boolean;
+  /**
+   * Marks each divider the renderer owns, so a site's rule artwork reaches it and not an adopted fragment's (TR01475).
+   * The value is the use's paint mode, which the shared artwork rules read from the divider (TR01479).
+   */
+  ruleMarker?: "mask" | "original";
 }
 
 export function createEmptyProseMirrorDocument(): ProseMirrorDocument {
@@ -259,19 +267,30 @@ function renderNodes(
   const headingFlow = placement !== "nested" && options.headingSpacingAllowed?.(nodes) === true;
   let imageRunEnd = 0;
   let groupColumns: number | undefined;
+  const wrapBlock = placement === "root" ? options.wrapRootBlock : undefined;
+  const imageColumns = (count: number) =>
+    count > 1
+      ? Math.min(count, normalizeTiptapImageMaxImagesPerRow(options.imageDefaults?.maxImagesPerRow))
+      : undefined;
+  let imageRunStart = 0;
+  let imageRunHtml = "";
   return nodes.map((node, index) => {
     const isImage = node.type === "taprootImage";
     if (isImage && index >= imageRunEnd) {
+      imageRunStart = index;
       imageRunEnd = index + 1;
       while (imageRunEnd < nodes.length && nodes[imageRunEnd].type === "taprootImage") imageRunEnd++;
-      const count = imageRunEnd - index;
-      groupColumns = count > 1
-        ? Math.min(count, normalizeTiptapImageMaxImagesPerRow(options.imageDefaults?.maxImagesPerRow))
-        : undefined;
+      groupColumns = imageColumns(imageRunEnd - index);
     }
     const html = renderNode(node, options, placement, false, isImage ? groupColumns : undefined, headingFlow);
     options.onRenderedNode?.(node, html);
-    return html;
+    if (!wrapBlock) return html;
+    if (!isImage) return wrapBlock([node], html);
+    imageRunHtml += html;
+    if (index + 1 < imageRunEnd) return "";
+    const wrapped = wrapBlock(nodes.slice(imageRunStart, imageRunEnd), imageRunHtml);
+    imageRunHtml = "";
+    return wrapped;
   }).join("");
 }
 
@@ -372,13 +391,17 @@ function renderNode(
     case "codeBlock":
       return renderCodeBlock(node, options, headingFlow);
     case "horizontalRule":
-      return `<hr${serializeAttributes(headingNeighborAttrs("rule", headingFlow))}>`;
+      return renderRule(options.ruleMarker, headingFlow);
     case "table":
       return placement === "root" || placement === "section" || placement === "column"
         ? renderTable(node, options)
         : "";
     case "taprootImage":
-      return options.nodeRenderers?.taprootImage?.(node, { groupColumns, fullWidth: options.fullWidthImages === true })
+      return options.nodeRenderers?.taprootImage?.(node, {
+        groupColumns,
+        fullWidth: options.fullWidthImages === true,
+        root: placement === "root",
+      })
         ?? renderTaprootImage(node, options);
     case "inlineFacts":
       return renderInlineFacts(node, options, placement);
@@ -406,6 +429,15 @@ function renderNode(
     default:
       return renderNodes(node.content ?? [], options, "nested");
   }
+}
+
+function renderRule(marker: RenderOptionsWithLayout["ruleMarker"], headingFlow: boolean): string {
+  return `<hr${
+    serializeAttributes({
+      ...headingNeighborAttrs("rule", headingFlow),
+      ...(marker ? { "data-taproot-rule": true, "data-paint": marker } : {}),
+    })
+  }>`;
 }
 
 function renderIntegrationPlacement(node: ProseMirrorNode, options: RenderProseMirrorOptions): string {

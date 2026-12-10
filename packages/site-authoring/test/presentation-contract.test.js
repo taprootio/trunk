@@ -33,11 +33,14 @@ import {
   validateFooterDocument,
 } from "../src/footer-contract.js";
 import { computeFooterDraftHash } from "../src/footer-draft-hash.js";
+import { parseFooterArtwork } from "../src/footer-artwork.js";
 import {
   assertPresentationExamples,
   getAppearanceReference,
   getFooterReference,
+  withSharedValues,
   getThemeReference,
+  listThemeComponentGroups,
   THEME_FIELD_NAMES,
   formatPresentationReference,
 } from "../src/presentation-reference.js";
@@ -116,6 +119,97 @@ async function helpText(arguments_) {
   return stdout;
 }
 
+test("help theme finds a property by a name fragment or by its description, in text and JSON (TR01485 F9)", async () => {
+  const manifest = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8")).tokens.filter((entry) => entry.settable === true);
+  const limit = LIMITS.githubOutputBytes - 512;
+  const capture = async (...arguments_) => {
+    let stdout = "";
+    let stderr = "";
+    const exitCode = await runCli({
+      arguments_: ["help", "theme", ...arguments_],
+      environment: { XDG_CONFIG_HOME: configHome, HOME: configHome },
+      stdout: { write: (chunk) => { stdout += chunk; } },
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    assert.ok(Buffer.byteLength(stdout, "utf8") <= limit, `${arguments_.join(" ")} stays inside the output limit`);
+    return { exitCode, stdout, stderr };
+  };
+  const found = async (...arguments_) => {
+    const { exitCode, stdout, stderr } = await capture(...arguments_, "--json");
+    assert.equal(exitCode, 0, stderr);
+    const { reference, referenceKind } = JSON.parse(stdout);
+    assert.equal(referenceKind, "theme-search");
+    assert.equal(reference.referenceKind, "theme-search");
+    return reference;
+  };
+
+  // A name that is no group finds the properties whose name contains it, and names their owning group.
+  const glow = manifest.filter(({ name }) => name.startsWith("--esp-heading-glow-")).map(({ name }) => name);
+  assert.ok(glow.length > 0);
+  const byName = await found("esp-heading");
+  assert.equal(byName.searched, "names");
+  assert.ok(byName.componentProperties.every(({ name }) => name.includes("esp-heading")));
+  assert.deepEqual(byName.componentProperties.filter(({ name }) => glow.includes(name)).map(({ name }) => name).sort(), glow.toSorted());
+  assert.ok(byName.componentProperties.filter(({ name }) => glow.includes(name)).every(({ group }) => group === "esp-root"));
+  assert.ok(byName.groups.includes("esp-root"));
+  assert.equal(byName.matchCount, byName.componentProperties.length);
+  const text = await helpText(["help", "theme", "esp-heading"]);
+  assert.match(text, /--esp-heading-glow-blur \(esp-root\)/u);
+  assert.match(text, /help theme <group>/u);
+  // A shared hook's row names the group `help theme <group>` accepts, not a prose label.
+  const hook = await helpText(["help", "theme", "esp-blockquote-bar"]);
+  assert.match(hook, /--esp-blockquote-bar-color \(shared-hooks\)/u);
+  assert.doesNotMatch(hook, /shared hook\)/u);
+  assert.equal(JSON.parse((await capture("shared-hooks", "--json")).stdout).reference.group, "shared-hooks");
+
+  // A term that appears only in a description is found by --find and by nothing that reads names alone.
+  const term = "soft text shadow";
+  const described = manifest.filter(({ name, description }) =>
+    description.toLowerCase().includes(term) && !name.toLowerCase().includes(term)).map(({ name }) => name);
+  assert.ok(described.includes("--esp-heading-glow-color"));
+  const byDescription = await found("--find", term);
+  assert.equal(byDescription.searched, "names and descriptions");
+  assert.deepEqual(byDescription.componentProperties.map(({ name }) => name).sort(), described.toSorted());
+  assert.match(await helpText(["help", "theme", "--find", term]), /--esp-heading-glow-color \(esp-root\)\n {4}Glow color/u);
+  // A padded term matches and echoes as its trimmed self: the padding adds no bytes to the title, search or usage.
+  const padded = await found("--find", `${" ".repeat(2000)}${term}${" ".repeat(2000)}`);
+  assert.deepEqual(padded.componentProperties, byDescription.componentProperties);
+  assert.deepEqual([padded.title, padded.search, padded.usage], [byDescription.title, byDescription.search, byDescription.usage]);
+  const unmatched = await capture("--find", "  zzz-no-such-property  ");
+  assert.match(JSON.parse(unmatched.stdout).error.message ?? unmatched.stderr, /mentions 'zzz-no-such-property'\./u);
+  const nameOnly = await capture(term);
+  assert.equal(nameOnly.exitCode, 2);
+  assert.equal(JSON.parse(nameOnly.stdout).error.code, "help.theme_component_unknown");
+  assert.match(nameOnly.stderr, /help theme --find <text>/u);
+
+  // The broadest search answers inside the output limit (checked by `capture`), saying when it cut the list.
+  const broad = await found("--find", "e");
+  assert.equal(broad.truncated === true, broad.componentProperties.length < broad.matchCount);
+  assert.equal((await capture("--find", "e")).exitCode, 0);
+
+  // An exact group name still answers with the group alone, and a property pasted as written is a search.
+  for (const group of ["esp-header", "esp-root"]) {
+    const exact = JSON.parse((await capture(group, "--json")).stdout);
+    assert.equal(exact.referenceKind, "theme-component");
+    assert.equal(exact.reference.group, group);
+  }
+  assert.deepEqual((await found("--esp-heading-glow-blur")).componentProperties.map(({ name }) => name), ["--esp-heading-glow-blur"]);
+
+  // --find belongs to 'help theme' alone, takes exactly one text, and a search with no hit is the usual error.
+  for (const arguments_ of [["esp-header", "--find", "glow"], ["--find"], ["--find", "--json"], ["--find", "a", "--find", "b"]]) {
+    const refused = await capture(...arguments_);
+    assert.equal(refused.exitCode, 2, arguments_.join(" "));
+    assert.equal(JSON.parse(refused.stdout).error.code, "help.usage", arguments_.join(" "));
+  }
+  const otherTopic = await runCli({
+    arguments_: ["help", "pages", "--find", "glow"], environment: {}, stdout: { write: () => {} }, stderr: { write: () => {} },
+  });
+  assert.equal(otherTopic, 2);
+  const none = await capture("--find", "zzz-no-such-property");
+  assert.equal(none.exitCode, 2);
+  assert.equal(JSON.parse(none.stdout).error.code, "help.theme_property_unknown");
+});
+
 function csharpIntegerConstant(source, name) {
   const match = source.match(new RegExp(`public const int ${name} = ([0-9_]+);`, "u"));
   assert.ok(match, `${name} remains a public integer contract constant`);
@@ -131,7 +225,9 @@ test("the presentation references expose examples accepted by their executable v
 });
 
 test("theme help covers every installed EspalierTheme field exactly once with current vocabulary", () => {
-  const declared = declarationFields(readFileSync(THEME_DECLARATION_PATH, "utf8"), "EspalierTheme");
+  // contrastTargetSources is Espalier's derived provenance on a resolved theme; an author never sets it.
+  const declared = declarationFields(readFileSync(THEME_DECLARATION_PATH, "utf8"), "EspalierTheme")
+    .filter((name) => name !== "contrastTargetSources");
   assert.deepEqual(new Set(THEME_FIELD_NAMES), new Set(declared));
 
   const reference = getThemeReference();
@@ -154,40 +250,67 @@ test("theme help covers every installed EspalierTheme field exactly once with cu
 
 test("theme help publishes the installed settable properties, including shared hooks", async () => {
   const expected = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8")).tokens.filter((entry) => entry.settable === true);
-  let stdout = "";
-  let stderr = "";
-  const exitCode = await runCli({
-    arguments_: ["help", "theme", "--json"],
-    environment: {},
-    stdout: { write: (chunk) => { stdout += chunk; } },
-    stderr: { write: (chunk) => { stderr += chunk; } },
-  });
-
-  assert.equal(exitCode, 0, stderr);
-  // TR01464: keep room for the next addition, so it fails here before the output limit does.
-  assert.ok(Buffer.byteLength(stdout, "utf8") <= LIMITS.githubOutputBytes - 512);
-  const { reference } = JSON.parse(stdout);
-  // The help JSON drops the two fields every entry repeats; a shared hook is the entry with no component.
-  assert.deepEqual(reference.componentProperties, expected.map(({ category: _category, settable: _settable, ...entry }) => entry));
+  const stripped = expected.map(({ category: _category, settable: _settable, ...entry }) => entry);
+  const help = async (...terms) => {
+    let stdout = "";
+    let stderr = "";
+    const exitCode = await runCli({
+      arguments_: ["help", "theme", ...terms, "--json"],
+      environment: {},
+      stdout: { write: (chunk) => { stdout += chunk; } },
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    assert.equal(exitCode, 0, stderr);
+    // TR01464: keep room for the next addition, so it fails here before the output limit does.
+    assert.ok(Buffer.byteLength(stdout, "utf8") <= LIMITS.githubOutputBytes - 512);
+    return JSON.parse(stdout).reference;
+  };
+  // TR01476: the default response indexes each component; its detail answers return the full entries.
+  const index = await help();
+  assert.equal(index.componentProperties, undefined);
+  assert.equal(index.componentPropertyGroups.reduce((total, group) => total + group.count, 0), expected.length);
+  const detailed = [];
+  for (const group of index.componentPropertyGroups) {
+    assert.equal(group.helpCommand, `taproot-site help theme ${group.group}`);
+    const detail = await help(group.group);
+    assert.equal(detail.referenceKind, "theme-component");
+    assert.deepEqual(detail.componentProperties.map(({ name }) => name), group.properties);
+    detailed.push(...detail.componentProperties);
+  }
   assert.deepEqual(
-    reference.componentProperties.filter((entry) => entry.component === undefined).map(({ name }) => name),
+    detailed.toSorted((a, b) => a.name.localeCompare(b.name)),
+    stripped.toSorted((a, b) => a.name.localeCompare(b.name)),
+  );
+  assert.deepEqual(
+    index.componentPropertyGroups.find(({ group }) => group === "shared-hooks").properties,
     expected.filter((entry) => entry.category === "shared-hook").map(({ name }) => name),
   );
+  const unknown = await runCli({
+    arguments_: ["help", "theme", "esp-nope"], environment: {}, stdout: { write: () => {} }, stderr: { write: () => {} },
+  });
+  assert.equal(unknown, 2);
+  // The public export and the text listing stay complete.
+  const reference = getThemeReference();
+  assert.deepEqual(reference.componentProperties, expected);
   assert.ok(reference.componentProperties.some((entry) => entry.component === undefined));
-  // The public export keeps its shape.
-  assert.deepEqual(getThemeReference().componentProperties, expected);
-  assert.deepEqual(reference.componentProperties.filter(({ component, syntax }) => component === "esp-badge" && syntax === "color")
-    .map(({ name }) => name).sort(), [
-      "--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color",
-      ...(reference.espalierVersion !== "7.3.0"
-        ? ["--esp-badge-link-color", "--esp-badge-link-focus-color", "--esp-badge-link-hover-color"] : []),
-      ...(["7.6.0", "7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.11.0", "7.12.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion) ? [
-        "--esp-badge-link-focus-ring-color",
-        ...["link", "link-hover", "link-focus"].flatMap(state =>
-          ["background", "border-color"].map(property => `--esp-badge-${state}-${property}`)
-        ),
-      ] : []),
-    ].sort());
+  const badgeColors = new Set(reference.componentProperties
+    .filter(({ component, syntax }) => component === "esp-badge" && syntax === "color").map(({ name }) => name));
+  for (const name of ["--esp-badge-background", "--esp-badge-border-color", "--esp-badge-color"]) {
+    assert.ok(badgeColors.has(name), name);
+  }
+  const states = ["link", "link-hover", "link-focus"];
+  if (expected.some(({ name }) => name === "--esp-badge-link-color")) {
+    for (const state of states) assert.ok(badgeColors.has(`--esp-badge-${state}-color`), state);
+  }
+  if (expected.some(({ name }) => name === "--esp-badge-link-focus-ring-color")) {
+    assert.ok(badgeColors.has("--esp-badge-link-focus-ring-color"));
+    for (const state of states) {
+      for (const property of ["background", "border-color"]) {
+        const name = `--esp-badge-${state}-${property}`;
+        assert.ok(badgeColors.has(name), name);
+      }
+    }
+  }
   const breadcrumbSize = reference.componentProperties.find((entry) => entry.name === "--esp-breadcrumb-separator-size");
   assert.ok(breadcrumbSize);
   const breadcrumbStroke = reference.componentProperties.find((entry) => entry.name === "--esp-breadcrumb-separator-stroke-width");
@@ -234,7 +357,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-code-border-width", "--esp-code-shadow", "--esp-ordered-list-marker-frame",
     "--esp-footer-heading-background",
   ];
-  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
+  if (["7.7.0", "7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn770.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
   }
   // Espalier 7.8.0 adds these (TR01425); the rows reach help theme from the manifest, and the footer one reaches help footer.
@@ -242,7 +365,7 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-button-shadow-color", "--esp-button-outline-background", "--esp-button-outline-border-color",
     "--esp-footer-heading-color",
   ];
-  if (["7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
+  if (["7.8.0", "7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn780.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn780) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
     assert.ok(text.includes("--esp-footer-heading-color (esp-footer)"));
@@ -258,12 +381,12 @@ test("theme help publishes the installed settable properties, including shared h
     "--esp-byline-color", "--esp-header-shadow", "--esp-header-border-bottom-width", "--esp-footer-bottom-size",
     "--esp-badge-shape", "--esp-button-outline-hover-background",
   ];
-  if (["7.9.0", "7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
+  if (["7.9.0", "7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn790.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn790) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
   // Espalier 7.10.0 adds the filled button border color (TR01439, jereme.net feedback).
-  if (["7.10.0", "7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
+  if (["7.10.0", "7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
     assert.ok(reference.componentProperties.some((entry) => entry.name === "--esp-button-border-color"));
     assert.ok(text.includes("--esp-button-border-color ("), "help theme lists --esp-button-border-color");
   }
@@ -271,7 +394,7 @@ test("theme help publishes the installed settable properties, including shared h
   const addedIn7130 = [
     "--esp-table-border-width", "--esp-table-shadow", "--esp-pre-background", "--esp-pre-color", "--esp-pre-shadow",
   ];
-  if (["7.13.0", "7.14.0"].includes(reference.espalierVersion)) {
+  if (["7.13.0", "7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn7130.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn7130) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
   }
@@ -282,9 +405,72 @@ test("theme help publishes the installed settable properties, including shared h
       ["width", "style", "color"].map((aspect) => `--esp-table-${part}-${aspect}`)
     ),
   ];
-  if (reference.espalierVersion === "7.14.0") {
+  if (["7.14.0", "7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
     assert.deepEqual(addedIn7140.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
     for (const name of addedIn7140) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+  }
+  // Espalier 7.15.0 adds these (ESP0285 to ESP0287, TR01476); they reach help theme from the manifest alone.
+  const addedIn7150 = [
+    "--esp-breadcrumb-background", "--esp-breadcrumb-border-color", "--esp-breadcrumb-border-width", "--esp-breadcrumb-shape",
+    "--esp-button-shape",
+    "--esp-header-button-background", "--esp-header-button-color", "--esp-header-button-border-color",
+    "--esp-header-button-border-width", "--esp-header-button-shadow", "--esp-header-button-shape",
+    "--esp-heading-glow-color", "--esp-heading-glow-blur", "--esp-heading-glow-opacity",
+    "--esp-image-border-color", "--esp-image-overlay-color",
+    "--esp-info-background", "--esp-info-color", "--esp-info-border-color", "--esp-info-border-width",
+    "--esp-info-border-style", "--esp-info-icon-color",
+    ...[1, 2, 3].map((level) => `--esp-shadow-${level}-opacity`),
+  ];
+  if (["7.15.0", "7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+    assert.deepEqual(addedIn7150.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+    for (const name of addedIn7150) {
+      assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+      // The pointer paragraph names each property, so a designer finds it by component without the manifest.
+      assert.ok(reference.newerProperties.some((line) => line.includes(`${name},`) || line.includes(`${name}.`)), `help theme points at ${name}`);
+    }
+  }
+  // Espalier 7.16.0 adds the plain header controls (ESP0289) and the footer rules; they reach help theme from the manifest.
+  const addedIn7160 = [
+    "--esp-header-theme-toggle-style", "--esp-header-menu-button-style", "--esp-header-plain-icon-color",
+    "--esp-footer-border-width", "--esp-footer-border-style", "--esp-footer-border-color",
+    "--esp-footer-bottom-border-width", "--esp-footer-bottom-border-style", "--esp-footer-bottom-border-color",
+  ];
+  if (["7.16.0", "7.18.0"].includes(reference.espalierVersion)) {
+    assert.deepEqual(addedIn7160.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+    for (const name of addedIn7160) assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+    // The pointer paragraph names the header controls and says Taproot has no setting for them.
+    const headerLine = reference.newerProperties.find((line) => line.startsWith("Header controls"));
+    assert.ok(headerLine, "help theme points at the header controls");
+    for (const name of addedIn7160.slice(0, 3)) assert.ok(headerLine.includes(name), `help theme points at ${name}`);
+    assert.match(headerLine, /theme properties, set per scheme or in a context; Taproot has no setting for them/u);
+    assert.match(headerLine, /layer 2 in the header bar.*layer 1 for the full-screen drawer's close control.*both schemes.*before scroll/u);
+  }
+  if (["7.17.0", "7.18.0"].includes(reference.espalierVersion)) {
+    const decorationProperties = [
+      "--esp-breadcrumb-padding-block", "--esp-breadcrumb-padding-inline", "--esp-breadcrumb-gap",
+      "--esp-info-link-decoration", "--esp-info-link-underline-offset", "--esp-info-link-underline-thickness",
+      "--esp-info-icon-display", "--esp-info-icon-position", "--esp-info-heading-size",
+      "--esp-button-font-family", "--esp-button-font-size", "--esp-badge-font-family", "--esp-badge-size",
+      "--esp-overline-letter-spacing", "--esp-section-band-background", "--esp-section-band-border-width",
+      "--esp-section-band-border-style", "--esp-section-band-border-color",
+    ];
+    for (const name of decorationProperties) {
+      assert.ok(reference.componentProperties.some((entry) => entry.name === name), name);
+      assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+    }
+  }
+  if (reference.espalierVersion === "7.18.0") {
+    const compactBreadcrumbs = [
+      "--esp-breadcrumb-compact-padding-block", "--esp-breadcrumb-compact-padding-inline",
+      "--esp-breadcrumb-compact-gap", "--esp-breadcrumb-compact-shape",
+    ];
+    const compactHelp = await helpText(["help", "theme", "--find", "breadcrumb-compact"]);
+    for (const name of compactBreadcrumbs) {
+      assert.ok(reference.componentProperties.some((entry) => entry.name === name), name);
+      assert.ok(text.includes(`${name} (`), `help theme lists ${name}`);
+      assert.ok(compactHelp.includes(`${name} (`), `help theme --find lists ${name}`);
+    }
+    assert.match(compactHelp, /unframed.*50em/u);
   }
   const guidance = reference.headingAndQuoteColors.join(" ");
   assert.match(guidance, /native h1–h4 under esp-root.*published page title.*recipe card title/u);
@@ -450,6 +636,7 @@ test("appearance help is derived from the same ordered registries theme push exe
       ...(field.maximumLength !== undefined ? { maximumLength: field.maximumLength } : {}),
       ...(field.step !== undefined ? { step: field.step } : {}),
       ...(field.optional ? { optional: true } : {}),
+      ...(field.type === "footer-artwork" ? { default: [] } : {}),
       ...(field.allowedTokens
         ? {
           allowedTokens: [...field.allowedTokens],
@@ -457,7 +644,7 @@ test("appearance help is derived from the same ordered registries theme push exe
           maximumLength: APPEARANCE_COLOR_CONSTRAINT.maximumLength,
         }
         : {}),
-      default: field.default,
+      ...(field.type === "footer-artwork" ? {} : { default: field.default }),
     })),
     ...APPEARANCE_FOOTER_FIELDS.map(field => ({
       file: field.file,
@@ -470,7 +657,7 @@ test("appearance help is derived from the same ordered registries theme push exe
   ];
   // The prose and rendering metadata are covered by the settings and styling reference tests.
   assert.deepEqual(
-    reference.fields.map(({
+    reference.fields.map((field) => withSharedValues(reference, field)).map(({
       appLabel: _label,
       description: _description,
       renders: _renders,
@@ -494,20 +681,24 @@ test("appearance help is derived from the same ordered registries theme push exe
   assert.match(reference.breadcrumbContract, /--esp-breadcrumb-separator-size/u);
   assert.equal(reference.atomic, true);
   assert.equal(reference.changeSet.length, 4);
-  assert.ok(reference.changeSet.includes("recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings/site-publishing-preferences.json"));
+  const publishingChanges = reference.changeSet.find((step) => step.includes("settings/site-publishing-preferences.json"));
+  assert.match(publishingChanges, /recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges/u);
+  assert.match(publishingChanges, /"listingCardLayout": "below", "listingCardImageShape": "arch"/u);
+  assert.match(publishingChanges, /place review contexts, Save button style and alignment, and optional destination maps/u);
   assert.match(reference.revision, /theme\.concurrent_modification/u);
   assert.match(reference.revision, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
   assert.match(reference.revision, /other publishing scalars are outside the revision/u);
   const text = formatPresentationReference(reference);
-  assert.match(text, /recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings\/site-publishing-preferences\.json/u);
+  assert.ok(text.includes(publishingChanges));
   assert.match(text, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
   assert.match(reference.dryRun, /--dry-run/u);
   assert.match(reference.retry, /applied=false/u);
   assert.match(reference.recovery, /theme\.server_unsupported/u);
   assert.doesNotMatch(JSON.stringify(reference), /completedWrites|non-atomic/u);
+  assert.deepEqual(reference.sharedValues.colorCustomForms, APPEARANCE_COLOR_CONSTRAINT.customForms);
   for (const field of reference.fields.filter((item) => item.type === "appearance-color")) {
     assert.ok(field.allowedTokens.length > 0, field.path);
-    assert.deepEqual(field.customForms, APPEARANCE_COLOR_CONSTRAINT.customForms, field.path);
+    assert.equal(field.customForms, "sharedValues.colorCustomForms", field.path);
     assert.equal(field.maximumLength, 128, field.path);
   }
 });
@@ -642,6 +833,18 @@ test("footer defaults, pull projection and closed brand sizes agree", () => {
   assert.equal(reference.example.brandSize, "large");
 });
 
+test("footer validation and pull keep the links of an untitled group", () => {
+  const footer = structuredClone(FOOTER_EXAMPLE);
+  const group = footer.linkColumns[0].groups[0];
+  group.heading = "  ";
+  group.layout = "inline";
+  const validated = validateFooterDocument(footer);
+  const pulled = projectFooterSettingsForWorkspace(validated);
+  assert.equal(pulled.linkColumns[0].groups[0].heading, "");
+  assert.equal(pulled.linkColumns[0].groups[0].layout, "inline");
+  assert.deepEqual(pulled.linkColumns[0].groups[0].links, group.links);
+});
+
 test("footer logo scale materializes legacy values and stays independent of brand text size", async context => {
   for (const [name, footer, expected] of [
     ["default", {}, "1.0"],
@@ -709,7 +912,8 @@ test("footer logo ids are owned content and logo URLs are response-only metadata
     });
   }
   const reference = getFooterReference();
-  assert.match(formatPresentationReference(reference), /Earlier draft hash versions are refused/u);
+  assert.match(reference.concurrency, /uses its v10 hash for ordinary edits/u);
+  assert.match(reference.concurrency, /Inline groups require the new API/u);
   const logoScale = reference.messages.find(message => message.name === "FooterSettings").fields.find(field =>
     field.name === "logoScale"
   );
@@ -1181,9 +1385,10 @@ test("footer context round-trips without admitting the retired five-color contra
     }
   }
   const appearance = getAppearanceReference();
-  assert.match(appearance.footerColorMigration, /semanticMappings.layer2/u);
-  assert.match(appearance.footerColorMigration, /ink.color/u);
-  assert.match(appearance.footerColorMigration, /accent.hover/u);
+  const { colorMigration } = getFooterReference();
+  assert.match(colorMigration, /semanticMappings.layer2/u);
+  assert.match(colorMigration, /ink.color/u);
+  assert.match(colorMigration, /accent.hover/u);
   assert.match(formatPresentationReference(appearance), /appearance.retired_footer_color/u);
   const footer = getFooterReference();
   assert.ok(
@@ -1274,4 +1479,76 @@ test("the decoration repeat keywords are Espalier's allowed values minus no-repe
     registry.section.attrs.decoration.fields.repeat.values,
     property.allowedValues.filter((value) => value !== "no-repeat"),
   );
+});
+
+test("theme help documents context chroma and the contrast targets a theme may lower (TR01476)", () => {
+  const reference = getThemeReference();
+  const field = reference.groups.flatMap((group) => group.fields).find(({ name }) => name === "contrastTargets");
+  assert.equal(field.type, "object");
+  assert.equal(field.minimum, 60);
+  // The ceiling of each token is its default Lc in Espalier's pairing table; actionText and the Lc 60 tokens are not settable.
+  assert.deepEqual(field.targetMaximums, {
+    text: 75, typeOverline: 90, typeLabel: 75, typeLead: 75, typeCaption: 90, dangerText: 75, link: 75, linkHover: 75,
+  });
+  assert.deepEqual(field.keys, Object.keys(field.targetMaximums));
+  assert.ok(reference.groups.flatMap((group) => group.fields).find(({ name }) => name === "chroma").description.includes("A context may set"));
+  const text = formatPresentationReference(reference);
+  assert.match(text, /^Context chroma and contrast targets$/mu);
+  assert.match(text, /contrastTargets lowers a paired ink's APCA target.*never raises it.*WCAG AA 4\.5:1/u);
+  assert.match(text, /maximum Lc per token text 75, typeOverline 90/u);
+  assert.match(text, /^Newer settable properties$/mu);
+});
+
+test("no theme or appearance help prints an undefined value, and the appearance JSON stays inside the output bound", async () => {
+  const groups = listThemeComponentGroups();
+  const outputs = [
+    ...await Promise.all(["theme", "appearance"].map((topic) => helpText(["help", topic]))),
+    ...await Promise.all(groups.map((group) => helpText(["help", "theme", group]))),
+  ];
+  for (const output of outputs) assert.doesNotMatch(output, /undefined/u);
+  const appearance = await helpText(["help", "appearance", "--json"]);
+  assert.ok(Buffer.byteLength(appearance) < 65_536, `help appearance --json is ${Buffer.byteLength(appearance)} bytes`);
+});
+
+test("help footer documents group layout, navigation, the border properties and footer artwork, inside a size bound (TR01481)", async () => {
+  const reference = getFooterReference();
+  const fields = reference.messages.find(({ name }) => name === "FooterLinkGroup").fields;
+  const layout = fields.find(({ name }) => name === "layout");
+  const heading = fields.find(({ name }) => name === "heading");
+  assert.deepEqual([layout.type, layout.values, layout.default], ["enum", ["stack", "inline"], "stack"]);
+  assert.equal(heading.default, "");
+  assert.equal(heading.requiredWhen, undefined);
+  assert.deepEqual(
+    reference.messages.find(({ name }) => name === "FooterLinkGroup").fields.map(({ name }) => name),
+    ["id", "heading", "links", "layout"],
+  );
+  const borders = ["border", "bottom-border"].flatMap((part) => ["width", "style", "color"].map((axis) => `--esp-footer-${part}-${axis}`));
+  assert.deepEqual(borders.filter((name) => !reference.componentProperties.some((entry) => entry.name === name)), []);
+
+  const text = await helpText(["help", "footer"]);
+  for (const rule of ["navigationRule", "groupLayoutRule", "borderRule", "artworkRule"]) {
+    assert.match(reference[rule], /\S/u, rule);
+    assert.ok(text.includes(reference[rule]), `${rule} reaches the text help`);
+  }
+  for (const name of borders) assert.ok(text.includes(`${name} (esp-footer)`), `${name} is listed in the text help`);
+  const payload = await helpText(["help", "footer", "--json"]);
+  const json = JSON.parse(payload);
+  assert.deepEqual(json.reference.stylesExample, reference.stylesExample);
+  assert.deepEqual(json.reference.stylesExample.settings.footerArtwork[1].fill, {
+    from: "--esp-color-layer-1", to: "--esp-color-layer-2", direction: "to bottom",
+  });
+  assert.match(json.reference.artworkRule, /opaque mask that reaches the footer edge without rotation or vertical flip/u);
+  assert.match(json.reference.artworkRule, /solid base color and keep the footer's top edge clear of background images/u);
+  assert.match(json.reference.artworkRule, /--esp-footer-border-width to 0rem in both themes' componentProperties and in any footer context/u);
+  assert.deepEqual(json.reference.borderExample, reference.borderExample);
+  assert.deepEqual(Object.keys(json.reference.borderExample.componentProperties).sort(), borders.sort());
+  assert.ok(text.includes(JSON.stringify(reference.borderExample, null, 2)), "the worked border example reaches the text help");
+  // Both the library entries and the layers the example uses show in the text.
+  for (const key of ["artworkLibrary", "footerArtwork"]) assert.ok(text.includes(`"${key}"`), `the text help shows ${key}`);
+  assert.ok(text.includes('"layout": "inline"'), "the worked example shows an inline group");
+
+  const parsed = parseFooterArtwork(reference.stylesExample.settings.footerArtwork);
+  assert.equal(parsed.ok, true, parsed.message);
+  const bytes = Buffer.byteLength(payload);
+  assert.ok(bytes < 36_000, `help footer --json is ${bytes} bytes`);
 });

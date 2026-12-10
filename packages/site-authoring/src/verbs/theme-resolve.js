@@ -2,7 +2,9 @@ import { AA_LARGE_RATIO, AA_TEXT_RATIO, SEMANTIC_COLOR_NAMES } from "@taprootio/
 
 import { getNavigation, getSitePresentation, isGonePage, listSitePages, withRefusalGuidance } from "../api.js";
 import { appearanceImageIds, footerPresentationOverlay, validateAppearanceScalarGroup } from "../appearance-contract.js";
-import { BREADCRUMB_ARTWORK_FIELDS } from "../breadcrumb-artwork.js";
+import { ARTWORK_LIBRARY_FIELD } from "../artwork.js";
+import { FOOTER_ARTWORK_FIELD } from "../footer-artwork.js";
+import { ARTWORK_FIELDS } from "../breadcrumb-artwork.js";
 import { CAPABILITY_CONTENT } from "../capabilities.js";
 import { addUsageFields, boundSkippedLinks } from "../chrome-additions.js";
 import { captureChromeResources } from "../chrome-input.js";
@@ -10,6 +12,8 @@ import { displayChromeContext, displayChromeRatio, indexChromePaint } from "../c
 import { completeChromeReport, RECIPE_TAG_ICON_CONTRAST } from "../chrome-report.js";
 import { LIMITS, SURFACE_DOCS_PRESENTATION, SURFACE_STANDARD, VERB_THEME_RESOLVE } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
+import { resolveOutFile, writeOutFile } from "../out-file.js";
+import { capSkippedLinks, capUsageScan } from "../report-caps.js";
 import { footerImageIds, validateFooterDocument } from "../footer-contract.js";
 import { appearanceResourceIds } from "../footer-workspace.js";
 import { CHECK_AREA, collectProblems, refuseProblems } from "../problems.js";
@@ -35,7 +39,7 @@ import {
   withoutUsedIn,
 } from "../status-warning-paints.js";
 import { sharedThemeContextNames } from "../content/free-form-sections.js";
-import { CONTEXT_USAGE_OMITTED_LINE, resolveThemePair, TEXT_CONTEXT_USAGE, THEME_STYLES_FILE } from "../theme-resolve.js";
+import { CONTEXT_USAGE_OMITTED_LINE, resolveThemePair, TEXT_CHROME_LOWERED, TEXT_CONTEXT_USAGE, THEME_STYLES_FILE } from "../theme-resolve.js";
 import { abbreviateThemeContext } from "../theme-validation.js";
 import { buildTokenPaintCatalog } from "../token-reach.js";
 import { readManifest, readMediaManifest } from "../workspace.js";
@@ -45,9 +49,11 @@ import { missingThemeSettings, readBoundSettingsDocument, readSettingsDocument, 
 // Bound variable diagnostics before budgeting complete surfaces against the real result.
 const FLAG_BYTE_BUDGET = 10 * 1024;
 const NAME_LIST_BYTE_BUDGET = 6 * 1024;
-// The chrome catalog contract keeps the maximal fixture within this ceiling.
+// The chrome catalog contract keeps the maximal fixture within this ceiling. TR01485 F8 grew it from 13 KiB with the
+// derived grounds: each card's `grounds` indexes, `chromeCatalog.groundColors` and `chromeCatalog.derivations`. The
+// witness gives every ground its own longest color, so a real report, where colors repeat, is far smaller.
 // Resolve charges each command for the cards it actually returns.
-export const CHROME_BYTE_BUDGET = 13 * 1024;
+export const CHROME_BYTE_BUDGET = 23 * 1024;
 
 const STYLES_GROUP = SETTINGS_GROUPS.find((group) => group.settingsType === SETTINGS_TYPE_TAPROOT_STYLES);
 const HEADER_GROUP = SETTINGS_GROUPS.find((group) => group.settingsType === SETTINGS_TYPE_SITE_HEADER);
@@ -77,8 +83,9 @@ async function readThemes(invocation) {
   }
   const { settings } = await readBoundSettingsDocument(config.workspaceDir, config.siteId, SETTINGS_TYPE_TAPROOT_STYLES);
   const style = { ...settings };
-  // Artwork does not affect the colors or chrome this report measures.
-  for (const field of BREADCRUMB_ARTWORK_FIELDS) delete style[field];
+  // Artwork does not affect the colors or chrome this report measures. The raw file reads here skip file import, so a
+  // library entry that points at a file would otherwise reach the scalar check unresolved.
+  for (const field of [...ARTWORK_FIELDS, ARTWORK_LIBRARY_FIELD, FOOTER_ARTWORK_FIELD]) delete style[field];
   // The same preflight push and validate run, so a stale workspace gets the same code and the full path list.
   requireNoMissingSettings(missingThemeSettings(style));
   return { siteId: config.siteId, source: "workspace", style, config };
@@ -169,8 +176,9 @@ async function readReportEvidence({ siteId, style, config, session, presentation
     });
     // Each workspace resolve with named contexts pays for one conversion and validation of each page.
     if (manifest !== undefined && !resources.settingsOnly) {
-      readUsage = async (contexts, themeContexts) => await optionalEvidence(async () => readWorkspaceUsage({
+      readUsage = async (contexts, themeContexts, { complete = false } = {}) => await optionalEvidence(async () => readWorkspaceUsage({
         workspaceDir,
+        complete,
         siteId,
         // The theme being evaluated, not the styles file on disk, so a context only this theme defines still counts.
         themeContexts,
@@ -183,6 +191,9 @@ async function readReportEvidence({ siteId, style, config, session, presentation
         header,
         footerSettings: publishing?.footerSettings,
         listingCardContext: publishing?.listingCardContext,
+        placeCardContext: publishing?.placeCardContext,
+        placeVerdictContext: publishing?.placeVerdictContext,
+        saveButtonContext: publishing?.saveButtonContext,
         content,
         contexts,
       }));
@@ -226,7 +237,8 @@ function statusPaintsFor(completeWarnings, selection) {
   return { warnings, records: statusWarningPaints(warnings) };
 }
 
-function selectChrome(report, { themeScheme, themeContext }) {
+/** `complete` (TR01477) keeps every skipped link, for the report written to a file. */
+function selectChrome(report, { themeScheme, themeContext }, { complete = false } = {}) {
   const matchesContext = (entry) => themeContext === undefined || entry.context === themeContext;
   const entries = Object.fromEntries(Object.entries(report.entries)
     .filter(([scheme]) => themeScheme === undefined || themeScheme === scheme)
@@ -238,7 +250,9 @@ function selectChrome(report, { themeScheme, themeContext }) {
     unavailable: report.unavailable,
     navigationUnavailable: report.navigationUnavailable,
     // TR01420: this report skips fitChromeAdditions, so bound the list here.
-    skippedNavigationLinks: report.skippedNavigationLinks === undefined ? undefined : boundSkippedLinks(report.skippedNavigationLinks),
+    skippedNavigationLinks: report.skippedNavigationLinks === undefined || complete
+      ? report.skippedNavigationLinks
+      : boundSkippedLinks(report.skippedNavigationLinks),
     flags: flags.map((flag) => ({ ...flag, context: displayChromeContext(flag.context).context })),
     contrast: { pairs: Object.values(entries).flat().reduce((count, entry) => count + entry.pairs.length, badgePairs.length), belowAa: flags.filter(({ code }) => code !== RECIPE_TAG_ICON_CONTRAST).length },
   };
@@ -267,10 +281,8 @@ export function skippedLinkSkeleton(skipped) {
   return { ...skipped, items: [], truncated: true };
 }
 
-function reportEnvelope(siteId, source, contexts, entries, semanticFlags, chrome, statusPaints) {
-  const allFlags = [...semanticFlags, ...chrome.flags];
-  const flags = { ...boundedByBytes(allFlags, FLAG_BYTE_BUDGET), count: allFlags.length };
-  const contrast = { pairs: chrome.contrast.pairs, belowAa: chrome.contrast.belowAa, belowApca: 0 };
+function reportContrast(entries, chrome) {
+  const contrast = { pairs: chrome.pairs, belowAa: chrome.belowAa, belowApca: 0 };
   for (const { surface } of entries) {
     for (const pair of surface.pairs) {
       contrast.pairs += 1;
@@ -279,15 +291,29 @@ function reportEnvelope(siteId, source, contexts, entries, semanticFlags, chrome
     }
     for (const ink of surface.footerInks ?? []) contrast.belowApca += Number(ink.resolvedLc < ink.targetLc);
   }
+  return contrast;
+}
+
+/**
+ * The report's shared fields. The bounded result carries `outFile` when the complete report was also written; the
+ * complete report (`complete`) keeps every flag and every skipped link and names no file.
+ */
+function reportEnvelope(siteId, source, contexts, entries, semanticFlags, chrome, statusPaints, { complete = false, outFile } = {}) {
+  const allFlags = [...semanticFlags, ...chrome.flags];
+  const flags = { ...(complete ? { items: allFlags } : boundedByBytes(allFlags, FLAG_BYTE_BUDGET)), count: allFlags.length };
+  const contrast = reportContrast(entries, chrome.contrast);
   return successResult(VERB_THEME_RESOLVE, siteId, {
     source,
+    ...(outFile === undefined ? {} : { outFile }),
     thresholds: { textRatio: AA_TEXT_RATIO, largeRatio: AA_LARGE_RATIO },
     contexts,
     chrome: chrome.chrome,
     chromeCatalog: chrome.chromeCatalog,
     ...(chrome.unavailable ? { chromeUnavailable: true } : {}),
     ...(chrome.navigationUnavailable ? { chromeNavigationUnavailable: true } : {}),
-    ...(chrome.skippedNavigationLinks?.count > 0 ? { skippedNavigationLinks: skippedLinkSkeleton(chrome.skippedNavigationLinks) } : {}),
+    ...(chrome.skippedNavigationLinks?.count > 0
+      ? { skippedNavigationLinks: complete ? chrome.skippedNavigationLinks : skippedLinkSkeleton(chrome.skippedNavigationLinks) }
+      : {}),
     ...statusPaintFields(statusPaints.warnings, statusPaints.records),
     contrast,
     flags,
@@ -347,7 +373,7 @@ function omission(entry, contextPositions, tooLarge) {
   return { scheme, context: label, ...(tooLarge ? { reason: "surface_too_large" } : {}) };
 }
 
-function canShowAfterNarrowing(entry, { resolution, entries, contexts, chromeReport, contextPositions, siteId, source, oversized, canReadUsage }) {
+function canShowAfterNarrowing(entry, { resolution, entries, contexts, chromeReport, contextPositions, siteId, source, oversized, canReadUsage, outFile }) {
   const { scheme, surface } = entry;
   // Root retry keeps the named contexts and chrome in the same scheme.
   const context = surface.context ?? undefined;
@@ -356,7 +382,7 @@ function canShowAfterNarrowing(entry, { resolution, entries, contexts, chromeRep
   const flags = resolution.flags.filter((flag) => matches(flag, flag.context));
   const chrome = selectChrome(chromeReport, { themeScheme: scheme, themeContext: context });
   const narrowedPaints = statusPaintsFor(resolution.encoded.completeWarnings, { themeScheme: scheme, themeContext: context });
-  const envelope = reportEnvelope(siteId, source, contexts, narrowed, flags, chrome, narrowedPaints);
+  const envelope = reportEnvelope(siteId, source, contexts, narrowed, flags, chrome, narrowedPaints, { outFile });
   const paints = paintsForReport(tokenCandidates(narrowed));
   const otherOmissions = narrowed.filter((row) => row !== entry)
     .map((row) => omission(row, contextPositions, oversized.has(row)));
@@ -369,13 +395,53 @@ function canShowAfterNarrowing(entry, { resolution, entries, contexts, chromeRep
   return bytes(resolution.enrichSurface(scheme, surface)) <= budget;
 }
 
+/** The destination `--out` names, checked before the command reads anything; undefined when no file was asked for. */
+async function requestedOutFile(invocation) {
+  if (invocation.outFile === undefined) return undefined;
+  const { config } = await openAnonymousSession({ ...invocation, client: null });
+  return await resolveOutFile(invocation.outFile, { cwd: invocation.cwd ?? process.cwd(), config });
+}
+
+/**
+ * The report with nothing left out (TR01477): every scheme and context with its enriched surface, every token paint,
+ * flag and skipped link, each status warning's record with the uses behind it, and the context usage. The evidence
+ * is the complete collection, before any of the bounded result's caps.
+ */
+function completeReport({ invocation, siteId, source, resolution, chromeReport, entries, scan, contextUsage }) {
+  const chrome = selectChrome(chromeReport, invocation, { complete: true });
+  const contexts = { items: resolution.contexts, count: resolution.contexts.length };
+  const warnings = selectedWarnings(resolution.encoded.completeWarnings, invocation);
+  const statusPaints = { warnings, records: statusWarningPaints(warnings, { complete: true }) };
+  const envelope = reportEnvelope(siteId, source, contexts, entries, resolution.flags, chrome, statusPaints, { complete: true });
+  const candidates = tokenCandidates(entries);
+  const shown = entries.map((entry) => ({ ...entry, surface: resolution.enrichSurface(entry.scheme, entry.surface) }));
+  const result = assembleReport(envelope, shown, [], paintsForReport(candidates, candidates));
+  const names = contextScopedNames(warnings, { complete: true });
+  const read = names.size > 0 ? scan : undefined;
+  const usage = read?.usage === undefined ? undefined : new Map([...read.usage].filter(([name]) => names.has(name)));
+  const listed = statusWarningPaints(warnings, { usage, complete: true });
+  if (listed.length > 0) result.statusWarningPaints = listed;
+  if (scan?.skipped !== undefined) result.contextUsageSkipped = scan.skipped;
+  if (contextUsage !== undefined) result.contextUsage = contextUsage;
+  return result;
+}
+
+function contextUsageUnavailableReason(source, settingsOnly, manifestReason, scan) {
+  if (source === "site" || settingsOnly) return undefined;
+  return manifestReason ?? (scan === undefined ? "site.failed" : scan.unavailable?.code);
+}
+
 /**
  * `theme resolve` — what Espalier compiles from the stored light and dark
  * themes: every semantic color per scheme and context, and the contrast of
  * each ink-on-surface pairing. Offline from the pulled workspace by default;
  * `--site` reads the site's own theme instead (and needs a credential).
+ * `--out` also writes the complete report to a file (TR01477); the result is
+ * the same bounded report plus `outFile`.
  */
 export async function themeResolve(invocation, { readWorkspaceUsage = readWorkspaceContextUsage, ...chromeDependencies } = {}) {
+  const outPath = await requestedOutFile(invocation);
+  const complete = outPath !== undefined;
   const input = await readThemes(invocation);
   const { siteId, source, style: { lightTheme, darkTheme } } = input;
   const problems = [];
@@ -396,7 +462,9 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
   const requestedContexts = new Set(invocation.themeContext === undefined ? resolution.contexts : [invocation.themeContext]);
   const themeContexts = requestedContexts.size === 0 ? [] : sharedThemeContextNames(lightTheme, darkTheme);
   const settings = contextUsageSettings(contextSettingsInput, new Set(themeContexts));
-  const scan = requestedContexts.size > 0 ? await readUsage?.(requestedContexts, themeContexts) : undefined;
+  const completeScan = requestedContexts.size > 0 ? await readUsage?.(requestedContexts, themeContexts, { complete }) : undefined;
+  // The bounded result sees the lists the capped sources would have kept.
+  const scan = complete ? capUsageScan(completeScan) : completeScan;
   const contextUsage = projectContextUsage({
     scope: source,
     contexts: requestedContexts,
@@ -404,9 +472,7 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
     settings,
     usage: scan?.usage,
     skipped: scan?.skipped,
-    reason: source === "site" || reported.resources.settingsOnly
-      ? undefined
-      : manifestReason ?? (scan === undefined ? "site.failed" : scan.unavailable?.code),
+    reason: contextUsageUnavailableReason(source, reported.resources.settingsOnly, manifestReason, scan),
   });
   const warningContexts = contextScopedNames(selectedWarnings(resolution.encoded.completeWarnings, invocation));
   const warningRead = warningContexts.size > 0 ? scan : undefined;
@@ -415,7 +481,13 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
     : new Map([...warningRead.usage].filter(([name]) => warningContexts.has(name)));
   const evidence = { ...reported, usage };
 
-  const chromeReport = await completeChromeReport({ ...evidence, themes: resolution.encoded }, chromeDependencies);
+  const fullChromeReport = await completeChromeReport(
+    { ...evidence, themes: resolution.encoded, completeSkippedLinks: complete },
+    chromeDependencies,
+  );
+  const chromeReport = complete
+    ? { ...fullChromeReport, skippedNavigationLinks: capSkippedLinks(fullChromeReport.skippedNavigationLinks) }
+    : fullChromeReport;
   const chrome = selectChrome(chromeReport, invocation);
   const contexts = { ...boundedByBytes(resolution.contexts, NAME_LIST_BYTE_BUDGET), count: resolution.contexts.length };
   const contextPositions = new Map(resolution.contexts.map((name, index) => [name, index + 1]));
@@ -426,14 +498,19 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
     badgePaint: chromeReport.badges[scheme].find(entry => entry.context === surface.context)?.pairs
       .map(({ ratio, required, ...pair }) => ({ ...pair, ratio: displayChromeRatio(ratio, required), required })),
   })));
+  const outFile = complete
+    ? await writeOutFile(outPath, `${JSON.stringify(completeReport({
+      invocation, siteId, source, resolution, chromeReport: fullChromeReport, entries, scan: completeScan, contextUsage,
+    }))}\n`)
+    : undefined;
   const candidates = tokenCandidates(entries);
   const emptyPaints = paintsForReport(candidates);
   const statusPaints = statusPaintsFor(resolution.encoded.completeWarnings, invocation);
   const canReadUsage = readUsage !== undefined;
   const budget = LIMITS.githubOutputBytes - (canReadUsage ? warningUsageByteReserve(statusPaints.records) : 0);
-  const envelope = reportEnvelope(siteId, source, contexts, entries, resolution.flags, chrome, statusPaints);
+  const envelope = reportEnvelope(siteId, source, contexts, entries, resolution.flags, chrome, statusPaints, { outFile });
   const oversized = new Set();
-  const narrowingInputs = { resolution, entries, contexts, chromeReport, contextPositions, siteId, source, oversized, canReadUsage };
+  const narrowingInputs = { resolution, entries, contexts, chromeReport, contextPositions, siteId, source, oversized, canReadUsage, outFile };
   // A scheme-only root retry includes omissions for that scheme's named contexts.
   const named = entries.filter(({ surface }) => surface.context !== null);
   const roots = entries.filter(({ surface }) => surface.context === null);
@@ -456,7 +533,9 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
     }
     omitted.push(possibleOmissions[index]);
   }
-  if (shown.length === 0 && omitted.length > 0 && omitted.every(({ reason }) => reason === "surface_too_large")) {
+  const allOversized = shown.length === 0 && omitted.length > 0 && omitted.every(({ reason }) => reason === "surface_too_large");
+  // With the complete report saved, a selection too big to print is a compact summary that names the file.
+  if (allOversized && !complete) {
     const [{ scheme, context }] = omitted;
     const field = context === null ? `${scheme}Theme` : `${scheme}Theme.contexts.${context}`;
     throw new SiteAuthoringError(
@@ -467,7 +546,7 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
   }
   let result = assembleReport(envelope, shown, omitted, emptyPaints);
   const paintNames = [];
-  for (const name of candidates) {
+  for (const name of allOversized ? [] : candidates) {
     const trial = assembleReport(envelope, shown, omitted, paintsForReport(candidates, [...paintNames, name]));
     if (resultBytes(trial) <= budget) {
       paintNames.push(name);
@@ -487,6 +566,8 @@ export async function themeResolve(invocation, { readWorkspaceUsage = readWorksp
   for (const line of usageUnavailableLine(warningRead?.unavailable)) onProgress(line);
   const withContextUsage = withFittedContextUsage(withUsage, contextUsage, invocation.themeContext, onProgress);
   Object.defineProperty(withContextUsage, TEXT_USED_IN, { value: usedIn });
+  // The flag cap can cut a chrome flag; the table still needs its lowered target.
+  Object.defineProperty(withContextUsage, TEXT_CHROME_LOWERED, { value: chrome.flags.filter(({ targetFrom }) => targetFrom !== undefined) });
   return withContextUsage;
 }
 

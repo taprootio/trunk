@@ -10,6 +10,7 @@ import {
 } from "@taprootio/espalier/shared/theme";
 import { computeThemeProperties } from "@taprootio/espalier/shared/theme-properties";
 
+import { FONT_WEIGHT_DEFAULTS_RULE, singleFaceWeightValue } from "./constants.js";
 import { loadEspalierShared } from "./espalier-shared.js";
 import { authoredMappingTokens } from "./theme-validation.js";
 import { SiteAuthoringError } from "./errors.js";
@@ -458,15 +459,20 @@ export async function refuseUnavailableFontWeights(encodedLight, encodedDark) {
     const field = `${miss.scheme}Theme.${miss.slot.weight}`;
     const available = uprightWeights(catalog, miss.family);
     const requested = miss.weight === null ? "that weight" : `weight ${miss.weight}`;
-    return available.length === 0
-      ? `${field}: "${miss.family}" has no upright face at all; choose another family (see 'help fonts').`
-      : `${field}: "${miss.family}" has no face at ${requested}. Nearest passing value: ${miss.slot.weight} = `
-        + `${bestAvailableWeight(String(miss.weight ?? miss.slot.defaultWeight), available)} (it offers `
-        + `${available.join(", ")}; see 'help fonts').`;
+    if (available.length === 0) {
+      return `${field}: "${miss.family}" has no upright face at all; choose another family (see 'help fonts').`;
+    }
+    const nearest = `${field}: "${miss.family}" has no face at ${requested}. Nearest passing value: `
+      + `${miss.slot.weight} = ${bestAvailableWeight(String(miss.weight ?? miss.slot.defaultWeight), available)} `
+      + `(it offers ${available.join(", ")}; see 'help fonts').`;
+    // A family with one upright face has one right answer, so say it for this slot's own field.
+    return available.length === 1
+      ? `${nearest} Set ${miss.slot.weight} to ${singleFaceWeightValue(available[0])}.`
+      : nearest;
   });
   throw new SiteAuthoringError(
     "theme.font_weight_unavailable",
-    `Publishing would fail on a font weight the family does not have. ${lines.join(" ")}`,
+    `Publishing would fail on a font weight the family does not have. ${FONT_WEIGHT_DEFAULTS_RULE} ${lines.join(" ")}`,
     { field: misses[0] === undefined ? undefined : `${misses[0].scheme}Theme.${misses[0].slot.weight}` },
   );
 }

@@ -22,6 +22,7 @@ import {
   MARK_TYPES,
   NODE_TYPES,
 } from "../../src/content/vocabulary.js";
+import { ARTWORK_COLOR_TOKENS, ARTWORK_USE_KEYS } from "../../src/artwork.js";
 import {
   formatReferenceResult,
   getComponentReference,
@@ -61,7 +62,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 93);
+  assert.equal(REFERENCE_VERSION, 97);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -873,6 +874,42 @@ test("navigation help explains groups, placement and button appearance", () => {
 });
 
 
+test("artwork help names every use key, the color tokens and the refusal codes", () => {
+  const reference = getWorkflowReference("artwork");
+  const human = formatReferenceResult({ topic: "workflow", reference });
+
+  for (const key of ARTWORK_USE_KEYS) assert.ok(human.includes(`${key}`), `the key ${key}`);
+  for (const token of ARTWORK_COLOR_TOKENS) assert.ok(human.includes(token), `the token ${token}`);
+  for (const code of ["theme.artwork_invalid", "theme.artwork_unknown", "theme.artwork_file_not_uploaded", "theme.artwork_file_invalid"]) {
+    assert.ok(human.includes(code), code);
+  }
+  // The example is a valid library and uses that name its entries.
+  assert.deepEqual(Object.keys(reference.example.artworkLibrary), ["ornament", "paper"]);
+  assert.ok(Object.hasOwn(reference.example.artworkLibrary, reference.example.cornerArtwork.art));
+});
+
+test("artwork help states the page layer keys, the margin rule and how a layer clears", () => {
+  const reference = getWorkflowReference("artwork");
+  const human = formatReferenceResult({ topic: "workflow", reference });
+  for (const key of ["pageArtwork", "items", "depths", "anchor", "showFrom", "band", "depth"]) {
+    assert.ok(human.includes(key), `the key ${key}`);
+  }
+  for (const code of [
+    "appearance.page_artwork_never_shown",
+    "appearance.page_artwork_overlaps_content",
+    "appearance.page_texture_inert",
+  ]) {
+    assert.ok(human.includes(code), code);
+  }
+  // The worked margin number, the clear, the compact breakpoint and the footer and header caveats.
+  assert.ok(human.includes("72 + 2 x 13 = 98"));
+  assert.ok(human.includes('{ "items": [] }'));
+  assert.ok(human.includes("50 rem"));
+  assert.match(human, /footer paints its own\s+surface/u);
+  assert.match(human, /sticky or fixed header/u);
+  assert.deepEqual(Object.keys(reference.example.pageArtwork), ["depths", "items"]);
+});
+
 test("WordPress import help preserves addressed parents as first destination children", () => {
   const human = formatReferenceResult({ topic: "workflow", reference: getWorkflowReference("import") });
   assert.match(human, /save its address in a same-title first leaf child with a fresh canonical UUID/u);
@@ -1162,6 +1199,15 @@ test("the design walkthrough explains independent article-end bands and owned ar
   assert.match(output, /defaultBand beside defaultCtaKey or band on an individual rule/u);
   assert.match(output, /keep its placement inline, even when the default has a band/u);
   assert.match(output, /decoration\.image to a workspace media path/u);
+});
+
+test("the design walkthrough links the decoration guide and gives its save and review order", () => {
+  const reference = getWorkflowReference("walkthrough");
+  const recipe = reference.details.find(detail => detail.includes("Decorating a site with tinted artwork"));
+  assert.match(recipe, /https:\/\/app\.taproot\.io\/help\/guides\/decorating-a-site\//u);
+  assert.match(recipe, /https:\/\/docs\.taproot\.test\/help\/guides\/decorating-a-site\//u);
+  assert.match(recipe, /validate, theme push --dry-run, footer push, theme push, preview page, then deploy --staging and staging review/u);
+  assert.match(recipe, /help artwork/u);
 });
 
 test("help component lists the call-to-action context and the media border options (TR01413)", () => {

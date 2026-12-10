@@ -30,6 +30,7 @@ import {
 } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { stagingCertificateWarnings } from "../local-certificate.js";
 import { HANDOFF_NOT_REQUESTED_PROGRESS, handoffNotRequested, inspectStagingPreview } from "../staging-check.js";
 import { confirmStagingServed, readStagingReleaseBefore, unverifiedStagingServed } from "../staging-served.js";
 import { missingTagDestinations, reportTagDestinationWarnings } from "../tag-destination-warnings.js";
@@ -323,6 +324,13 @@ async function resetStaging(invocation, { client, siteId, surface, now, onProgre
   });
 }
 
+async function stagingCertificateFields(options) {
+  // On the local stack a staging host the certificate does not cover is named here too, so the owner learns it
+  // before opening the review link (TR01477).
+  const warnings = await stagingCertificateWarnings(options);
+  return warnings.length === 0 ? {} : { warnings };
+}
+
 export async function deploy(invocation) {
   const target = invocation.deployTarget;
   if (target !== DEPLOY_TARGET_STAGING && target !== DEPLOY_TARGET_PRODUCTION && target !== DEPLOY_TARGET_RESET_STAGING) {
@@ -333,7 +341,7 @@ export async function deploy(invocation) {
     );
   }
   const session = await openDeploySession(invocation);
-  const { client, config, siteId, surface, now, onProgress } = session;
+  const { client, config, siteId, surface, now, onProgress, apiBaseUrl } = session;
   // A managed Docs site deploys its settings and nothing else (TR00790): the
   // Docs shell takes pages, navigation, and redirects from the artifact, so
   // the staging redirect inspection that follows a standard deployment has
@@ -538,6 +546,9 @@ export async function deploy(invocation) {
     const siteHealth = presentationOnly
       ? { covered: false, reason: DOCS_SITE_HEALTH_NOT_COVERED }
       : await readStagedSiteHealth({ client, config, siteId, onProgress, deploymentId: completed.id });
+    const certificateField = await stagingCertificateFields({
+      client, siteId, apiBaseUrl, onProgress, connect: invocation.connectTls,
+    });
     if (presentationOnly) {
       // The review URL is a live credential, so it is minted only when asked for (TR01233).
       if (invocation.handoff !== true) onProgress(HANDOFF_NOT_REQUESTED_PROGRESS);
@@ -559,6 +570,7 @@ export async function deploy(invocation) {
         stagingServed,
         siteHealth,
         stagingPreview,
+        ...certificateField,
         nextStep: stagingPreview.url === "" ? "staging review" : "deploy --production",
       });
     }
@@ -585,6 +597,7 @@ export async function deploy(invocation) {
       routeCheck,
       redirects,
       stagingPreview,
+      ...certificateField,
       nextStep: redirects.verified !== true ? "redirects check"
         : redirects.waitingForMove !== undefined ? "deploy --staging"
         : "deploy --production",

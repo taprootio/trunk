@@ -96,3 +96,57 @@ test("a root collision a context inherits is reported once, and a context-action
   assert.match(contextWarning, /Retune lightTheme\.contexts\.band\.action/u);
   assert.doesNotMatch(contextWarning, /via intents/u);
 });
+
+const FONT_SLOTS = [
+  ["fontBody", "fontWeightBody"],
+  ["fontHeadings", "fontWeightHeadings"],
+  ["fontBrand", "fontWeightBrand"],
+  ["fontMenu", "fontWeightMenu"],
+  ["fontMonospace", "fontWeightMonospace"],
+];
+
+// Each slot is given a family with one face at a weight it is not asked for (TR01485).
+const SINGLE_FACE_FAMILIES = [
+  { family: "Young Serif", recommended: "normal" },
+  { family: "Buda", recommended: "300" },
+];
+
+for (const { family, recommended } of SINGLE_FACE_FAMILIES) {
+  test(`a ${family} slot at the wrong weight is told its own field and ${recommended}, and no other slot is named`, async () => {
+    for (const [familyField, weightField] of FONT_SLOTS) {
+      // An empty menu follows the body family, so it is set apart to keep the body case to one failing slot.
+      const theme = { ...light, fontMenu: "Inika, serif", [familyField]: `"${family}", serif`, [weightField]: "bold" };
+      await assert.rejects(validateAndLintThemePair(theme, dark), (error) => {
+        assert.equal(error.code, "theme.font_weight_unavailable");
+        assert.equal(error.field, `lightTheme.${weightField}`);
+        assert.ok(error.message.includes(`Set ${weightField} to ${recommended}.`), error.message);
+        for (const [, other] of FONT_SLOTS.filter(([, name]) => name !== weightField)) {
+          assert.ok(!error.message.includes(other), `${other} is not a failing slot: ${error.message}`);
+        }
+        // The rule is in the message, so an author need not open help fonts to learn the defaults.
+        assert.match(error.message, /700 for headings, brand and menu and 400 for body and monospace/u);
+        return true;
+      });
+    }
+  });
+}
+
+test("a single-face family the brand inherits names the headings and the brand weight fields together", async () => {
+  const theme = { ...light, fontHeadings: "\"Young Serif\", serif", fontBrand: "", fontWeightHeadings: "bold", fontWeightBrand: "bold" };
+  await assert.rejects(validateAndLintThemePair(theme, dark), (error) => {
+    assert.ok(error.message.includes("Set fontWeightHeadings to normal."), error.message);
+    assert.ok(error.message.includes("Set fontWeightBrand to normal."), error.message);
+    return true;
+  });
+});
+
+test("a family with several faces keeps the nearest-weight text and is not told one weight", async () => {
+  // Inika offers 400 and 700, so a 300 request has a nearest value and no single answer.
+  const theme = { ...light, fontBody: "\"Inika\", serif", fontWeightBody: "300" };
+  await assert.rejects(validateAndLintThemePair(theme, dark), (error) => {
+    assert.equal(error.code, "theme.font_weight_unavailable");
+    assert.match(error.message, /Nearest passing value: fontWeightBody = 400 \(it offers 400, 700;/u);
+    assert.doesNotMatch(error.message, /Set fontWeightBody to /u);
+    return true;
+  });
+});

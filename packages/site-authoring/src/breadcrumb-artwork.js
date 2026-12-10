@@ -1,5 +1,9 @@
 // Generated from shared/breadcrumb-artwork.ts by scripts/sync-field-validation.mjs. Do not edit.
+// The breadcrumb marks hold bare SVG geometry that Espalier draws.
 export const BREADCRUMB_ARTWORK_FIELDS = ["breadcrumbSeparatorArtwork", "breadcrumbTrailEndArtwork"];
+// These slots hold one artwork use (TR01479); artwork.ts owns that shape.
+export const ARTWORK_USE_FIELDS = ["cornerArtwork", "horizontalRuleArtwork", "placeVerdictArtwork"];
+export const ARTWORK_FIELDS = [...BREADCRUMB_ARTWORK_FIELDS, ...ARTWORK_USE_FIELDS];
 export const BREADCRUMB_ARTWORK_MAX_BYTES = 8192;
 const MAX_PATHS = 16;
 const MAX_PATH_LENGTH = 1024;
@@ -222,13 +226,20 @@ export function importBreadcrumbSvg(source, themed) {
         ? { artwork }
         : { reason: "exceeds " + BREADCRUMB_ARTWORK_MAX_BYTES + " bytes after normalization" };
 }
-export function renderBreadcrumbArtwork(value, mirrorRtl) {
-    const artwork = decodeBreadcrumbArtwork(value);
-    if (artwork === undefined)
-        return undefined;
+/** Draws geometry the caller already holds, so a stored library entry is not stringified and decoded again. */
+export function artworkMarkup(artwork, mirrorRtl) {
     const paths = artwork.paths.map(path => '<path d="' + path.d + '" fill="' + path.fill + '" stroke="' + path.stroke +
         '" stroke-width="' + path.strokeWidth + '" stroke-linecap="' + path.strokeLinecap +
         '" stroke-linejoin="' + path.strokeLinejoin + '" fill-rule="' + path.fillRule + '"/>').join("");
     return '<svg xmlns="' + SVG_NAMESPACE + '" viewBox="' + artwork.viewBox +
         '" aria-hidden="true" focusable="false"' + (mirrorRtl ? " data-mirror-rtl" : "") + ">" + paths + "</svg>";
+}
+export function renderBreadcrumbArtwork(value, mirrorRtl) {
+    const artwork = decodeBreadcrumbArtwork(value);
+    return artwork === undefined ? undefined : artworkMarkup(artwork, mirrorRtl);
+}
+/** The geometry's aspect ratio (width over height), for sizing a box that holds it. */
+export function artworkGeometryAspectRatio(artwork) {
+    const [, , width, height] = artwork.viewBox.split(" ").map(Number);
+    return width / height;
 }

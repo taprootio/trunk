@@ -1,4 +1,12 @@
 import { assertTimeAtLeast, assertTimeBetween, assertTimeCloseTo } from "../test-support/timing.js";
+import {
+  closedPort,
+  createCertificates,
+  forbiddenConnect,
+  loopbackConnect,
+  startSilentServer,
+  startTlsServer,
+} from "../test-support/tls-fixture.js";
 import { requireManifestRoom } from "../src/verbs/pull.js";
 import { CHROME_OFFLINE_PAGE_LIMITATION } from "../src/chrome-input.js";
 import { openSession } from "../src/session.js";
@@ -32,6 +40,7 @@ import { saveCredential } from "../src/credentials.js";
 import { BADGE_FOCUS_RING, supportsBadgeFocusRing } from "../src/espalier-shared.js";
 
 import { FOOTER_EXAMPLE, projectFooterSettingsForWorkspace } from "../src/footer-contract.js";
+import { HEADER_CONTROLS_EXAMPLE } from "../src/presentation-reference.js";
 import { computeFooterContentHash, computeFooterDraftHash } from "../src/footer-draft-hash.js";
 import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry } from "../src/footer-workspace.js";
 import { failureResult, writeGithubActionsOutput } from "../src/output.js";
@@ -41,6 +50,7 @@ import structuredDataCorpus from "../src/structured-data-corpus.json" with { typ
 import { approve } from "../src/verbs/approve.js";
 import { deliveryCheck } from "../src/verbs/delivery-check.js";
 import { deploy } from "../src/verbs/deploy.js";
+import { isLocalStackApi, localCertificateWarning } from "../src/local-certificate.js";
 import { parseServedStagingRelease, readServedStagingRelease } from "../src/staging-served.js";
 import { footerPush } from "../src/verbs/footer-push.js";
 import { health } from "../src/verbs/health.js";
@@ -456,6 +466,9 @@ function invoke(site, wire, extra = {}) {
       // A signal that never fires: the bounded polls below take thousands of
       // attempts, and one real 60s timer per attempt is pure overhead here.
       timeoutSignal: () => new AbortController().signal,
+      // No verb in this suite may open a real TLS connection to a `.test` staging host (TR01477); the certificate
+      // tests below pass a loopback seam of their own.
+      connectTls: forbiddenConnect(),
       ...extra,
     },
   };
@@ -1651,6 +1664,16 @@ const appearanceChoiceCases = [
     configured: { pageTagBadges: "page" },
   },
   {
+    label: "card layout and image shape",
+    file: "settings/site-publishing-preferences.json",
+    settingsType: "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
+    optional: true,
+    // A site that never chose has none pulled; an empty value is saved as the default and pulled back as it.
+    storesDefaults: true,
+    defaults: { listingCardLayout: "overlay", listingCardImageShape: "theme" },
+    configured: { listingCardLayout: "below", listingCardImageShape: "arch" },
+  },
+  {
     label: "content inset",
     file: "settings/taproot-styles.json",
     settingsType: "SETTING_TYPE_TAPROOT_STYLES",
@@ -1664,9 +1687,27 @@ const appearanceChoiceCases = [
     defaults: { breadcrumbSeparator: "arrow-filled", breadcrumbTrailEnd: "arrow-down-filled" },
     configured: { breadcrumbSeparator: "chevron", breadcrumbTrailEnd: "none" },
   },
+  {
+    label: "breadcrumb layout",
+    file: "settings/taproot-styles.json",
+    settingsType: "SETTING_TYPE_TAPROOT_STYLES",
+    optional: true,
+    storesDefaults: true,
+    defaults: { breadcrumbWidth: "well", breadcrumbAlignment: "start" },
+    configured: { breadcrumbWidth: "reading", breadcrumbAlignment: "center" },
+  },
+  {
+    label: "place card width",
+    file: "settings/site-publishing-preferences.json",
+    settingsType: "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES",
+    optional: true,
+    storesDefaults: true,
+    defaults: { placeCardWidth: "fit" },
+    configured: { placeCardWidth: "full" },
+  },
 ];
 
-for (const { label, file, settingsType, defaults, configured, optional } of appearanceChoiceCases) {
+for (const { label, file, settingsType, defaults, configured, optional, storesDefaults } of appearanceChoiceCases) {
   test(`pull and theme push round-trip ${label} and reset empty values`, async (site) => {
     const stylesFile = "settings/taproot-styles.json";
     const publishingFile = "settings/site-publishing-preferences.json";
@@ -1720,7 +1761,8 @@ for (const { label, file, settingsType, defaults, configured, optional } of appe
     const reset = Object.fromEntries(keys.map((key) => [key, ""]));
     const changedPaths = keys.map((key) => `$.${key}`).sort();
 
-    const projectedDefaults = optional ? Object.fromEntries(keys.map(key => [key, undefined])) : defaults;
+    const absent = Object.fromEntries(keys.map(key => [key, undefined]));
+    const projectedDefaults = optional || storesDefaults ? absent : defaults;
     assert.deepEqual(await pullSettings(), projectedDefaults);
     await editSettings(reset);
     assert.deepEqual(await dryRun(), []);
@@ -1736,7 +1778,7 @@ for (const { label, file, settingsType, defaults, configured, optional } of appe
     assert.deepEqual(await dryRun(), changedPaths);
     assert.equal((await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation)).applied, true);
     assert.deepEqual(savedChoices, defaults);
-    assert.deepEqual(await pullSettings(), projectedDefaults);
+    assert.deepEqual(await pullSettings(), storesDefaults ? defaults : projectedDefaults);
   });
 }
 
@@ -2377,6 +2419,73 @@ test("theme push refuses enabling code copy on a managed Docs site before readin
   assert.deepEqual(wire.calls, []);
 });
 
+test("theme push refuses artwork on a managed Docs site, even as a dry run, and still allows clearing it", async (site) => {
+  const refused = await fixture(site, artworkWorkspace({
+    artworkLibrary: ARTWORK_FILES_LIBRARY,
+    cornerArtwork: { art: "ornament" },
+  }), { config: { authoringSurface: "docs-presentation" } });
+  const wire = api([]);
+  for (const dryRun of [true, false]) {
+    const { invocation } = invoke(refused, wire, { verb: "theme push", surface: "docs-presentation", dryRun });
+    await assert.rejects(
+      themePush(invocation),
+      (error) => error.code === "theme.artwork_unsupported" && error.field === "taproot-styles.artworkLibrary",
+    );
+  }
+  assert.deepEqual(wire.calls, []);
+
+  for (const artworkLibrary of ["", "{}"]) {
+    const cleared = await fixture(site, artworkWorkspace({ artworkLibrary, cornerArtwork: "" }), {
+      config: { authoringSurface: "docs-presentation" },
+    });
+    const clearWire = api(artworkSiteRoutes({ artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) }));
+    const { invocation } = invoke(cleared, clearWire, { verb: "theme push", surface: "docs-presentation", dryRun: true });
+    await assert.doesNotReject(themePush(invocation));
+  }
+});
+
+test("reading layout rejects nondefault settings in a managed Docs workspace", async (site) => {
+  const options = { authoringSurface: "docs-presentation" };
+  const files = themeWorkspace();
+  const style = files["settings/taproot-styles.json"].settings;
+  style.readingWidth = "47.5";
+  const configured = await fixture(site, files);
+  await assert.rejects(
+    validateThemeWorkspace(configured.workspaceDir, SITE_ID, new Set(), undefined, options),
+    { code: "theme.reading_layout_unsupported", field: "taproot-styles.readingWidth" },
+  );
+
+  style.readingWidth = "";
+  style.readingMediaWidth = "wide";
+  const defaults = await fixture(site, files);
+  await assert.doesNotReject(validateThemeWorkspace(defaults.workspaceDir, SITE_ID, new Set(), undefined, options));
+});
+
+test("offline validate refuses artwork in a Docs workspace and accepts a clear in any spelling", async (site) => {
+  const docs = { authoringSurface: "docs-presentation" };
+  const refused = await fixture(site, artworkWorkspace({ artworkLibrary: { ornament: ARTWORK_FILES_LIBRARY.ornament }, cornerArtwork: "" }));
+  await assert.rejects(
+    validateThemeWorkspace(refused.workspaceDir, SITE_ID, new Set(), undefined, { ...docs, deferArtworkReferences: true }),
+    (error) => error.code === "theme.artwork_unsupported" && error.field === "taproot-styles.artworkLibrary",
+  );
+  for (const artworkLibrary of ["", "{}"]) {
+    const cleared = await fixture(site, artworkWorkspace({ artworkLibrary, cornerArtwork: "" }));
+    await assert.doesNotReject(validateThemeWorkspace(cleared.workspaceDir, SITE_ID, new Set(), undefined, docs));
+  }
+});
+
+test("page layers are refused on a managed Docs site, and clearing them stays allowed", async (site) => {
+  const docs = { authoringSurface: "docs-presentation" };
+  const layers = { items: [{ art: "ornament", anchor: "left", width: 8 }] };
+  const refused = await fixture(site, artworkWorkspace({ artworkLibrary: "", cornerArtwork: "", pageArtwork: layers }));
+  await assert.rejects(
+    validateThemeWorkspace(refused.workspaceDir, SITE_ID, new Set(), undefined, { ...docs, deferArtworkReferences: true }),
+    (error) => error.code === "theme.artwork_unsupported" && error.field === "taproot-styles.pageArtwork",
+  );
+  const cleared = await fixture(site, artworkWorkspace({ artworkLibrary: "", cornerArtwork: "", pageArtwork: { items: [] } }));
+  await assert.doesNotReject(validateThemeWorkspace(cleared.workspaceDir, SITE_ID, new Set(), undefined, docs));
+});
+
 test("theme push --dry-run reads the site, names the paths that differ per file, and writes nothing", async (site) => {
   const workspace = await fixture(site, themeWorkspace());
   const before = {};
@@ -2571,6 +2680,162 @@ test("theme push --dry-run accepts supported component properties in both scheme
   assert.equal(result.dryRun, true);
   assert.equal(wire.matching("GET", PRESENTATION).length, 1);
   assert.deepEqual(writes(wire), []);
+});
+
+// The root fills the breadcrumb with a mid-tone no ink can read. The frame context authors neither the ink nor
+// the ground, so it only inherits that unreadable pair. Espalier 7.15.0 reported it there too; ESP0290 scopes it.
+function breadcrumbFrameWorkspace() {
+  const files = wholeWorkspace({ uploaded: true });
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  for (const theme of [lightTheme, darkTheme]) {
+    theme.componentProperties = {
+      "--esp-breadcrumb-color": "--esp-color-link",
+      "--esp-breadcrumb-background": "--esp-color-layer-4",
+    };
+    theme.contexts.frame = {};
+  }
+  return files;
+}
+
+test("validate and theme push --dry-run lint a root breadcrumb pair only where a context authors it (ESP0290)", async (site) => {
+  const files = breadcrumbFrameWorkspace();
+  const { lightTheme } = files["settings/taproot-styles.json"].settings;
+  // The fixture only proves the fix if frame inherits the pair: it sets no property or color source of its own.
+  assert.deepEqual(lightTheme.contexts.frame, {});
+  assert.equal(lightTheme.componentProperties["--esp-breadcrumb-background"], "--esp-color-layer-4");
+  const workspace = await fixture(site, files);
+  const validated = await runSite(workspace, ["validate"]);
+  const dryRun = await runSite(workspace, ["theme", "push", "--dry-run"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+  ]);
+
+  for (const { exitCode, result, stderr } of [validated, dryRun]) {
+    assert.equal(exitCode, 0, stderr);
+    const breadcrumbLints = result.warnings.items.filter((warning) =>
+      warning.includes("fit lint apca-target-unmet") && warning.includes("--esp-breadcrumb-"));
+    // The root authors the pair, so it is still reported there; the frame context only inherits it.
+    assert.ok(breadcrumbLints.some((warning) => warning.startsWith("light: fit lint")), "the root breadcrumb pair is linted");
+    // A context that authors its own ground (feature sets a canvas) keeps its lint.
+    assert.ok(breadcrumbLints.some((warning) => warning.includes("contexts.feature")), "feature keeps its own lint");
+    assert.deepEqual(breadcrumbLints.filter((warning) => warning.includes("contexts.frame")), []);
+  }
+});
+
+test("validate and theme resolve accept the header controls example help shows (ESP0289)", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  for (const theme of [lightTheme, darkTheme]) theme.componentProperties = { ...HEADER_CONTROLS_EXAMPLE };
+  const workspace = await fixture(site, files);
+
+  const validated = await runSite(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  const resolved = await runSite(workspace, ["theme", "resolve", "--json"]);
+  assert.equal(resolved.exitCode, 0, resolved.stderr);
+  for (const name of Object.keys(HEADER_CONTROLS_EXAMPLE)) {
+    assert.ok(JSON.stringify(resolved.result).includes(name), `theme resolve reports ${name}`);
+  }
+});
+
+/** A complete theme whose font fields are set in both schemes; its brand is a separate multi-weight family. */
+function fontWeightWorkspace(fields) {
+  const files = wholeWorkspace({ uploaded: true });
+  const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  for (const theme of [lightTheme, darkTheme]) Object.assign(theme, fields);
+  return files;
+}
+
+const YOUNG_SERIF_HEADINGS = { fontHeadings: "\"Young Serif\", serif", fontBrand: "\"Inika\", serif" };
+
+// validate and theme push share one diagnostic, so one table drives both (TR01485, acceptance 6).
+const SINGLE_FACE_WEIGHT_CASES = [
+  {
+    name: "Young Serif headings at an explicit bold name fontWeightHeadings alone",
+    fields: { ...YOUNG_SERIF_HEADINGS, fontWeightHeadings: "bold", fontWeightBrand: "normal" },
+    named: ["fontWeightHeadings"],
+    unnamed: ["fontWeightBrand", "fontWeightBody", "fontWeightMenu", "fontWeightMonospace"],
+    recommended: "normal",
+  },
+  {
+    name: "an empty brand that inherits Young Serif names both weight fields",
+    fields: { fontHeadings: "\"Young Serif\", serif", fontBrand: "", fontWeightHeadings: "bold", fontWeightBrand: "bold" },
+    named: ["fontWeightHeadings", "fontWeightBrand"],
+    unnamed: ["fontWeightBody", "fontWeightMenu", "fontWeightMonospace"],
+    recommended: "normal",
+  },
+  {
+    name: "a Buda body is told 300, not normal",
+    fields: { fontBody: "\"Buda\", cursive", fontWeightBody: "normal", fontMenu: "\"Inika\", serif" },
+    named: ["fontWeightBody"],
+    unnamed: ["fontWeightHeadings", "fontWeightBrand", "fontWeightMenu", "fontWeightMonospace"],
+    recommended: "300",
+  },
+];
+
+for (const { name, fields, named, unnamed, recommended } of SINGLE_FACE_WEIGHT_CASES) {
+  test(`validate and theme push refuse ${name}, and pass at the weight the message gives`, async (site) => {
+    const workspace = await fixture(site, fontWeightWorkspace(fields));
+    for (const arguments_ of [["validate"], ["theme", "push"]]) {
+      const { exitCode, result, stderr, wire } = await runSite(workspace, arguments_, arguments_[0] === "theme" ? [] : undefined);
+      assert.equal(exitCode, 1, arguments_.join(" "));
+      assert.equal(result.error.code, "theme.font_weight_unavailable");
+      assert.equal(result.error.field, `lightTheme.${named[0]}`);
+      // The message is the human line on stderr; the JSON error carries the code and the field.
+      for (const field of named) {
+        assert.ok(stderr.includes(`Set ${field} to ${recommended}.`), stderr);
+      }
+      for (const field of unnamed) assert.ok(!stderr.includes(field), `${field}: ${stderr}`);
+      assert.match(stderr, /700 for headings, brand and menu and 400 for body and monospace/u);
+      if (wire !== undefined) assert.equal(wire.calls.length, 0);
+    }
+  });
+}
+
+test("validate and theme push --dry-run accept Young Serif headings once their weights are normal", async (site) => {
+  const files = fontWeightWorkspace({ ...YOUNG_SERIF_HEADINGS, fontWeightHeadings: "normal", fontWeightBrand: "normal" });
+  const workspace = await fixture(site, files);
+  const validated = await runSite(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  const dryRun = await runSite(workspace, ["theme", "push", "--dry-run"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+  ]);
+  assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+});
+
+test("validate and theme push --dry-run accept a card layout and image shape, and a bad one names the field and its choices (TR01483)", async (site) => {
+  const publishing = "settings/site-publishing-preferences.json";
+  const workspaceWith = async (values) => {
+    const files = wholeWorkspace({ uploaded: true });
+    Object.assign(files[publishing].settings, values);
+    return fixture(site, files);
+  };
+  const valid = await workspaceWith({ listingCardLayout: "below", listingCardImageShape: "arch" });
+  assert.equal((await runSite(valid, ["validate"])).exitCode, 0);
+  const dryRun = await runSite(valid, ["theme", "push", "--dry-run"], [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+  ]);
+  assert.equal(dryRun.exitCode, 0, dryRun.stderr);
+  const paths = dryRun.result.differences.find(difference => difference.file === publishing).paths;
+  assert.ok(paths.includes("$.listingCardLayout") && paths.includes("$.listingCardImageShape"), JSON.stringify(paths));
+
+  // An explicit empty string is the default, written as that default.
+  const empty = await workspaceWith({ listingCardLayout: "", listingCardImageShape: "" });
+  assert.equal((await runSite(empty, ["validate"])).exitCode, 0);
+
+  for (
+    const [field, value, choices] of [
+      ["listingCardLayout", "grid", ["overlay", "below"]],
+      ["listingCardImageShape", "round", ["theme", "square", "arch"]],
+    ]
+  ) {
+    const bad = await workspaceWith({ [field]: value });
+    for (const arguments_ of [["validate"], ["theme", "push"]]) {
+      const { exitCode, result, stderr } = await runSite(bad, arguments_, arguments_[0] === "theme" ? [] : undefined);
+      assert.equal(exitCode, 1, arguments_.join(" "));
+      assert.equal(result.error.code, "theme.setting_invalid");
+      assert.equal(result.error.field, `site-publishing-preferences.${field}`);
+      for (const choice of choices) assert.ok(stderr.includes(choice), `${choice}: ${stderr}`);
+    }
+  }
 });
 
 test("theme push accepts a background-only badge property with page badges enabled", async site => {
@@ -2902,6 +3167,81 @@ test("theme push --dry-run refuses removing a context still used by either surfa
           error?.code === "theme.context_in_use"
           && error?.field === (surface === "header" ? "site-header.context" : "footerSettings.context"),
       );
+      assert.deepEqual(writes(wire), []);
+    });
+  }
+});
+
+test("theme push --dry-run guards a context the place review surfaces use, and an omitted field keeps the stored one (TR01473)", async context => {
+  for (const name of ["placeCardContext", "placeVerdictContext", "saveButtonContext"]) {
+    for (const [mode, refused] of [["names the dropped context", true], ["omits the field and the site still holds it", true], ["clears it explicitly", false]]) {
+      await context.test(`${name} ${mode}`, async site => {
+        const files = themeWorkspace({ header: { context: "" }, footerSettings: { context: "" } });
+        for (const scheme of ["light", "dark"]) files["settings/taproot-styles.json"].settings[`${scheme}Theme`].contexts = {};
+        const settings = files["settings/site-publishing-preferences.json"].settings;
+        if (mode === "names the dropped context") settings[name] = "feature";
+        if (mode === "clears it explicitly") settings[name] = "";
+        const workspace = await fixture(site, files);
+        const wire = api([{
+          method: "GET",
+          pattern: PRESENTATION,
+          reply: presentationReply({
+            footerSettings: { context: "" },
+            publishing: { [name]: "feature" },
+            styleSettings: {
+              lightTheme: encodeTheme(agentTheme(DEFAULT_SITE_THEME.light.theme)),
+              darkTheme: encodeTheme(agentTheme(DEFAULT_SITE_THEME.dark.theme)),
+            },
+          }),
+        }]);
+        const run = themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+        if (refused) {
+          await assert.rejects(run, error => error?.code === "theme.context_in_use" && error?.field === `site-publishing-preferences.${name}`);
+        } else {
+          await run;
+        }
+        assert.deepEqual(writes(wire), []);
+      });
+    }
+  }
+});
+
+test("theme push --dry-run refuses dropping a context a folder source in the workspace still names as its card colors (TR01474)", async context => {
+  const folder = { pageId: FOLDER_PAGE_ID, path: "recipes", file: "pages/recipes.pm.json", templateType: "TEMPLATE_TYPE_GENERATED", generated: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX" } };
+  const source = (cardContext) => ({
+    template: "generated",
+    data: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX", customTitle: "", breadcrumbTitle: "", customDescription: "", cardContext },
+  });
+  for (const [name, cardContext, refused] of [["names the dropped context", "feature", true], ["names none", "", false]]) {
+    await context.test(name, async site => {
+      const files = themeWorkspace({ header: { context: "" }, footerSettings: { context: "" }, manifest: { pages: manifestFixture([folder]).pages } });
+      for (const scheme of ["light", "dark"]) {
+        files["settings/taproot-styles.json"].settings[`${scheme}Theme`].contexts = {};
+      }
+      files["pages/recipes.pm.json"] = source(cardContext);
+      const workspace = await fixture(site, files);
+      const wire = api([{
+        method: "GET",
+        pattern: PRESENTATION,
+        reply: presentationReply({
+          headerSettings: { context: "" },
+          footerSettings: { context: "" },
+          styleSettings: {
+            lightTheme: encodeTheme(agentTheme(DEFAULT_SITE_THEME.light.theme)),
+            darkTheme: encodeTheme(agentTheme(DEFAULT_SITE_THEME.dark.theme)),
+          },
+        }),
+      }]);
+      const push = themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation);
+      if (refused) {
+        await assert.rejects(
+          push,
+          error => error?.code === "theme.context_in_use" && error.field === "pages/recipes.pm.json"
+            && error.message.includes("'recipes'") && error.message.includes("--card-context"),
+        );
+      } else {
+        await push;
+      }
       assert.deepEqual(writes(wire), []);
     });
   }
@@ -3345,13 +3685,14 @@ test("reusable newsletter copy reports its definition edit and deliberately conf
   const files = themeWorkspace();
   const style = files["settings/taproot-styles.json"].settings;
   const publishing = files["settings/site-publishing-preferences.json"].settings;
+  const storedArtwork = { artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY), footerArtwork: FOOTER_LAYERS_TEXT };
   const form = { formId: CONTACT_FORM_ID, key: "contact", name: "Signup", version: 1, compactEligible: true };
   const copy = { heading: "Subscribe", context: "feature", finePrint: { linkLabel: "Privacy", linkUrl: "/privacy" } };
   const block = { key: "signup", name: "Newsletter signup", form: { formId: form.formId, layout: "compact", ...copy } };
   let confirm = false;
   let enabled = false;
   let current = {
-    ...presentationReply({ styleSettings: { ...style, lightTheme: encodeTheme(style.lightTheme), darkTheme: encodeTheme(style.darkTheme) },
+    ...presentationReply({ styleSettings: { ...style, ...storedArtwork, lightTheme: encodeTheme(style.lightTheme), darkTheme: encodeTheme(style.darkTheme) },
       publishing, footerSettings: publishing.footerSettings, brandSettings: files["settings/brand.json"].settings,
       headerSettings: files["settings/site-header.json"].settings }),
     reusableBlockDefinitions: { blocks: [block] }, reusableBlockForms: { rows: [form] },
@@ -3366,6 +3707,10 @@ test("reusable newsletter copy reports its definition edit and deliberately conf
   ]);
   await pull(invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] }).invocation);
   const local = await readWorkspaceJson(workspace, file);
+  const styleFile = "settings/taproot-styles.json";
+  const localStyles = await readWorkspaceJson(workspace, styleFile);
+  localStyles.settings.footerArtwork = [];
+  await writeFile(workspacePath(workspace, styleFile), JSON.stringify(localStyles));
   assert.deepEqual(local.blocks[0].data, { formKey: "contact", layout: "compact", ...copy });
   local.blocks[0].data.heading = "Subscribe to the garden digest";
   await writeFile(workspacePath(workspace, file), JSON.stringify(local));
@@ -3379,13 +3724,21 @@ test("reusable newsletter copy reports its definition edit and deliberately conf
   await assert.rejects(() => apply(), { code: "api.reusable_blocks_contract" });
   assert.equal((await readWorkspaceJson(workspace, manifestFile)).presentation.revision, PRESENTATION_REVISION);
   const first = wire.matching("POST", STRUCTURED_PRESENTATION)[0].body;
-  current = { ...current, revision: NEXT_PRESENTATION_REVISION, reusableBlockDefinitions: first.reusableBlockDefinitions };
+  current = {
+    ...current,
+    revision: NEXT_PRESENTATION_REVISION,
+    reusableBlockDefinitions: first.reusableBlockDefinitions,
+    styleSettings: { ...current.styleSettings, footerArtwork: "" },
+  };
   enabled = false;
   confirm = true;
   assert.equal((await apply()).ok, true);
   const posted = wire.matching("POST", STRUCTURED_PRESENTATION).at(-1).body;
   assert.equal(posted.expectedRevision, PRESENTATION_REVISION);
   assert.equal(posted.reusableFormPresentationEdit, true);
+  assert.deepEqual(posted.settings.filter(({ setting }) => setting === "footerArtwork"), [
+    { setting: "footerArtwork", settingsType: "SETTING_TYPE_TAPROOT_STYLES", value: "" },
+  ]);
   assert.deepEqual(posted.reusableBlockDefinitions.blocks[0].form, { ...block.form, heading: local.blocks[0].data.heading });
   assert.equal((await readWorkspaceJson(workspace, manifestFile)).presentation.revision, NEXT_PRESENTATION_REVISION);
 });
@@ -3825,6 +4178,32 @@ test("footer push replaces the complete validated document and advances its loca
       footer.featureImage.imageId,
     ].sort(),
   );
+});
+
+test("footer push sends an inline group layout and a pulled stack group writes none (TR01481)", async (site) => {
+  const footer = authorableFooter();
+  const groups = footer.linkColumns[0].groups;
+  assert.deepEqual(groups.map((group) => group.layout), [undefined, "inline"]);
+  const workspace = await fixture(site, footerWorkspace(footer));
+  const wire = api([{
+    method: "POST",
+    pattern: FOOTER_SETTINGS,
+    // The server writes an empty layout for a stack group.
+    reply: (call) => {
+      const response = structuredClone(call.body.footerSettings);
+      for (const group of response.linkColumns[0].groups) group.layout ??= "";
+      return { footerSettings: response };
+    },
+  }]);
+
+  const result = await footerPush(invoke(workspace, wire, { verb: "footer push" }).invocation);
+
+  assert.equal(result.ok, true);
+  const sent = wire.matching("POST", FOOTER_SETTINGS)[0].body.footerSettings.linkColumns[0].groups;
+  assert.equal(sent[1].layout, "inline");
+  assert.equal(sent[0].layout ?? "", "");
+  const written = (await readWorkspaceJson(workspace, "settings/site-publishing-preferences.json")).settings.footerSettings;
+  assert.deepEqual(written.linkColumns[0].groups.map((group) => group.layout), [undefined, "inline"]);
 });
 
 test("footer push leaves linked-page validation to the site after a settings-only pull", async (site) => {
@@ -4823,6 +5202,13 @@ test("pages push warns about autolinks only in the pages it sends, real push inc
   assert.deepEqual(pushed.linkWarnings.items.map((item) => [item.file, item.text]), [["pages/about.pm.json", "ASP.NET"]]);
 });
 
+/** The F10 sequence for one page: push it, approve it, check the Deployments page, then (maybe) deploy (TR01485). */
+const PAGE_CHANGE_SEQUENCE = (pagePath) => new RegExp(
+  `^pages push ${pagePath}, then approve ${pagePath}, then check the selected pages, settings groups and navigation on `
+  + "the site's Deployments page, then run deploy --staging only when that whole default selection is wanted",
+  "u",
+);
+
 test("pages meta set changes a .pm.json page's description, pull keeps it, and push sends it (TR01194)", async (site) => {
   const workspace = await fixture(site);
   const state = { body: paragraphDocument(BODY_MARKER) };
@@ -4840,7 +5226,7 @@ test("pages meta set changes a .pm.json page's description, pull keeps it, and p
     title: "About us",
     description: "Small classes.",
   });
-  assert.equal(set.nextStep, "pages push");
+  assert.match(set.nextStep, PAGE_CHANGE_SEQUENCE("about"));
 
   // The site has not moved, so a pull keeps the local edit rather than
   // restoring the site's description.
@@ -5125,12 +5511,15 @@ function generatedRoutes(state) {
       title: state.title,
       templateType: "TEMPLATE_TYPE_GENERATED",
       isGenerated: true,
+      hasDraft: state.hasDraft === true,
       bodyRevision: revision(),
-    })],
+    }), ...(state.unrelatedDraft === true ? [pageSummary({ pageId: ABOUT_PAGE_ID, hasDraft: true })] : [])],
     nextPageToken: "",
   });
   return [
     { method: "GET", pattern: PAGES_LIST, reply: listing },
+    { method: "POST", pattern: PUBLISH_DRAFTS, reply: (call) => ({ pages: call.body.pageIds.map((pageId) =>
+      pageSummary({ pageId, status: "PAGE_STATUS_APPROVED", hasDraft: false })) }) },
     {
       method: "GET",
       pattern: PAGE_BY_ID,
@@ -5156,8 +5545,14 @@ function generatedRoutes(state) {
       method: "PATCH",
       pattern: PAGE_BY_ID,
       reply: (call) => {
+        if (state.refuseCardContext !== undefined) return jsonResponse(violation("CardContext", state.refuseCardContext), 400);
+        const sent = call.body.template.generatedPageData;
         state.data = {
-          ...call.body.template.generatedPageData,
+          ...sent,
+          // An omitted cardContext keeps the stored colors; an empty one clears them (TR01474).
+          ...(Object.hasOwn(sent, "cardContext") || state.data.cardContext === undefined
+            ? {}
+            : { cardContext: state.data.cardContext }),
           generatedTitle: state.data.generatedTitle,
           generatedDescription: state.data.generatedDescription,
         };
@@ -5197,6 +5592,7 @@ test("pull writes a generated page as an editable source with its identity recor
       customTitle: "",
       breadcrumbTitle: "",
       customDescription: "",
+      cardContext: "",
     },
   });
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
@@ -5232,6 +5628,7 @@ test("a generated page's description and introduction round-trip through pull, e
     customTitle: "",
     breadcrumbTitle: "",
     customDescription: "Field notes from the trails I walk most often.",
+    cardContext: "",
     introductionBody: paragraphDocument("Everything I have written about walking."),
   });
   assert.equal("displayDate" in sent, false);
@@ -5788,6 +6185,247 @@ test("pages meta set edits a generated page's own title and description in its s
     }).invocation,
   );
   assert.equal(warned.descriptionWarnings.items[0].length, 161);
+});
+
+/** Declares card-color contexts in the workspace's themes, which a push checks a folder's name against. */
+async function declareFolderContexts(workspace, ...names) {
+  const themeDeclaring = (source) => {
+    const theme = agentTheme(source);
+    theme.contexts = Object.fromEntries(names.map((name) => [name, theme.contexts.feature]));
+    return theme;
+  };
+  await writeFile(
+    workspacePath(workspace, "settings/taproot-styles.json"),
+    JSON.stringify(settingsDocument("SETTING_TYPE_TAPROOT_STYLES", {
+      lightTheme: themeDeclaring(DEFAULT_SITE_THEME.light.theme),
+      darkTheme: themeDeclaring(DEFAULT_SITE_THEME.dark.theme),
+    })),
+  );
+}
+
+const metaSetFolder = (workspace, wire, options) =>
+  VERB_HANDLERS["pages meta set"](
+    invoke(workspace, wire, { verb: "pages meta set", metaPagePath: "trails", ...options }).invocation,
+  );
+
+test("a folder's card colors are pulled, set and cleared with pages meta set, and sent by push (TR01474)", async (site) => {
+  const { workspace, wire, state } = await pullGeneratedFolder(site, {
+    data: {
+      kind: "GENERATED_PAGE_KIND_FOLDER_INDEX",
+      customTitle: "",
+      breadcrumbTitle: "",
+      customDescription: "",
+      cardContext: "band",
+      introductionBody: { type: "doc", content: [] },
+      generatedTitle: "Trails",
+      generatedDescription: "Pages in Trails.",
+    },
+  });
+  assert.equal((await readWorkspaceJson(workspace, FOLDER_SOURCE)).data.cardContext, "band");
+  await declareFolderContexts(workspace, "band", "ink");
+
+  // The option alone is a request to set something, and the name is trimmed.
+  const set = await metaSetFolder(workspace, wire, { metaCardContext: "  ink  " });
+  assert.equal(set.changed, true);
+  assert.equal(set.page.cardContext, "ink");
+  assert.equal((await readWorkspaceJson(workspace, FOLDER_SOURCE)).data.cardContext, "ink");
+  assert.equal((await metaSetFolder(workspace, wire, { metaCardContext: "ink" })).changed, false);
+
+  await pushFolder(workspace, wire);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, "ink");
+  assert.equal(state.data.cardContext, "ink");
+
+  // An empty name clears them, and the push says so with the empty name.
+  assert.equal((await metaSetFolder(workspace, wire, { metaCardContext: "" })).changed, true);
+  assert.equal((await readWorkspaceJson(workspace, FOLDER_SOURCE)).data.cardContext, "");
+  await pushFolder(workspace, wire);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, "");
+  assert.equal(state.data.cardContext, "");
+});
+
+test("pages meta set checks a folder's card colors against the workspace's declared contexts, as pages push does (TR01485)", async (site) => {
+  const { workspace, wire } = await pullGeneratedFolder(site);
+  const before = (await readWorkspaceJson(workspace, FOLDER_SOURCE)).data.cardContext;
+  // A workspace whose themes declare no context in common refuses any name, as pages push does.
+  await assert.rejects(
+    metaSetFolder(workspace, wire, { metaCardContext: "nope" }),
+    (error) => error?.code === "settings.context_unknown" && error.field === FOLDER_SOURCE
+      && error.message.includes("'trails'") && error.message.includes("none in common"),
+  );
+  await declareFolderContexts(workspace, "band", "ink");
+
+  await assert.rejects(
+    metaSetFolder(workspace, wire, { metaCardContext: "other" }),
+    (error) => error?.code === "settings.context_unknown" && error.field === FOLDER_SOURCE
+      && error.message.includes("'trails'") && error.message.includes("Declared in both themes: band, ink."),
+  );
+  // The refused names were not written.
+  assert.equal((await readWorkspaceJson(workspace, FOLDER_SOURCE)).data.cardContext, before);
+
+  const declared = await metaSetFolder(workspace, wire, { metaCardContext: "band" });
+  assert.equal(declared.page.cardContext, "band");
+  assert.equal((await metaSetFolder(workspace, wire, { metaCardContext: "" })).page.cardContext, "");
+});
+
+test("a folder change names push, approve, the Deployments page check and only then deploy (TR01485)", async (site) => {
+  const { workspace, wire, state } = await pullGeneratedFolder(site);
+  const { invocation, progress } = invoke(workspace, wire, {
+    verb: "pages meta set",
+    metaPagePath: "trails",
+    metaDescription: "Field notes.",
+  });
+  const set = await VERB_HANDLERS["pages meta set"](invocation);
+  assert.equal(typeof set.nextStep, "string");
+  assert.match(set.nextStep, PAGE_CHANGE_SEQUENCE("trails"));
+  // Never the bare forms, which would push, approve or stage unrelated work.
+  assert.doesNotMatch(set.nextStep, /pages push,|approve,|deploy --staging(?! only)/u);
+  assert.ok(progress.some((line) => line.includes(set.nextStep)), progress.join("\n"));
+
+  // The sequence holds through the push and the approval, with unrelated work waiting on the site.
+  const pushed = await pushFolder(workspace, wire);
+  assert.equal(pushed.pages.updated, 1);
+  assert.match(pushed.nextStep, /^approve trails, then check the selected pages, settings groups and navigation on the site's Deployments page/u);
+  state.hasDraft = true;
+  state.unrelatedDraft = true;
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  manifest.pages.push({ pageId: ABOUT_PAGE_ID, path: "about", title: "About", file: "pages/about.md", hasDraft: true });
+  await writeFile(workspacePath(workspace, ".taproot-site-manifest.json"), `${JSON.stringify(manifest, undefined, 2)}\n`);
+  const [, named] = /^approve (.+?), then /u.exec(pushed.nextStep);
+  await approve(invoke(workspace, wire, { verb: "approve", pagePaths: named.split(" ") }).invocation);
+  assert.deepEqual(wire.matching("POST", PUBLISH_DRAFTS).map((call) => call.body.pageIds), [[FOLDER_PAGE_ID]]);
+});
+
+test("the site's refusal of a folder's card colors reaches the caller as settings.context_unknown at the page file (TR01474)", async (site) => {
+  const { workspace, wire, state } = await pullGeneratedFolder(site);
+  // The workspace still declares the context, which the site's themes have since lost.
+  await declareFolderContexts(workspace, "band");
+  await metaSetFolder(workspace, wire, { metaCardContext: "band" });
+  state.refuseCardContext = "The card colors must be a color context declared in both theme schemes.";
+
+  await assert.rejects(
+    pushFolder(workspace, wire),
+    (error) => error?.code === "settings.context_unknown" && error.field === FOLDER_SOURCE && error.message.includes("both theme schemes"),
+  );
+});
+
+test("pages push refuses a folder's card colors the site's saved themes lack before any write, and takes them once saved (TR01474)", async (site) => {
+  const { workspace, state } = await pullGeneratedFolder(site);
+  // The workspace theme declares the context, but only the workspace: `apply` sends pages before the theme.
+  await declareFolderContexts(workspace, "band");
+  await metaSetFolder(workspace, api(generatedRoutes(state)), { metaCardContext: "band" });
+  const wireWith = (formPlacementContextNames) => api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: { formPlacementContextNames } },
+    ...generatedRoutes(state),
+  ]);
+
+  const unsaved = wireWith(["quiet"]);
+  await assert.rejects(
+    pushFolder(workspace, unsaved),
+    (error) => error?.code === "settings.context_unknown" && error.field === FOLDER_SOURCE && /theme push/u.test(error.message),
+  );
+  assert.deepEqual(writes(unsaved), []);
+
+  const saved = wireWith(["band", "quiet"]);
+  await pushFolder(workspace, saved);
+  assert.equal(saved.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, "band");
+});
+
+test("only a folder takes card colors from pages meta set (TR01474)", async (site) => {
+  const refused = (error) => error?.code === "pages.meta_page_readonly" && /--card-context/u.test(error.message);
+
+  // The other generated kinds, such as the archive.
+  const archive = await pullGeneratedFolder(site, {
+    data: {
+      kind: "GENERATED_PAGE_KIND_PUBLISHED_INDEX",
+      customTitle: "",
+      breadcrumbTitle: "",
+      customDescription: "",
+      introductionBody: { type: "doc", content: [] },
+      generatedTitle: "Trails",
+      generatedDescription: "Pages in Trails.",
+    },
+  });
+  await assert.rejects(metaSetFolder(archive.workspace, archive.wire, { metaCardContext: "band" }), refused);
+  assert.equal((await readWorkspaceJson(archive.workspace, FOLDER_SOURCE)).data.cardContext, "");
+
+  // An ordinary page, even when the name is empty.
+  const state = {};
+  const { workspace, wire } = await pulledPersonPage(site, state);
+  for (const metaCardContext of ["band", ""]) {
+    await assert.rejects(
+      VERB_HANDLERS["pages meta set"](
+        invoke(workspace, wire, { verb: "pages meta set", metaPagePath: "about", metaCardContext }).invocation,
+      ),
+      (error) => error?.code === "pages.meta_page_readonly" && /--card-context/u.test(error.message),
+      JSON.stringify(metaCardContext),
+    );
+  }
+});
+
+test("a folder source that never named card colors sends none, so a title-only push keeps the saved ones (TR01474)", async (site) => {
+  const { workspace, wire, state } = await pullGeneratedFolder(site, {
+    data: {
+      kind: "GENERATED_PAGE_KIND_FOLDER_INDEX",
+      customTitle: "",
+      breadcrumbTitle: "",
+      customDescription: "",
+      cardContext: "band",
+      introductionBody: { type: "doc", content: [] },
+      generatedTitle: "Trails",
+      generatedDescription: "Pages in Trails.",
+    },
+  });
+  // A source written before the field existed, for a folder that holds card colors.
+  const document_ = await readWorkspaceJson(workspace, FOLDER_SOURCE);
+  delete document_.data.cardContext;
+  await writeFile(workspacePath(workspace, FOLDER_SOURCE), `${JSON.stringify(document_, undefined, 2)}\n`);
+
+  await metaSetFolder(workspace, wire, { metaTitle: "Trail notes" });
+  assert.equal(Object.hasOwn((await readWorkspaceJson(workspace, FOLDER_SOURCE)).data, "cardContext"), false);
+  await pushFolder(workspace, wire);
+  const sent = wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  assert.equal(sent.title, "Trail notes");
+  assert.equal(Object.hasOwn(sent.template.generatedPageData, "cardContext"), false);
+  assert.equal(state.data.cardContext, "band");
+
+  // Naming the empty string is the deliberate clear.
+  await metaSetFolder(workspace, wire, { metaCardContext: "" });
+  await pushFolder(workspace, wire);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, "");
+  assert.equal(state.data.cardContext, "");
+});
+
+test("with an older Taproot reported, a folder naming card colors is refused before any write and an empty default is not sent (TR01474)", async (site) => {
+  const { workspace, state } = await pullGeneratedFolder(site);
+  await declareFolderContexts(workspace, "band", "ink", "quiet");
+  const signedIn = await signIn(workspace);
+  const push = (wire) => pushFolder(workspace, wire, signedIn);
+  const wireFor = (latest) => api([exchangeReporting(latest), ...generatedRoutes(state)]);
+
+  // Only the empty default so far: an older Taproot gets the request without the field it does not know.
+  const quiet = wireFor("0.67.0");
+  await metaSetFolder(workspace, quiet, { metaTitle: "Trail notes" });
+  await push(quiet);
+  const sent = quiet.matching("PATCH", PAGE_BY_ID).at(-1).body;
+  assert.equal(sent.title, "Trail notes");
+  assert.equal(Object.hasOwn(sent.template.generatedPageData, "cardContext"), false);
+
+  await metaSetFolder(workspace, quiet, { metaCardContext: "band" });
+  const older = wireFor("0.67.0");
+  await assert.rejects(
+    push(older),
+    (error) => error?.code === "cli.taproot_outdated" && error.field === "cardContext" && error.refusalKind?.() !== "cli_outdated"
+      && error.message.includes("trails") && error.message.includes("0.68.0"),
+  );
+  assert.deepEqual(sentToSite(older), []);
+
+  // A Taproot that has the release, a later one, or one that reports nothing takes the colors.
+  for (const [reported, name] of [["0.68.0", "band"], ["0.70.0", "ink"], [undefined, "quiet"]]) {
+    const current = wireFor(reported);
+    await metaSetFolder(workspace, current, { metaCardContext: name });
+    await push(current);
+    assert.equal(current.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, name, String(reported));
+  }
 });
 
 test("pages meta set will not empty an ordinary page's title (TR01195)", async (site) => {
@@ -13770,6 +14408,35 @@ test("approve narrows to the page paths it was given", async (testContext) => {
     assert.ok(progress.some((line) => line.includes("news/story has no pending draft (already approved)")));
   });
 
+  await testContext.test("a path-scoped approve sends the author to the Deployments page before a bare deploy (TR01485)", async (site) => {
+    const guidance = /^check the selected pages, settings groups and navigation on the site's Deployments page, then run deploy --staging only when that whole default selection is wanted/u;
+    const workspace = await fixture(site, workspaceFiles);
+
+    // Success: the named draft is approved, and the next step is the check, not a bare deploy.
+    const approvedWire = api(routes);
+    const approved = invoke(workspace, approvedWire, { verb: "approve", pagePaths: ["/news/story/"] });
+    const result = await approve(approved.invocation);
+    assert.match(result.nextStep, guidance);
+    assert.ok(approved.progress.some((line) => line.includes(result.nextStep)), approved.progress.join("\n"));
+
+    // Already approved: nothing to send, and the same guidance, since the page may still be waiting to be staged.
+    const settledWire = api([
+      {
+        method: "GET",
+        pattern: PAGES_LIST,
+        reply: {
+          pages: [pageSummary({ pageId: STORY_PAGE_ID, path: "news/story", status: "PAGE_STATUS_APPROVED", hasDraft: false })],
+          nextPageToken: "",
+        },
+      },
+    ]);
+    const settled = invoke(workspace, settledWire, { verb: "approve", pagePaths: ["news/story"] });
+    const none = await approve(settled.invocation);
+    assert.equal(none.approved.total, 0);
+    assert.match(none.nextStep, guidance);
+    assert.ok(settled.progress.some((line) => line.includes(none.nextStep)), settled.progress.join("\n"));
+  });
+
   await testContext.test("an untracked path still refuses the batch, naming every one (TR01192)", async (site) => {
     const workspace = await fixture(site, workspaceFiles);
     const wire = api(routes);
@@ -15307,6 +15974,7 @@ test("preview page creates once, polls status, then mints and returns the stable
     pageId: ABOUT_PAGE_ID,
     snapshotId: SNAPSHOT_ID,
     status: "AUTHORING_PREVIEW_STATUS_READY",
+    revision: "draft",
     draftRevision: DRAFT_REVISION,
     capturedAt: actualWithTimingFields188["capturedAt"],
     stagingHost: STAGING_HOST,
@@ -15584,6 +16252,7 @@ test("preview page maps terminal preview states and bounded waiting to stable er
           pageId: ABOUT_PAGE_ID,
           snapshotId: SNAPSHOT_ID,
           expiresAt: actualWithTimingFields190["expiresAt"],
+          revision: "draft",
         });
         assertTimeCloseTo(Date.parse(actualWithTimingFields190["expiresAt"]), Date.parse(PREVIEW_EXPIRES_AT));
         return true;
@@ -15616,6 +16285,7 @@ test("preview page maps terminal preview states and bounded waiting to stable er
           pageId: ABOUT_PAGE_ID,
           snapshotId: SNAPSHOT_ID,
           expiresAt: actualWithTimingFields191["expiresAt"],
+          revision: "draft",
         });
         assertTimeCloseTo(Date.parse(actualWithTimingFields191["expiresAt"]), Date.parse(PREVIEW_EXPIRES_AT));
         return true;
@@ -15751,12 +16421,305 @@ test("preview page accepts a valid server handoff when the client clock is five 
   assertTimeCloseTo(Date.parse(result.handoffExpiresAt), Date.parse(HANDOFF_EXPIRES_AT));
 });
 
+// A three-page batch: each page has its own snapshot and handoff token, and a different frozen revision.
+const BATCH_PAGES = [
+  { pageId: ABOUT_PAGE_ID, snapshotId: SNAPSHOT_ID, token: HANDOFF_TOKEN, path: "about", revision: undefined },
+  {
+    pageId: STORY_PAGE_ID,
+    snapshotId: "99999999-9999-4999-8999-999999999999",
+    token: "E".repeat(43),
+    path: "story",
+    revision: "approved",
+  },
+  {
+    pageId: "44444444-4444-4444-8444-444444444444",
+    snapshotId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    token: "I".repeat(43),
+    path: "pricing",
+    revision: "published",
+  },
+];
+
+function batchPreviewRoutes({ failRenderFor } = {}) {
+  const pageOf = (call) => BATCH_PAGES.find((page) => call.pathname.includes(page.pageId));
+  const record = (page, overrides = {}) => previewRecord({
+    pageId: page.pageId,
+    snapshotId: page.snapshotId,
+    revision: page.revision,
+    ...overrides,
+  });
+  let created = 0;
+  return [
+    {
+      method: "POST",
+      pattern: PREVIEW_CREATE,
+      reply: (call) => {
+        created += 1;
+        return {
+          preview: record(pageOf(call), { status: "AUTHORING_PREVIEW_STATUS_QUEUED" }),
+          storedPreviewCap: 10,
+          storedPreviewCount: created,
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: PREVIEW_STATUS,
+      reply: (call) => failRenderFor === pageOf(call).pageId
+        ? record(pageOf(call), { status: "AUTHORING_PREVIEW_STATUS_FAILED", failureCode: "preview.render_failed" })
+        : record(pageOf(call)),
+    },
+    {
+      method: "POST",
+      pattern: PREVIEW_MINT,
+      reply: (call) => {
+        const page = pageOf(call);
+        return {
+          siteId: SITE_ID,
+          pageId: page.pageId,
+          snapshotId: page.snapshotId,
+          url: `https://${STAGING_HOST}/_taproot/preview/pages/${page.pageId}/${page.snapshotId}?handoff=${page.token}`,
+          handoffExpiresAt: HANDOFF_EXPIRES_AT,
+          previewExpiresAt: PREVIEW_EXPIRES_AT,
+          preview: record(page),
+        };
+      },
+    },
+  ];
+}
+
+function batchWorkspace(site) {
+  return fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture(
+      BATCH_PAGES.map((page) => ({ pageId: page.pageId, path: page.path, title: page.path, file: `pages/${page.path}.md` })),
+    ),
+  });
+}
+
+/** The order the fake site saw: create, status and mint calls, by kind. */
+function previewCallKinds(wire) {
+  return wire.calls.map((call) => {
+    if (call.method === "POST" && PREVIEW_CREATE.test(call.pathname)) return "create";
+    if (call.method === "POST" && PREVIEW_MINT.test(call.pathname)) return "mint";
+    return call.method === "GET" && PREVIEW_STATUS.test(call.pathname) ? "status" : "other";
+  });
+}
+
+test("preview page previews several pages: every snapshot first, every render awaited, every handoff minted last", async (site) => {
+  const workspace = await batchWorkspace(site);
+  const wire = api(batchPreviewRoutes());
+  const { invocation, progress } = invoke(workspace, wire, {
+    verb: "preview page",
+    pageSelectors: ["pricing", BATCH_PAGES[0].pageId, "/story/"],
+  });
+
+  const result = await previewPage(invocation);
+
+  // Selectors keep the order given: pricing, about by id, then story by path.
+  assert.deepEqual(result.previews.map((entry) => entry.pageId), [
+    BATCH_PAGES[2].pageId,
+    BATCH_PAGES[0].pageId,
+    BATCH_PAGES[1].pageId,
+  ]);
+  assert.deepEqual(result.previews.map((entry) => entry.revision), ["published", "draft", "approved"]);
+  assert.deepEqual(result.previews.map((entry) => entry.storedPreviewCount), [1, 2, 3]);
+  for (const entry of result.previews) {
+    const page = BATCH_PAGES.find((candidate) => candidate.pageId === entry.pageId);
+    assert.equal(entry.snapshotId, page.snapshotId);
+    assert.equal(entry.status, "AUTHORING_PREVIEW_STATUS_READY");
+    assert.equal(entry.url, `https://${STAGING_HOST}/_taproot/preview/pages/${page.pageId}/${page.snapshotId}?handoff=${page.token}`);
+    assert.deepEqual(entry.evictedPreviews, []);
+    assert.equal(entry.storedPreviewCap, 10);
+  }
+  // No flat fields beside previews[]: a batch is read from the array alone.
+  for (const field of ["pageId", "snapshotId", "url", "revision"]) assert.equal(field in result, false);
+  // Minting last is the point: every create and status read comes before the first mint.
+  assert.deepEqual(previewCallKinds(wire), [
+    "create", "create", "create", "status", "status", "status", "mint", "mint", "mint",
+  ]);
+  assert.ok(progress.some((line) => line.startsWith("[2/3] Authoring preview created")));
+  assert.doesNotMatch(progress.join("\n"), /handoff=/u);
+});
+
+test("preview page with one selector keeps the flat result and adds only the frozen revision", async (site) => {
+  const workspace = await batchWorkspace(site);
+  const wire = api(batchPreviewRoutes());
+  const { invocation } = invoke(workspace, wire, { verb: "preview page", pageSelectors: ["story"] });
+
+  const result = await previewPage(invocation);
+
+  assert.equal(result.pageId, BATCH_PAGES[1].pageId);
+  assert.equal(result.revision, "approved");
+  assert.equal("previews" in result, false);
+});
+
+test("preview page refuses a bad batch before it creates any snapshot", async (testContext) => {
+  const sixPages = [
+    ...BATCH_PAGES.map((page) => page.pageId),
+    "55555555-5555-4555-8555-555555555555",
+    "66666666-6666-4666-8666-666666666666",
+    "77777777-7777-4777-8777-777777777777",
+  ];
+  const cases = [
+    { name: "a sixth page", extra: { pageSelectors: sixPages }, code: "preview.too_many_pages" },
+    {
+      name: "one page named by path and by id",
+      extra: { pageSelectors: ["about", ABOUT_PAGE_ID] },
+      code: "preview.page_duplicate",
+    },
+    {
+      name: "one page named twice by path",
+      extra: { pageSelectors: ["about", "/about/"] },
+      code: "preview.page_duplicate",
+    },
+    {
+      name: "the same id twice",
+      extra: { pageSelectors: [ABOUT_PAGE_ID, ABOUT_PAGE_ID] },
+      code: "preview.page_duplicate",
+    },
+    {
+      name: "several pages with --structured-data",
+      extra: { pageSelectors: ["about", "story"], structuredDataGraph: true },
+      code: "preview.structured_data_single_page",
+    },
+  ];
+  for (const scenario of cases) {
+    await testContext.test(scenario.name, async (site) => {
+      const workspace = await batchWorkspace(site);
+      const wire = api(batchPreviewRoutes());
+      const { invocation } = invoke(workspace, wire, { verb: "preview page", ...scenario.extra });
+
+      await assert.rejects(previewPage(invocation), (error) => error?.code === scenario.code);
+      assert.equal(wire.matching("POST", PREVIEW_CREATE).length, 0);
+    });
+  }
+});
+
+test("preview page names every snapshot already created when a later render fails, and no handoff URL", async (site) => {
+  const workspace = await batchWorkspace(site);
+  const wire = api(batchPreviewRoutes({ failRenderFor: BATCH_PAGES[1].pageId }));
+  const { invocation } = invoke(workspace, wire, {
+    verb: "preview page",
+    pageSelectors: ["about", "story", "pricing"],
+  });
+
+  await assert.rejects(previewPage(invocation), (error) => {
+    assert.equal(error?.code, "preview.render_failed");
+    const recovery = failureResult(error).error;
+    assert.deepEqual(
+      recovery.previews.map((entry) => [entry.pageId, entry.snapshotId, entry.revision]),
+      BATCH_PAGES.map((page) => [page.pageId, page.snapshotId, page.revision ?? "draft"]),
+    );
+    assert.equal("preview" in recovery, false);
+    assert.doesNotMatch(JSON.stringify(recovery), /handoff=|[EI]{43}/u);
+    return true;
+  });
+  // The failure stopped the command before any handoff existed.
+  assert.equal(wire.matching("POST", PREVIEW_MINT).length, 0);
+});
+
+test("preview page names the snapshots made before a later create is refused", async (site) => {
+  const workspace = await batchWorkspace(site);
+  const routes = batchPreviewRoutes();
+  const create = routes[0].reply;
+  routes[0].reply = (call) => call.pathname.includes(BATCH_PAGES[2].pageId)
+    ? jsonResponse({
+      code: 9,
+      message: "capacity",
+      details: [{ fieldViolations: [{ field: "AuthoringPreviewCapacity", description: "full" }] }],
+    }, 400)
+    : create(call);
+  const wire = api(routes);
+  const { invocation } = invoke(workspace, wire, {
+    verb: "preview page",
+    pageSelectors: ["about", "story", "pricing"],
+  });
+
+  await assert.rejects(previewPage(invocation), (error) => {
+    assert.equal(error?.code, "preview.site_capacity");
+    assert.deepEqual(
+      failureResult(error).error.previews.map((entry) => entry.snapshotId),
+      [BATCH_PAGES[0].snapshotId, BATCH_PAGES[1].snapshotId],
+    );
+    return true;
+  });
+});
+
+test("the design loop saves the draft theme and previews a page with no deploy in between", async (site) => {
+  const workspace = await fixture(site, themeWorkspace({}));
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply({}) },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call, {}) },
+    ...previewRoutes(),
+  ]);
+
+  const push = await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+  const preview = await previewPage(
+    invoke(workspace, wire, { verb: "preview page", pageSelectors: [ABOUT_PAGE_ID] }).invocation,
+  );
+
+  assert.equal(push.applied, true);
+  assert.equal(preview.revision, "draft");
+  assert.deepEqual(previewCallKinds(wire), ["other", "other", "create", "status", "mint"]);
+  // The loop never touches a deployment: the preview reads the draft theme the push just saved.
+  assert.equal(wire.calls.some((call) => /deployments?/u.test(call.pathname)), false);
+});
+
+test("preview page starts every mint together and recovers when an earlier handoff died before the last mint returned", async (site) => {
+  const workspace = await batchWorkspace(site);
+  const routes = batchPreviewRoutes();
+  const mint = routes[2].reply;
+  let timing;
+  let minted = 0;
+  let allStarted;
+  const started = new Promise((resolve) => {
+    allStarted = resolve;
+  });
+  routes[2].reply = async (call) => {
+    minted += 1;
+    if (minted === BATCH_PAGES.length) allStarted();
+    // The first answer waits for the last request to start, so serial minting would never finish.
+    if (call.pathname.includes(BATCH_PAGES[0].pageId)) await started;
+    if (call.pathname.includes(BATCH_PAGES[2].pageId)) {
+      // The last mint answers slowly: by then every request has started and the earlier answers are in.
+      assert.equal(minted, BATCH_PAGES.length);
+      await new Promise((resolve) => setImmediate(resolve));
+      timing.advance(130_000);
+    }
+    return mint(call);
+  };
+  const wire = api(routes);
+  const invoked = invoke(workspace, wire, { verb: "preview page", pageSelectors: ["about", "story", "pricing"] });
+  timing = invoked.timing;
+
+  await assert.rejects(previewPage(invoked.invocation), (error) => {
+    assert.equal(error?.code, "preview.expired");
+    const recovery = failureResult(error).error;
+    assert.deepEqual(recovery.previews.map((entry) => entry.snapshotId), BATCH_PAGES.map((page) => page.snapshotId));
+    return true;
+  });
+  assert.equal(wire.matching("POST", PREVIEW_MINT).length, BATCH_PAGES.length);
+});
+
+test("preview page keeps a single page's recovery under preview, not previews", async (site) => {
+  const workspace = await batchWorkspace(site);
+  const wire = api(batchPreviewRoutes({ failRenderFor: BATCH_PAGES[0].pageId }));
+  const { invocation } = invoke(workspace, wire, { verb: "preview page", pageSelectors: ["about"] });
+
+  await assert.rejects(previewPage(invocation), (error) => {
+    const recovery = failureResult(error).error;
+    assert.equal(recovery.preview.snapshotId, BATCH_PAGES[0].snapshotId);
+    assert.equal("previews" in recovery, false);
+    return true;
+  });
+});
+
 test("preview revoke frees an active snapshot without reading workspace content", async (site) => {
   const workspace = await fixture(site, { ".taproot-site-manifest.json": "not json\n" });
   const wire = api([{
     method: "DELETE",
     pattern: PREVIEW_STATUS,
-    reply: previewRecord({ status: "AUTHORING_PREVIEW_STATUS_REVOKED", failureCode: "preview.revoked" }),
+    reply: previewRecord({ status: "AUTHORING_PREVIEW_STATUS_REVOKED", failureCode: "preview.revoked", revision: "draft" }),
   }]);
   const { invocation, progress } = invoke(workspace, wire, {
     verb: "preview revoke",
@@ -15780,6 +16743,7 @@ test("preview revoke frees an active snapshot without reading workspace content"
     siteId: SITE_ID,
     pageId: ABOUT_PAGE_ID,
     snapshotId: SNAPSHOT_ID,
+    revision: "draft",
     status: "AUTHORING_PREVIEW_STATUS_REVOKED",
     expiresAt: actualWithTimingFields192["expiresAt"],
   });
@@ -15888,6 +16852,9 @@ test("preview page rejects identity, status, and handoff contract drift before r
       name: "failure on ready response",
       mutate: (value) => ({ ...value, failureCode: "preview.render_failed" }),
     },
+    // The frozen revision never changes after create, so a status that reports another one is contract drift.
+    { name: "changed frozen revision", mutate: (value) => ({ ...value, revision: "approved" }) },
+    { name: "unsupported frozen revision", mutate: (value) => ({ ...value, revision: "staged" }) },
   ];
   for (const scenario of statusCases) {
     await testContext.test(`status / ${scenario.name}`, async (site) => {
@@ -15922,6 +16889,10 @@ test("preview page rejects identity, status, and handoff contract drift before r
     {
       name: "nested preview mismatch",
       mutate: (value) => ({ ...value, preview: previewRecord({ draftRevision: `sha256:${"b".repeat(64)}` }) }),
+    },
+    {
+      name: "nested frozen revision mismatch",
+      mutate: (value) => ({ ...value, preview: previewRecord({ revision: "published" }) }),
     },
   ];
   for (const scenario of handoffCases) {
@@ -16105,7 +17076,13 @@ test("status reports the staged release update and omits promotion guidance whil
         {
           method: "GET",
           pattern: STAGING_PREVIEW_STATUS,
-          reply: { siteId: SITE_ID, hasStagedRelease, currentAcknowledgedStagingDeploymentId: deploymentId, suggestAuthoringPromotionRetry: false },
+          reply: {
+            siteId: SITE_ID,
+            hasStagedRelease,
+            currentAcknowledgedStagingDeploymentId: deploymentId,
+            suggestAuthoringPromotionRetry: false,
+            ...(deploymentId === "" ? { stagingPointerPending: true } : {}),
+          },
         },
         {
           method: "GET",
@@ -16120,8 +17097,10 @@ test("status reports the staged release update and omits promotion guidance whil
       if (message !== "") assert.ok(progress.includes(message));
       assert.equal(result.stagingHosting.hasStagedRelease, hasStagedRelease);
       assert.equal(result.stagingHosting.currentAcknowledgedStagingDeploymentId, deploymentId || undefined);
+      assert.equal(result.stagingHosting.stagingPointerPending, deploymentId === "" ? true : undefined);
       assert.equal(result.stagingHosting.productionRetryCommand, undefined);
       assert.equal(progress.some((line) => line.includes("Current acknowledged stage:")), Boolean(deploymentId));
+      assert.equal(progress.includes("A staging release is awaiting acknowledgement."), deploymentId === "");
     });
   }
 });
@@ -18651,17 +19630,80 @@ test("deploy and status select only the release changes shown by the UI", async 
     { method: "GET", pattern: SITE_IMAGES, reply: {} },
     { method: "GET", pattern: SITE_HEALTH, reply: {} },
   ]);
-  await deploy(invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" }).invocation);
+  const deployed = await deploy(invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" }).invocation);
   const result = await status(invoke(workspace, wire, { verb: "status" }).invocation);
   const sent = wire.matching("POST", DEPLOY)[0].body;
   assert.deepEqual(sent.stagedPageIds, [STORY_PAGE_ID]);
   assert.deepEqual(sent.selectedSettingsTypes, []);
   assert.equal(sent.includeNavigation, false);
-  assert.equal(result.readiness.hasSuccessfulStagingDeployment, true);
+  assert.equal(deployed.readiness.hasSuccessfulStagingDeployment, true);
+  assert.equal(Object.hasOwn(result.readiness, "hasSuccessfulStagingDeployment"), false);
   for (const call of wire.matching("POST", READINESS)) {
     assert.deepEqual(call.body.stagedPageIds, [STORY_PAGE_ID]);
     assert.deepEqual(call.body.selectedSettingsTypes ?? [], []);
     assert.equal(call.body.includeNavigation, false);
+  }
+});
+
+test("status reports the acknowledged settings-only deploy while candidate readiness differs", async (site) => {
+  const workspace = await fixture(site);
+  const acknowledgedAt = "2023-11-14T22:13:23Z";
+  const styles = { settingsType: "SETTING_TYPE_TAPROOT_STYLES", changes: [{ fieldName: "lightTheme" }] };
+  const header = { settingsType: "SETTING_TYPE_SITE_HEADER", changes: [{ fieldName: "headerLayout" }] };
+  let deploymentAcknowledged = false;
+  let settingsChanges = [styles];
+  const wire = api([
+    {
+      method: "GET",
+      pattern: DEPLOY_REVIEW,
+      reply: () => ({ stagedPages: [], settingsChanges, navigationChanged: false }),
+    },
+    {
+      method: "POST",
+      pattern: READINESS,
+      reply: ({ body }) => ({
+        approvedPageCount: 1,
+        selectedPageCount: body.useExactPageSelection === true ? 0 : 1,
+        navigationReadiness: { state: "NAVIGATION_PUBLISHING_READINESS_STATE_READY", blockers: [] },
+        hasCandidateChanges: true,
+        hasSuccessfulStagingDeployment: false,
+      }),
+    },
+    {
+      method: "GET",
+      pattern: STAGING_PREVIEW_STATUS,
+      reply: () => ({
+        siteId: SITE_ID,
+        ready: true,
+        stagingUrl: `https://${STAGING_HOST}/`,
+        hasStagedRelease: deploymentAcknowledged,
+        stagingPointerPending: false,
+        ...(deploymentAcknowledged ? {
+          currentAcknowledgedStagingDeploymentId: DEPLOYMENT_ID,
+          currentAcknowledgedStagingAt: acknowledgedAt,
+        } : {}),
+      }),
+    },
+    ...deployRoutes({ servedReleases: [OLD_RELEASE, OLD_RELEASE, NEW_RELEASE, NEW_RELEASE] }),
+  ]);
+  const deployed = await deploy(invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" }).invocation);
+  assert.equal(deployed.stagingServed.state, "served");
+  assert.deepEqual(deployed.selection.selectedSettingsTypes, [styles.settingsType]);
+  deploymentAcknowledged = true;
+
+  for (const candidateSettings of [[styles], [styles, header]]) {
+    settingsChanges = candidateSettings;
+    const { invocation, progress } = invoke(workspace, wire, { verb: "status" });
+    const staged = await status(invocation);
+    assert.equal(staged.readiness.hasCandidateChanges, true);
+    assert.equal(Object.hasOwn(staged.readiness, "hasSuccessfulStagingDeployment"), false);
+    assert.equal(staged.stagingHosting.hasStagedRelease, true);
+    assert.equal(staged.stagingHosting.currentAcknowledgedStagingDeploymentId, deployed.deployment.id);
+    assert.equal(staged.stagingHosting.currentAcknowledgedStagingAt, acknowledgedAt);
+    assert.equal(staged.stagingHosting.stagingPointerPending, false);
+    assert.ok(progress.includes(`Current acknowledged stage: ${deployed.deployment.id}.`));
+    assert.ok(!progress.some((line) => line.includes("no matching acknowledged stage")));
+    assert.equal(wire.matching("POST", READINESS).at(-1).body.useExactPageSelection, true);
   }
 });
 
@@ -19650,6 +20692,128 @@ test("staging review mints a fresh handoff on the presentation surface and repor
   assert.ok(result.stagingPreview.review.includes(STAGING_REVIEW_SESSION_NOTE));
   assert.ok(!progress.some((line) => line.includes(HANDOFF_TOKEN)));
   assert.equal(wire.matching("POST", STAGING_MINT).length, 1);
+});
+
+const REVIEW_ACKNOWLEDGED_DEPLOYMENT_ID = "2d8a3f6c-4b1e-4c57-9a02-7e6f1b9d0c11";
+
+/** The staging status a review reads, with the fields the site's pointer projection adds (TR01485 F11). */
+function stagingReviewStatusWith(fields) {
+  const base = stagingReviewStatus();
+  return { ...base, reply: { ...base.reply, ...fields } };
+}
+
+const stagingMintRoute = () => ({
+  method: "POST",
+  pattern: STAGING_MINT,
+  reply: { siteId: SITE_ID, stagingUrl: `https://${STAGING_HOST}/`, url: STAGING_HANDOFF_URL, handoffExpiresAt: HANDOFF_EXPIRES_AT },
+});
+
+// The fake clock starts at 1_700_000_000_000 ms (2023-11-14T22:13:20.000Z) and the ceiling is 120 seconds.
+const REVIEW_CLOCK_MILLISECONDS = 1_700_000_000_000;
+const secondsBeforeReviewClock = (seconds) => new Date(REVIEW_CLOCK_MILLISECONDS - seconds * 1000).toISOString();
+const RECENT_ACKNOWLEDGEMENT = secondsBeforeReviewClock(30);
+
+for (
+  const { name, fields, expected } of [
+    {
+      name: "a release acknowledged within the ceiling warns with the deadline the fresh link needs",
+      fields: { currentAcknowledgedStagingDeploymentId: REVIEW_ACKNOWLEDGED_DEPLOYMENT_ID, currentAcknowledgedStagingAt: RECENT_ACKNOWLEDGEMENT },
+      // 30 seconds before the clock plus the 120-second ceiling.
+      expected: { state: "unverified", expectedByMilliseconds: REVIEW_CLOCK_MILLISECONDS + 90_000 },
+    },
+    {
+      name: "an older acknowledgement adds nothing",
+      fields: {
+        currentAcknowledgedStagingDeploymentId: REVIEW_ACKNOWLEDGED_DEPLOYMENT_ID,
+        currentAcknowledgedStagingAt: secondsBeforeReviewClock(600),
+      },
+      expected: undefined,
+    },
+    {
+      name: "a pending newer pointer warns with no deadline, even with no acknowledged deployment",
+      fields: { stagingPointerPending: true },
+      expected: { state: "pending", expectedByMilliseconds: undefined },
+    },
+    {
+      name: "an older server's acknowledged response with a deployment id and no timestamp mints quietly",
+      fields: { currentAcknowledgedStagingDeploymentId: REVIEW_ACKNOWLEDGED_DEPLOYMENT_ID },
+      expected: undefined,
+    },
+    {
+      name: "a legacy response with none of the new fields and a staged release mints quietly",
+      fields: {},
+      expected: undefined,
+    },
+  ]
+) {
+  test(`staging review: ${name} (TR01485)`, async (site) => {
+    const workspace = await fixture(site);
+    const wire = api([stagingReviewStatusWith(fields), stagingMintRoute()]);
+    const { invocation, progress } = invoke(workspace, wire, { verb: "staging review" });
+    const result = await stagingReview(invocation);
+
+    assert.equal(result.stagingPreview.url, STAGING_HANDOFF_URL);
+    const warnings = progress.filter((line) => line.startsWith("Warning:"));
+    if (expected === undefined) {
+      assert.equal(Object.hasOwn(result.stagingPreview, "propagation"), false);
+      assert.deepEqual(warnings, []);
+      return;
+    }
+    const { propagation } = result.stagingPreview;
+    assert.equal(propagation.state, expected.state);
+    assert.equal(Object.hasOwn(propagation, "expectedBy"), expected.expectedByMilliseconds !== undefined);
+    assert.deepEqual(warnings, [`Warning: ${propagation.message}`]);
+    // The single-use link is never in progress, and a deadline is named only where one is known.
+    assert.ok(!progress.some((line) => line.includes(HANDOFF_TOKEN)));
+    if (expected.expectedByMilliseconds !== undefined) {
+      assertTimeCloseTo(Date.parse(propagation.expectedBy), expected.expectedByMilliseconds);
+      assert.ok(propagation.message.includes(propagation.expectedBy));
+    }
+  });
+}
+
+test("staging review warns from staging status alone, never asking for deployment history (TR01485)", async (site) => {
+  const workspace = await fixture(site);
+  // A key that can only view staging is refused the deployment log, so the verb must not ask for it.
+  const wire = api([
+    stagingReviewStatusWith({ currentAcknowledgedStagingAt: RECENT_ACKNOWLEDGEMENT }),
+    stagingMintRoute(),
+    { method: "GET", pattern: DEPLOYMENTS, reply: () => jsonResponse({ error: "denied" }, 403) },
+  ]);
+  const { invocation } = invoke(workspace, wire, { verb: "staging review" });
+  const result = await stagingReview(invocation);
+
+  assertTimeCloseTo(Date.parse(result.stagingPreview.propagation.expectedBy), REVIEW_CLOCK_MILLISECONDS + 90_000);
+  assert.equal(wire.calls.filter(({ pathname }) => DEPLOYMENTS.test(pathname)).length, 0);
+});
+
+test("staging review measures the deadline from the server's mint time, not a client clock two minutes fast (TR01485)", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api([stagingReviewStatusWith({ currentAcknowledgedStagingAt: RECENT_ACKNOWLEDGEMENT }), stagingMintRoute()]);
+  // The mint reply expires one handoff lifetime after the server's clock, which is REVIEW_CLOCK_MILLISECONDS.
+  const { invocation } = invoke(workspace, wire, { verb: "staging review", now: () => REVIEW_CLOCK_MILLISECONDS + 120_000 });
+  const result = await stagingReview(invocation);
+
+  assert.equal(result.stagingPreview.propagation.state, "unverified");
+  assertTimeCloseTo(Date.parse(result.stagingPreview.propagation.expectedBy), REVIEW_CLOCK_MILLISECONDS + 90_000);
+});
+
+test("staging status refuses a malformed acknowledgement time or pending flag with api.staging_preview_contract (TR01485)", async (site) => {
+  const workspace = await fixture(site);
+  for (const fields of [
+    { currentAcknowledgedStagingAt: "yesterday" },
+    { currentAcknowledgedStagingAt: 1_700_000_000 },
+    { stagingPointerPending: "true" },
+  ]) {
+    const wire = api([stagingReviewStatusWith(fields)]);
+    const { invocation } = invoke(workspace, wire, { verb: "staging review" });
+    await assert.rejects(
+      stagingReview(invocation),
+      (error) => error?.code === "api.staging_preview_contract",
+      JSON.stringify(fields),
+    );
+    assert.equal(wire.matching("POST", STAGING_MINT).length, 0);
+  }
 });
 
 /** A mint reply that lands on the path the request named, the way the server builds it. */
@@ -23955,6 +25119,86 @@ function failureCodes(error) {
   return [error?.code, ...(error?.problems ?? []).map((problem) => problem.code)];
 }
 
+/** New markdown pages at the given paths, and routes that create them under their own ids, in the order sent. */
+function newPagesFixture(paths) {
+  const files = { ...PUSH_WORKSPACE };
+  for (const [index, pagePath] of paths.entries()) {
+    files[`pages/new-${index}.md`] = `---\ntitle: New ${index}\npath: ${pagePath}\ndescription: Page ${index}\n---\n\nHello.\n`;
+  }
+  const state = { created: [], refuse: undefined };
+  const idOf = (pagePath) => `bbbbbbbb-0000-4000-8000-${String(paths.indexOf(pagePath)).padStart(12, "0")}`;
+  const routes = [
+    { method: "GET", pattern: PAGES_LIST, reply: () => ({
+      pages: [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" }), ...state.created.map((pagePath) => draftSummary(idOf(pagePath), pagePath))],
+      nextPageToken: "",
+    }) },
+    { method: "POST", pattern: PAGES_COLLECTION, reply: (call) => {
+      if (call.body.path === state.refuse) return jsonResponse(violation("path", "refused"), 400);
+      state.created.push(call.body.path);
+      return draftSummary(idOf(call.body.path), call.body.path);
+    } },
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: (call) => draftSummary(call.body.pageId, call.body.path) },
+  ];
+  return { files, routes, state };
+}
+
+test("a path-scoped push of a large batch bounds its approval step instead of naming every page (TR01485 F10)", async (site) => {
+  // Sixty paths of about 140 characters would make a step of more than 8 KiB if every one were named.
+  const paths = Array.from({ length: 60 }, (_, index) => `section/${"a".repeat(120)}-${String(index).padStart(2, "0")}`);
+  const { files, routes } = newPagesFixture(paths);
+  const workspace = await fixture(site, files);
+  const wire = api(routes);
+  const { invocation } = invoke(workspace, wire, { verb: "pages push", pagePaths: paths, content: contentStub().module });
+  const result = await pagesPush(invocation);
+
+  assert.equal(result.pages.created, 60);
+  assert.ok(Buffer.byteLength(result.nextStep, "utf8") <= 2 * 1024, `${result.nextStep.length} characters`);
+  assert.match(result.nextStep, /^approve the pages you passed to pages push, a few paths at a time, then check the selected pages/u);
+  assert.ok(!result.nextStep.includes(paths[0]));
+});
+
+test("a retried path-scoped push names the page saved before the failure as well as the page it saved now (TR01485 F10)", async (site) => {
+  const paths = ["notes/one", "notes/two"];
+  const { files, routes, state } = newPagesFixture(paths);
+  const workspace = await fixture(site, files);
+  const wire = api(routes);
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", pagePaths: paths, content: contentStub().module }).invocation);
+
+  state.refuse = "notes/two";
+  await assert.rejects(push());
+  assert.deepEqual(state.created, ["notes/one"]);
+
+  state.refuse = undefined;
+  const retried = await push();
+  assert.equal(retried.pages.created, 1);
+  assert.equal(retried.pages.unchanged, 1);
+  // The page saved before the failure still holds its draft, so approving only the one saved now would leave it behind.
+  assert.match(retried.nextStep, /^approve notes\/one notes\/two, then check the selected pages/u);
+});
+
+test("a path-scoped push of a legal page sends the author to the app, not to approve (TR01485 F10)", async (site) => {
+  const workspace = await fixture(site);
+  const state = { document: legalDocument(), revision: "v1:1111111111111111" };
+  const wire = api(legalRoutes(state));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  await writeFile(workspacePath(workspace, LEGAL_SOURCE), `${JSON.stringify(legalDocument("Edited"), undefined, 2)}\n`);
+  const pushed = await legalPush(workspace, wire, true, { pagePaths: ["terms"] });
+  assert.equal(pushed.pages.updated, 1);
+  assert.equal(pushed.nextStep, "approve and publish it in the app");
+});
+
+test("pages meta set on a legal page points to the legal grant push and the app, not approve (TR01485 F10)", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api(legalRoutes({ document: legalDocument(), revision: "v1:1111111111111111" }));
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "pages meta set", metaPagePath: "terms", metaTitle: "Terms of use" });
+  const set = await VERB_HANDLERS["pages meta set"](invocation);
+  assert.equal(set.changed, true);
+  assert.equal(set.nextStep, "taproot-site --legal-drafts pages push terms, then approve and publish it in the app");
+  assert.ok(progress.some((line) => line.endsWith(`Next: ${set.nextStep}.`)), progress.join("\n"));
+  assert.doesNotMatch(set.nextStep, /approve terms|deploy/u);
+});
+
 test("legal pull, edit and push preserves identity and the revision baseline", async (site) => {
   const workspace = await fixture(site);
   const state = { document: legalDocument(), revision: "v1:1111111111111111" };
@@ -24516,18 +25760,27 @@ test("deleting both context keys sends explicit clears and permits removing thei
   assert.equal(save.body.settings.find(write => write.setting === "context").value, "");
 });
 
-test("validate names unknown header, footer and listing card contexts at their workspace fields", async context => {
+test("validate names unknown header, footer, listing card and place review contexts at their workspace fields", async context => {
   const fields = {
     header: "site-header.context",
     footer: "footerSettings.context",
     "listing cards": "site-publishing-preferences.listingCardContext",
+    "place card": "site-publishing-preferences.placeCardContext",
+    "place verdict": "site-publishing-preferences.placeVerdictContext",
+    "save button": "site-publishing-preferences.saveButtonContext",
+  };
+  const preferenceFields = {
+    "listing cards": "listingCardContext",
+    "place card": "placeCardContext",
+    "place verdict": "placeVerdictContext",
+    "save button": "saveButtonContext",
   };
   for (const surface of Object.keys(fields)) {
     await context.test(surface, async site => {
       const files = wholeWorkspace({ uploaded: true });
       if (surface === "header") files["settings/site-header.json"].settings.context = "missing";
       else if (surface === "footer") files["settings/site-publishing-preferences.json"].settings.footerSettings.context = "missing";
-      else files["settings/site-publishing-preferences.json"].settings.listingCardContext = "missing";
+      else files["settings/site-publishing-preferences.json"].settings[preferenceFields[surface]] = "missing";
       const workspace = await fixture(site, files);
       const result = await cliRun(workspace, ["validate"]);
       assert.equal(result.exitCode, 1);
@@ -24795,6 +26048,69 @@ test("a paint-only property that differs between schemes is silent, and a layout
   const differs = warnings.filter((warning) => warning.startsWith("theme.component_property_scheme_differs:"));
   assert.equal(differs.some((warning) => warning.includes("--esp-heading-mark-height")), false, differs.join("\n"));
   assert.equal(differs.some((warning) => warning.includes("--esp-button-border-width")), true, differs.join("\n"));
+});
+
+// TR01476: a breadcrumb frame changes padding and border width, so it is compared as a frame, not color by color.
+test("a breadcrumb frame set in one scheme warns, and recoloring a frame set in both stays quiet", async () => {
+  const defaults = JSON.parse(await readFile(new URL("./fixtures/default-site-theme.json", import.meta.url), "utf8"));
+  const background = "--esp-breadcrumb-background";
+  const color = "--esp-breadcrumb-border-color";
+  const width = "--esp-breadcrumb-border-width";
+  const reflow = async (light, dark, { lightContext, darkContext } = {}) => {
+    const lightTheme = { ...defaults.light.theme, componentProperties: light };
+    const darkTheme = { ...defaults.dark.theme, componentProperties: dark };
+    if (lightContext !== undefined) {
+      lightTheme.contexts = { ...lightTheme.contexts, zone: { componentProperties: lightContext } };
+      darkTheme.contexts = { ...darkTheme.contexts, zone: { componentProperties: darkContext ?? {} } };
+    }
+    const { warnings } = await validateAndLintThemePair(lightTheme, darkTheme);
+    return warnings.filter((warning) => warning.startsWith("theme.component_property_scheme_differs:") && warning.includes("breadcrumb"));
+  };
+
+  // A fill in one scheme only adds inline padding there.
+  const framedOnce = await reflow({ [background]: "--esp-color-layer-2" }, {});
+  assert.equal(framedOnce.length, 1, framedOnce.join("\n"));
+  assert.match(framedOnce[0], /root .*set in light but not in dark.*inline padding/u);
+  // A border color in only one scheme adds padding and the default width.
+  const colorOnce = await reflow({}, { [color]: "--esp-color-border" });
+  assert.equal(colorOnce.length, 2, colorOnce.join("\n"));
+  assert.ok(colorOnce.some((warning) => /set in dark but not in light/u.test(warning)));
+  assert.ok(colorOnce.some((warning) => /effective --esp-breadcrumb-border-width.*0 in light and 0\.0625rem in dark/u.test(warning)));
+  // Recoloring a frame that both schemes have stays quiet.
+  assert.deepEqual(await reflow({ [color]: "--esp-color-border" }, { [color]: "--esp-color-link" }), []);
+  assert.deepEqual(await reflow({ [background]: "--esp-color-layer-2" }, { [background]: "--esp-color-layer-1" }), []);
+  // A fill-only crumb against a fill plus border color has the same padding but not the same border.
+  const fillOnly = await reflow({ [background]: "--esp-color-layer-2" }, { [background]: "--esp-color-layer-2", [color]: "--esp-color-border" });
+  assert.equal(fillOnly.length, 1, fillOnly.join("\n"));
+  assert.match(fillOnly[0], /effective --esp-breadcrumb-border-width.*0 in light and 0\.0625rem in dark/u);
+  // The default width is the same as an explicit 0.0625rem, so naming it in one scheme only is quiet.
+  assert.deepEqual(await reflow({ [color]: "--esp-color-border", [width]: "0.0625rem" }, { [color]: "--esp-color-border" }), []);
+  // A different explicit width still warns.
+  assert.equal((await reflow({ [color]: "--esp-color-border", [width]: "0.125rem" }, { [color]: "--esp-color-border" })).length, 1);
+  // A context is compared on what it inherits: a fill in only one scheme's context warns for that context.
+  const inContext = await reflow({}, {}, { lightContext: { [background]: "--esp-color-layer-2" } });
+  assert.equal(inContext.length, 1, inContext.join("\n"));
+  assert.match(inContext[0], /contexts\.zone /u);
+});
+
+// TR01476: a header button frame with only a color gets Espalier's default width, so an explicit 0.0625rem in one
+// scheme is the same frame.
+test("a header button border width is compared as the effective frame width", async () => {
+  const defaults = JSON.parse(await readFile(new URL("./fixtures/default-site-theme.json", import.meta.url), "utf8"));
+  const color = "--esp-header-button-border-color";
+  const width = "--esp-header-button-border-width";
+  const reflow = async (light, dark) => {
+    const { warnings } = await validateAndLintThemePair(
+      { ...defaults.light.theme, componentProperties: light },
+      { ...defaults.dark.theme, componentProperties: dark },
+    );
+    return warnings.filter((warning) => warning.startsWith("theme.component_property_scheme_differs:") && warning.includes(width));
+  };
+  assert.deepEqual(await reflow({ [color]: "--esp-color-border", [width]: "0.0625rem" }, { [color]: "--esp-color-border" }), []);
+  const colorOnce = await reflow({}, { [color]: "--esp-color-border" });
+  assert.equal(colorOnce.length, 1, colorOnce.join("\n"));
+  assert.match(colorOnce[0], /effective --esp-header-button-border-width.*0 in light and 0\.0625rem in dark/u);
+  assert.equal((await reflow({ [color]: "--esp-color-border", [width]: "0.125rem" }, { [color]: "--esp-color-border" })).length, 1);
 });
 
 // TR01427: Markdown problems carry their file line, and a free-form page reports every section problem.
@@ -25817,6 +27133,129 @@ function exchangeReporting(latestCliVersion) {
 /** What a run sent to the site apart from the sign-in exchange: any of it is a write. */
 const sentToSite = (wire) => wire.calls.filter((call) => call.method !== "GET" && !TOKEN_EXCHANGE.test(call.pathname));
 
+test("with an older Taproot reported, pull, footer preview and saves use the v10 footer hash", async (site) => {
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const manifestFile = ".taproot-site-manifest.json";
+  const footerSettings = {
+    logoBox: "fixed",
+    linkColumns: [{
+      id: "33333333-3333-4333-8333-333333333333",
+      span: 1,
+      groups: [{ id: "44444444-4444-4444-8444-444444444444", heading: "Company", links: [] }],
+    }],
+  };
+  // These two hashes come from the v10 CLI before the layout token was added.
+  const originalHash = "dd36a380f3dcd82e73c43fadad4f5aab1fbc05a43266fbdd45d834d3807e39b6";
+  const editedHash = "7dc323742afcbf7a48bb5cddbbbb8a522ed3db307b9a4ef3d1345d3c2b5587bc";
+  const source = themeWorkspace({ footerSettings });
+  const styles = source["settings/taproot-styles.json"].settings;
+  let remote = source[publishingFile].settings.footerSettings;
+  const wire = api([
+    exchangeReporting("0.68.0"),
+    {
+      method: "GET", pattern: PRESENTATION, reply: () => presentationReply({
+        styleSettings: { ...styles, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
+        headerSettings: source["settings/site-header.json"].settings,
+        brandSettings: source["settings/brand.json"].settings,
+        publishing: source[publishingFile].settings,
+        footerSettings: remote,
+      }),
+    },
+    { method: "GET", pattern: SETTINGS, reply: () => ({ sitePublishingPreferences: { footerSettings: remote } }) },
+    {
+      method: "POST", pattern: FOOTER_SETTINGS, reply: ({ body }) => {
+        assert.equal(body.expectedFooterDraftHash, originalHash);
+        assert.equal("layout" in body.footerSettings.linkColumns[0].groups[0], false);
+        remote = body.footerSettings;
+        return { footerSettings: remote };
+      },
+    },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call, { footerSettings: remote }) },
+    ...siteRoutes({ live: [] }),
+  ]);
+  const workspace = await fixture(site);
+  const signedIn = await signIn(workspace);
+  const run = (verb, extra = {}) => VERB_HANDLERS[verb](invoke(workspace, wire, { verb, ...signedIn, ...extra }).invocation);
+  await run("pull");
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, originalHash);
+  await run("pull", { settingsOnly: true });
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, originalHash);
+  assert.notEqual(computeFooterDraftHash(remote), originalHash);
+
+  const document = await readWorkspaceJson(workspace, publishingFile);
+  Object.assign(document.settings.footerSettings.linkColumns[0].groups[0], { heading: "Edited links", layout: "stack" });
+  await writeWorkspaceJson(workspace.workspaceDir, publishingFile, document);
+  for (const [verb, field] of [["footer push", "draftHash"], ["theme push", "footerContent"]]) {
+    const dryRun = await run(verb, { dryRun: true });
+    assert.deepEqual(field === "draftHash" ? dryRun.draftHash : dryRun.footerContent?.draftHash, {
+      baseline: originalHash, current: originalHash, stale: false,
+    });
+  }
+  const planned = await run("plan");
+  assert.equal(planned.ready, true, JSON.stringify(planned.problems));
+  assert.equal(planned.steps.find((entry) => entry.step === "footer push").status, "ready");
+
+  // An upgrade changes the active token format. The workspace still sends only its recorded token.
+  const upgraded = api([
+    exchangeReporting("0.69.0"),
+    { method: "GET", pattern: SETTINGS, reply: { sitePublishingPreferences: { footerSettings: remote } } },
+    {
+      method: "POST", pattern: FOOTER_SETTINGS, reply: ({ body }) => {
+        assert.equal(body.expectedFooterDraftHash, originalHash);
+        return jsonResponse(violation("ExpectedFooterDraftHash", "changed after pull"), 400);
+      },
+    },
+  ]);
+  const upgradeRun = (dryRun) => footerPush(invoke(workspace, upgraded, { verb: "footer push", ...signedIn, dryRun }).invocation);
+  assert.deepEqual((await upgradeRun(true)).draftHash, {
+    baseline: originalHash, current: computeFooterDraftHash(remote), stale: true,
+  });
+  await assert.rejects(upgradeRun(false), (error) => error?.code === "footer.concurrent_modification");
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, originalHash);
+
+  const saved = await run("footer push");
+  assert.equal(saved.footerDraftHash, editedHash);
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, editedHash);
+  await run("theme push");
+  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, editedHash);
+});
+
+test("with an older Taproot reported, inline footer groups refuse before a write or apply's earlier media step", async (site) => {
+  const files = wholeWorkspace();
+  const document = files["settings/site-publishing-preferences.json"];
+  document.settings.footerSettings.linkColumns = [{
+    id: "33333333-3333-4333-8333-333333333333",
+    span: 1,
+    groups: [{ id: "44444444-4444-4444-8444-444444444444", heading: "Company", links: [], layout: "inline" }],
+  }];
+  const workspace = await fixture(site, files);
+  const signedIn = await signIn(workspace);
+  const older = api([exchangeReporting("0.68.0"), ...siteRoutes()]);
+  const current = api([exchangeReporting("0.69.0"), ...siteRoutes()]);
+  const run = (verb, wire, extra = {}) => VERB_HANDLERS[verb](invoke(workspace, wire, { verb, ...signedIn, ...extra }).invocation);
+  const field = "footerSettings.linkColumns.groups.layout";
+  const isCompatibilityRefusal = (error) => error?.code === "cli.taproot_outdated" && error.field === field;
+
+  for (const [verb, dryRun] of [["footer push", false], ["footer push", true], ["theme push", true]]) {
+    await assert.rejects(run(verb, older, { dryRun }), isCompatibilityRefusal);
+  }
+  const blocked = await run("plan", older);
+  assert.ok(blocked.problems.some(isCompatibilityRefusal));
+  assert.equal(blocked.steps.find((entry) => entry.step === "footer push").status, "blocked");
+
+  const ready = await run("plan", current);
+  assert.equal(ready.ready, true, JSON.stringify(ready.problems));
+  assert.equal(ready.steps.find((entry) => entry.step === "media upload").status, "ready");
+  await assert.rejects(run("apply", older, { planHash: ready.planHash }), isCompatibilityRefusal);
+  assert.deepEqual(sentToSite(older), []);
+
+  const saved = await run("footer push", current);
+  const [write] = current.matching("POST", FOOTER_SETTINGS);
+  const footer = write.body.footerSettings;
+  assert.equal(footer.linkColumns[0].groups[0].layout, "inline");
+  assert.equal(saved.footerDraftHash, computeFooterDraftHash(footer));
+});
+
 test("with an older Taproot reported, authors add and set refuse profile links before any write and send everything else", async (site) => {
   const workspace = await fixture(site, BYLINE_WORKSPACE);
   const signedIn = await signIn(workspace);
@@ -26059,4 +27498,1173 @@ test("authors list stays under the result bound with every author's profile link
   assert.equal(run.result.sameAsFile, "authors.json");
   const file = await readWorkspaceJson(workspace, "authors.json");
   assert.deepEqual(file.authors.map((author) => author.sameAs.length), Array(200).fill(4));
+});
+
+// ---------------------------------------------------------------------------
+// The local certificate warning on status and deploy --staging (TR01477)
+// ---------------------------------------------------------------------------
+
+// A customer-owned staging host on the local stack has a certificate only after setup-staging-host.sh runs. Each
+// test runs a real handshake against a loopback server, so the warning rests on what TLS reports, not on a fake.
+const CUSTOM_STAGING_HOST = "review.example-site.test";
+const LOCAL_CERTIFICATE_WARNING_CODE = "status.local_certificate_host";
+const PRODUCTION_API_BASE_URL = "https://app.taproot.io/api";
+
+let certificateFixtures;
+function certificates() {
+  // The stack's own certificate names its own hosts only; the covered one names the customer host as setup would.
+  certificateFixtures ??= createCertificates({
+    stackOnly: ["app.taproot.test", "authoring-preview.taproot.test"],
+    covered: [CUSTOM_STAGING_HOST],
+  });
+  return certificateFixtures;
+}
+
+async function certificateServer(testContext, label) {
+  const server = await startTlsServer(certificates()[label]);
+  testContext.after(() => server.stop());
+  return server;
+}
+
+function stagingStatusRoute(stagingUrl = `https://${CUSTOM_STAGING_HOST}/`) {
+  return { method: "GET", pattern: STAGING_PREVIEW_STATUS, reply: { siteId: SITE_ID, ready: true, stagingUrl } };
+}
+
+function readyStatusRoutes(stagingUrl) {
+  return [
+    {
+      method: "POST",
+      pattern: READINESS,
+      reply: {
+        state: "PAGE_PUBLISHING_READINESS_STATE_READY",
+        navigationReadiness: { state: "NAVIGATION_PUBLISHING_READINESS_STATE_READY" },
+        blockers: [],
+      },
+    },
+    stagingStatusRoute(stagingUrl),
+    { method: "GET", pattern: DEPLOYMENTS, reply: { deployments: [] } },
+  ];
+}
+
+async function useProductionApi(workspace) {
+  await writeFile(
+    path.join(workspace.configHome, "taproot-site", "settings.json"),
+    `${JSON.stringify({ schemaVersion: 1, apiBaseUrl: PRODUCTION_API_BASE_URL })}\n`,
+  );
+}
+
+function certificateWarningLines(progress) {
+  return progress.filter((line) => line.startsWith("Warning: ") && line.includes(CUSTOM_STAGING_HOST));
+}
+
+test("status names a staging host the local certificate does not cover, once, with the command that fixes it", async (site) => {
+  const workspace = await fixture(site);
+  const server = await certificateServer(site, "stackOnly");
+  const connectTls = loopbackConnect(server.port, { ca: certificates().authority });
+  const wire = api(readyStatusRoutes());
+  const { invocation, progress } = invoke(workspace, wire, { verb: "status", connectTls });
+
+  const result = await status(invocation);
+
+  assert.equal(result.stagingHosting.ready, true);
+  assert.equal(result.stagingHosting.url, `https://${CUSTOM_STAGING_HOST}/`);
+  assert.equal(result.warnings.length, 1);
+  const [warning] = result.warnings;
+  assert.equal(warning.code, LOCAL_CERTIFICATE_WARNING_CODE);
+  assert.equal(warning.host, CUSTOM_STAGING_HOST);
+  assert.equal(warning.command, `devenv/setup-staging-host.sh ${CUSTOM_STAGING_HOST} ${SITE_ID}`);
+  assert.ok(warning.message.includes(warning.command));
+  assert.equal(certificateWarningLines(progress).length, 1);
+  // One handshake, to the staging host as the server name and the default TLS port, and nothing else.
+  assert.deepEqual(connectTls.calls, [{ host: CUSTOM_STAGING_HOST, port: 443, servername: CUSTOM_STAGING_HOST }]);
+});
+
+test("status stays silent when the certificate covers the staging host, and the probe sends nothing", async (site) => {
+  const workspace = await fixture(site);
+  const server = await certificateServer(site, "covered");
+  const connectTls = loopbackConnect(server.port, { ca: certificates().authority });
+  const wire = api(readyStatusRoutes());
+  const { invocation, progress } = invoke(workspace, wire, { verb: "status", connectTls });
+
+  const result = await status(invocation);
+
+  // The covered leaf does not name the API host, so a probe that checked the API origin would warn here.
+  assert.equal(result.warnings, undefined);
+  assert.equal(certificateWarningLines(progress).length, 0);
+  assert.equal(connectTls.calls.length, 1);
+  await server.settled();
+  assert.deepEqual(server.received, []);
+});
+
+for (const [name, routeOptions] of [
+  ["a redirect check that connects", {}],
+  ["a redirect check whose connection fails", { stagingProbeError: new TypeError("fetch failed") }],
+]) {
+  test(`deploy --staging names a staging host the local certificate does not cover, with ${name}`, async (site) => {
+    const workspace = await fixture(site, {
+      ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
+    });
+    const server = await certificateServer(site, "stackOnly");
+    const connectTls = loopbackConnect(server.port, { ca: certificates().authority });
+    const wire = api([stagingStatusRoute(), ...deployRoutes(routeOptions)]);
+    const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging", connectTls });
+
+    const result = await deploy(invocation);
+
+    assert.equal(result.ok, true);
+    assert.equal(result.deployment.status, "DEPLOYMENT_STATUS_COMPLETED");
+    assert.equal(result.warnings.length, 1);
+    assert.equal(result.warnings[0].code, LOCAL_CERTIFICATE_WARNING_CODE);
+    assert.equal(result.warnings[0].host, CUSTOM_STAGING_HOST);
+    assert.equal(result.warnings[0].command, `devenv/setup-staging-host.sh ${CUSTOM_STAGING_HOST} ${SITE_ID}`);
+    assert.equal(certificateWarningLines(progress).length, 1);
+    assert.equal(connectTls.calls.length, 1);
+    if (routeOptions.stagingProbeError !== undefined) assert.equal(result.routeCheck, "unresolved");
+  });
+}
+
+test("deploy --staging on a covered host adds no warning", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
+  });
+  const server = await certificateServer(site, "covered");
+  const connectTls = loopbackConnect(server.port, { ca: certificates().authority });
+  const wire = api([stagingStatusRoute(), ...deployRoutes()]);
+  const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging", connectTls });
+
+  const result = await deploy(invocation);
+
+  assert.equal(result.warnings, undefined);
+  assert.equal(certificateWarningLines(progress).length, 0);
+  assert.equal(connectTls.calls.length, 1);
+});
+
+test("a configuration that is not the local stack makes no probe and no staging status request", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
+  });
+  await useProductionApi(workspace);
+  const connectTls = forbiddenConnect();
+  const deployWire = api([stagingStatusRoute(), ...deployRoutes()]);
+  const deployed = invoke(workspace, deployWire, { verb: "deploy", deployTarget: "staging", connectTls });
+
+  const deployResult = await deploy(deployed.invocation);
+
+  assert.equal(deployResult.warnings, undefined);
+  assert.equal(deployWire.matching("GET", STAGING_PREVIEW_STATUS).length, 0);
+  const statusWire = api(readyStatusRoutes());
+  const checked = invoke(workspace, statusWire, { verb: "status", connectTls });
+
+  const statusResult = await status(checked.invocation);
+
+  assert.equal(statusResult.warnings, undefined);
+  assert.deepEqual(connectTls.calls, []);
+});
+
+test("a staging host that is not a .test host makes no probe on the local stack", async (site) => {
+  const workspace = await fixture(site);
+  const connectTls = forbiddenConnect();
+  const wire = api(readyStatusRoutes("https://staging.example.com/"));
+  const { invocation } = invoke(workspace, wire, { verb: "status", connectTls });
+
+  const result = await status(invocation);
+
+  assert.equal(result.stagingHosting.ready, true);
+  assert.equal(result.warnings, undefined);
+  assert.deepEqual(connectTls.calls, []);
+});
+
+test("the local-certificate probe says nothing unless the handshake reports a hostname mismatch", async (site) => {
+  const stackOnly = await certificateServer(site, "stackOnly");
+  const silent = await startSilentServer();
+  site.after(() => silent.stop());
+  const refusedPort = await closedPort();
+  const probe = (connect, extra = {}) => localCertificateWarning({
+    apiBaseUrl: API_BASE_URL,
+    siteId: SITE_ID,
+    stagingUrl: `https://${CUSTOM_STAGING_HOST}/`,
+    connect,
+    ...extra,
+  });
+
+  // The control: the same server and trust, so only the cause of the failure differs below.
+  assert.equal((await probe(loopbackConnect(stackOnly.port, { ca: certificates().authority })))?.code, LOCAL_CERTIFICATE_WARNING_CODE);
+  // A certificate from an authority the machine does not trust is a different problem, not this warning.
+  assert.equal(await probe(loopbackConnect(stackOnly.port)), undefined);
+  assert.equal(await probe(loopbackConnect(refusedPort)), undefined);
+  assert.equal(await probe(loopbackConnect(silent.port), { timeoutMilliseconds: 50 }), undefined);
+  assert.equal(await probe(() => {
+    throw new Error("connect refused to start");
+  }), undefined);
+});
+
+test("only the local stack and a loopback API count as local", () => {
+  for (const local of ["https://app.taproot.test/api", "http://localhost:5000/api", "https://127.0.0.1/api", "http://[::1]:8080/api"]) {
+    assert.equal(isLocalStackApi(local), true, local);
+  }
+  for (const other of [PRODUCTION_API_BASE_URL, "https://app.taproot.test.example.com/api", "not a url", undefined]) {
+    assert.equal(isLocalStackApi(other), false, String(other));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Artwork library (TR01479)
+// ---------------------------------------------------------------------------
+
+const ARTWORK_SVG = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M1 1L4 8" fill="none" stroke="#8c4" stroke-width="3"/></svg>';
+const ARTWORK_PNG_ID = "11111111-1111-4111-8111-111111111111";
+const ARTWORK_WEBP_ID = "22222222-2222-4222-8222-222222222222";
+const ARTWORK_PNG_BYTES = Buffer.from("png bytes, only hashed");
+const ARTWORK_WEBP_BYTES = Buffer.from("webp bytes, only hashed");
+const ARTWORK_STYLES_FILE = "settings/taproot-styles.json";
+
+function artworkUpload(imageId, bytes, contentType) {
+  return { imageId, contentHash: contentHashOf(bytes), contentType };
+}
+
+/** The stored form of the SVG entry, as the site holds it after the CLI imports the file. */
+const ARTWORK_STORED_LIBRARY = Object.freeze({
+  ornament: {
+    svg: {
+      viewBox: "0 0 24 24",
+      paths: [{ d: "M1 1L4 8", fill: "none", stroke: "#8c4", strokeWidth: "3", strokeLinecap: "butt", strokeLinejoin: "miter", fillRule: "nonzero" }],
+    },
+  },
+});
+
+/** The artwork files, the upload records the CLI wrote for the two rasters, and a styles document that uses them. */
+function artworkFiles(style = {}, { uploaded = true } = {}) {
+  return {
+    [ARTWORK_STYLES_FILE]: themeWorkspace({ style })[ARTWORK_STYLES_FILE],
+    "artwork/ornament.svg": ARTWORK_SVG,
+    "artwork/paper.png": ARTWORK_PNG_BYTES,
+    "artwork/grain.webp": ARTWORK_WEBP_BYTES,
+    ".taproot-site-media.json": {
+      ...STUDIO_MEDIA_MANIFEST,
+      media: {
+        ...STUDIO_MEDIA_MANIFEST.media,
+        ...(uploaded
+          ? {
+            "artwork/paper.png": artworkUpload(ARTWORK_PNG_ID, ARTWORK_PNG_BYTES, "image/png"),
+            "artwork/grain.webp": artworkUpload(ARTWORK_WEBP_ID, ARTWORK_WEBP_BYTES, "image/webp"),
+          }
+          : {}),
+      },
+    },
+  };
+}
+
+/** A theme-only workspace: no pages, so a theme push needs nothing else. */
+const artworkWorkspace = (style, options) => ({ ...themeWorkspace(), ...artworkFiles(style, options) });
+
+const ARTWORK_FILES_LIBRARY = Object.freeze({
+  ornament: { file: "artwork/ornament.svg" },
+  paper: { file: "artwork/paper.png" },
+  grain: { file: "artwork/grain.webp" },
+});
+
+/** The site's side of an artwork run: the presentation it holds, with whatever styles it has saved. */
+function artworkSiteRoutes(styleSettings = {}) {
+  const footerSettings = themeWorkspace()["settings/site-publishing-preferences.json"].settings.footerSettings;
+  return [
+    { method: "GET", pattern: PRESENTATION, reply: () => presentationReply({ styleSettings, footerSettings }) },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call, { footerSettings }) },
+  ];
+}
+
+const artworkWrites = (wire) => wire.matching("POST", PRESENTATION).flatMap((call) => call.body.settings);
+
+test("theme push resolves workspace artwork files to the stored library in the one presentation save", async (site) => {
+  const workspace = await fixture(site, artworkWorkspace({
+    artworkLibrary: ARTWORK_FILES_LIBRARY,
+    cornerArtwork: { art: "ornament", fill: "--esp-color-border", opacity: 0.5 },
+    horizontalRuleArtwork: { art: "paper" },
+  }));
+  const wire = api(artworkSiteRoutes());
+
+  const result = await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+
+  assert.equal(result.applied, true);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
+  const sent = artworkWrites(wire);
+  const library = JSON.parse(sent.find((write) => write.setting === "artworkLibrary").value);
+  // The stored text is canonical, so entries come out in name order whatever order the workspace wrote them.
+  assert.deepEqual(Object.keys(library), ["grain", "ornament", "paper"]);
+  assert.equal(library.ornament.svg.paths[0].stroke, "#8c4");
+  assert.deepEqual(library.paper, { imageId: ARTWORK_PNG_ID });
+  assert.deepEqual(library.grain, { imageId: ARTWORK_WEBP_ID });
+  assert.deepEqual(JSON.parse(sent.find((write) => write.setting === "cornerArtwork").value), { art: "ornament", fill: "--esp-color-border", opacity: 0.5 });
+  assert.deepEqual(JSON.parse(sent.find((write) => write.setting === "horizontalRuleArtwork").value), { art: "paper" });
+  // A key the workspace leaves out is not sent, so the site keeps its value.
+  assert.equal(sent.some((write) => write.setting === "placeVerdictArtwork"), false);
+});
+
+test("theme push and pull round-trip the place review and decoration settings (TR01482)", async (site) => {
+  const publishingFile = "settings/site-publishing-preferences.json";
+  const decoration = {
+    horizontalRuleArrangement: "between-rules",
+    horizontalRuleArtworkSize: "0.5",
+    horizontalRuleLength: "8.5",
+    cornerArtworkInset: "-1.25",
+  };
+  const verdict = {
+    items: [{ art: "ornament", flip: "x" }, { art: "ornament", rotate: 30 }],
+    size: 2.5,
+  };
+  const placeReview = {
+    placeCardLayout: "split", placeVerdictPosition: "end", saveButtonAlignment: "end",
+    placeVerdictAlignment: "center", placeVerdictLabel: "hidden",
+  };
+  const draftStyle = {
+    ...decoration,
+    artworkLibrary: ARTWORK_STORED_LIBRARY,
+    cornerArtwork: { art: "ornament" },
+    horizontalRuleArtwork: { art: "ornament" },
+    placeVerdictArtwork: verdict,
+  };
+  const files = themeWorkspace({ style: draftStyle });
+  Object.assign(files[publishingFile].settings, placeReview);
+  const workspace = await fixture(site, files);
+  const baseline = themeWorkspace();
+  const styles = baseline[ARTWORK_STYLES_FILE].settings;
+  let revision = PRESENTATION_REVISION;
+  let savedStyle = {};
+  let savedPublishing = {};
+  const presentation = () => presentationReply({
+    revision,
+    styleSettings: { ...styles, ...savedStyle, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
+    publishing: { ...baseline[publishingFile].settings, ...savedPublishing },
+    brandSettings: baseline["settings/brand.json"].settings,
+    headerSettings: baseline["settings/site-header.json"].settings,
+    footerSettings: baseline[publishingFile].settings.footerSettings,
+  });
+  const settingValues = (settings, type, fields) => Object.fromEntries(
+    settings.filter(({ settingsType, setting }) => settingsType === type && Object.hasOwn(fields, setting))
+      .map(({ setting, value }) => [setting, value]),
+  );
+  const wire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: PRESENTATION, reply: presentation },
+    { method: "POST", pattern: PRESENTATION, reply: ({ body }) => {
+      assert.equal(body.expectedRevision, PRESENTATION_REVISION);
+      savedStyle = settingValues(body.settings, "SETTING_TYPE_TAPROOT_STYLES", draftStyle);
+      savedPublishing = settingValues(body.settings, "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES", placeReview);
+      revision = NEXT_PRESENTATION_REVISION;
+      return { applied: true, presentation: presentation() };
+    } },
+  ]);
+
+  const pushed = await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+  assert.equal(pushed.applied, true);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
+  for (const [name, value] of Object.entries(decoration)) assert.equal(savedStyle[name], value, name);
+  assert.deepEqual(JSON.parse(savedStyle.placeVerdictArtwork), verdict);
+  assert.deepEqual(savedPublishing, placeReview);
+
+  // Pull into a fresh workspace so the assertions can only read values returned by the site.
+  const pulled = await fixture(site);
+  await pull(invoke(pulled, wire, { verb: "pull" }).invocation);
+  const { settings: pulledStyle } = await readWorkspaceJson(pulled, ARTWORK_STYLES_FILE);
+  const { settings: pulledPublishing } = await readWorkspaceJson(pulled, publishingFile);
+  for (const [name, value] of Object.entries(decoration)) assert.equal(pulledStyle[name], value, name);
+  assert.deepEqual(pulledStyle.placeVerdictArtwork, verdict);
+  for (const [name, value] of Object.entries(placeReview)) assert.equal(pulledPublishing[name], value, name);
+});
+
+test("theme push compares the default divider arrangement without rewriting authored values (TR01482)", async (context) => {
+  const cases = [
+    { held: undefined, authored: "art", changed: false },
+    { held: "", authored: "art", changed: false },
+    { held: "art", authored: "", changed: false },
+    { held: "repeat", authored: undefined, changed: false },
+    { held: "repeat", authored: "", changed: true },
+  ];
+  for (const { held, authored, changed } of cases) {
+    await context.test(`site ${JSON.stringify(held)}, workspace ${JSON.stringify(authored)}`, async (site) => {
+      const publishingFile = "settings/site-publishing-preferences.json";
+      const source = themeWorkspace();
+      const styles = source[ARTWORK_STYLES_FILE].settings;
+      const publishing = source[publishingFile].settings;
+      const current = presentationReply({
+        styleSettings: {
+          ...styles,
+          lightTheme: encodeTheme(styles.lightTheme),
+          darkTheme: encodeTheme(styles.darkTheme),
+          ...(held === undefined ? {} : { horizontalRuleArrangement: held }),
+        },
+        brandSettings: source["settings/brand.json"].settings,
+        headerSettings: source["settings/site-header.json"].settings,
+        publishing,
+        footerSettings: publishing.footerSettings,
+      });
+      const wire = api([
+        { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+        { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+        { method: "GET", pattern: PRESENTATION, reply: current },
+        {
+          method: "POST",
+          pattern: PRESENTATION,
+          reply: () => ({
+            applied: changed,
+            presentation: changed
+              ? {
+                ...current,
+                revision: NEXT_PRESENTATION_REVISION,
+                styleSettings: { ...current.styleSettings, horizontalRuleArrangement: authored },
+              }
+              : current,
+          }),
+        },
+      ]);
+      const workspace = await fixture(site);
+      await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+      const document = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+      if (authored === undefined) delete document.settings.horizontalRuleArrangement;
+      else document.settings.horizontalRuleArrangement = authored;
+      await writeWorkspaceJson(workspace.workspaceDir, ARTWORK_STYLES_FILE, document);
+
+      const dry = await cliRun(workspace, ["theme", "push", "--dry-run"], wire);
+      assert.equal(dry.exitCode, 0, dry.stderr);
+      assert.equal(dry.result.changed, changed, JSON.stringify(dry.result.differences));
+      assert.deepEqual(
+        dry.result.differences.find(({ file }) => file === ARTWORK_STYLES_FILE).paths,
+        changed ? ["$.horizontalRuleArrangement"] : [],
+      );
+      assert.deepEqual(artworkWrites(wire), []);
+
+      const saved = await cliRun(workspace, ["theme", "push"], wire);
+      assert.equal(saved.exitCode, 0, saved.stderr);
+      assert.equal(saved.result.applied, changed);
+      assert.deepEqual(
+        artworkWrites(wire).filter(({ setting }) => setting === "horizontalRuleArrangement").map(({ value }) => value),
+        authored === undefined ? [] : [authored],
+      );
+    });
+  }
+});
+
+test("theme push sends nothing for an artwork field the workspace omits and an empty string to clear it", async (site) => {
+  const retained = { artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) };
+  const omitted = await fixture(site, artworkWorkspace());
+  const keeps = api(artworkSiteRoutes(retained));
+  await themePush(invoke(omitted, keeps, { verb: "theme push" }).invocation);
+  assert.equal(artworkWrites(keeps).some((write) => write.setting === "artworkLibrary"), false);
+
+  const cleared = await fixture(site, artworkWorkspace({ artworkLibrary: "", cornerArtwork: "" }));
+  const clears = api(artworkSiteRoutes({ ...retained, cornerArtwork: JSON.stringify({ art: "ornament" }) }));
+  const result = await themePush(invoke(cleared, clears, { verb: "theme push" }).invocation);
+  assert.equal(result.applied, true);
+  assert.equal(artworkWrites(clears).find((write) => write.setting === "artworkLibrary")?.value, "");
+  assert.equal(artworkWrites(clears).find((write) => write.setting === "cornerArtwork")?.value, "");
+});
+
+test("theme push refuses an unknown artwork name before any save and accepts a name the site's library holds", async (site) => {
+  const unknown = await fixture(site, artworkWorkspace({ cornerArtwork: { art: "missing" } }));
+  const refused = api(artworkSiteRoutes());
+  await assert.rejects(
+    themePush(invoke(unknown, refused, { verb: "theme push" }).invocation),
+    (error) => error.code === "theme.artwork_unknown" && error.field === "taproot-styles.cornerArtwork",
+  );
+  assert.deepEqual(writes(refused), []);
+
+  // The site already holds the entry, so the workspace need not repeat the library.
+  const retained = await fixture(site, artworkWorkspace({ cornerArtwork: { art: "ornament" } }));
+  const accepted = api(artworkSiteRoutes({ artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) }));
+  const result = await themePush(invoke(retained, accepted, { verb: "theme push" }).invocation);
+  assert.equal(result.applied, true);
+  assert.equal(artworkWrites(accepted).some((write) => write.setting === "artworkLibrary"), false);
+});
+
+test("theme push --dry-run catches a library replacement that breaks a use the workspace does not send", async (site) => {
+  const workspace = await fixture(site, artworkWorkspace({ artworkLibrary: { other: { file: "artwork/ornament.svg" } } }));
+  const wire = api(artworkSiteRoutes({
+    artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY),
+    cornerArtwork: JSON.stringify({ art: "ornament" }),
+  }));
+
+  await assert.rejects(
+    themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation),
+    (error) => error.code === "theme.artwork_unknown" && error.field === "taproot-styles.cornerArtwork",
+  );
+  assert.deepEqual(writes(wire), []);
+});
+
+test("theme push saves page layers as canonical text, warns about an overlap and still saves", async (site) => {
+  const workspace = await fixture(site, artworkWorkspace({
+    artworkLibrary: ARTWORK_FILES_LIBRARY,
+    pageArtwork: {
+      depths: { back: { opacity: 0.4, blur: 0.5 } },
+      items: [{ width: 12, anchor: "left", art: "ornament", x: 1, showFrom: 60 }],
+    },
+  }));
+  const wire = api(artworkSiteRoutes());
+  const { invocation, progress } = invoke(workspace, wire, { verb: "theme push" });
+
+  const result = await themePush(invocation);
+
+  assert.equal(result.applied, true);
+  const sent = artworkWrites(wire).find((write) => write.setting === "pageArtwork");
+  assert.equal(
+    sent.value,
+    '{"depths":{"back":{"opacity":0.4,"blur":0.5}},"items":[{"art":"ornament","anchor":"left","x":1,"width":12,"showFrom":60}]}',
+  );
+  assert.equal(progress.filter((line) => line.includes("Warning (appearance.page_artwork_overlaps_content)")).length, 1);
+});
+
+test("theme push refuses a page layer whose art the library lacks, naming the item, and clears with an empty list", async (site) => {
+  const unknown = await fixture(site, artworkWorkspace({ pageArtwork: { items: [{ art: "missing", anchor: "left", width: 8 }] } }));
+  const refused = api(artworkSiteRoutes());
+  await assert.rejects(
+    themePush(invoke(unknown, refused, { verb: "theme push" }).invocation),
+    (error) => error.code === "theme.artwork_unknown" && error.field === "taproot-styles.pageArtwork.items[0]",
+  );
+  assert.deepEqual(writes(refused), []);
+
+  const cleared = await fixture(site, artworkWorkspace({ pageArtwork: { depths: { back: { blur: 0.5 } }, items: [] } }));
+  const clears = api(artworkSiteRoutes({
+    artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY),
+    pageArtwork: JSON.stringify({ items: [{ art: "ornament", anchor: "left", width: 8 }] }),
+  }));
+  const result = await themePush(invoke(cleared, clears, { verb: "theme push" }).invocation);
+  assert.equal(result.applied, true);
+  assert.equal(artworkWrites(clears).find((write) => write.setting === "pageArtwork")?.value, "");
+});
+
+test("validate and theme push refuse duplicate artwork properties in both workspace forms", async (site) => {
+  async function assertRefused(workspace, code, field) {
+    const checked = await cliRun(workspace, ["validate"]);
+    assert.equal(checked.exitCode, 1);
+    assert.equal(checked.result.error.code, code);
+    assert.equal(checked.result.error.field, field);
+
+    const wire = api(artworkSiteRoutes());
+    const pushed = await cliRun(workspace, ["theme", "push"], wire);
+    assert.equal(pushed.exitCode, 1);
+    assert.equal(pushed.result.error.code, code);
+    assert.equal(pushed.result.error.field, field);
+    assert.deepEqual(wire.calls, []);
+  }
+
+  await site.test("a second settings block would replace valid artwork with a clear", async (context) => {
+    const workspace = await fixture(context, artworkWorkspace({
+      artworkLibrary: ARTWORK_STORED_LIBRARY,
+      pageArtwork: { items: [{ art: "ornament", anchor: "left", width: 8 }] },
+    }));
+    const document = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+    const replacement = { ...document.settings, pageArtwork: { items: [] } };
+    await writeFile(
+      workspacePath(workspace, ARTWORK_STYLES_FILE),
+      `${JSON.stringify(document).slice(0, -1)},"settings":${JSON.stringify(replacement)}}`,
+    );
+
+    await assertRefused(workspace, "theme.settings_invalid", "taproot-styles.settings");
+  });
+
+  const ornament = JSON.stringify(ARTWORK_STORED_LIBRARY.ornament);
+  const repeated = {
+    artworkLibrary: `{"ornament":{"imageId":"${ARTWORK_PNG_ID}"},"ornament":${ornament}}`,
+    cornerArtwork: '{"art":"missing","art":"ornament"}',
+    horizontalRuleArtwork: '{"art":"ornament","opacity":0.4,"opacity":0.5}',
+    placeVerdictArtwork: '{"items":[{"art":"ornament"}],"size":2,"size":3}',
+    pageArtwork: '{"items":[{"art":"ornament","anchor":"left","width":8}],"items":[]}',
+    footerArtwork: '[{"art":"ornament","height":{"wide":2,"wide":3}}]',
+  };
+  const placeholder = "ARTWORK_PLACEHOLDER";
+  for (const [setting, value] of Object.entries(repeated)) {
+    for (const serialized of [false, true]) {
+      await site.test(`${setting} is ${serialized ? "serialized" : "inline"}`, async (context) => {
+        const workspace = await fixture(context, artworkWorkspace({
+          artworkLibrary: ARTWORK_STORED_LIBRARY,
+          [setting]: serialized ? value : placeholder,
+        }));
+        if (!serialized) {
+          const document = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+          await writeFile(
+            workspacePath(workspace, ARTWORK_STYLES_FILE),
+            JSON.stringify(document).replace(JSON.stringify(placeholder), value),
+          );
+        }
+
+        await assertRefused(workspace, "theme.artwork_invalid", `taproot-styles.${setting}`);
+      });
+    }
+  }
+});
+
+test("validate and theme push refuse duplicate place taxonomy keys in both workspace forms", async (site) => {
+  const file = "settings/site-publishing-preferences.json";
+  const invalid = '{"restaurant":{"hideCategory":false,"hideCategory":true}}';
+  for (const serialized of [false, true]) {
+    await site.test(serialized ? "serialized value" : "workspace object", async (context) => {
+      const workspace = await fixture(context, artworkWorkspace({}));
+      const document = await readWorkspaceJson(workspace, file);
+      const placeholder = "PLACE_TAXONOMY_PLACEHOLDER";
+      document.settings.placeTaxonomy = serialized ? invalid : placeholder;
+      const source = JSON.stringify(document);
+      await writeFile(workspacePath(workspace, file), serialized ? source : source.replace(JSON.stringify(placeholder), invalid));
+      const wire = api(artworkSiteRoutes());
+      for (const args of [["validate"], ["theme", "push"]]) {
+        const result = await cliRun(workspace, args, wire);
+        assert.equal(result.exitCode, 1);
+        assert.equal(result.result.error.code, "theme.setting_invalid");
+        assert.equal(result.result.error.field, "site-publishing-preferences.placeTaxonomy");
+      }
+      assert.deepEqual(wire.calls, []);
+    });
+  }
+});
+
+test("theme push reads a retained raster's size from the site when the workspace omits the library", async (site) => {
+  const workspace = await fixture(site, artworkWorkspace({
+    pageArtwork: { items: [{ art: "paper", anchor: "left", x: 1, width: 12, rotate: 90, showFrom: 95 }] },
+  }));
+  const library = JSON.stringify({ paper: { imageId: ARTWORK_PNG_ID } });
+  const sized = api(artworkSiteRoutes({
+    artworkLibrary: library,
+    artworkLibraryImages: [{ imageId: ARTWORK_PNG_ID, width: 400, height: 200, responsiveUrls: [] }],
+  }));
+  const withSize = invoke(workspace, sized, { verb: "theme push", dryRun: true });
+  await themePush(withSize.invocation);
+  assert.equal(withSize.progress.some((line) => line.includes("page_artwork_overlaps_content")), false);
+
+  const unsized = api(artworkSiteRoutes({ artworkLibrary: library }));
+  const withoutSize = invoke(workspace, unsized, { verb: "theme push", dryRun: true });
+  await themePush(withoutSize.invocation);
+  assert.equal(withoutSize.progress.some((line) => line.includes("page_artwork_overlaps_content")), true);
+});
+
+test("theme push names a raster that was never uploaded, or changed after its upload", async (site) => {
+  const library = { paper: { file: "artwork/paper.png" } };
+  const missing = await fixture(site, artworkWorkspace({ artworkLibrary: library }, { uploaded: false }));
+  const wire = api(artworkSiteRoutes());
+  await assert.rejects(
+    themePush(invoke(missing, wire, { verb: "theme push" }).invocation),
+    (error) => error.code === "theme.artwork_file_not_uploaded" && error.field === "taproot-styles.artworkLibrary.paper",
+  );
+
+  const changed = await fixture(site, { ...artworkWorkspace({ artworkLibrary: library }), "artwork/paper.png": Buffer.from("edited since the upload") });
+  await assert.rejects(
+    themePush(invoke(changed, wire, { verb: "theme push" }).invocation),
+    (error) => error.code === "theme.artwork_file_not_uploaded",
+  );
+  assert.deepEqual(writes(wire), []);
+});
+
+test("plan reports an unknown artwork name as a presentation problem and still finishes the report", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: artworkFiles({ placeVerdictArtwork: { items: [{ art: "missing" }], size: 2 } }) }));
+  const wire = api([...artworkSiteRoutes(), ...siteRoutes()]);
+
+  const planned = await cliRun(workspace, ["plan"], wire);
+
+  assert.equal(planned.result.ready, false, planned.stderr);
+  assert.ok(
+    planned.result.problems.some((problem) => problem.code === "theme.artwork_unknown" && problem.field === "taproot-styles.placeVerdictArtwork"),
+    JSON.stringify(planned.result.problems),
+  );
+  assert.deepEqual(writes(wire), []);
+
+  const retained = api([
+    ...artworkSiteRoutes({ artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) }),
+    ...siteRoutes(),
+  ]);
+  const clean = await fixture(site, wholeWorkspace({ uploaded: true, files: artworkFiles({ placeVerdictArtwork: { items: [{ art: "ornament" }], size: 2 } }) }));
+  const passed = await cliRun(clean, ["plan"], retained);
+  assert.equal(passed.result.problems.some((problem) => problem.code === "theme.artwork_unknown"), false, JSON.stringify(passed.result.problems));
+});
+
+test("plan refuses a library image the site holds as a JPEG before apply writes anything", async (site) => {
+  const jpegId = "33333333-3333-4333-8333-333333333333";
+  const jpegBytes = Buffer.from("jpeg bytes, only hashed");
+  const siteImage = (imageId, imageType) => ({
+    image: { imageId, imageType, uploadedName: "art", width: 100, height: 100 },
+    processingState: "IMAGE_PROCESSING_STATE_COMPLETE",
+  });
+  const planned = async (jpegType, stringForm = false) => {
+    const library = { paper: { imageId: ARTWORK_PNG_ID }, photo: { imageId: jpegId } };
+    const files = artworkFiles({
+      artworkLibrary: stringForm ? JSON.stringify(library) : library,
+    });
+    // The id is known to the workspace (recorded by media upload), so only the site's own record can refuse it.
+    // The serialized form names the image only through the pull manifest, as a pulled-but-not-downloaded entry does.
+    if (stringForm) files[".taproot-site-manifest.json"] = { ...wholeWorkspace()[".taproot-site-manifest.json"], appearance: { imageIds: [ARTWORK_PNG_ID, jpegId] } };
+    else files[".taproot-site-media.json"].media["artwork/photo.jpg"] = artworkUpload(jpegId, jpegBytes, "image/jpeg");
+    const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files }));
+    // The first matching route answers, so the site's own image record goes ahead of the stock one.
+    const wire = api([
+      {
+        method: "GET",
+        pattern: SITE_IMAGES,
+        // Only the ids the plan asks for come back, so an id the plan never looks up stays unread.
+        reply: (call) => {
+          const asked = new Set(call.query.getAll("imageIds"));
+          const images = [siteImage(ARTWORK_PNG_ID, "IMAGE_TYPE_PNG"), siteImage(jpegId, jpegType)].filter(entry => asked.has(entry.image.imageId));
+          return { images, nextPageToken: "", totalImages: images.length, processingImages: 0 };
+        },
+      },
+      ...artworkSiteRoutes(),
+      ...siteRoutes(),
+    ]);
+    return { result: (await cliRun(workspace, ["plan"], wire)).result, wire };
+  };
+
+  const refused = await planned("IMAGE_TYPE_JPEG");
+  assert.equal(refused.result.ready, false);
+  const problem = refused.result.problems.find((entry) => entry.code === "theme.artwork_file_invalid");
+  assert.ok(problem, JSON.stringify(refused.result.problems));
+  assert.equal(problem.field, "taproot-styles.artworkLibrary");
+  assert.ok(problem.message.includes(jpegId));
+  assert.deepEqual(writes(refused.wire), []);
+
+  const accepted = await planned("IMAGE_TYPE_WEBP");
+  assert.equal(accepted.result.problems.some((entry) => entry.code === "theme.artwork_file_invalid"), false, JSON.stringify(accepted.result.problems));
+
+  // The serialized library form is checked the same way.
+  const serialized = await planned("IMAGE_TYPE_JPEG", true);
+  assert.equal(serialized.result.ready, false);
+  assert.ok(
+    serialized.result.problems.some((entry) => entry.code === "theme.artwork_file_invalid" && entry.message.includes(jpegId)),
+    JSON.stringify(serialized.result.problems),
+  );
+});
+
+test("plan refuses a library image that is a processed PNG but not a library image, such as a video poster", async (site) => {
+  const posterId = "44444444-4444-4444-8444-444444444444";
+  const files = artworkFiles({ artworkLibrary: { paper: { imageId: ARTWORK_PNG_ID }, poster: { imageId: posterId } } });
+  files[".taproot-site-media.json"].media["artwork/poster.png"] = artworkUpload(posterId, Buffer.from("poster bytes, only hashed"), "image/png");
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files }));
+  const siteImage = (imageId) => ({
+    image: { imageId, imageType: "IMAGE_TYPE_PNG", uploadedName: "art", width: 100, height: 100 },
+    processingState: "IMAGE_PROCESSING_STATE_COMPLETE",
+  });
+  // The server answers every purpose by default and leaves the poster out when asked for the library only.
+  const wire = api([
+    {
+      method: "GET",
+      pattern: SITE_IMAGES,
+      reply: (call) => {
+        const library = call.query.get("libraryOnly") === "true";
+        return {
+          images: call.query.getAll("imageIds")
+            .filter((id) => id === ARTWORK_PNG_ID || (id === posterId && !library))
+            .map(siteImage),
+          nextPageToken: "",
+          totalImages: 2,
+          processingImages: 0,
+        };
+      },
+    },
+    ...artworkSiteRoutes(),
+    ...siteRoutes(),
+  ]);
+
+  const { result } = await cliRun(workspace, ["plan"], wire);
+
+  assert.equal(result.ready, false);
+  const refusals = result.problems.filter((entry) => entry.code === "theme.artwork_file_invalid");
+  assert.equal(refusals.length, 1, JSON.stringify(result.problems));
+  assert.ok(refusals[0].message.includes(posterId));
+  assert.deepEqual(writes(wire), []);
+});
+
+test("validate judges artwork against the workspace's own library while plan leaves the site's library to the comparison", async (site) => {
+  const withoutLibrary = await fixture(site, wholeWorkspace({ uploaded: true, files: artworkFiles({ cornerArtwork: { art: "ornament" } }) }));
+  const strict = await cliRun(withoutLibrary, ["validate"]);
+  assert.notEqual(strict.exitCode, 0);
+  assert.ok(
+    JSON.stringify(strict.result).includes("theme.artwork_unknown") && JSON.stringify(strict.result).includes("cornerArtwork"),
+    JSON.stringify(strict.result),
+  );
+
+  const withLibrary = await fixture(site, wholeWorkspace({ uploaded: true, files: artworkFiles({
+    artworkLibrary: { ornament: { file: "artwork/ornament.svg" } },
+    cornerArtwork: { art: "ornament" },
+  }) }));
+  const passed = await cliRun(withLibrary, ["validate"]);
+  assert.equal(passed.exitCode, 0, JSON.stringify(passed.result));
+});
+
+/** The stubbed site a pull reads: no pages, and a presentation whose styles hold the given stored artwork. */
+function artworkPullSite(storedLibrary, cornerArtwork = { art: "ornament" }, styleOverrides = {}) {
+  const source = themeWorkspace();
+  const styles = source[ARTWORK_STYLES_FILE].settings;
+  return api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    {
+      method: "GET",
+      pattern: PRESENTATION,
+      reply: presentationReply({
+        styleSettings: {
+          ...styles,
+          lightTheme: encodeTheme(styles.lightTheme),
+          darkTheme: encodeTheme(styles.darkTheme),
+          artworkLibrary: JSON.stringify(storedLibrary),
+          cornerArtwork: JSON.stringify(cornerArtwork),
+          ...styleOverrides,
+        },
+        brandSettings: source["settings/brand.json"].settings,
+        headerSettings: source["settings/site-header.json"].settings,
+        publishing: source["settings/site-publishing-preferences.json"].settings,
+        footerSettings: source["settings/site-publishing-preferences.json"].settings.footerSettings,
+      }),
+    },
+  ]);
+}
+
+test("pull writes a raster library entry as a file only when the local file matches its upload", async (site) => {
+  const stored = {
+    ornament: { svg: { viewBox: "0 0 24 24", paths: [{ d: "M1 1L4 8", fill: "none", stroke: "#8c4", strokeWidth: "3", strokeLinecap: "butt", strokeLinejoin: "miter", fillRule: "nonzero" }] } },
+    paper: { imageId: ARTWORK_PNG_ID },
+    grain: { imageId: ARTWORK_WEBP_ID },
+  };
+  const workspace = await fixture(site, {
+    "artwork/paper.png": ARTWORK_PNG_BYTES,
+    // The WebP on disk is not what was uploaded, so the pull cannot name the file.
+    "artwork/grain.webp": Buffer.from("different bytes"),
+    ".taproot-site-media.json": {
+      mediaManifestVersion: 2,
+      siteId: SITE_ID,
+      media: {
+        "artwork/paper.png": artworkUpload(ARTWORK_PNG_ID, ARTWORK_PNG_BYTES, "image/png"),
+        "artwork/grain.webp": artworkUpload(ARTWORK_WEBP_ID, ARTWORK_WEBP_BYTES, "image/webp"),
+      },
+    },
+  });
+  const wire = artworkPullSite(stored);
+
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+
+  const { settings } = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+  assert.equal(settings.artworkLibrary.ornament.svg.paths[0].stroke, "#8c4");
+  assert.deepEqual(settings.artworkLibrary.paper, { file: "artwork/paper.png" });
+  assert.deepEqual(settings.artworkLibrary.grain, { imageId: ARTWORK_WEBP_ID });
+  assert.deepEqual(settings.cornerArtwork, { art: "ornament" });
+  // The manifest records the raster ids the site holds, whichever form the file takes.
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  assert.ok(JSON.stringify(manifest.appearance).includes(ARTWORK_PNG_ID));
+  assert.ok(JSON.stringify(manifest.appearance).includes(ARTWORK_WEBP_ID));
+});
+
+test("offline validate uses a pulled raster's dimensions for a rotated page layer without a local upload", async (site) => {
+  const pageArtwork = {
+    items: [{ art: "paper", anchor: "left", x: 1, width: 12, rotate: 90, showFrom: 95 }],
+  };
+  const width = 400;
+  const height = 200;
+  const dimensions = { imageId: ARTWORK_PNG_ID, width, height, responsiveUrls: [] };
+  for (const artworkLibraryImages of [[dimensions], []]) {
+    const workspace = await fixture(site, {
+      ".taproot-site-media.json": { mediaManifestVersion: 2, siteId: SITE_ID, media: {} },
+    });
+    const wire = artworkPullSite({ paper: { imageId: ARTWORK_PNG_ID } }, { art: "paper" }, {
+      pageArtwork: JSON.stringify(pageArtwork),
+      artworkLibraryImages,
+    });
+    await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+
+    const { settings } = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+    const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+    const hasDimensions = artworkLibraryImages.length > 0;
+    assert.deepEqual(settings.artworkLibrary.paper, { imageId: ARTWORK_PNG_ID });
+    assert.deepEqual(settings.pageArtwork, pageArtwork);
+    assert.deepEqual(manifest.appearance.artworkImages, hasDimensions ? { [ARTWORK_PNG_ID]: { width, height } } : undefined);
+
+    const validated = await cliRun(workspace, ["validate"]);
+    assert.equal(validated.exitCode, 0, validated.stderr);
+    // The rotated 2:1 drawing clears the well at a 95 rem viewport. The square fallback overlaps.
+    assert.equal(validated.stderr.includes("appearance.page_artwork_overlaps_content"), !hasDimensions);
+  }
+});
+
+const RETIRED_CORNER = Object.freeze({
+  viewBox: "0 0 24 24",
+  paths: [{ d: "M1 1L4 8", fill: "none", stroke: "#8c4", strokeWidth: "3", strokeLinecap: "butt", strokeLinejoin: "miter", fillRule: "nonzero" }],
+});
+
+test("pull keeps a stored retired corner value as stored and validate then names the new form", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-media.json": { mediaManifestVersion: 2, siteId: SITE_ID, media: {} },
+  });
+
+  await pull(invoke(workspace, artworkPullSite({ paper: { imageId: ARTWORK_PNG_ID } }, RETIRED_CORNER), { verb: "pull" }).invocation);
+
+  const { settings } = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+  assert.deepEqual(settings.cornerArtwork, RETIRED_CORNER);
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.notEqual(validated.exitCode, 0);
+  assert.deepEqual(validated.result.error, { code: "theme.artwork_invalid", field: "taproot-styles.cornerArtwork" });
+  assert.ok(validated.stderr.includes("artworkLibrary"), validated.stderr);
+});
+
+test("theme push moves a site off a retired stored value in one save, and reports one it leaves alone", async (site) => {
+  const stored = { artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY), cornerArtwork: JSON.stringify(RETIRED_CORNER) };
+  const replaced = await fixture(site, artworkWorkspace({
+    artworkLibrary: ARTWORK_FILES_LIBRARY,
+    cornerArtwork: { art: "ornament" },
+  }));
+  const wire = api(artworkSiteRoutes(stored));
+
+  const result = await themePush(invoke(replaced, wire, { verb: "theme push" }).invocation);
+
+  assert.equal(result.applied, true);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
+  assert.deepEqual(JSON.parse(artworkWrites(wire).find((write) => write.setting === "cornerArtwork").value), { art: "ornament" });
+
+  // A slot the push clears is replaced as well.
+  const cleared = await fixture(site, artworkWorkspace({ artworkLibrary: ARTWORK_FILES_LIBRARY, cornerArtwork: "" }));
+  const clearing = api(artworkSiteRoutes(stored));
+  assert.equal((await themePush(invoke(cleared, clearing, { verb: "theme push" }).invocation)).applied, true);
+
+  // A retired value the workspace leaves out stays on the site, so the push reports it and writes nothing.
+  const omitted = await fixture(site, artworkWorkspace({ artworkLibrary: ARTWORK_FILES_LIBRARY }));
+  const refusing = api(artworkSiteRoutes(stored));
+  await assert.rejects(
+    themePush(invoke(omitted, refusing, { verb: "theme push" }).invocation),
+    (error) => error.code === "theme.artwork_invalid" && error.field === "taproot-styles.cornerArtwork",
+  );
+  assert.deepEqual(writes(refusing), []);
+});
+
+// Footer artwork (TR01481): the layers ride the same presentation save as the other artwork slots.
+const FOOTER_LAYERS = Object.freeze([
+  // Written in the canonical key order, so the text the push sends is the text here.
+  { art: "ornament", fill: "--esp-color-border", height: { wide: 6, compact: 3 } },
+  { art: "paper", height: { wide: 4 }, align: "end", repeat: "none" },
+]);
+const FOOTER_LAYERS_TEXT = JSON.stringify(FOOTER_LAYERS);
+
+/** An artwork workspace whose footer is on or off, since the inert-artwork note depends on it. */
+const footerArtworkWorkspace = (style, { footerEnabled = true } = {}) => ({
+  ...themeWorkspace({ footerSettings: { enabled: footerEnabled } }),
+  ...artworkFiles({ artworkLibrary: ARTWORK_FILES_LIBRARY, ...style }),
+});
+
+const footerArtworkWrites = (wire) => artworkWrites(wire).filter((write) => write.setting === "footerArtwork");
+
+test("theme push sends footerArtwork as canonical text and pull returns the same layers", async (site) => {
+  const workspace = await fixture(site, footerArtworkWorkspace({ footerArtwork: FOOTER_LAYERS }));
+  const wire = api(artworkSiteRoutes());
+
+  assert.equal((await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation)).applied, true);
+
+  const sent = footerArtworkWrites(wire);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].value, FOOTER_LAYERS_TEXT);
+
+  const pulled = await fixture(site, {});
+  const pullWire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    ...artworkSiteRoutes({ artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY), footerArtwork: FOOTER_LAYERS_TEXT }),
+  ]);
+  await pull(invoke(pulled, pullWire, { verb: "pull" }).invocation);
+  const styles = await readWorkspaceJson(pulled, "settings/taproot-styles.json");
+  assert.deepEqual(styles.settings.footerArtwork, FOOTER_LAYERS);
+});
+
+test("pull writes an empty footerArtwork array whether the site returns an empty string, null or nothing", async (site) => {
+  for (const footerArtwork of ["", null, undefined]) {
+    const workspace = await fixture(site, {});
+    const wire = api([
+      { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+      { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+      ...artworkSiteRoutes(footerArtwork === undefined ? {} : { footerArtwork }),
+    ]);
+    await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+    const styles = await readWorkspaceJson(workspace, "settings/taproot-styles.json");
+    assert.deepEqual(styles.settings.footerArtwork, [], String(footerArtwork));
+  }
+});
+
+test("theme push keeps an empty footerArtwork off the request unless it clears saved layers", async (site) => {
+  // The site holds none, so an older server is never sent the field.
+  const idle = await fixture(site, footerArtworkWorkspace({ footerArtwork: [] }));
+  const none = api(artworkSiteRoutes());
+  const idleResult = await themePush(invoke(idle, none, { verb: "theme push" }).invocation);
+  assert.equal(idleResult.applied, true);
+  assert.deepEqual(footerArtworkWrites(none), []);
+  assert.ok(!idleResult.written.items.includes("SETTING_TYPE_TAPROOT_STYLES.footerArtwork"));
+
+  // An omitted key leaves the site's layers alone.
+  const omitted = await fixture(site, footerArtworkWorkspace({}));
+  const keeps = api(artworkSiteRoutes({ footerArtwork: FOOTER_LAYERS_TEXT, artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) }));
+  await themePush(invoke(omitted, keeps, { verb: "theme push" }).invocation);
+  assert.deepEqual(footerArtworkWrites(keeps), []);
+
+  // An explicit [] clears them, and "" does too.
+  for (const cleared of [[], ""]) {
+    const workspace = await fixture(site, footerArtworkWorkspace({ footerArtwork: cleared }));
+    const clears = api(artworkSiteRoutes({ footerArtwork: FOOTER_LAYERS_TEXT, artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) }));
+    await themePush(invoke(workspace, clears, { verb: "theme push" }).invocation);
+    assert.deepEqual(footerArtworkWrites(clears).map((write) => write.value), [""]);
+  }
+});
+
+test("theme push refuses null footerArtwork before clearing saved layers", async (site) => {
+  const workspace = await fixture(site, footerArtworkWorkspace({ footerArtwork: null }));
+  const wire = api(artworkSiteRoutes({
+    footerArtwork: FOOTER_LAYERS_TEXT,
+    artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY),
+  }));
+
+  await assert.rejects(
+    themePush(invoke(workspace, wire, { verb: "theme push" }).invocation),
+    (error) => error.code === "theme.artwork_invalid" && error.field === "taproot-styles.footerArtwork",
+  );
+  assert.deepEqual(wire.calls, []);
+});
+
+test("a lost-response retry of a footerArtwork clear still matches the pending save", async (site) => {
+  const held = { footerArtwork: FOOTER_LAYERS_TEXT, artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) };
+  const workspace = await fixture(site, footerArtworkWorkspace({ footerArtwork: [] }));
+  const lost = api([
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply({ styleSettings: held }) },
+    { method: "POST", pattern: PRESENTATION, reply: () => { throw new Error("socket hang up"); } },
+  ]);
+  await assert.rejects(
+    themePush(invoke(workspace, lost, { verb: "theme push" }).invocation),
+    (error) => error?.code === "transport.mutation_ambiguous",
+  );
+  // The transport may retry the request; every attempt carries the clear.
+  assert.ok(footerArtworkWrites(lost).length > 0);
+  assert.ok(footerArtworkWrites(lost).every((write) => write.value === ""));
+
+  // The save committed, so the site now holds none: the retry must still send the same request.
+  const retry = api([
+    {
+      method: "GET",
+      pattern: PRESENTATION,
+      reply: presentationReply({
+        revision: NEXT_PRESENTATION_REVISION,
+        styleSettings: { artworkLibrary: held.artworkLibrary, footerArtwork: "" },
+      }),
+    },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call, { applied: false }) },
+  ]);
+  const { invocation, progress } = invoke(workspace, retry, { verb: "theme push" });
+  const result = await themePush(invocation);
+
+  assert.equal(result.ok, true);
+  assert.ok(progress.some((line) => line.includes("Replaying the presentation save")));
+  assert.ok(footerArtworkWrites(retry).length > 0);
+  assert.ok(footerArtworkWrites(retry).every((write) => write.value === ""));
+});
+
+test("theme push refuses footerArtwork layers by index before any save", async (site) => {
+  const cases = [
+    [[...FOOTER_LAYERS, ...FOOTER_LAYERS, FOOTER_LAYERS[0]], "taproot-styles.footerArtwork", "theme.artwork_invalid"],
+    [[{ art: "ornament", height: { wide: 0 } }], "taproot-styles.footerArtwork[0]", "theme.artwork_invalid"],
+    [[{ art: "ornament", height: { wide: 21 } }], "taproot-styles.footerArtwork[0]", "theme.artwork_invalid"],
+    [[FOOTER_LAYERS[0], { art: "ornament", height: { wide: 3 }, align: "middle" }], "taproot-styles.footerArtwork[1]", "theme.artwork_invalid"],
+    [[{ art: "ornament", height: { wide: 3 }, repeat: "y" }], "taproot-styles.footerArtwork[0]", "theme.artwork_invalid"],
+    [[{ art: "ornament", height: { wide: 3 }, fill: "#ff0000" }], "taproot-styles.footerArtwork[0]", "theme.artwork_invalid"],
+    [[FOOTER_LAYERS[0], { art: "missing", height: { wide: 3 } }], "taproot-styles.footerArtwork[1].art", "theme.artwork_unknown"],
+    [[{ art: "ornament", height: { wide: 3 }, context: "nowhere" }], "taproot-styles.footerArtwork[0].context", "settings.context_unknown"],
+  ];
+  for (const [footerArtwork, field, code] of cases) {
+    const workspace = await fixture(site, footerArtworkWorkspace({ footerArtwork }));
+    const wire = api(artworkSiteRoutes());
+    await assert.rejects(
+      themePush(invoke(workspace, wire, { verb: "theme push" }).invocation),
+      (error) => {
+        // The field names the layer, and the part of it that failed when the validator can say which.
+        assert.equal(error.code, code, `${JSON.stringify(footerArtwork)}: ${error.message}`);
+        assert.ok(error.field === field || error.field.startsWith(`${field}.`), `${error.field}: ${error.message}`);
+        return true;
+      },
+    );
+    assert.deepEqual(writes(wire), []);
+  }
+});
+
+test("theme push --dry-run names footerArtwork art that a library replacement would break", async (site) => {
+  const workspace = await fixture(site, footerArtworkWorkspace({ artworkLibrary: { other: { file: "artwork/ornament.svg" } } }));
+  const wire = api(artworkSiteRoutes({
+    artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY),
+    footerArtwork: JSON.stringify([{ art: "ornament", height: { wide: 3 } }]),
+  }));
+  await assert.rejects(
+    themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation),
+    (error) => error.code === "theme.artwork_unknown" && error.field === "taproot-styles.footerArtwork[0].art",
+  );
+  assert.deepEqual(writes(wire), []);
+});
+
+test("theme push warns, without blocking, when footerArtwork sits above a disabled footer", async (site) => {
+  const warning = /appearance\.footer_artwork_inert.*footerArtwork/u;
+  const enabledFooter = { enabled: true };
+  const disabledFooter = { enabled: false };
+  const routes = (footerSettings, styleSettings) => [
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply({ footerSettings, styleSettings }) },
+    {
+      method: "POST",
+      pattern: PRESENTATION,
+      reply: (call) => ({
+        applied: true,
+        presentation: presentationReply({
+          revision: NEXT_PRESENTATION_REVISION,
+          styleSettings,
+          footerSettings: { ...footerSettings, context: call.body.footerContext, logoVariant: call.body.footerLogoVariant },
+        }),
+      }),
+    },
+  ];
+
+  // A live push judges the saved presentation in the response.
+  const off = await fixture(site, footerArtworkWorkspace({ footerArtwork: FOOTER_LAYERS }, { footerEnabled: false }));
+  const offRun = invoke(off, api(routes(disabledFooter, { footerArtwork: FOOTER_LAYERS_TEXT })), { verb: "theme push" });
+  assert.equal((await themePush(offRun.invocation)).applied, true);
+  assert.equal(offRun.progress.filter((line) => warning.test(line)).length, 1);
+
+  const on = await fixture(site, footerArtworkWorkspace({ footerArtwork: FOOTER_LAYERS }));
+  const onRun = invoke(on, api(routes(enabledFooter, { footerArtwork: FOOTER_LAYERS_TEXT })), { verb: "theme push" });
+  await themePush(onRun.invocation);
+  assert.equal(onRun.progress.some((line) => warning.test(line)), false);
+
+  // A dry run judges the effective value: an explicit [] suppresses the note, an omitted key keeps the site's layers.
+  const cleared = await fixture(site, footerArtworkWorkspace({ footerArtwork: [] }, { footerEnabled: false }));
+  const clearedRun = invoke(cleared, api(routes(disabledFooter, { footerArtwork: FOOTER_LAYERS_TEXT, artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) })), { verb: "theme push", dryRun: true });
+  await themePush(clearedRun.invocation);
+  assert.equal(clearedRun.progress.some((line) => warning.test(line)), false);
+
+  const stale = await fixture(site, footerArtworkWorkspace({}, { footerEnabled: false }));
+  const staleRun = invoke(stale, api(routes(disabledFooter, { footerArtwork: FOOTER_LAYERS_TEXT, artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) })), { verb: "theme push", dryRun: true });
+  await themePush(staleRun.invocation);
+  assert.equal(staleRun.progress.filter((line) => warning.test(line)).length, 1);
+});
+
+test("theme push carries all six footer border properties at scheme and footer-context scope (TR01481)", async (site) => {
+  const stylesFile = "settings/taproot-styles.json";
+  const source = themeWorkspace();
+  const styles = source[stylesFile].settings;
+  const schemeBorders = (scheme) => ({
+    "--esp-footer-border-width": scheme === "light" ? "0.125rem" : "0.0625rem",
+    "--esp-footer-border-style": scheme === "light" ? "dashed" : "double",
+    "--esp-footer-border-color": scheme === "light" ? "--esp-color-link" : "--esp-color-border",
+    "--esp-footer-bottom-border-width": "0.0625rem",
+    "--esp-footer-bottom-border-style": "dotted",
+    "--esp-footer-bottom-border-color": "--esp-color-border",
+  });
+  const contextBorders = { ...schemeBorders("dark"), "--esp-footer-border-style": "solid" };
+  for (const scheme of ["light", "dark"]) {
+    const theme = styles[`${scheme}Theme`];
+    theme.componentProperties = schemeBorders(scheme);
+    theme.contexts.feature = { ...theme.contexts.feature, componentProperties: contextBorders };
+  }
+  const workspace = await fixture(site, source);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply({ footerSettings: source["settings/site-publishing-preferences.json"].settings.footerSettings }) },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },
+  ]);
+
+  const result = await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+
+  assert.equal(result.applied, true);
+  const sent = wire.matching("POST", PRESENTATION)[0].body.settings;
+  for (const scheme of ["light", "dark"]) {
+    const theme = parseTheme(sent.find(({ setting }) => setting === `${scheme}Theme`).value);
+    assert.deepEqual(theme.componentProperties, schemeBorders(scheme));
+    assert.deepEqual(theme.contexts.feature.componentProperties, contextBorders);
+  }
 });

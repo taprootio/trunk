@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
 
-import { CLI_BINARY_NAME, LIMITS, STAGING_REVIEW_SESSION_NOTE } from "./constants.js";
+import {
+  CLI_BINARY_NAME,
+  DEPLOY_SELECTION_CHECK,
+  legalPageChangeSequence,
+  LIMITS,
+  pageChangeSequence,
+  PREVIEW_DESIGN_LOOP_NOTE,
+  STAGING_REVIEW_SESSION_NOTE,
+} from "./constants.js";
+import { ARTWORK_REFERENCE } from "./artwork-reference.js";
 import { STRUCTURED_DATA_FRONT_MATTER_EXAMPLE } from "./structured-data.js";
 import structuredDataRules from "./structured-data-rules.json" with { type: "json" };
 import {
@@ -66,7 +75,11 @@ import {
   formatPresentationReference,
   getAppearanceReference,
   getFooterReference,
+  getThemeComponentReference,
+  getThemeIndexReference,
   getThemeReference,
+  listThemeComponentGroups,
+  searchThemeProperties,
 } from "./presentation-reference.js";
 import {
   DEFAULT_REDIRECT_STATUS,
@@ -101,9 +114,18 @@ import {
   SYSTEM_PAGE_NOT_FOUND_PATH,
 } from "./workspace.js";
 
-export { getAppearanceReference, getFooterReference, getSettingsReference, getThemeReference };
+export {
+  getAppearanceReference,
+  getFooterReference,
+  getSettingsReference,
+  getThemeComponentReference,
+  getThemeIndexReference,
+  getThemeReference,
+  listThemeComponentGroups,
+  searchThemeProperties,
+};
 
-export const REFERENCE_VERSION = 93;
+export const REFERENCE_VERSION = 97;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -465,7 +487,7 @@ export const REFERENCE_TOPICS = Object.freeze([
   Object.freeze({
     name: "preview",
     usage: `${CLI_BINARY_NAME} help preview`,
-    summary: "Describe authoring preview creation, waiting, and recovery.",
+    summary: "The no-deploy design loop: render up to five pages under the draft theme, with limits and recovery.",
   }),
   Object.freeze({
     name: "delivery",
@@ -479,8 +501,8 @@ export const REFERENCE_TOPICS = Object.freeze([
   }),
   Object.freeze({
     name: "theme",
-    usage: `${CLI_BINARY_NAME} help theme`,
-    summary: "Design and validate a complete Espalier light/dark theme pair.",
+    usage: `${CLI_BINARY_NAME} help theme [component|--find <text>]`,
+    summary: "Design and validate a complete Espalier light/dark theme pair; name a component for its full settable properties, or --find a word in any property's name or description.",
   }),
   Object.freeze({
     name: "tokens",
@@ -491,6 +513,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     name: "appearance",
     usage: `${CLI_BINARY_NAME} help appearance`,
     summary: "Map site presentation decisions to theme-push workspace fields.",
+  }),
+  Object.freeze({
+    name: "artwork",
+    usage: `${CLI_BINARY_NAME} help artwork`,
+    summary: "The artwork library and the artwork block: keys, color tokens, contexts, formats, sizes, budget and accessibility.",
   }),
   Object.freeze({
     name: "settings",
@@ -520,6 +547,7 @@ export const REFERENCE_TOPICS = Object.freeze([
 ]);
 
 const WORKFLOW_REFERENCES = Object.freeze({
+  artwork: ARTWORK_REFERENCE,
   "structured-data": Object.freeze({
     title: "JSON-LD overrides",
     summary: "Add Schema.org properties to the structured data Taproot publishes.",
@@ -689,6 +717,10 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "site-publishing-preferences.json also carries timeZone, the site's IANA zone (UTC until the owner sets it), "
       + "which decides what \"today\" means for relative form date bounds; it is read-only here, so ask the owner to set "
       + "it in the editor under Site settings.",
+      "Decorating a site with tinted artwork: https://app.taproot.io/help/guides/decorating-a-site/ "
+      + "(local: https://docs.taproot.test/help/guides/decorating-a-site/). After pull and the guide's edits, run "
+      + "validate, theme push --dry-run, footer push, theme push, preview page, then deploy --staging and staging review. "
+      + "See help artwork, help appearance, help settings, help theme, help footer and help preview.",
       "Set Article end on a Standard site: Design pull --settings-only writes settings/article-end.json. Set "
       + "defaultCtaKey to a reusable CTA key and list rules in priority order. Each rule pairs template (article, recipe, album or place-review) "
       + "with ctaKey and an optional tag slug. Preserve each tagId recorded by pull. The first matching rule wins. Use {} to clear the settings "
@@ -742,7 +774,8 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "favicon. When a requested handoff could not be minted, stagingPreview.reason says why and staging review mints "
       + "another (add --path <page> to open it on the page under review). The review session lasts five minutes: "
       + "see 'help preview' for what ends it. A page draft is "
-      + "not needed to review a presentation change; preview page renders one persisted draft and is a different tool. "
+      + "not needed to review a presentation change. To review the design over several rounds first, use the "
+      + `no-deploy loop: ${PREVIEW_DESIGN_LOOP_NOTE} `
       + `On a standard site ${CLI_BINARY_NAME} health --staging then reads the staged release's stored Site Health report: `
       + "findings with a fix, newSinceProduction when known. A new affected page makes an image finding new. "
       + "imageIdentityComplete is false when a group cannot be compared. deploy --staging returns the same report "
@@ -1209,9 +1242,35 @@ const WORKFLOW_REFERENCES = Object.freeze({
   }),
   preview: Object.freeze({
     title: "Authoring preview workflow",
-    summary: "Render one persisted draft behind the normal staging gate.",
-    usage: `${CLI_BINARY_NAME} preview page <page-path-or-id>`,
+    summary: "The no-deploy design loop: render up to five pages under the draft theme, with limits and recovery.",
+    usage: `${CLI_BINARY_NAME} preview page <page-path-or-id> [<page-path-or-id>...]`,
     details: Object.freeze([
+      `${PREVIEW_DESIGN_LOOP_NOTE} Each preview opens in a browser through a staging handoff.`,
+      "Access: theme push needs Design access, and preview page needs Content access with edit permission for each "
+      + "selected page, so a credential with Design access alone can save a theme and then be refused by preview page.",
+      "Which revision: a page previews its draft if it has one, otherwise its approved revision, otherwise its "
+      + "published one. The result's revision field says which (draft, approved or published) and stays the same "
+      + "for that snapshot even after the page changes. Every revision renders under the site's draft settings and "
+      + "theme, which is what makes this a design loop. A page with none of the three answers preview.no_draft.",
+      "Several pages: pass up to five paths or ids. Every selector is resolved to a page first; a sixth page "
+      + "answers preview.too_many_pages and naming one page twice (by path and by id) answers preview.page_duplicate, "
+      + "both before anything is created. One page returns the flat result; several return previews[], one entry per "
+      + "page in the order given, each with its own url, revision, storedPreviewCount, storedPreviewCap and "
+      + "evictedPreviews. The command waits for every render and then mints every handoff together, so the "
+      + "two-minute links are as fresh as possible; open them straight away. --structured-data takes one page.",
+      "Lifetimes: a snapshot lasts one hour. Previewing a page again adds a new snapshot and the earlier one "
+      + "keeps working; run preview revoke on it to stop its links. A handoff works once and expires two minutes after it is minted. No command reopens an existing "
+      + "snapshot: preview the page again for a fresh handoff. Only at the stored cap is a "
+      + "snapshot evicted; evictedPreviews lists them.",
+      "Browsers: each snapshot has its own preview cookie, so several previews of one host can stay open in one "
+      + "browser profile, and opening a fresh handoff for a different snapshot leaves the others open while their "
+      + "snapshots are active. evictedPreviews in the result tells a tab whose snapshot was evicted apart from one whose "
+      + "cookie was replaced. A "
+      + "handoff works once: reopening a link that was already opened returns 404. To get another link, run preview "
+      + "page again; it creates a new snapshot with a new handoff.",
+      "If a render or handoff fails after some snapshots exist, the error carries preview (one page) or previews "
+      + "(several) with the siteId, pageId, snapshotId, expiresAt and revision of every snapshot already created, and "
+      + "never a handoff URL; revoke each with preview revoke, or preview the pages again.",
       "Preview failures carry safe error class, page ID, and node/attribute labels when known. Raw renderer "
       + "messages and page content are not returned. A deploy refuses a retained failed preview matching a "
       + "selected page's content until a newer matching preview is ready, the content changes, or the operator "
@@ -1225,6 +1284,9 @@ const WORKFLOW_REFERENCES = Object.freeze({
       `Review session: ${STAGING_REVIEW_SESSION_NOTE} Once the session has ended, run staging review again for a `
       + "fresh link, or stay signed in to the Taproot app in a browser whose account can preview the site, to review longer.",
       "For a Standard site, deploy --reset-staging restores the current production release on staging without making it eligible for promotion. Use deploy --staging for your later candidate.",
+      "To identify the release Taproot acknowledged, compare status stagingHosting.currentAcknowledgedStagingDeploymentId "
+      + "with deploy --staging deployment.id. status stagingHosting.stagingPointerPending reports an update awaiting "
+      + "acknowledgement. The deploy's stagingServed reports edge delivery.",
       "On a managed Docs site deploy --staging stages settings only: run staging review (or deploy --staging "
       + "--handoff) and open the URL once, then use the site's theme toggle to review both schemes; no page draft is "
       + "needed to preview a presentation change. When a requested handoff can't be minted the result carries "
@@ -1232,21 +1294,31 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "(staging.host_unavailable, staging.authority_denied, staging.surface_refused, or staging.handoff_unavailable) "
       + "and a recovery step; run staging review to mint another (it works on every surface). Never verify a theme "
       + "on production instead.",
+      "Right after a deployment the edge can still serve the previous release. staging review then adds "
+      + "stagingPreview.propagation, read from the staging status alone: state unverified with expectedBy (open the "
+      + "link promptly, it works once, and reload the staging page after expectedBy, or run staging review again "
+      + "after it), or state pending with a message and no expectedBy while a newer release awaits acknowledgement, "
+      + "because no deadline is known then. An absent propagation field means no warning was emitted, not that the "
+      + "edge is verified: an older server that omits both status fields adds none even during propagation.",
       "A preview is served on the site's staging address: its own address under Taproot's user-content domain "
       + "(ontaproot.io in production), or its customer staging domain once that is active. The address has to be "
       + "live, so a site that has never deployed to staging, or whose staging host is changing, answers "
-      + "preview.staging_unavailable; run 'deploy --staging' once, or wait for the change to finish.",
+      + "preview.staging_unavailable; run 'deploy --staging' once, or wait for the change to finish. The result's "
+      + "stagingHost field names that address, and every handoff note uses it: read the host there, not from the "
+      + "site's own name. An author without Deployments permission cannot read status (stagingHosting.url), so "
+      + "stagingHost is the field to use. On the local stack the default has the form <siteId>.ontaproot.test, not "
+      + "the site's own .test name (the stack also accepts configured staging domains).",
       "A page path resolves through .taproot-site-manifest.json; a canonical page UUID works directly.",
       "The homepage's manifest path is empty; address it as '/', which resolves to that empty root path.",
-      "Preview before approving: approve consumes the draft, so an approved page has no draft left to render and answers preview.no_draft. Review it on staging after a deploy instead.",
+      "A draft-backed snapshot ends when approve consumes its draft; an approved or published page's snapshot stays readable while you can still edit the page. Any snapshot stays revocable by its ids.",
       "Creation prints pageId, snapshotId, and expiresAt before the bounded render wait starts.",
       "The default stored-preview cap is 10 per authoring key and site; operators can tune it.",
-      "Success returns READY with url, snapshotId, expiresAt, storedPreviewCap, storedPreviewCount, and evictedPreviews.",
-      "The url is a single-use handoff that expires two minutes after it is minted: opening it consumes it, and a reused, shared, or bookmarked URL answers Not found. Run preview page again for another.",
+      "Success returns READY with url, snapshotId, revision, expiresAt, storedPreviewCap, storedPreviewCount, and evictedPreviews.",
+      "The url is a single-use handoff that expires two minutes after it is minted: opening it consumes it, and a reused, shared, or bookmarked URL answers Not found. Run preview page again for another. Handoffs never go to GITHUB_OUTPUT, including every previews[] url.",
       "At the configured cap, creation revokes the oldest snapshot for the same page first, then the oldest snapshot held by the same key.",
       `A stalled preview can be released with ${CLI_BINARY_NAME} preview revoke <page-id> <snapshot-id>. Revocation addresses the snapshot, not the draft: it works after approve has consumed the draft, revoking an already revoked snapshot succeeds again with status REVOKED, and an unknown, expired-and-cleaned-up, or other-page snapshot answers preview.not_found without revealing whether it exists elsewhere.`,
     ]),
-    example: Object.freeze({ command: `${CLI_BINARY_NAME} preview page classes` }),
+    example: Object.freeze({ command: `${CLI_BINARY_NAME} preview page classes about` }),
   }),
   fixture: Object.freeze({
     title: "Offline fixture manifest contract",
@@ -1354,6 +1426,7 @@ function readShippedFixtureManifest() {
 }
 
 export function getWorkflowReference(topic) {
+  if (!Object.hasOwn(WORKFLOW_REFERENCES, topic)) return undefined;
   const reference = WORKFLOW_REFERENCES[topic];
   if (topic !== "fixture") return reference;
   const example = shippedFixtureManifest();
@@ -2155,14 +2228,20 @@ const FREE_FORM_REFERENCE = Object.freeze({
   tables: TABLE_REFERENCE,
   inlineFacts: INLINE_FACTS_REFERENCE,
   workflow: Object.freeze([
-    Object.freeze({ command: `${CLI_BINARY_NAME} pages push`, result: "Create or update an unapproved draft." }),
+    Object.freeze({
+      command: `${CLI_BINARY_NAME} pages push`,
+      result: "Create or update an unapproved draft. Name the changed page paths (pages push <page-path>): with none, every "
+        + "workspace page is sent.",
+    }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} approve [page-path...]`,
-      result: "Approve drafts so they can be selected for staging.",
+      result: "Approve drafts so they can be selected for staging. Name the changed pages: with none, every eligible "
+        + "tracked draft is approved.",
     }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} deploy --staging`,
-      result: "Build the staging release and preview automatic redirects for selected page moves. siteHealth reports stored Site Health warnings.",
+      result: "Build the staging release and preview automatic redirects for selected page moves. siteHealth reports "
+        + `stored Site Health warnings. Before running it, ${DEPLOY_SELECTION_CHECK}.`,
     }),
     Object.freeze({
       command: `${CLI_BINARY_NAME} health --staging`,
@@ -2181,6 +2260,10 @@ export function getSectionsReference() {
 
 /** True of every page type, so `help pages` owns it and the type topics do not repeat it. */
 export const PAGE_SOURCE_CONFLICT_RULE = "Two sources for one path are refused (pages.path_conflict).";
+
+/** What follows a page change; `help pages` and `pages meta set` say it in the same words (TR01485 F10). */
+export const PAGE_CHANGE_GUIDANCE = `After a page changes, run ${pageChangeSequence("<page-path>")}. `
+  + `A legal page is the exception, because approve refuses it: run ${legalPageChangeSequence("<page-path>")}.`;
 
 export function listPageTypeReferences() {
   return PAGE_TYPES.map((type) => {
@@ -2462,7 +2545,7 @@ export function formatReferenceResult(result) {
         result.pageTypes.map((page) =>
           `  ${page.type.padEnd(16)} ${page.summary}\n${" ".repeat(19)}Help: ${page.helpCommand}`
         ).join("\n")
-      }\n\n${result.sourceRule}\n\nPage blocks: ${result.pageBlockCatalog.command}\n${result.pageBlockCatalog.description}\n`;
+      }\n\n${result.sourceRule}\n\n${result.changeSequence}\n\nPage blocks: ${result.pageBlockCatalog.command}\n${result.pageBlockCatalog.description}\n`;
     case "component-types":
       return `Free-form components:\n${
         result.components.map((component) =>

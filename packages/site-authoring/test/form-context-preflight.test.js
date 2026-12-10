@@ -3,7 +3,7 @@ import test from "node:test";
 import { formPlacementPresentationIssues } from "../src/content/form-placement-presentation.js";
 import { formPresentationHash } from "../src/form-references.js";
 import { getSitePageBlockCatalog } from "../src/page-block-catalog.js";
-import { preflightFormPresentationWrites } from "../src/page-form-presentation.js";
+import { preflightFolderCardContexts, preflightFormPresentationWrites } from "../src/page-form-presentation.js";
 
 const SITE_ID = "aaaa1111-bbbb-4111-8111-cccc11111111";
 const CAPABILITIES = { formPlacementPresentationWritesEnabled: true };
@@ -82,4 +82,36 @@ test("the Content catalog rejects malformed availability and ambiguous or unsafe
   ]) {
     await assert.rejects(() => getSitePageBlockCatalog(catalogClient(catalog).client, SITE_ID), { code: "api.page_block_catalog" });
   }
+});
+
+test("a folder's card context must be in the saved themes before its page is sent, and only a sending folder is read (TR01474)", async () => {
+  const folder = (file, cardContext, unchanged = false) => ({
+    file, unchanged, document: { template: "generated", data: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX", cardContext } },
+  });
+  const plan = () => ({
+    planned: [folder("pages/recipes.pm.json", "band"), folder("pages/news.pm.json", ""), folder("pages/old.pm.json", "gone", true)],
+    problems: [],
+  });
+
+  const missing = plan();
+  const refused = catalogClient({ formPlacementContextNames: ["quiet"] });
+  await preflightFolderCardContexts(refused.client, SITE_ID, missing);
+  assert.equal(missing.problems.length, 1);
+  assert.equal(missing.problems[0].code, "settings.context_unknown");
+  assert.equal(missing.problems[0].file, "pages/recipes.pm.json");
+  assert.match(missing.problems[0].message, /band.+taproot-site theme push/u);
+
+  const saved = plan();
+  await preflightFolderCardContexts(catalogClient({ formPlacementContextNames: ["band"] }).client, SITE_ID, saved);
+  assert.deepEqual(saved.problems, []);
+
+  // An older Taproot names no contexts; the site's own refusal still guards the write.
+  const older = plan();
+  await preflightFolderCardContexts(catalogClient({}).client, SITE_ID, older);
+  assert.deepEqual(older.problems, []);
+
+  const none = { planned: [folder("pages/news.pm.json", "")], problems: [] };
+  const quiet = catalogClient({ formPlacementContextNames: [] });
+  await preflightFolderCardContexts(quiet.client, SITE_ID, none);
+  assert.equal(quiet.reads.length, 0);
 });

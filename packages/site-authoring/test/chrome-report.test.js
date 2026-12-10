@@ -3,8 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { buildChromeInput } from "../src/chrome-input.js";
+import { indexChromePaint } from "../src/chrome-output.js";
 import { CHROME_UNAVAILABLE_MESSAGE, completeChromeReport } from "../src/chrome-report.js";
 import { projectFooterSettingsForWorkspace } from "../src/footer-contract.js";
+import { formatThemeResolve } from "../src/theme-resolve.js";
 import { validateAndEncodeThemePair } from "../src/theme-validation.js";
 
 const EXAMPLE = new URL("../examples/riverbend-wellness/settings/taproot-styles.json", import.meta.url);
@@ -108,6 +110,39 @@ test("uses bound published page paths for navigation and footer links", async ()
   const docs = { ...inputs.resources, settingsOnly: true };
   assert.deepEqual(feature(docs, "header").navigation, []);
   assert.ok(!feature(docs, "footer").flags.includes("footerLinks"));
+});
+
+test("an artwork context skips hypothetical badge paint and keeps explicitly assigned chrome checks", async () => {
+  const inputs = await reportInputs({ context: "raised" });
+  inputs.appearance.publishing.recipeTagsBarBackground = "#ffffff";
+  inputs.appearance.publishing.recipeTagsBarColor = "#ffffff";
+  const tokens = ["background", "layer1", "layer2", "link"].map(token => ({ token, resolved: "#ffffff" }));
+  const root = { surface: "root", tokens, componentProperties: [] };
+  const fit = await completeChromeReport(inputs, { loadFit: async () => ({
+    ROOT_SURFACE: "root",
+    themeFitReportSuite: (_light, _dark, options) => {
+      assert.equal(options.paintSurfaces[0].context, "raised");
+      return {
+        light: [root, { ...root, surface: "raised", purpose: "artwork" }],
+        dark: [],
+        paint: {
+          dark: [],
+          light: [{
+            role: "header",
+            context: "raised",
+            pairs: [{ element: "brand-text", foreground: "headings", background: "layer2", state: "rest",
+              kind: "text", ratio: 2, required: 4.5 }],
+          }],
+        },
+      };
+    },
+  }) });
+  assert.equal(fit.unavailable, false);
+  assert.deepEqual(fit.badges.light.map(({ context }) => context), [null]);
+  assert.deepEqual(fit.flags.map(({ context, element }) => [context, element]), [
+    ["raised", "brand-text"],
+    [null, "recipe-tag-icon"],
+  ]);
 });
 
 test("uses the raw threshold decision and produces one structured flag and bounded warning per failing pair", async () => {
@@ -314,4 +349,76 @@ test("skipped link labels are sanitized before they are reported", async () => {
   const navItems = [{ id: "bbbbbbbb-0000-4000-8000-000000000009", kind: "NAV_ITEM_KIND_PAGE", title: "Dra\u001b[31mft", resourceId: PAGE_IDS.draft, children: [] }];
   const input = buildChromeInput({ ...inputs, resources: { ...inputs.resources, manifest, navigation: { navItems } } });
   assert.ok(!input.skippedNavigationLinks.items[0].label.includes("\u001b"));
+});
+
+// The fit report lowers a text target per token and ground; a ring on the same ink and ground keeps its 3:1 floor.
+function loweredTargetFit({ targetFrom }) {
+  const text = { element: "brand-text", foreground: "headings", background: "layer2", state: "rest", kind: "text", required: 4.5, ratio: 4 };
+  const ring = { element: "brand-link", foreground: "link", background: "layer2", state: "focus", kind: "ring", required: 3, ratio: 2 };
+  const tokens = (name) => [
+    { token: name, apca: { against: "layer2", targetLc: 60, ...(targetFrom === undefined ? {} : { targetFrom }) } },
+    // Lowered too, on the very ink and ground the ring is measured on.
+    { token: "link", apca: { against: "layer2", targetLc: 60, targetFrom: "theme" } },
+  ];
+  return async () => ({
+    ROOT_SURFACE: "root",
+    themeFitReportSuite: () => ({
+      light: [{ surface: "raised", tokens: tokens("headings"), componentProperties: [] }],
+      dark: [],
+      paint: { dark: [], light: [{ role: "header", context: "raised", pairs: [text, ring] }] },
+    }),
+  });
+}
+
+test("a chrome text pair under AA names the target the theme lowered, and a ring on the same ink does not (TR01485)", async () => {
+  const inputs = await reportInputs({ context: "raised" });
+  const lowered = await completeChromeReport(inputs, { loadFit: loweredTargetFit({ targetFrom: "theme" }) });
+  const text = lowered.flags.find(({ kind }) => kind === "text");
+  const ring = lowered.flags.find(({ kind }) => kind === "ring");
+  assert.ok(text.message.includes("It needs 4.50:1. Its target was lowered by the theme (Lc 60) but never below WCAG AA 4.50:1."), text.message);
+  assert.ok(lowered.warnings.some((warning) => warning.includes("brand-text/rest") && warning.includes("Its target was lowered by the theme (Lc 60)")));
+  // The ring answers to its own 3:1 floor, so no text target applies to it.
+  assert.equal(ring.required, 3);
+  assert.doesNotMatch(ring.message, /lowered/u);
+  assert.ok(!lowered.warnings.some((warning) => warning.includes("brand-link/focus") && /lowered/u.test(warning)));
+
+  // A context that lowered it names itself; an unlowered target leaves the message as it was.
+  const byContext = await completeChromeReport(inputs, { loadFit: loweredTargetFit({ targetFrom: "context" }) });
+  assert.ok(byContext.flags.find(({ kind }) => kind === "text").message.includes("lowered by the context (Lc 60)"));
+  const unlowered = await completeChromeReport(inputs, { loadFit: loweredTargetFit({ targetFrom: undefined }) });
+  assert.doesNotMatch(unlowered.flags.find(({ kind }) => kind === "text").message, /lowered/u);
+});
+
+test("the terminal report explains a lowered target beside its chrome row, and not beside the ring (TR01485 F6)", async () => {
+  const inputs = await reportInputs({ context: "raised" });
+  const textReport = async (targetFrom) => {
+    const report = await completeChromeReport(inputs, { loadFit: loweredTargetFit({ targetFrom }) });
+    const { chrome, chromeCatalog } = indexChromePaint({ light: report.entries.light, dark: report.entries.dark });
+    return formatThemeResolve({
+      source: "workspace",
+      schemes: [],
+      chrome,
+      chromeCatalog,
+      contrast: report.contrast,
+      flags: { items: report.flags },
+    });
+  };
+  const lowered = await textReport("theme");
+  assert.match(lowered, /^ {2}brand-text\/rest: Its target was lowered by the theme \(Lc 60\) but never below WCAG AA 4\.50:1\.$/mu);
+  assert.doesNotMatch(lowered, /brand-link\/focus: Its target/u);
+  assert.match(await textReport("context"), /brand-text\/rest: Its target was lowered by the context \(Lc 60\)/u);
+  assert.doesNotMatch(await textReport(undefined), /lowered/u);
+});
+
+test("a flagged header ground the paint compiler derives is explained with the color it was measured on (TR01485)", async () => {
+  const inputs = await reportInputs({ context: "raised" });
+  const ground = "color(srgb 0.12345678901234567 0.2 0.3 / 1)";
+  const pair = { element: "theme-toggle", foreground: "link", background: "header-button-ring-ground", state: "focus", kind: "ring", required: 3, ratio: 1.5, groundColor: ground };
+  const result = await completeChromeReport(inputs, { loadFit: async () => ({
+    ROOT_SURFACE: "root",
+    themeFitReportSuite: () => ({ paint: { dark: [], light: [{ role: "header", context: "raised", pairs: [pair] }] } }),
+  }) });
+  const [flag] = result.flags;
+  assert.ok(flag.message.includes(`header-button-ring-ground measured as ${ground} (The ground a header control's focus ring is measured on`), flag.message);
+  assert.ok(result.warnings[0].includes(ground));
 });

@@ -1,6 +1,137 @@
 {
   "entries": [
     {
+      "version": "0.72.0",
+      "note": "Adaptive page artwork and clearer staging status.",
+      "behavior": [
+        "Page artwork supports responsive widths, edge and floating placements, shared reveal groups, a compact-to-wide fade, and seeded variation.",
+        "An opt-in overlap cap keeps paint crossing into the reading column faint. Validate reports clipped reach and crowded overlap.",
+        "Use showUntil for an exclusive upper viewport threshold. Each authored variant still counts toward its scheme’s 32 items.",
+        "Status reports the acknowledged staging release through stagingHosting. The exact-candidate readiness flag is removed from status.",
+        "The help reference version is 97."
+      ],
+      "help": ["artwork", "preview", "delivery"]
+    },
+    {
+      "version": "0.71.0",
+      "note": "Refine Standard site layouts and staging checks.",
+      "behavior": [
+        "Breadcrumbs can follow the reading width and align to the start, center or end. Place cards can fill the reading column.",
+        "With Espalier 7.18.0, compact breadcrumbs can use their own padding, gap and shape, including unframed links. Artwork-only contexts omit unused component contrast pairings.",
+        "An explicit page artwork showFrom takes effect on phones. At a browser's default 16 px font size, showFrom 20 begins at a 320 px viewport.",
+        "Status distinguishes the staging release acknowledged by the host from readiness for the exact default deployment selection.",
+        "The help reference version is 96."
+      ],
+      "help": ["appearance", "artwork", "delivery", "preview", "settings", "theme"]
+    },
+    {
+      "version": "0.70.0",
+      "note": "Flexible decoration for Standard sites.",
+      "behavior": [
+        "Footer artwork repeats edge to edge and takes two to four positioned stops. Footer link groups may leave their heading empty.",
+        "Set a reading width and media lane for articles, album introductions and place reviews. Full bleed reaches the viewport edges.",
+        "Page artwork can repeat down the page, follow an opt-in scroll motion, or draw in one color scheme. A scheme can use up to 16 library entries and 32 page layers.",
+        "Place review options include split card layout, Save alignment, verdict alignment and label placement, and per-item verdict artwork sizes. Place categories and tags can link to authored public listings.",
+        "With Espalier 7.17.0, theme properties control breadcrumb spacing, comments bands, place-card links and icons, and button and badge typography. Artwork-only contexts suppress speculative component fit lints.",
+        "The help reference version is 95."
+      ],
+      "help": [
+        "artwork",
+        "appearance",
+        "footer",
+        "settings",
+        "theme"
+      ]
+    },
+    {
+      "version": "0.69.0",
+      "note": "Adopt Espalier 7.16.0: plain header controls, and component fit lints reported only where a pair is authored or its ground changes, not in every context that inherits it.",
+      "behavior": [
+        "Espalier 7.16.0 settable component properties, per scheme or context: --esp-header-theme-toggle-style and --esp-header-menu-button-style take button (the default) or plain, and --esp-header-plain-icon-color sets the plain controls' icon color. They are theme properties; Taproot has no setting for them. The compiler fits a plain icon only against the solid header grounds (layer 2 in the header bar, layer 1 for the full-screen drawer's close control), so check the icon and its focus ring against a header photograph or tint in both schemes. help theme adds a paragraph and an example.",
+        "validate and theme push no longer repeat a component's fit lint, such as a breadcrumb apca-target-unmet, in every context that only inherits the root's pair: Espalier 7.16.0 reports it where the pair is authored or a context changes its ground.",
+        "validate and theme push name each font slot whose family has no face at its weight by its own field (fontWeightBody, fontWeightHeadings, fontWeightBrand, fontWeightMenu or fontWeightMonospace), state the defaults (700 for headings, brand and menu; 400 for body and monospace) and give the weight to use: normal when the family's only upright face is 400, otherwise that face's weight (Buda is 300). A brand that inherits the headings family is named with it. help fonts states the rule.",
+        "theme resolve and the chrome contrast flags say when a pair under WCAG AA had its APCA target lowered, and by the theme or a context; a lowered target never goes below AA, and a focus ring is never described with a text target. The terminal report prints the explanation under the chrome card beside the row it concerns.",
+        "theme resolve explains a chrome ground the paint compiler derives (a header ring, a plain header control's bar or drawer) in Espalier's words, with the color it was measured on. JSON adds a sparse grounds map per chrome card, keyed by row index, whose values index chromeCatalog.groundColors (each measured color once), and chromeCatalog.derivations; the [identityIndex, ratio, required] row tuple is unchanged, and the text table adds \"Grounds measured\".",
+        "help theme <name> falls back to the properties whose name contains it, and help theme --find <text> searches names and descriptions. An unknown name still answers help.theme_component_unknown, now with a --find hint, and a --find with no match answers help.theme_property_unknown.",
+        "pages meta set refuses a folder cardContext the workspace's themes do not both declare (settings.context_unknown), as pages push does.",
+        "A page change names pages push <path>, then approve <path>, then a check of the selected pages, settings groups and navigation on the site's Deployments page, and only then deploy --staging. pages meta set and a path-scoped approve give that sequence in nextStep and progress, and pages push <paths> returns nextStep as approve <every selected page still holding a draft>, then that check, so a bare approve cannot take unrelated drafts; a batch too long to name gets a bounded step. A legal page, which approve refuses, is told to run --legal-drafts pages push <path> and then approve and publish it in the app.",
+        "staging review warns in stagingPreview.propagation when the staging edge may still serve the previous release: after a recent acknowledgement it gives expectedBy, while a newer release is pending it gives none. It reads the staging status only, never deployment history; a malformed status answers api.staging_preview_contract.",
+        "help and changelog accept --config <path> before or after them and ignore it.",
+        "help preview says previews of one site coexist in one browser profile, names evictedPreviews for a preview the cap replaced, says a handoff works once, and reads the staging host from stagingHost (on the local stack <siteId>.ontaproot.test).",
+        "Several authoring previews of one site stay open together in one browser profile: each preview has its own cookie, so a second preview page no longer replaces the first. A preview opened before this release needs preview page run again.",
+        "On the local stack, preview page loads the shared runtime's styling from the development mirror.",
+        "On staging and in an authoring preview, a place review's Save button renders enabled so its fill, outline and hover can be reviewed; a click shows the staging message and never signs in or saves.",
+        "A published heading or brand in a catalog family with a single upright face no longer draws faux bold (font-synthesis-weight: none); italics and every other family are unchanged.",
+        "The new theme properties apply to published sites from the shared runtime 5.0.152, after the site is regenerated.",
+        "Added the artwork library: artworkLibrary in settings/taproot-styles.json holds up to 16 named SVG or raster (PNG or WebP) entries on a Standard site. Corner, divider-rule and place-verdict artwork are uses of a library entry (art, paint, fill, context, opacity, blur, flip, rotate); the divider rule has no context. help artwork states the keys, color tokens, contexts, formats, sizes, budget and accessibility, and help settings, help appearance and the place-review notes point to it.",
+        "A workspace library entry can be { \"file\": \"artwork/<name>.svg|png|webp\" }. An SVG is imported as geometry. A PNG or WebP must be uploaded first with media upload; a file never uploaded, or changed after its upload, fails with theme.artwork_file_not_uploaded. pull writes { file } only when the local file matches the upload, and { imageId } otherwise.",
+        "Omitting the library or a use key leaves the site's value unchanged; \"\" clears a use, and \"\" or {} clears the library. theme push, plan and --dry-run judge references against the state the site will hold after the save, so a use may name an entry the site already has, and replacing the library so that it breaks an unsent use is refused. Offline validate judges against the workspace's own library. Duplicate properties in artwork settings are refused before saving. theme push saves the library and its uses in one change, so an entry can be renamed and its uses retargeted together.",
+        "Removed cornerArtworkColor, horizontalRuleArtworkColor and the { file, color, viewBox, paths } artwork form. That form is refused with a message showing the new one; a leftover cornerArtworkColor or horizontalRuleArtworkColor key is refused as theme.setting_unknown. New refusal codes: theme.artwork_invalid, theme.artwork_file_invalid, theme.artwork_file_not_uploaded, theme.artwork_unknown; settings.context_unknown also covers a use's context, and theme.image_reference_unknown also covers library image ids.",
+        "A raster the library names cannot be deleted without accepting broken references while a draft or a retained release names it, including a release waiting to generate. A use naming a missing entry or an undeclared context blocks publishing readiness with its field named.",
+        "Publishing downloads each raster artwork image once, at the size the site draws it, and serves it from the site's own files. A publish that cannot fetch one fails naming the library entry, and a deployment that still fails after its retries keeps that name in its error.",
+        "Two site-wide card settings in settings/site-publishing-preferences.json: listingCardLayout (overlay, the default, or below, which puts the title under the image) and listingCardImageShape (theme, the default, square or arch). They apply to every listing card, including Latest Posts lists; a profile site accepts only the defaults. validate and theme push name the field and its choices for a bad value, and featuredImageShape no longer reaches card images. help settings lists both and says how a hero's --esp-image-overlay-color reaches a card title; help appearance shows an example.",
+        "footerArtwork in settings/taproot-styles.json raises up to four artwork layers out of the footer's top edge, each with a wide and a compact height, an alignment and a repeat; theme push saves it, pull returns it ([] when none), and validate names a bad layer by index. help footer has the shape, the layer budget and the recipe for a gradient that fades into the footer band.",
+        "validate and theme push warn with appearance.footer_artwork_inert, without blocking, when layers are set and the footer is disabled.",
+        "A footer link group takes layout, stack or inline, set in the app's group dialog or in the footer document. Inline groups require the API that uses footer-draft-v11. Pull before footer push and again after the API upgrades. When sign-in reports the previous API, ordinary edits still use its v10 hash. help footer documents group layout, navigation and the top and bottom borders.",
+        "pageArtwork in settings/taproot-styles.json places up to 32 library items in page margins or behind content. Items can set a depth, opacity, blur, and the width that reveals them. validate can warn of overlap, and an empty items array clears the stack. See help artwork, help appearance and help settings.",
+        "Set pageBackgroundImageSize and pageBackgroundImageBlendMode in either theme to size and blend a page texture. Settings preserves both values when saving the image or opacity. The sheet gutter can use the per-scheme --esp-page-canvas-background component property. See help theme.",
+        "placeCardLayout and placeVerdictPosition in settings/site-publishing-preferences.json choose a place summary card and where the verdict appears. placeVerdictArtwork in settings/taproot-styles.json now uses { items, size }; a bare use is refused with the replacement form. Artwork tint follows the page or the card context, and an item context overrides it. See help artwork and help settings.",
+        "horizontalRuleArrangement, horizontalRuleArtworkSize and horizontalRuleLength set a single divider image, an ornament between rules or a repeating band. The between-rules and repeat arrangements accept rotation of 0 or 180 degrees. validate and theme push warn with appearance.horizontal_rule_arrangement_inert when a setting has no effect. cornerArtworkInset moves the corner art, and the page reserves padding around the painted extent. See help settings and help artwork.",
+        "help walkthrough links to the tinted-artwork guide and gives the order for validating, saving footer content, saving the theme, previewing and reviewing staging.",
+        "The help reference version is 94."
+      ],
+      "help": [
+        "theme",
+        "fonts",
+        "preview",
+        "pages",
+        "artwork",
+        "settings",
+        "appearance",
+        "footer",
+        "walkthrough"
+      ]
+    },
+    {
+      "version": "0.68.0",
+      "note": "Adopt Espalier 7.15.0: context chroma, lower contrast targets, new component properties and optical-size fonts. Preview up to five pages at once, and let a folder name the card colors for the pages listed under it.",
+      "behavior": [
+        "A folder's generated page takes cardContext, the name of a theme context both themes declare. The cards of the pages listed in that folder and its subfolders use its colors; empty inherits the nearest parent folder that names colors, then the site's listing card colors. Pull writes the saved cardContext into every generated source, or \"\" when the page names none.",
+        "Set it with pages meta set <folder> --card-context <name>; an empty name clears it. A source that never named it is sent without it, so the site keeps the colors it holds. Only a folder takes it: any other page is refused with pages.meta_page_readonly, or pages.document_shape in a source.",
+        "pages push refuses a name the staged themes do not both declare (settings.context_unknown). theme push refuses dropping a context a folder in the workspace still names (theme.context_in_use), and theme resolve reports a folders count in each context's usedBy.",
+        "A Taproot older than 0.68.0 refuses a named card context with cli.taproot_outdated, and gets requests without the empty default.",
+        "preview page takes up to five page paths or ids and returns previews[], one entry per page, with every handoff minted last. One page keeps the flat result. A sixth page answers preview.too_many_pages, the same page twice answers preview.page_duplicate, and --structured-data takes one page.",
+        "A page with no draft previews its approved revision, then its published one, always under the site's draft settings and theme. Every preview result carries revision: draft, approved or published, fixed for the snapshot. preview.no_draft now means none of the three exists.",
+        "theme push then preview page is the design loop with no deploy: it needs a Standard site with a ready staging address, Design access for the push and Content access with page edit for each page. A snapshot lasts one hour, a handoff works once for two minutes, and each preview needs its own browser profile. The staging review session stays five minutes.",
+        "When a render or handoff fails after snapshots exist, error.previews (several pages) or error.preview (one page) lists each snapshot's siteId, pageId, snapshotId, expiresAt and revision, never a handoff URL. A failed GITHUB_OUTPUT write after a batch names every snapshot, and no previews[].url reaches GITHUB_OUTPUT.",
+        "theme resolve --out <file.json> also writes the complete report, with nothing omitted: every scheme and context, every token paint, flag and skipped link, and each status warning's records with the pages behind them. The printed result stays bounded and gains outFile (the path and its size). A selection too large to print now succeeds with a compact summary instead of theme.resolve_surface_too_large. The path must end in .json, sit in a real directory and not be a file the workspace tracks (cli.out_path_invalid).",
+        "status and deploy --staging warn on a local stack when the staging host is a .test host the development certificate does not cover, which is when a browser refuses its review link. The warning (status.local_certificate_host, in warnings and in progress) names the devenv/setup-staging-host.sh command to run from the Taproot checkout. The CLI only starts a TLS handshake with the host and sends nothing; an untrusted authority, a refused connection or a timeout gives no warning, and it never changes the exit code.",
+        "Espalier 7.15.0 theme fields, per scheme: contexts.<name>.chroma sets a { min, max } range per semantic color for that zone, replacing the root's range for that color only; contrastTargets, at the root or in a context, lowers a paired ink's APCA target from its default toward Lc 60 (typeOverline and typeCaption from 90, typeLabel, typeLead, text, link, linkHover and dangerText from 75). A theme only lowers a target; actionText and the Lc 60 tokens cannot be set, and a lowered ink still holds WCAG AA 4.5:1, so on a mid-tone ground it can land short of the declared Lc. validate and theme push accept both and refuse a malformed one with its field path (contrastTargets.link, contexts.<name>.contrastTargets.<token>, contexts.<name>.chroma).",
+        "Espalier 7.15.0 settable component properties, per scheme or context: --esp-breadcrumb-background, --esp-breadcrumb-border-color, --esp-breadcrumb-border-width and --esp-breadcrumb-shape; --esp-header-button-background, -color, -border-color, -border-width, -shadow and -shape; --esp-button-shape; --esp-image-border-color and --esp-image-overlay-color; --esp-info-background, -color, -border-color, -border-width, -border-style and -icon-color; --esp-shadow-1-opacity to --esp-shadow-3-opacity; and --esp-heading-glow-color, -blur and -opacity. Shapes take pill, theme or square. The page sheet is not one of them: it is a Taproot page setting.",
+        "help theme --json now answers with an index: componentProperties is replaced by componentPropertyGroups, one { group, count, properties, helpCommand } per component (shared hooks under shared-hooks). help theme <component> (for example help theme esp-breadcrumb) returns that group's full entries, and an unknown name answers help.theme_component_unknown with the groups. The text help and getThemeReference() still list every property. help theme also adds a paragraph on context chroma and contrast targets, a pointer to the new properties by component, and a contrastTargets example.",
+        "theme resolve measures each ink pair against the target the page was fitted to. A pair a theme or context lowered reports apcaTarget as that Lc and targetFrom (theme or context); a pair with nothing declared, or a context that declares the table default, reports the default and no targetFrom. contrast.belowApca counts against the effective target, and a lowered pair keeps its default tier's AA ratio. Fitted footer inks carry targetFrom the same way. The text table now says \"APCA below target\" when WCAG passes and the APCA target is missed, and \"target lowered by theme\" or \"context\" beside a lowered pair; the text report also prints every further ink fitted to a fill (the current-page breadcrumb ink) beside the label ink.",
+        "validate and theme push compare a breadcrumb's frame, not its colors one by one: a fill or border set in only one scheme warns (theme.component_property_scheme_differs) because it adds inline padding there, and so does a different effective --esp-breadcrumb-border-width, where a border color with no width counts as 0.0625rem. Recoloring a frame both schemes have, or naming 0.0625rem in one scheme beside a border color in both, stays quiet.",
+        "Publishing now requests the optical-size (opsz) axis, over its whole range, for a catalog family that lists it, so large text uses the optical-size master and the browser picks the size from the text size; a family without the axis is requested as before, and the theme still has no field for an optical size. help fonts marks each such family with its range, and the machine-readable fixedValues gain fonts.requestedAxesOpticalSize beside fonts.requestedAxes. An optical-size face is a larger file than the static face of the same weight.",
+        "Place reviews: site-publishing-preferences.json takes placeCardContext, placeVerdictContext and saveButtonContext (theme context names checked like listingCardContext; a profile site accepts only an empty value) and saveButtonStyle (filled or outline, default filled), and taproot-styles.json takes placeVerdictArtwork. The verdict is now an esp-badge for every site, so its default look changes with this release; the outline Save button shows a bookmark icon. theme resolve and status count the three contexts in usedBy and the warning-paint summary; omitting a context keeps the site's value.",
+        "Page decoration settings in taproot-styles.json (Standard sites): pageSheetMaxWidth (rem), pageSheetRadius, pageSheetBlockInset and pageSheetElevation turn the page into one centered sheet from 50em wide; cornerArtwork and cornerArtworkSize draw corner artwork on article, place review and folder index pages; horizontalRuleArtwork replaces a divider's line; featuredImageShape is theme, square or arch. help settings states the rules.",
+        "theme push warns with appearance.page_sheet_inert, without blocking, when pageSheetRadius, pageSheetBlockInset or pageSheetElevation is set and pageSheetMaxWidth is not.",
+        "help appearance --json states values several fields share once, under sharedValues (colorCustomForms, headingSpaceBefore, headingSpaceAfter), and those fields name it as \"sharedValues.<name>\" in customForms or defaultRendering; help settings still carries them inline. The retired footer color recipe moved from help appearance (footerColorMigration) to help footer (colorMigration).",
+        "The new theme fields and properties apply to published sites from the shared runtime 5.0.150, after the site is regenerated.",
+        "The help reference version is 93."
+      ],
+      "help": [
+        "pages",
+        "page",
+        "appearance",
+        "settings",
+        "footer",
+        "preview",
+        "theme",
+        "fonts",
+        "walkthrough"
+      ]
+    },
+    {
       "version": "0.67.2",
       "note": "Help, refusals and guidance spell license the US way.",
       "behavior": [
@@ -8,7 +139,10 @@
         "The help reference version is 93.",
         "Sign-in, token exchange and site listing refuse the previous CLI once the matching Taproot release deploys, so install this version as soon as it is on npm."
       ],
-      "help": ["marketing", "media"]
+      "help": [
+        "marketing",
+        "media"
+      ]
     },
     {
       "version": "0.67.1",

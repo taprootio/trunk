@@ -11,6 +11,12 @@
 export const LATEST_POSTS_MAX_COUNT = 12;
 /** How a card answers a pointer or keyboard focus; grow is the look cards have always had (TR01434). */
 export const LATEST_POSTS_INTERACTIONS = ["grow", "lift", "press", "none"];
+/** Where a card's title sits: over its image, or in the card body below it (TR01483). Overlay is the look cards have always had. */
+export const LISTING_CARD_LAYOUTS = ["overlay", "below"];
+export const LISTING_CARD_LAYOUT_DEFAULT = LISTING_CARD_LAYOUTS[0];
+/** The shape of a card's image: the theme's own corners, square corners, or an arch (TR01483). */
+export const LISTING_CARD_IMAGE_SHAPES = ["theme", "square", "arch"];
+export const LISTING_CARD_IMAGE_SHAPE_DEFAULT = LISTING_CARD_IMAGE_SHAPES[0];
 /** The widest border the site listing card default accepts; the API's `ListingCardValues.MaxBorderWidth` agrees (TR01438). */
 export const LISTING_CARD_BORDER_WIDTH_MAX = 20;
 export const LATEST_POSTS_DEFAULTS = Object.freeze({
@@ -62,6 +68,18 @@ export function latestPostsInteraction(value, fallback = LATEST_POSTS_DEFAULTS.i
         ? value
         : LATEST_POSTS_DEFAULTS.interaction;
 }
+/** An unknown or empty layout is the overlay look cards have always had. */
+export function listingCardLayout(value) {
+    return LISTING_CARD_LAYOUTS.includes(value)
+        ? value
+        : LISTING_CARD_LAYOUT_DEFAULT;
+}
+/** An unknown or empty shape follows the theme. */
+export function listingCardImageShape(value) {
+    return LISTING_CARD_IMAGE_SHAPES.includes(value)
+        ? value
+        : LISTING_CARD_IMAGE_SHAPE_DEFAULT;
+}
 /** The site's border width is a whole number of pixels within its limit, else the default; a list's own override keeps its looser rule. */
 function listingCardBorderWidth(value) {
     return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= LISTING_CARD_BORDER_WIDTH_MAX
@@ -74,5 +92,7 @@ export function resolveListingCardDefaults(preferences) {
         interaction: latestPostsInteraction(preferences?.listingCardInteraction),
         borderWidth: listingCardBorderWidth(preferences?.listingCardBorderWidth),
         context: typeof preferences?.listingCardContext === "string" ? preferences.listingCardContext : "",
+        layout: listingCardLayout(preferences?.listingCardLayout),
+        imageShape: listingCardImageShape(preferences?.listingCardImageShape),
     };
 }

@@ -6,7 +6,7 @@ import {
   readAuthorsDocument,
   requireAuthorReference,
 } from "../authors-contract.js";
-import { VERB_PAGES_META_SET } from "../constants.js";
+import { legalPageChangeSequence, pageChangeSequence, VERB_PAGES_META_SET } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import {
   descriptionWarnings,
@@ -15,7 +15,9 @@ import {
   requireDescriptionLength,
 } from "../page-metadata.js";
 import { openAnonymousSession, successResult } from "../session.js";
+import { requireDeclaredCardContext } from "../theme-validation.js";
 import {
+  GENERATED_PAGE_KIND_FOLDER_INDEX,
   isFreeFormTemplateType,
   isGeneratedTemplateType,
   isLegalTemplateType,
@@ -36,6 +38,7 @@ import {
   writeManifest,
   writeWorkspaceJson,
 } from "../workspace.js";
+import { readSharedThemeContexts } from "./pages-push.js";
 
 /**
  * `pages meta set` — the supported way to change a .pm.json page's title,
@@ -64,13 +67,13 @@ export async function pagesMetaSet(invocation) {
   // The parser refuses this too; a handler called directly must not report
   // "nothing changed" for a request that asked for nothing.
   if (
-    invocation.metaTitle === undefined && invocation.metaDescription === undefined
-    && invocation.metaAuthor === undefined && invocation.metaDisplayAuthor === undefined
-    && invocation.metaStructuredDataPerson === undefined
+    [invocation.metaTitle, invocation.metaDescription, invocation.metaAuthor, invocation.metaDisplayAuthor,
+      invocation.metaStructuredDataPerson, invocation.metaCardContext].every(value => value === undefined)
   ) {
     throw new SiteAuthoringError(
       "pages.meta_nothing_to_set",
-      "Name what to set: --title, --description, --author, --display-author, --structured-data-person, or any of them.",
+      "Name what to set: --title, --description, --author, --display-author, --structured-data-person, "
+        + "--card-context, or any of them.",
       { exitCode: 2 },
     );
   }
@@ -87,6 +90,8 @@ export async function pagesMetaSet(invocation) {
     ? undefined
     : requireDisplayAuthor(invocation.metaDisplayAuthor, "--display-author");
   const structuredDataPerson = invocation.metaStructuredDataPerson;
+  // An empty --card-context clears a folder's card colors so its pages inherit (TR01474).
+  const cardContext = invocation.metaCardContext?.trim();
   const requested = normalizePagePath(invocation.metaPagePath);
   if (requested === undefined) {
     throw new SiteAuthoringError("pages.meta_path_invalid", "The page path is not usable.", {
@@ -129,6 +134,15 @@ export async function pagesMetaSet(invocation) {
       { field: shown },
     );
   }
+  // Only a folder page carries card colors, and the folder check on its source is in setGeneratedMetadata.
+  if (cardContext !== undefined && !isGeneratedTemplateType(entry.templateType)) {
+    throw new SiteAuthoringError(
+      "pages.meta_page_readonly",
+      `'${shown}' is not a folder page, so --card-context does not apply. Only a folder names the card colors of `
+        + "the pages listed under it.",
+      { field: shown },
+    );
+  }
   if (entry.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
     throw new SiteAuthoringError(
       "pages.meta_markdown",
@@ -166,7 +180,7 @@ export async function pagesMetaSet(invocation) {
         { field: shown },
       );
     }
-    return await setGeneratedMetadata({ invocation, config, entry, shown, onProgress });
+    return await setGeneratedMetadata({ invocation, config, entry, shown, onProgress, cardContext });
   }
   // pull tells a metadata edit from the site's values by the content key the
   // last pull or push recorded. Without one the edit could not be protected,
@@ -211,6 +225,8 @@ export async function pagesMetaSet(invocation) {
     }
   }
 
+  // `approve` refuses a legal page, so its sequence ends in the app.
+  const nextStep = isLegalTemplateType(entry.templateType) ? legalPageChangeSequence(shown) : pageChangeSequence(shown);
   const next = {
     title: title ?? entry.title,
     description: description ?? entry.description ?? "",
@@ -231,7 +247,7 @@ export async function pagesMetaSet(invocation) {
     if (next.displayAuthor !== undefined) entry.displayAuthor = next.displayAuthor;
     if (next.structuredDataPerson !== undefined) entry.structuredDataPerson = next.structuredDataPerson;
     await writeManifest(config.workspaceDir, manifest);
-    onProgress(`Set the ${describeFields(invocation)} of '${shown}'. Run 'taproot-site pages push' to send it.`);
+    onProgress(`Set the ${describeFields(invocation)} of '${shown}'. Next: ${nextStep}.`);
   } else {
     onProgress(`'${shown}' already has that ${describeFields(invocation)}; nothing changed.`);
   }
@@ -262,7 +278,7 @@ export async function pagesMetaSet(invocation) {
         },
       }
       : {}),
-    ...(changed ? { nextStep: "pages push" } : {}),
+    ...(changed ? { nextStep } : {}),
   });
 }
 
@@ -273,6 +289,7 @@ function describeFields(invocation) {
     invocation.metaAuthor !== undefined && "author",
     invocation.metaDisplayAuthor !== undefined && "display author",
     invocation.metaStructuredDataPerson !== undefined && "Person setting",
+    invocation.metaCardContext !== undefined && "card colors",
   ]
     .filter(Boolean)
     .join(" and ");
@@ -331,11 +348,10 @@ function requireClearableAuthor({ entry, shown }) {
   }
 }
 
-/** Sets a generated page's custom title or description in its source document. */
-async function setGeneratedMetadata({ invocation, config, entry, shown, onProgress }) {
+async function readGeneratedMetadataSource(workspaceDir, entry, shown) {
   let parsed;
   try {
-    const bytes = await readWorkspaceFile(config.workspaceDir, entry.file, WORKSPACE_LIMITS.documentBytes);
+    const bytes = await readWorkspaceFile(workspaceDir, entry.file, WORKSPACE_LIMITS.documentBytes);
     parsed = JSON.parse(bytes.toString("utf8"));
   } catch (error) {
     if (error instanceof SiteAuthoringError) throw error;
@@ -349,18 +365,50 @@ async function setGeneratedMetadata({ invocation, config, entry, shown, onProgre
       { field: shown },
     );
   }
+  return document_;
+}
+
+async function requireEditableFolderContext({ cardContext, kind, config, entry, shown }) {
+  if (cardContext !== undefined && kind !== GENERATED_PAGE_KIND_FOLDER_INDEX) {
+    throw new SiteAuthoringError(
+      "pages.meta_page_readonly",
+      `'${shown}' is a generated page that is not a folder, so --card-context does not apply. Only a folder names `
+        + "the card colors of the pages listed under it.",
+      { field: shown },
+    );
+  }
+  if (cardContext !== undefined && cardContext !== "") {
+    // A workspace with no readable styles file skips this check; pages push validates the themes and the name again.
+    const declared = await readSharedThemeContexts(config.workspaceDir, config.siteId).catch((error) => {
+      if (error instanceof SiteAuthoringError) return undefined;
+      throw error;
+    });
+    requireDeclaredCardContext(declared, cardContext, {
+      subject: `The folder '${shown}'`,
+      clearWith: "clear it with --card-context \"\"",
+      field: entry.file,
+    });
+  }
+}
+
+/** Sets a generated page's custom title, description or (for a folder) card colors in its source document. */
+async function setGeneratedMetadata({ invocation, config, entry, shown, onProgress, cardContext }) {
+  const document_ = await readGeneratedMetadataSource(config.workspaceDir, entry, shown);
+  await requireEditableFolderContext({ cardContext, kind: document_.data.kind, config, entry, shown });
   const data = {
     ...document_.data,
     ...(invocation.metaTitle === undefined ? {} : { customTitle: invocation.metaTitle.trim() }),
     ...(invocation.metaDescription === undefined ? {} : { customDescription: invocation.metaDescription.trim() }),
+    ...(cardContext === undefined ? {} : { cardContext }),
   };
   const next = typedDocumentFromJson({ ...document_, data }, entry.file);
   const changed = next.data.customTitle !== document_.data.customTitle
-    || next.data.customDescription !== document_.data.customDescription;
+    || next.data.customDescription !== document_.data.customDescription
+    || next.data.cardContext !== document_.data.cardContext;
   if (changed) {
     await writeWorkspaceJson(config.workspaceDir, entry.file, next);
     onProgress(
-      `Set the ${describeFields(invocation)} of '${shown}' in ${entry.file}. Run 'taproot-site pages push' to send it.`,
+      `Set the ${describeFields(invocation)} of '${shown}' in ${entry.file}. Next: ${pageChangeSequence(shown)}.`,
     );
   } else {
     onProgress(`'${shown}' already has that ${describeFields(invocation)}; nothing changed.`);
@@ -372,6 +420,7 @@ async function setGeneratedMetadata({ invocation, config, entry, shown, onProgre
       file: entry.file,
       title: next.data.customTitle,
       description: next.data.customDescription,
+      ...(cardContext === undefined ? {} : { cardContext: next.data.cardContext }),
       generated: true,
     },
     changed,
@@ -379,6 +428,6 @@ async function setGeneratedMetadata({ invocation, config, entry, shown, onProgre
       [{ file: entry.file, pagePath: entry.path, description: next.data.customDescription }],
       onProgress,
     ),
-    ...(changed ? { nextStep: "pages push" } : {}),
+    ...(changed ? { nextStep: pageChangeSequence(shown) } : {}),
   });
 }

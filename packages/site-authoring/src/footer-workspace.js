@@ -1,4 +1,5 @@
 import { HEX_DIGEST } from "./constants.js";
+import { FOOTER_GROUP_LAYOUT_RELEASE, taprootLacksFooterGroupLayout, taprootOutdatedError } from "./cli-release.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { appearanceImageIds } from "./appearance-contract.js";
 import { projectFooterContent } from "./footer-content.js";
@@ -89,11 +90,20 @@ export async function advanceFooterManifest(
   siteId,
   footerSettings,
   expectedDraftHash,
-  { presentationRevision, tagDestinations, authoredTagSlugs, recipeMetadataDestinations, reusableBlocks, articleEndTags, articleEndOwnedImages } = {},
+  {
+    draftVersion,
+    presentationRevision,
+    tagDestinations,
+    authoredTagSlugs,
+    recipeMetadataDestinations,
+    reusableBlocks,
+    articleEndTags,
+    articleEndOwnedImages,
+  } = {},
 ) {
   const manifest = await readManifest(workspaceDir, siteId);
   const prior = requireFooterMetadata(manifest);
-  const hash = expectedDraftHash ?? computeFooterDraftHash(footerSettings);
+  const hash = expectedDraftHash ?? computeFooterDraftHash(footerSettings, draftVersion);
   if (!SHA256.test(hash)) {
     throw new SiteAuthoringError(
       "api.footer_settings_contract",
@@ -206,10 +216,10 @@ export async function clearPendingPresentationSave(workspaceDir, siteId) {
   await writeManifest(workspaceDir, manifest);
 }
 
-export function footerManifestEntry(footerSettings) {
+export function footerManifestEntry(footerSettings, draftVersion) {
   return {
     file: FOOTER_SETTINGS_FILE,
-    expectedDraftHash: computeFooterDraftHash(footerSettings),
+    expectedDraftHash: computeFooterDraftHash(footerSettings, draftVersion),
     expectedContentHash: computeFooterContentHash(footerSettings),
     imageIds: footerImageIds(footerSettings),
   };
@@ -220,9 +230,9 @@ export function hasFooterContentEdits(footer, workspaceFooterSettings) {
 }
 
 /** Compare the same content fields and draft token that a footer save uses. */
-export function compareFooterContent(footer, current, proposed) {
+export function compareFooterContent(footer, current, proposed, draftVersion) {
   const baseline = footer.expectedDraftHash;
-  const currentDraftHash = computeFooterDraftHash(current);
+  const currentDraftHash = computeFooterDraftHash(current, draftVersion);
   const { paths, truncated } = describeJsonDifferences(
     { footerSettings: projectFooterContent(current) },
     { footerSettings: projectFooterContent(proposed) },
@@ -232,6 +242,20 @@ export function compareFooterContent(footer, current, proposed) {
     draftHash: { baseline, current: currentDraftHash, stale: baseline !== currentDraftHash },
     differences: { file: FOOTER_SETTINGS_FILE, paths, ...(truncated ? { truncated: true } : {}) },
   };
+}
+
+/** An older server would drop the inline layout during a footer save. */
+export function footerLayoutCompatibilityRefusal(footerSettings, reportedLatestVersion) {
+  if (!taprootLacksFooterGroupLayout(reportedLatestVersion)) return undefined;
+  const columns = footerSettings?.linkColumns;
+  if (!Array.isArray(columns) || !columns.some((column) =>
+    Array.isArray(column?.groups) && column.groups.some((group) => group?.layout === "inline"))) return undefined;
+  return taprootOutdatedError(
+    ["footerSettings.linkColumns.groups.layout"],
+    "This workspace uses the inline footer link-group layout.",
+    reportedLatestVersion,
+    FOOTER_GROUP_LAYOUT_RELEASE,
+  );
 }
 
 export function reportFooterPreview({ changed, draftHash, differences }, onProgress) {
@@ -273,6 +297,14 @@ export function requireFooterContentPushed(footer, workspaceFooterSettings) {
   }
 }
 
-export function appearanceManifestEntry(documents) {
-  return { imageIds: appearanceImageIds(documents) };
+/**
+ * What the pull records of the appearance images: their ids, and the pixel size of each library raster as the site
+ * reports it, so an offline check measures a rotated raster the way the generator draws it (TR01480). The sizes are
+ * left out when there are none, so a manifest with no library raster keeps its bytes.
+ */
+export function appearanceManifestEntry(documents, artworkImages = {}) {
+  return {
+    imageIds: appearanceImageIds(documents),
+    ...(Object.keys(artworkImages).length === 0 ? {} : { artworkImages }),
+  };
 }

@@ -6,14 +6,17 @@ import path from "node:path";
 import test from "node:test";
 
 import { runCli } from "../src/cli.js";
+import { LIMITS } from "../src/constants.js";
 import { markdownToProseMirror, validateDocument } from "../src/content/index.js";
 import { getPageTypeReference } from "../src/reference-help.js";
 import { RECIPE_STEP_CONTRACT } from "../src/recipe-step-contract.js";
+import { requireDeclaredCardContext } from "../src/theme-validation.js";
 import { formatTypedPageReference } from "../src/typed-page-reference.js";
 import {
   contentDocuments,
   documentImageIds,
   documentTemplate,
+  folderCardContext,
   frontMatterKeysFor,
   typedDocumentFromJson,
   typedDocumentFromMarkdown,
@@ -1012,6 +1015,7 @@ test("a generated page reads from the site with its defaults written out and no 
       customTitle: "",
       breadcrumbTitle: "",
       customDescription: "Spring.",
+      cardContext: "",
     },
   });
   assert.equal(documentTemplate(document_), "generated");
@@ -1051,6 +1055,110 @@ test("a generated source is strict about its shape, and its description is bound
   );
   // Counted as characters, not UTF-16 units.
   assert.doesNotThrow(() => parse(generatedData({ customDescription: "😀".repeat(1000) })));
+});
+
+test("a folder's card colors read from the site, trim on a source, and go to the wire (TR01474)", () => {
+  const file = "pages/recipes.pm.json";
+  const pulled = workspaceDocumentFromPage({
+    template: {
+      templateType: "TEMPLATE_TYPE_GENERATED",
+      generatedPageData: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX", cardContext: "band", introductionBody: { type: "doc", content: [] } },
+    },
+  });
+  assert.equal(pulled.data.cardContext, "band");
+  assert.equal(folderCardContext(pulled), "band");
+
+  const source = typedDocumentFromJson({ template: "generated", data: generatedData({ cardContext: "  band  " }) }, file);
+  assert.equal(source.data.cardContext, "band");
+  assert.equal(wireTemplate(source).generatedPageData.cardContext, "band");
+  // A pull writes an empty name out, so every fresh source reads the same.
+  const unnamed = workspaceDocumentFromPage({
+    template: {
+      templateType: "TEMPLATE_TYPE_GENERATED",
+      generatedPageData: { kind: "GENERATED_PAGE_KIND_FOLDER_INDEX", introductionBody: { type: "doc", content: [] } },
+    },
+  });
+  assert.equal(unnamed.data.cardContext, "");
+  assert.equal(folderCardContext({ template: "article", data: {} }), "");
+});
+
+test("a source that never named card colors sends none, and an explicit empty name is a deliberate clear (TR01474)", () => {
+  const file = "pages/recipes.pm.json";
+  // A source written before the field existed: sending an empty name would clear colors the app saved.
+  const legacy = typedDocumentFromJson({ template: "generated", data: generatedData() }, file);
+  assert.equal(Object.hasOwn(legacy.data, "cardContext"), false);
+  assert.equal(Object.hasOwn(wireTemplate(legacy).generatedPageData, "cardContext"), false);
+  assert.equal(folderCardContext(legacy), "");
+
+  const cleared = typedDocumentFromJson({ template: "generated", data: generatedData({ cardContext: "" }) }, file);
+  assert.equal(wireTemplate(cleared).generatedPageData.cardContext, "");
+});
+
+test("a push names the folder whose card colors the staged themes do not both declare (TR01474)", async () => {
+  const check = (cardContext, contexts) =>
+    validateWorkspacePageDocument({
+      workspaceDir: "/unused",
+      siteId: "unused",
+      file: "pages/recipes.pm.json",
+      document: typedDocumentFromJson({ template: "generated", data: generatedData({ cardContext }) }, "pages/recipes.pm.json"),
+      content: CONTENT,
+      getSharedThemeContexts: async () => contexts,
+    });
+  await check("band", new Set(["band", "ink"]));
+  await check("", new Set());
+  // No contexts means the theme failed on its own, which is reported as its own problem.
+  await check("band", undefined);
+  await assert.rejects(
+    check("band", new Set(["ink"])),
+    (error) => error?.code === "settings.context_unknown" && error.field === "pages/recipes.pm.json",
+  );
+});
+
+test("a card-colors refusal keeps its recovery step in front of a bounded list of declared contexts", () => {
+  const options = { subject: "'pages/recipes.pm.json'", clearWith: "set cardContext to an empty string", field: "pages/recipes.pm.json" };
+  const refusal = (declared) => {
+    try {
+      requireDeclaredCardContext(new Set(declared), "nope", options);
+    } catch (error) {
+      return error.message;
+    }
+    return assert.fail("the unknown name is refused");
+  };
+  const instruction = "Name a context both declare, or set cardContext to an empty string to inherit.";
+  const many = Array.from({ length: 400 }, (_, index) => `context-${String(index).padStart(3, "0")}`);
+  const long = refusal(many);
+  assert.ok(long.length <= LIMITS.diagnosticScalars, `${long.length} characters`);
+  assert.ok(long.indexOf(instruction) > 0 && long.indexOf(instruction) < long.indexOf("context-000"));
+  assert.match(long, /Declared in both themes: context-000, context-001, .*, and \d+ more\.$/u);
+  const shown = long.match(/context-\d{3}/gu).length;
+  assert.ok(long.endsWith(`, and ${many.length - shown} more.`), long.slice(-40));
+  // A name too long for the cap is skipped, not the end of the list: the short names after it are still offered.
+  const wide = "a".repeat(LIMITS.diagnosticScalars);
+  const skipped = refusal([wide, "band", "ink"]);
+  assert.ok(skipped.length <= LIMITS.diagnosticScalars);
+  assert.ok(skipped.endsWith(`${instruction} Declared in both themes: band, ink, and 1 more.`), skipped.slice(-90));
+  // A short list is written whole, and an empty one says so.
+  assert.ok(refusal(["band", "ink"]).endsWith(`${instruction} Declared in both themes: band, ink.`));
+  assert.ok(refusal([]).endsWith(`${instruction} The themes declare none in common.`));
+});
+
+test("only a folder source may name card colors", () => {
+  const file = "pages/published.pm.json";
+  for (const kind of ["GENERATED_PAGE_KIND_PUBLISHED_INDEX", "GENERATED_PAGE_KIND_MAP_INDEX"]) {
+    assert.throws(
+      () => typedDocumentFromJson({ template: "generated", data: generatedData({ kind, cardContext: "band" }) }, file),
+      (error) => error?.code === "pages.document_shape" && error.field === `${file}:data.cardContext`,
+      kind,
+    );
+    assert.equal(
+      typedDocumentFromJson({ template: "generated", data: generatedData({ kind, cardContext: "  " }) }, file).data.cardContext,
+      "",
+    );
+  }
+  assert.throws(
+    () => typedDocumentFromJson({ template: "generated", data: generatedData({ cardContext: 3 }) }, file),
+    (error) => error?.code === "pages.document_shape",
+  );
 });
 
 test("a generated source goes to the wire with its identity, an introduction always present, and no page fields", () => {

@@ -78,10 +78,12 @@ const ROUTES = [
     handoff: true,
     reviewPath: "/posts/one",
   },
-  { arguments_: ["preview", "page", PAGE_ID, "--json"], verb: "preview page", pageSelector: PAGE_ID },
+  { arguments_: ["preview", "page", PAGE_ID, "--json"], verb: "preview page", pageSelectors: [PAGE_ID] },
   // The documented homepage spelling must survive positional validation, which
   // refuses the raw empty string the manifest records for the root page.
-  { arguments_: ["preview", "page", "/"], verb: "preview page", pageSelector: "/" },
+  { arguments_: ["preview", "page", "/"], verb: "preview page", pageSelectors: ["/"] },
+  // Up to five pages share one invocation, in the order given (TR01477).
+  { arguments_: ["preview", "page", "/", "about", "posts/one"], verb: "preview page", pageSelectors: ["/", "about", "posts/one"] },
   {
     arguments_: ["preview", "revoke", PAGE_ID, SNAPSHOT_ID, "--json"],
     verb: "preview revoke",
@@ -124,7 +126,7 @@ test("routes every verb to its own handler with the parsed invocation", async (t
       assert.equal(invocations[0].stagingDeploymentId, route.stagingDeploymentId);
       assert.equal(invocations[0].handoff, route.handoff);
       assert.equal(invocations[0].reviewPath, route.reviewPath);
-      assert.equal(invocations[0].pageSelector, route.pageSelector);
+      assert.deepEqual(invocations[0].pageSelectors, route.pageSelectors);
       assert.equal(invocations[0].keyName, route.keyName);
       assert.equal(invocations[0].imageId, route.imageId);
       assert.deepEqual(invocations[0].previewIds, route.previewIds);
@@ -369,7 +371,10 @@ test("usage faults exit 2 with stable codes", async (testContext) => {
     { arguments_: ["status", "stray-positional"], code: "cli.unexpected_argument" },
     { arguments_: ["approve", "blogpage"], code: "cli.unexpected_argument" },
     { arguments_: ["preview", "page"], code: "preview.page_selector_invalid" },
-    { arguments_: ["preview", "page", PAGE_ID, PAGE_ID], code: "preview.page_selector_invalid" },
+    { arguments_: ["preview", "page", PAGE_ID, PAGE_ID], code: "preview.page_duplicate" },
+    { arguments_: ["preview", "page", "about", "about"], code: "preview.page_duplicate" },
+    { arguments_: ["preview", "page", "a", "b", "c", "d", "e", "f"], code: "preview.too_many_pages" },
+    { arguments_: ["preview", "page", "a", "b", "--structured-data"], code: "preview.structured_data_single_page" },
     { arguments_: ["preview", "page", PAGE_ID.toUpperCase()], code: "preview.page_selector_invalid" },
     { arguments_: ["preview", "page", PAGE_ID, "--json", "--json"], code: "cli.duplicate_option" },
     { arguments_: ["preview", "revoke", PAGE_ID], code: "preview.identity_invalid" },
@@ -417,7 +422,8 @@ test("usage faults exit 2 with stable codes", async (testContext) => {
       const error = JSON.parse(stdout.read()).error;
       assert.equal(error.code, fault.code);
       if (fault.field !== undefined) assert.equal(error.field, fault.field);
-      if (fault.code === "preview.page_selector_invalid") assert.equal(error.field, "pageSelector");
+      if (fault.code.startsWith("preview.page_") || fault.code === "preview.too_many_pages"
+        || fault.code === "preview.structured_data_single_page") assert.equal(error.field, "pageSelector");
       if (fault.code === "preview.identity_invalid") assert.equal(error.field, fault.field ?? "snapshotId");
     });
   }
@@ -465,8 +471,10 @@ test("threads verb positionals into the invocation", async (testContext) => {
     {
       arguments_: ["preview", "page", PAGE_ID, "--json"],
       verb: "preview page",
-      expect: (invocation) => invocation.pageSelector === PAGE_ID && !Array.isArray(invocation.pageSelector),
-      label: "preview page receives one scalar path-or-id selector",
+      expect: (invocation) =>
+        Array.isArray(invocation.pageSelectors) && invocation.pageSelectors.length === 1
+        && invocation.pageSelectors[0] === PAGE_ID && invocation.pageSelector === undefined,
+      label: "preview page receives its path-or-id selectors as a list",
     },
     {
       arguments_: ["preview", "revoke", PAGE_ID, SNAPSHOT_ID, "--json"],
@@ -879,7 +887,7 @@ test("serves page and component reference help without configuration, credential
         "footer push",
         "unlisted fields rejected",
         FOOTER_DRAFT_VERSION,
-        "no context, logoVariant, retired colors",
+        "excludes context, logoVariant, retired colors",
         "footer.concurrent_modification",
         "theme.unpushed_footer_content",
         "featureImage",
@@ -1117,6 +1125,7 @@ test("emits versioned machine-readable reference topics", async (context) => {
     { arguments_: ["help", "structured-data", "--json"], topic: "workflow", field: "reference" },
     { arguments_: ["help", "theme", "--json"], topic: "presentation", field: "reference" },
     { arguments_: ["help", "appearance", "--json"], topic: "presentation", field: "reference" },
+    { arguments_: ["help", "artwork", "--json"], topic: "workflow", field: "reference" },
     { arguments_: ["help", "settings", "--json"], topic: "presentation", field: "reference" },
     { arguments_: ["help", "footer", "--json"], topic: "presentation", field: "reference" },
     { arguments_: ["help", "fixture", "--json"], topic: "workflow", field: "reference" },
@@ -1212,6 +1221,46 @@ test("preview reference documents the homepage spelling in human and JSON forms"
   assert.ok(verbHelpOut.read().includes("The homepage is recorded with an empty path, so address it as '/'."));
 });
 
+test("preview help says previews coexist in one browser, handoffs are single-use, and names the staging host field (TR01485)", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read();
+  };
+  for (const text of [await output("help", "preview"), await output("preview", "page", "--help")]) {
+    assert.match(text, /several previews of one host can stay open in one browser profile/iu);
+    assert.doesNotMatch(text, /separate browser (?:profile|context)/iu);
+    assert.ok(text.includes("evictedPreviews"));
+    assert.match(text, /run preview page again/iu);
+    assert.ok(text.includes("stagingHost"));
+  }
+  const help = await output("help", "preview");
+  assert.ok(help.includes("reopening a link that was already opened returns 404"));
+  // F13: the host comes from the preview result, and the local default is not the site's own .test name.
+  for (const text of [help, await output("status", "--help")]) {
+    assert.ok(text.includes("<siteId>.ontaproot.test"), text);
+    assert.ok(text.includes("stagingHost"), text);
+  }
+});
+
+test("help pages and the page workflow name the path-scoped sequence and the Deployments-page check (TR01485)", async () => {
+  const output = async (...arguments_) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
+    return stdout.read();
+  };
+  const sequence = /pages push <page-path>, then approve <page-path>, then check the selected pages, settings groups and navigation on the site's Deployments page, then run deploy --staging only when that whole default selection is wanted/u;
+  assert.match(await output("help", "pages"), sequence);
+  assert.match(JSON.parse(await output("help", "pages", "--json")).changeSequence, sequence);
+  // The free-form page workflow steps agree: the bare forms are named as the whole-workspace ones.
+  const workflow = await output("help", "page", "free-form");
+  assert.match(workflow, /pages push: .*pages push <page-path>.*with none, every workspace page is sent/u);
+  assert.match(workflow, /approve \[page-path\.\.\.\]: .*with none, every eligible tracked draft is approved/u);
+  assert.match(workflow, /deploy --staging: .*Deployments page/u);
+  assert.match(await output("approve", "--help"), /After a path-scoped approve, check the selected pages/u);
+  assert.match(await output("pages", "meta", "set", "--help"), sequence);
+});
+
 test("recipe page help names both publishing settings and explains fragment limits", async () => {
   const json = sink();
   assert.equal(await runCli({ arguments_: ["help", "page", "recipe", "--json"], environment: {}, stdout: json, stderr: sink() }), 0);
@@ -1300,6 +1349,7 @@ test("reference help reports stable usage errors with valid alternatives", async
         "theme",
         "tokens",
         "appearance",
+        "artwork",
         "settings",
         "footer",
         "import",
@@ -1398,7 +1448,10 @@ test("help fonts lists the catalog's categories, then one category's families wi
   }
   const inter = JSON.parse(await capture(["help", "fonts", "sans-serif", "--json"])).fonts.families
     .find((entry) => entry.family === "Inter");
-  assert.deepEqual(inter, { family: "Inter", weights: [100, 200, 300, 400, 500, 600, 700, 800, 900] });
+  // Inter has the optical-size axis, so help marks it with its range (TR01476).
+  assert.deepEqual(inter, {
+    family: "Inter", weights: [100, 200, 300, 400, 500, 600, 700, 800, 900], opticalSize: { min: 14, max: 32 },
+  });
   assert.match(await capture(["help", "fonts", "monospace"]), /Azeret Mono\s+100 200 300 400/u);
   assert.match(await capture(["help", "fonts", "handwriting"]), /Molle\s+none \(italic only; cannot be used\)/u);
   assert.match(await capture(["help", "theme"]), /help fonts/u);
@@ -1427,27 +1480,73 @@ test("reference help rejects malformed topic shapes with help.usage", async (con
   }
 });
 
-test("config-prefixed reference help faults never write GITHUB_OUTPUT", async (context) => {
+test("config-prefixed reference help succeeds and, on a fault, never writes GITHUB_OUTPUT", async (context) => {
   const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "taproot-site-help-output-"));
   context.after(() => rm(temporaryDirectory, { recursive: true, force: true }));
   const outputPath = path.join(temporaryDirectory, "github-output");
   const initialOutput = "caller-owned-output\n";
   await writeFile(outputPath, initialOutput);
-  const stdout = sink();
 
+  // TR01485 F12: help reads no configuration, so a leading --config is accepted and ignored.
+  const stdout = sink();
   const exitCode = await runCli({
     arguments_: ["--config", "site.json", "help", "pages"],
     environment: { GITHUB_OUTPUT: outputPath },
     stdout,
     stderr: sink(),
   });
+  assert.equal(exitCode, 0);
+  assert.match(stdout.read(), /^Page types:/u);
 
-  assert.equal(exitCode, 2);
-  assert.deepEqual(JSON.parse(stdout.read()).error, {
-    code: "cli.config_option",
-    field: "configPath",
-  });
+  const refused = sink();
+  assert.equal(await runCli({
+    arguments_: ["--config", "site.json", "help", "no-such-topic"],
+    environment: { GITHUB_OUTPUT: outputPath },
+    stdout: refused,
+    stderr: sink(),
+  }), 2);
+  assert.equal(JSON.parse(refused.read()).error.code, "help.topic_unknown");
   assert.equal(await readFile(outputPath, "utf8"), initialOutput);
+});
+
+test("help and changelog accept --config before or after them and never read it (TR01485 F12)", async (context) => {
+  const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "taproot-site-ignored-config-"));
+  context.after(() => rm(temporaryDirectory, { recursive: true, force: true }));
+  // Neither path exists: a verb that read it would fail.
+  const missing = path.join(temporaryDirectory, "missing-site.json");
+  const environment = { XDG_CONFIG_HOME: temporaryDirectory, HOME: temporaryDirectory };
+  const run = async (arguments_) => {
+    const stdout = sink();
+    const stderr = sink();
+    const exitCode = await runCli({ arguments_, environment, stdout, stderr });
+    return { exitCode, stdout: stdout.read(), stderr: stderr.read() };
+  };
+  for (const verbArguments of [["help", "theme", "esp-heading", "--json"], ["help", "fonts", "serif"], ["changelog"]]) {
+    const plain = await run(verbArguments);
+    assert.equal(plain.exitCode, 0, plain.stderr);
+    const [verb, ...rest] = verbArguments;
+    for (const arguments_ of [["--config", missing, verb, ...rest], [verb, ...rest, "--config", missing], [verb, "--config", missing, ...rest]]) {
+      const configured = await run(arguments_);
+      assert.equal(configured.exitCode, 0, `${arguments_.join(" ")}: ${configured.stderr}`);
+      assert.equal(configured.stdout, plain.stdout, arguments_.join(" "));
+    }
+  }
+
+  // The option still needs one usable value, and only once.
+  for (const arguments_ of [
+    ["help", "pages", "--config"],
+    ["changelog", "--config"],
+    ["--config", missing, "help", "pages", "--config", missing],
+    ["--config", missing, "changelog", "--config", missing],
+  ]) {
+    const refused = await run(arguments_);
+    assert.equal(refused.exitCode, 2, arguments_.join(" "));
+    assert.match(JSON.parse(refused.stdout).error.code, /^cli\.(config_option|duplicate_option)$/u);
+  }
+  // Another offline verb that reads no configuration still refuses it.
+  const other = await run(["--config", missing, "validate", "fixture"]);
+  assert.equal(other.exitCode, 2);
+  assert.equal(JSON.parse(other.stdout).error.code, "cli.config_option");
 });
 
 test("--quiet suppresses progress and nothing else", async () => {
@@ -1525,6 +1624,39 @@ test("preserves preview recovery identity when GitHub output fails after minting
   });
   assertTimeCloseTo(Date.parse(actualWithTimingFields12["preview"]["expiresAt"]), Date.parse(expiresAt));
   assert.equal(stdout.read().includes(secretUrl), false);
+});
+
+test("a failed output write after a batch preview names every snapshot and no handoff URL", async (testContext) => {
+  const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "taproot-site-preview-batch-output-"));
+  testContext.after(() => rm(temporaryDirectory, { recursive: true, force: true }));
+  const stdout = sink();
+  const siteId = "22222222-3333-4444-8555-666666666666";
+  const entries = ["4", "5"].map((digit) => ({
+    pageId: `${digit.repeat(8)}-bbbb-4ccc-8ddd-eeeeeeeeeeee`,
+    snapshotId: `${digit.repeat(8)}-cccc-4ddd-8eee-ffffffffffff`,
+    expiresAt: "2026-08-24T20:00:00.000Z",
+    revision: digit === "4" ? "draft" : "approved",
+    url: `https://preview.example/_taproot/preview/pages/${digit}?handoff=secret-${digit}`,
+  }));
+  const exitCode = await runCli({
+    arguments_: ["preview", "page", "a", "b", "--json"],
+    environment: { GITHUB_OUTPUT: path.join(temporaryDirectory, "missing-output") },
+    stdout,
+    stderr: sink(),
+    handlers: {
+      "preview page": async () => ({ ...successResult("preview page"), siteId, previews: entries }),
+    },
+  });
+
+  assert.equal(exitCode, 1);
+  const { error } = JSON.parse(stdout.read());
+  assert.equal(error.code, "output.github_missing");
+  assert.deepEqual(
+    error.previews.map((entry) => [entry.pageId, entry.snapshotId, entry.revision, entry.siteId]),
+    entries.map((entry) => [entry.pageId, entry.snapshotId, entry.revision, siteId]),
+  );
+  assert.equal("preview" in error, false);
+  assert.equal(stdout.read().includes("secret-"), false);
 });
 
 test("unexpected failures redact tokens, capability URLs, and workspace contents", async () => {
@@ -1721,6 +1853,37 @@ test("pages meta set takes --display-author and --structured-data-person, each o
     [["--structured-data-person"], "pages.structured_data_person_invalid"],
     [["--structured-data-person", "true", "--structured-data-person", "false"], "cli.duplicate_option"],
     [["--display-author", "a", "--display-author", "b"], "cli.duplicate_option"],
+  ]) {
+    const refused = await run(...rest);
+    assert.equal(refused.exitCode, 2, rest.join(" "));
+    assert.equal(JSON.parse(refused.out).error.code, code, rest.join(" "));
+    assert.equal(received, undefined);
+  }
+});
+
+test("pages meta set takes --card-context on its own, including an empty value that clears (TR01474)", async () => {
+  let received;
+  const capture = { "pages meta set": async (invocation) => { received = invocation; return { ok: true, verb: "pages meta set" }; } };
+  const run = async (...rest) => {
+    received = undefined;
+    const out = sink();
+    const exitCode = await runCli({ arguments_: ["pages", "meta", "set", "recipes", ...rest], environment: {}, stdout: out, stderr: sink(), handlers: capture });
+    return { exitCode, out: out.read() };
+  };
+
+  // Alone it is not refused as nothing to set, and an empty value is the clear.
+  assert.equal((await run("--card-context", "band")).exitCode, 0);
+  assert.equal(received.metaCardContext, "band");
+  assert.equal((await run("--card-context", "")).exitCode, 0);
+  assert.equal(received.metaCardContext, "");
+  assert.equal((await run("--title", "Recipes")).exitCode, 0);
+  assert.equal(Object.hasOwn(received, "metaCardContext"), false);
+
+  for (const [rest, code] of [
+    [["--card-context", "a", "--card-context", "b"], "cli.duplicate_option"],
+    [["--card-context"], "cli.meta_option"],
+    [["--card-context", "bad\u0007name"], "cli.meta_option"],
+    [[], "pages.meta_nothing_to_set"],
   ]) {
     const refused = await run(...rest);
     assert.equal(refused.exitCode, 2, rest.join(" "));

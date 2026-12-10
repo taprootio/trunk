@@ -8,6 +8,7 @@ import { LIMITS } from "../src/constants.js";
 import { projectFooterSettingsForWorkspace } from "../src/footer-contract.js";
 import { computeFooterContentHash, computeFooterDraftHash } from "../src/footer-draft-hash.js";
 import { FOOTER_DRAFT_VERSION } from "../src/footer-content.js";
+import { projectSettingsGroup, SETTINGS_GROUPS, SETTINGS_TYPE_TAPROOT_STYLES } from "../src/settings-catalog.js";
 
 import footerDraftVectors from "./fixtures/footer-draft-vectors.json" with { type: "json" };
 import {
@@ -78,6 +79,59 @@ test("pair-level context mismatches name the contexts field before component err
   }
 });
 
+test("footer border properties validate and a bad one names its theme field (TR01481)", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const borders = {
+    "--esp-footer-border-width": "0.125rem",
+    "--esp-footer-border-style": "dashed",
+    "--esp-footer-border-color": "--esp-color-link",
+    "--esp-footer-bottom-border-width": "0.0625rem",
+    "--esp-footer-bottom-border-style": "dotted",
+    "--esp-footer-bottom-border-color": "--esp-color-border",
+  };
+  const pair = (properties) => {
+    const light = structuredClone(defaults.light.theme);
+    light.componentProperties = properties;
+    return validateAndEncodeThemePair(light, defaults.dark.theme);
+  };
+  assert.equal(typeof pair(borders).light, "string");
+  for (const [name, value] of [["--esp-footer-border-width", "0.5rem"], ["--esp-footer-bottom-border-style", "groove"]]) {
+    assert.throws(
+      () => pair({ ...borders, [name]: value }),
+      (error) => error?.code === "theme.validation_failed" && String(error.field).includes(name),
+      name,
+    );
+  }
+});
+
+test("comments band accepts transparent and semantic surfaces with separate divider choices", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const light = {
+    ...defaults.light.theme,
+    componentProperties: { "--esp-section-band-background": "transparent" },
+    contexts: {
+      comments: {
+        componentProperties: {
+          "--esp-section-band-border-width": "0rem",
+          "--esp-section-band-border-style": "none",
+          "--esp-section-band-border-color": "--esp-color-border",
+        },
+      },
+    },
+  };
+  const dark = {
+    ...defaults.dark.theme,
+    contexts: { comments: { componentProperties: { "--esp-section-band-background": "--esp-color-layer-2" } } },
+  };
+  const saved = validateAndEncodeThemePair(light, dark);
+  assert.deepEqual(parseTheme(saved.light)?.contexts.comments.componentProperties, light.contexts.comments.componentProperties);
+  assert.deepEqual(parseTheme(saved.dark)?.contexts.comments.componentProperties, dark.contexts.comments.componentProperties);
+  assert.throws(
+    () => validateAndEncodeThemePair({ ...light, componentProperties: { "--esp-section-band-background": "#fff" } }, dark),
+    error => error?.code === "theme.validation_failed" && String(error.field).includes("--esp-section-band-background"),
+  );
+});
+
 test("completeness rejects missing defaulted scalars and fixed nested leaves", async () => {
   const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
   for (const [field, remove] of [
@@ -92,6 +146,52 @@ test("completeness rejects missing defaulted scalars and fixed nested leaves", a
       (error) => error?.code === "theme.incomplete" && error?.field === field,
     );
   }
+});
+
+test("the page texture's size and blend are accepted, refused when invalid with the field named, and kept when pulled", async () => {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const textured = (light, dark) => [
+    { ...defaults.light.theme, ...light },
+    { ...defaults.dark.theme, ...dark },
+  ];
+  const [light, dark] = textured(
+    { pageBackgroundImageSize: "12rem", pageBackgroundImageBlendMode: "multiply" },
+    { pageBackgroundImageSize: "6rem 12rem", pageBackgroundImageBlendMode: "soft-light" },
+  );
+  const encoded = validateAndEncodeThemePair(light, dark);
+  assert.equal(parseTheme(encoded.light).pageBackgroundImageSize, "12rem");
+  assert.equal(parseTheme(encoded.dark).pageBackgroundImageBlendMode, "soft-light");
+  for (const size of ["auto", "cover", "contain", "10rem auto", "50% 50%"]) {
+    assert.doesNotThrow(() => validateAndEncodeThemePair(...textured({ pageBackgroundImageSize: size }, {})), size);
+  }
+
+  for (const [bad, field] of [
+    [{ pageBackgroundImageSize: "big" }, "pageBackgroundImageSize"],
+    [{ pageBackgroundImageSize: "-2rem" }, "pageBackgroundImageSize"],
+    [{ pageBackgroundImageSize: "" }, "pageBackgroundImageSize"],
+    [{ pageBackgroundImageBlendMode: "darken" }, "pageBackgroundImageBlendMode"],
+    [{ pageBackgroundImageBlendMode: "" }, "pageBackgroundImageBlendMode"],
+  ]) {
+    assert.throws(
+      () => validateAndEncodeThemePair(...textured(bad, {})),
+      (error) => error.code === "theme.validation_failed" && error.field === field,
+      JSON.stringify(bad),
+    );
+  }
+
+  // A pulled theme carries both fields through the workspace projection, and a theme without them stays without.
+  const styles = SETTINGS_GROUPS.find((group) => group.settingsType === SETTINGS_TYPE_TAPROOT_STYLES);
+  const pulled = projectSettingsGroup(styles, { styleSettings: { lightTheme: encoded.light, darkTheme: encoded.dark } });
+  assert.equal(pulled.lightTheme.pageBackgroundImageSize, "12rem");
+  assert.equal(pulled.darkTheme.pageBackgroundImageBlendMode, "soft-light");
+  const plain = projectSettingsGroup(styles, {
+    styleSettings: {
+      lightTheme: validateAndEncodeThemePair(defaults.light.theme, defaults.dark.theme).light,
+      darkTheme: validateAndEncodeThemePair(defaults.light.theme, defaults.dark.theme).dark,
+    },
+  });
+  assert.equal(Object.hasOwn(plain.lightTheme, "pageBackgroundImageSize"), false);
+  assert.equal(Object.hasOwn(plain.lightTheme, "pageBackgroundImageBlendMode"), false);
 });
 
 test("unknown theme fields report the first key in light-then-dark order with a suggestion", async () => {
@@ -435,6 +535,9 @@ test("footer draft hashes agree with the shared cross-port vectors", async conte
     "buttonWithCta",
     "explicitHoverGrowOff",
     "hoverGrowOn",
+    "inlineGroup",
+    "emptyLayoutGroup",
+    "stackLayoutGroup",
   ]);
   for (const vector of footerDraftVectors.vectors) {
     await context.test(vector.name, () => {
@@ -1005,5 +1108,54 @@ test("footer variants stay outside both v8 concurrency and v3 content ownership"
       assert.equal(computeFooterDraftHash({ ...vector.settings, logoVariant }), vector.expected);
       assert.equal(computeFooterContentHash({ ...vector.settings, logoVariant }), computeFooterContentHash(vector.settings));
     }
+  }
+});
+
+// TR01476 (ESP0285): contrastTargets at the root and in a context, and chroma in a context.
+async function defaultPair() {
+  const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const [light, dark] = [defaults.light.theme, defaults.dark.theme].map((theme) => ({
+    ...theme, contexts: { zone: { canvas: "primary" } },
+  }));
+  return { light, dark };
+}
+
+function refusalMessage(light, dark) {
+  try {
+    validateAndEncodeThemePair(light, dark);
+  } catch (error) {
+    return `${error.code} ${error.message} ${JSON.stringify(error.problems ?? [])}`;
+  }
+  return undefined;
+}
+
+test("a theme may declare contrast targets and a context chroma in both schemes", async () => {
+  const { light, dark } = await defaultPair();
+  for (const theme of [light, dark]) {
+    theme.contrastTargets = { typeCaption: 60, link: 70 };
+    theme.contexts.zone.contrastTargets = { typeOverline: 75 };
+    theme.contexts.zone.chroma = { background: { min: 0.01, max: 0.05 } };
+  }
+  const result = await validateAndLintThemePair(light, dark);
+  assert.equal(typeof result.light, "string");
+  assert.deepEqual(parseTheme(result.light).contrastTargets, { typeCaption: 60, link: 70 });
+  assert.deepEqual(parseTheme(result.light).contexts.zone.chroma, { background: { min: 0.01, max: 0.05 } });
+});
+
+test("a malformed contrast target or context chroma is refused with its path", async () => {
+  for (const [label, edit, path] of [
+    ["below Lc 60", (theme) => { theme.contrastTargets = { link: 55 }; }, "contrastTargets.link"],
+    ["above the token's default", (theme) => { theme.contrastTargets = { typeLabel: 80 }; }, "contrastTargets.typeLabel"],
+    ["a token Espalier excludes", (theme) => { theme.contrastTargets = { actionText: 60 }; }, "contrastTargets.actionText"],
+    ["a token already at the floor", (theme) => { theme.contrastTargets = { headings: 60 }; }, "contrastTargets.headings"],
+    ["an unknown token", (theme) => { theme.contrastTargets = { captions: 60 }; }, "contrastTargets.captions"],
+    ["a context target below Lc 60", (theme) => { theme.contexts.zone.contrastTargets = { text: 40 }; }, "contexts.zone.contrastTargets.text"],
+    ["a malformed context chroma", (theme) => { theme.contexts.zone.chroma = { background: {} }; }, "contexts.zone.chroma"],
+  ]) {
+    const { light, dark } = await defaultPair();
+    edit(light);
+    const message = refusalMessage(light, dark);
+    assert.ok(message !== undefined, `${label} is refused`);
+    assert.ok(message.includes(path), `${label} names ${path}: ${message}`);
   }
 });

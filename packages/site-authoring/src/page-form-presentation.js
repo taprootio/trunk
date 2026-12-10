@@ -4,7 +4,7 @@ import { formPlacementContexts, formPresentationHash, withFormKeys } from "./for
 import { getSitePageBlockCatalog } from "./page-block-catalog.js";
 import { CHECK_AREA, appendAll, collectProblems, problemsOf } from "./problems.js";
 import { ApiError } from "./transport.js";
-import { workspaceDocumentFromPage } from "./typed-pages.js";
+import { folderCardContext, workspaceDocumentFromPage } from "./typed-pages.js";
 import { normalizePageBodyRevision, WORKSPACE_CONTENT_HASH } from "./workspace.js";
 
 function formPresentationPullRequired(file) {
@@ -91,6 +91,31 @@ export async function preflightFormPresentationWrites(client, siteId, plan, conf
     }
   }
   return capabilities;
+}
+
+/**
+ * A folder that would send a card context must find it in both saved draft themes. A plan sends pages before its
+ * theme step, so a context added only to the workspace theme would be refused by the site after earlier pages were
+ * written (TR01474). The same catalog names the saved contexts the form preflight reads.
+ */
+export async function preflightFolderCardContexts(client, siteId, plan) {
+  const named = plan.planned.filter((page) => !page.unchanged)
+    .map((page) => ({ file: page.file, context: folderCardContext(page.document) }))
+    .filter((page) => page.context !== "");
+  if (named.length === 0) return;
+  const catalog = await collectProblems(plan.problems, { area: CHECK_AREA.pages, file: named[0].file }, () =>
+    getSitePageBlockCatalog(client, siteId));
+  // An older Taproot reports no names, and the server's own refusal still guards the write.
+  if (catalog?.formPlacementContextNames === undefined) return;
+  const saved = new Set(catalog.formPlacementContextNames);
+  for (const { file, context } of named) {
+    if (saved.has(context)) continue;
+    const refusal = new SiteAuthoringError("settings.context_unknown",
+      `'${file}' names card colors '${context}', which one or both saved draft themes do not declare. `
+        + "Run 'taproot-site theme push' to save the context before pushing pages, then plan or try the push again.",
+      { field: file });
+    appendAll(plan.problems, problemsOf(refusal, { area: CHECK_AREA.pages, file }));
+  }
 }
 
 export function translateFormPresentationRefusal(error, page) {

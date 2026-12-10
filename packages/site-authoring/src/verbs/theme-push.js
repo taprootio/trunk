@@ -24,23 +24,31 @@ import {
   reusableWorkspaceReport,
   REUSABLE_BLOCKS_FILE,
 } from "../reusable-blocks.js";
+import { isReadingLayoutField } from "../article-appearance.js";
+import { FOOTER_ARTWORK_FIELD } from "../footer-artwork.js";
+import { footerDraftVersion } from "../footer-draft-hash.js";
+import { reportPageArtworkWarnings } from "../page-artwork-warnings.js";
 import { getSitePresentation, saveSitePresentation, withRefusalGuidance } from "../api.js";
 import {
   APPEARANCE_FOOTER_FIELDS,
   APPEARANCE_SCALAR_FIELDS,
+  ARTWORK_SETTINGS,
   appearanceScalarInput,
   buildAppearanceScalarOperations,
+  duplicateArtworkProperty,
   refuseRetiredScalarFonts,
   checkTagDestinationTargets,
+  checkPlaceTaxonomyTargets,
   normalizeTagDestinations,
   readBreadcrumbArtworkSettings,
+  requireArtworkReferences,
   tagDestinationCatalogSlugs,
   footerPresentationOverlay,
 } from "../appearance-contract.js";
 import { captureChromeResources, describeSkippedLinks, selectNameReportEligibility } from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
 import { fitChromeAdditions } from "../chrome-additions.js";
-import { readWorkspaceContextUsage } from "../workspace-context-usage.js";
+import { readWorkspaceContextUsage, readWorkspaceFolderCardContexts } from "../workspace-context-usage.js";
 import {
   contextScopedNames,
   hasContextScopedStatusWarning,
@@ -58,6 +66,7 @@ import {
   advanceFooterManifest,
   clearPendingPresentationSave,
   compareFooterContent,
+  footerLayoutCompatibilityRefusal,
   computePresentationChangeSetHash,
   hasFooterContentEdits,
   readAppearanceWorkspaceContext,
@@ -67,6 +76,8 @@ import {
   reportFooterPreview,
   requireFooterContentPushed,
 } from "../footer-workspace.js";
+import { parseJsonWithDuplicateGuard } from "../json-guard.js";
+import { PLACE_TAXONOMY_FIELD } from "../place-taxonomy.js";
 import { describeJsonDifferences } from "../json-path-diff.js";
 import { boundedList, resolveSiteSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import {
@@ -78,7 +89,16 @@ import {
   SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../settings-catalog.js";
-import { missingThemeFields, requireSurfaceContexts, validateAndLintThemePair, withChromeWarnings } from "../theme-validation.js";
+import {
+  missingThemeFields,
+  requireFolderCardContexts,
+  requireSurfaceContexts,
+  validateAndLintThemePair,
+  withChromeWarnings,
+} from "../theme-validation.js";
+import { effectiveFooterArtwork, reportInertFooterArtwork } from "../footer-artwork-warnings.js";
+import { reportInertPageSheetFields } from "../page-sheet-warnings.js";
+import { reportInertRuleArrangement } from "../rule-arrangement-warnings.js";
 import { missingTagDestinations, reportTagDestinationWarnings } from "../tag-destination-warnings.js";
 import { ApiError } from "../transport.js";
 import {
@@ -112,12 +132,46 @@ function fail(code, message, field) {
   throw new SiteAuthoringError(code, message, { field });
 }
 
+function parseStylesWorkspace(text) {
+  return parseJsonWithDuplicateGuard(text, {
+    checkDuplicates: ([group, key]) => group === "settings" && (key === undefined || ARTWORK_SETTINGS.has(key)),
+    onDuplicate: (_key, [, setting]) => setting === undefined
+      ? new SiteAuthoringError("theme.settings_invalid", "The styles document can contain only one 'settings' property.", {
+        field: "taproot-styles.settings",
+      })
+      : duplicateArtworkProperty(setting),
+    onInvalid: () => new SyntaxError("Invalid styles JSON."),
+    preserveObjectPrototype: true,
+    maximumDepth: 64,
+  });
+}
+
+function parsePublishingWorkspace(text) {
+  return parseJsonWithDuplicateGuard(text, {
+    checkDuplicates: ([group, key]) => group === "settings" && (key === undefined || key === PLACE_TAXONOMY_FIELD),
+    onDuplicate: () => new SiteAuthoringError(
+      "theme.setting_invalid",
+      "Place taxonomy must contain one value for each category or tag.",
+      { field: `site-publishing-preferences.${PLACE_TAXONOMY_FIELD}` },
+    ),
+    onInvalid: () => new SyntaxError("Invalid site publishing preferences JSON."),
+    preserveObjectPrototype: true,
+    maximumDepth: 64,
+  });
+}
+
+const SETTINGS_DOCUMENT_PARSERS = new Map([
+  [SETTINGS_TYPE_TAPROOT_STYLES, parseStylesWorkspace],
+  [SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, parsePublishingWorkspace],
+]);
+
 export async function readBoundSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId = siteId) {
   const file = `${SETTINGS_DIRECTORY}/${SETTINGS_FILES[settingsType]}`;
   if (!await workspaceFileExists(workspaceDir, file)) {
     fail("theme.settings_missing", `Workspace file '${file}' is missing. Run 'taproot-site pull' first.`, file);
   }
-  const document = await readWorkspaceJson(workspaceDir, file, WORKSPACE_LIMITS.settingsBytes);
+  const parse = SETTINGS_DOCUMENT_PARSERS.get(settingsType) ?? JSON.parse;
+  const document = await readWorkspaceJson(workspaceDir, file, WORKSPACE_LIMITS.settingsBytes, parse);
   if (!isPlainObject(document) || !isPlainObject(document.settings)) {
     fail("theme.settings_invalid", `${file} must be the settings document written by pull.`, file);
   }
@@ -133,10 +187,10 @@ export async function readBoundSettingsDocument(workspaceDir, siteId, settingsTy
   return document;
 }
 
-export async function readSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId) {
+export async function readSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId, { mediaManifest } = {}) {
   const { settings } = await readBoundSettingsDocument(workspaceDir, siteId, settingsType, expectedEntityId);
   return settingsType === SETTINGS_TYPE_TAPROOT_STYLES
-    ? readBreadcrumbArtworkSettings(workspaceDir, settings)
+    ? readBreadcrumbArtworkSettings(workspaceDir, settings, { mediaManifest })
     : settings;
 }
 
@@ -176,13 +230,51 @@ function requireCodeCopySurface(publishing, surface) {
   }
 }
 
-/** Offline callers validate context names here; push waits for the current state to classify removals. */
+/** The API allows clearing these settings on any site. Check nonempty writes before reporting a dry run. */
+function requireStandardAppearanceSurface(scalarOperations, surface) {
+  if (surface === undefined || surface === SURFACE_STANDARD) return;
+  const operation = scalarOperations.find(({ setting, value }) =>
+    value !== "" && (ARTWORK_SETTINGS.has(setting) || isReadingLayoutField(setting)),
+  );
+  if (operation === undefined) return;
+  const field = `taproot-styles.${operation.setting}`;
+  if (isReadingLayoutField(operation.setting)) {
+    throw new SiteAuthoringError("theme.reading_layout_unsupported", "Reading layout is available on Standard sites.", { field });
+  }
+  throw new SiteAuthoringError("theme.artwork_unsupported", "Artwork is available on Standard sites.", { field });
+}
+
+function requireAppearanceSettingInventory(documents, style, publishing) {
+  // Preflight the complete required-key inventory before any value validator
+  // can stop at a malformed value in an earlier group. Optional presentation
+  // fields retain their empty default.
+  const missing = missingThemeSettings(style);
+  for (const definition of APPEARANCE_SCALAR_FIELDS) {
+    if (!definition.optional && !Object.hasOwn(documents[definition.settingsType], definition.name)) {
+      missing.push(definition.path);
+    }
+  }
+  if (!Object.hasOwn(publishing, "footerSettings")) {
+    missing.push("site-publishing-preferences.footerSettings");
+  } else if (isPlainObject(publishing.footerSettings)) {
+    for (const scheme of ["light", "dark"]) {
+      if (!Object.hasOwn(publishing.footerSettings, scheme)) missing.push(`footerSettings.${scheme}`);
+    }
+  }
+  requireNoMissingSettings(missing);
+}
+
+/**
+ * Offline callers validate context names here; push waits for the current state to classify removals. The same holds
+ * for artwork references: push and online `plan` judge them against the site in `comparePresentation`, where a field the
+ * workspace leaves out keeps the site's value.
+ */
 export async function validateThemeWorkspace(
   workspaceDir,
   siteId,
   knownImageIds,
   expectedEntityIds,
-  { deferContextValidation = false, fixtureExport = false, authoringSurface, mediaManifest } = {},
+  { deferContextValidation = false, deferArtworkReferences = false, fixtureExport = false, authoringSurface, mediaManifest } = {},
 ) {
   const [style, brand, header, publishingDocument] = await Promise.all([
     readSettingsDocument(
@@ -190,6 +282,7 @@ export async function validateThemeWorkspace(
       siteId,
       SETTINGS_TYPE_TAPROOT_STYLES,
       expectedEntityIds?.get(SETTINGS_TYPE_TAPROOT_STYLES),
+      { mediaManifest },
     ),
     readSettingsDocument(
       workspaceDir,
@@ -226,23 +319,7 @@ export async function validateThemeWorkspace(
   refuseRetiredScalarFonts(style);
   // Fixture export validates again after projecting the source onto the settings catalog.
   if (!fixtureExport) requireKnownAppearanceSettings(documents);
-  // Preflight the complete required-key inventory before any value validator
-  // can stop at a malformed value in an earlier group. Optional presentation
-  // fields retain their empty default.
-  const missing = missingThemeSettings(style);
-  for (const definition of APPEARANCE_SCALAR_FIELDS) {
-    if (!definition.optional && !Object.hasOwn(documents[definition.settingsType], definition.name)) {
-      missing.push(definition.path);
-    }
-  }
-  if (!Object.hasOwn(publishing, "footerSettings")) {
-    missing.push("site-publishing-preferences.footerSettings");
-  } else if (isPlainObject(publishing.footerSettings)) {
-    for (const scheme of ["light", "dark"]) {
-      if (!Object.hasOwn(publishing.footerSettings, scheme)) missing.push(`footerSettings.${scheme}`);
-    }
-  }
-  requireNoMissingSettings(missing);
+  requireAppearanceSettingInventory(documents, style, publishing);
   const footerPresentation = footerPresentationOverlay(publishing.footerSettings);
   if (!deferContextValidation) {
     requireSurfaceContexts({
@@ -251,6 +328,9 @@ export async function validateThemeWorkspace(
       headerContext: header.context,
       footerContext: footerPresentation.context,
       listingCardContext: publishing.listingCardContext,
+      placeCardContext: publishing.placeCardContext,
+      placeVerdictContext: publishing.placeVerdictContext,
+      saveButtonContext: publishing.saveButtonContext,
     });
   }
   const themes = await validateAndLintThemePair(style.lightTheme, style.darkTheme);
@@ -258,6 +338,9 @@ export async function validateThemeWorkspace(
     documents,
     knownImageIds,
   );
+  // Offline validate knows the pulled surface; push also checks the live one in comparePresentation.
+  requireStandardAppearanceSurface(scalarOperations, authoringSurface);
+  if (!deferArtworkReferences) requireArtworkReferences(style);
   const reusableBlocks = await readReusableWorkspace(workspaceDir, { authoringSurface, knownImageIds, mediaManifest, style });
   const articleEnd = await readArticleEndWorkspace(workspaceDir, authoringSurface, { knownImageIds, mediaManifest, style });
   return { style, brand, header, publishing, publishingDocument, themes, scalarOperations, footerPresentation, reusableBlocks, articleEnd };
@@ -286,6 +369,18 @@ function buildChangeSet(validated, reusableBlocks, articleEnd) {
     ...(reusableBlocks === undefined ? {} : { reusableBlockDefinitions: { blocks: reusableBlocks } }),
     ...(articleEnd === undefined ? {} : { articleEnd, articleEndBandEdit: true }),
   };
+}
+
+/**
+ * Omit clears of optional style fields the site does not hold. Older servers omit these fields from the response.
+ */
+function withoutIdleOptionalStyles(changeSet, current) {
+  const settings = changeSet.settings.filter(({ setting, value }) => {
+    if (value !== "" || (setting !== FOOTER_ARTWORK_FIELD && !isReadingLayoutField(setting))) return true;
+    const held = current?.styleSettings?.[setting];
+    return typeof held === "string" && held !== "";
+  });
+  return settings.length === changeSet.settings.length ? changeSet : { ...changeSet, settings };
 }
 
 /**
@@ -335,7 +430,9 @@ function ownedDocuments(validated, projected) {
   );
   const valueOf = (settingsType, document, name) => {
     const definition = fieldDefinitions.get(`${settingsType}:${name}`);
-    return definition ? appearanceScalarInput(definition, document[name]) : document[name];
+    const value = definition ? appearanceScalarInput(definition, document[name]) : document[name];
+    // The presentation revision treats a cleared divider arrangement as the default art arrangement.
+    return name === "horizontalRuleArrangement" && value === "" ? "art" : value;
   };
   const owned = (settingsType, local, remote, names) => ({
     file: `${SETTINGS_DIRECTORY}/${SETTINGS_FILES[settingsType]}`,
@@ -412,8 +509,60 @@ export function presentationMovedRefusal({ baseline, current, differences }) {
 }
 
 /** The context the site holds after this push: a workspace without the field keeps the site's, and "" clears it. */
-function effectiveListingCardContext(validated, current) {
-  return validated.publishing.listingCardContext ?? current?.sitePublishingPreferences?.listingCardContext ?? "";
+function effectiveContext(validated, current, name) {
+  return validated.publishing[name] ?? current?.sitePublishingPreferences?.[name] ?? "";
+}
+
+/** The three place review contexts as the site will hold them (TR01473), in the names the checks take. */
+function effectivePlaceContexts(validated, current) {
+  return {
+    placeCardContext: effectiveContext(validated, current, "placeCardContext"),
+    placeVerdictContext: effectiveContext(validated, current, "placeVerdictContext"),
+    saveButtonContext: effectiveContext(validated, current, "saveButtonContext"),
+  };
+}
+
+function checkPublishingDestinations(publishing, previous, manifest, current) {
+  if (publishing.tagDestinations !== undefined) {
+    checkTagDestinationTargets(
+      publishing.tagDestinations,
+      previous.tagDestinations,
+      manifest,
+      undefined,
+      tagDestinationCatalogSlugs(current.tagDestinationCatalog),
+    );
+  }
+  if (publishing.recipeMetadataDestinations !== undefined) {
+    checkTagDestinationTargets(
+      publishing.recipeMetadataDestinations,
+      previous.recipeMetadataDestinations,
+      manifest,
+      undefined,
+      undefined,
+      true,
+    );
+  }
+  if (publishing.placeTaxonomy !== undefined) {
+    checkPlaceTaxonomyTargets(
+      publishing.placeTaxonomy,
+      previous.placeTaxonomy,
+      manifest,
+    );
+  }
+}
+
+async function validatePresentationReferences(style, current, { manifest, workspaceDir, artworkProblems }) {
+  // A caller that reports every problem (plan) passes a list; the rest stop at the first refusal.
+  try {
+    requireArtworkReferences(style, current);
+  } catch (error) {
+    if (artworkProblems === undefined || !(error instanceof SiteAuthoringError)) throw error;
+    artworkProblems.push(error);
+  }
+  // A folder's card colors live in its page source, which only the workspace can show.
+  if (workspaceDir !== undefined) {
+    requireFolderCardContexts(style, current, await readWorkspaceFolderCardContexts(workspaceDir, manifest));
+  }
 }
 
 /**
@@ -422,8 +571,16 @@ function effectiveListingCardContext(validated, current) {
  * current, and whether a save whose response was lost would be replayed.
  * `theme push` and `plan` both decide from this (TR00823).
  */
-export async function comparePresentation(client, siteId, validated, manifest, surface, { plannedPages, onProgress = () => {} } = {}) {
+export async function comparePresentation(
+  client,
+  siteId,
+  validated,
+  manifest,
+  surface,
+  { plannedPages, onProgress = () => {}, workspaceDir, artworkProblems } = {},
+) {
   requireCodeCopySurface(validated.publishing, surface);
+  requireStandardAppearanceSurface(validated.scalarOperations, surface);
   const baseline = readPresentationBaseline(manifest);
   let current;
   try {
@@ -437,8 +594,10 @@ export async function comparePresentation(client, siteId, validated, manifest, s
     headerContext: validated.header.context,
     footerContext: validated.footerPresentation.context,
     // A workspace without the field keeps the site's choice, so that choice must still be declared.
-    listingCardContext: effectiveListingCardContext(validated, current),
+    listingCardContext: effectiveContext(validated, current, "listingCardContext"),
+    ...effectivePlaceContexts(validated, current),
   }, current);
+  await validatePresentationReferences(validated.style, current, { manifest, workspaceDir, artworkProblems });
   const stale = baseline !== undefined && baseline.revision !== current.revision;
   // A save this workspace sent and never heard back from (TR00807). When the
   // change set about to go is the same one, a moved revision is not evidence
@@ -487,8 +646,14 @@ export async function comparePresentation(client, siteId, validated, manifest, s
         });
     }
   }
-  const baseChangeSet = buildChangeSet(validated, reusableBlocks, articleEnd);
-  const markedChangeSet = { ...baseChangeSet, reusableFormPresentationEdit: true };
+  const sentBefore = candidate => pending !== undefined && pending.changeSetHash === computePresentationChangeSetHash(candidate);
+  const fullChangeSet = buildChangeSet(validated, reusableBlocks, articleEnd);
+  const fullMarkedChangeSet = { ...fullChangeSet, reusableFormPresentationEdit: true };
+  // A lost-response retry keeps a clear the save already made, so the hash is judged on the unfiltered sets first.
+  const baseChangeSet = sentBefore(fullChangeSet) ? fullChangeSet : withoutIdleOptionalStyles(fullChangeSet, current);
+  const markedChangeSet = sentBefore(fullMarkedChangeSet)
+    ? fullMarkedChangeSet
+    : { ...baseChangeSet, reusableFormPresentationEdit: true };
   // A committed save may already hold the proposed copy while its response was lost.
   const replayMarked = reusableBlocks !== undefined && pending !== undefined
     && pending.changeSetHash === computePresentationChangeSetHash(markedChangeSet);
@@ -498,25 +663,7 @@ export async function comparePresentation(client, siteId, validated, manifest, s
   const projected = Object.fromEntries(SETTINGS_GROUPS.map((group) => [
     group.settingsType, projectSettingsGroup(group, current),
   ]));
-  if (validated.publishing.tagDestinations !== undefined) {
-    checkTagDestinationTargets(
-      validated.publishing.tagDestinations,
-      projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES].tagDestinations,
-      manifest,
-      undefined,
-      tagDestinationCatalogSlugs(current.tagDestinationCatalog),
-    );
-  }
-  if (validated.publishing.recipeMetadataDestinations !== undefined) {
-    checkTagDestinationTargets(
-      validated.publishing.recipeMetadataDestinations,
-      projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES].recipeMetadataDestinations,
-      manifest,
-      undefined,
-      undefined,
-      true,
-    );
-  }
+  checkPublishingDestinations(validated.publishing, projected[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES], manifest, current);
   const differences = describeDifferences(validated, projected);
   if (reusableChanges !== undefined) {
     const paths = Object.values(reusableChanges).flatMap((rows) => rows.map(({ key }) => `blocks.${key}`));
@@ -672,7 +819,7 @@ async function pinSavedArticleEndRules(workspaceDir, source, submitted, saved, a
   if (changed) await writeWorkspaceJson(workspaceDir, ARTICLE_END_FILE, { ...current, rules });
 }
 
-async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, articleEnd, changeSet, authoringSurface) {
+async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, articleEnd, changeSet, authoringSurface, draftVersion) {
   const savedFooter = presentation.sitePublishingPreferences?.footerSettings;
   if (!isPlainObject(savedFooter)) {
     throw new SiteAuthoringError(
@@ -712,6 +859,7 @@ async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, 
     },
   );
   await advanceFooterManifest(workspaceDir, siteId, projectedFooter, undefined, {
+    draftVersion,
     presentationRevision: presentation.revision,
     tagDestinations,
     recipeMetadataDestinations,
@@ -721,6 +869,39 @@ async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, 
     articleEndOwnedImages: savedArticleEnd === undefined ? undefined : articleEndImageIds(savedArticleEnd.document),
   });
   return projectedFooter;
+}
+
+function requireCurrentPresentation(comparison, onProgress) {
+  if (comparison.stale && !comparison.replaying) {
+    // Report the paths that differ before sending a request that could write.
+    if (comparison.pending !== undefined) {
+      onProgress(
+        "The manifest records an earlier save of a different change set whose response was lost; the site may hold "
+          + "it. The pull that refreshes the baseline shows what the site holds now.",
+      );
+    }
+    throw presentationMovedRefusal(comparison);
+  }
+}
+
+function reportPresentationDryRun({ baseline, changed, current, replaying, stale }, onProgress) {
+  if (!changed) onProgress("The workspace's presentation matches the site; a theme push would change nothing.");
+  if (baseline === undefined) {
+    onProgress(
+      "The pull manifest records no presentation baseline; a push would refuse until the workspace is re-pulled.",
+    );
+  } else if (replaying) {
+    onProgress(
+      `The site's presentation revision moved since this workspace was pulled (${baseline.revision} → `
+        + `${current.revision}), and the manifest records a save of this same change set whose response was `
+        + "lost; a push would replay it under its original baseline rather than refuse.",
+    );
+  } else if (stale) {
+    onProgress(
+      `The site's presentation revision moved since this workspace was pulled (${baseline.revision} → `
+        + `${current.revision}); a push would be refused. Keep copies of the edited files, pull, and re-apply.`,
+    );
+  }
 }
 
 export async function themePush(invocation, chromeDependencies) {
@@ -735,6 +916,7 @@ export async function themePush(invocation, chromeDependencies) {
     undefined,
     {
       deferContextValidation: true,
+      deferArtworkReferences: true,
       authoringSurface: config.authoringSurface ?? appearanceContext.manifest?.authoringSurface,
       mediaManifest: appearanceContext.mediaManifest,
     },
@@ -754,6 +936,10 @@ export async function themePush(invocation, chromeDependencies) {
   }
   const session = await resolved.open();
   const { client, onProgress } = session;
+  const reportedVersion = session.release?.latestVersion;
+  const draftVersion = footerDraftVersion(reportedVersion);
+  const compatibility = footerLayoutCompatibilityRefusal(publishing.footerSettings, reportedVersion);
+  if (compatibility !== undefined) throw compatibility;
   if (!dryRun) warnIfExternalWritesPaused(session, VERB_THEME_PUSH);
   onProgress(`Validated the complete light/dark theme pair and ${scalarOperations.length} appearance settings.`);
   let comparison;
@@ -765,18 +951,13 @@ export async function themePush(invocation, chromeDependencies) {
     comparison = await withRefusalGuidance(
       onProgress,
       "theme push",
-      async () => await comparePresentation(client, siteId, validated, appearanceContext.manifest, session.surface, { onProgress }),
+      async () =>
+        await comparePresentation(client, siteId, validated, appearanceContext.manifest, session.surface, {
+          onProgress,
+          workspaceDir: config.workspaceDir,
+        }),
     );
-    if (!dryRun && comparison.stale && !comparison.replaying) {
-      // Report the paths that differ before sending a request that could write.
-      if (comparison.pending !== undefined) {
-        onProgress(
-          "The manifest records an earlier save of a different change set whose response was lost; the site may hold "
-            + "it. The pull that refreshes the baseline shows what the site holds now.",
-        );
-      }
-      throw presentationMovedRefusal(comparison);
-    }
+    if (!dryRun) requireCurrentPresentation(comparison, onProgress);
 
     // Keep the optional snapshot on this side of the save. Report completion
     // never reads settings or manifests after the response has arrived.
@@ -794,7 +975,8 @@ export async function themePush(invocation, chromeDependencies) {
       mediaManifest: resources.mediaManifest,
       header: validated.header,
       footerSettings: validated.publishing?.footerSettings,
-      listingCardContext: effectiveListingCardContext(validated, comparison.current),
+      listingCardContext: effectiveContext(validated, comparison.current, "listingCardContext"),
+      ...effectivePlaceContexts(validated, comparison.current),
       content: invocation.content,
       contexts: contextScopedNames(validated.themes.warnings),
     }).catch(() => undefined);
@@ -805,6 +987,13 @@ export async function themePush(invocation, chromeDependencies) {
   }
   const { current, stale, pending, replayable, replaying, differences, changed, reusableChanges, reusableTargets, articleChanges } = comparison;
   reportReusableChanges(reusableChanges, onProgress);
+  reportInertPageSheetFields(validated.style, onProgress);
+  reportPageArtworkWarnings(
+    validated,
+    { current, manifest: appearanceContext.manifest, mediaManifest: resources.mediaManifest },
+    onProgress,
+  );
+  reportInertRuleArrangement(validated.style, onProgress, current.styleSettings);
   const reusableBlocks = await reusableWorkspaceReport(validated.reusableBlocks, validated.style, reusableTargets, onProgress);
 
   const { manifest } = appearanceContext;
@@ -814,7 +1003,7 @@ export async function themePush(invocation, chromeDependencies) {
     const tagDestinationWarnings = reportTagDestinationWarnings(missingTagDestinations(proposedPublishing, manifest), onProgress);
     const footerContent = proposedFooter === undefined
       ? undefined
-      : compareFooterContent(appearanceContext.footer, comparison.currentFooter, proposedFooter);
+      : compareFooterContent(appearanceContext.footer, comparison.currentFooter, proposedFooter, draftVersion);
     const pushWarnings = await completePushWarnings(
       validated,
       {
@@ -832,27 +1021,13 @@ export async function themePush(invocation, chromeDependencies) {
       if (entry.paths.length === 0 && entry.truncated !== true) continue;
       onProgress(`${entry.file} differs at: ${entry.paths.join(", ")}${entry.truncated ? ", and more" : ""}.`);
     }
+    // A dry run judges the footer and the layers as the push would leave them.
+    reportInertFooterArtwork(effectiveFooterArtwork(validated.style, current), proposedFooter ?? comparison.currentFooter, onProgress);
     if (footerContent !== undefined) {
       reportFooterPreview(footerContent, onProgress);
       onProgress("Run footer push to save footer content before a live theme push.");
     }
-    if (!changed) onProgress("The workspace's presentation matches the site; a theme push would change nothing.");
-    if (baseline === undefined) {
-      onProgress(
-        "The pull manifest records no presentation baseline; a push would refuse until the workspace is re-pulled.",
-      );
-    } else if (replaying) {
-      onProgress(
-        `The site's presentation revision moved since this workspace was pulled (${baseline.revision} → `
-          + `${current.revision}), and the manifest records a save of this same change set whose response was `
-          + "lost; a push would replay it under its original baseline rather than refuse.",
-      );
-    } else if (stale) {
-      onProgress(
-        `The site's presentation revision moved since this workspace was pulled (${baseline.revision} → `
-          + `${current.revision}); a push would be refused. Keep copies of the edited files, pull, and re-apply.`,
-      );
-    }
+    reportPresentationDryRun({ baseline, changed, current, replaying, stale }, onProgress);
     onProgress("Dry run: nothing was written.");
     const result = fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
       dryRun: true,
@@ -878,11 +1053,13 @@ export async function themePush(invocation, chromeDependencies) {
 
   const { presentation, applied } = saved;
   const projectedFooter = await adoptSavedFooter(
-    config.workspaceDir, siteId, presentation, publishing, validated.articleEnd, comparison.changeSet, session.surface,
+    config.workspaceDir, siteId, presentation, publishing, validated.articleEnd, comparison.changeSet, session.surface, draftVersion,
   ).catch((error) => {
     reportPushWarnings(validated.themes, onProgress);
     throw error;
   });
+  // A live push judges what the site now holds, so a footer switched off elsewhere still shows the note.
+  reportInertFooterArtwork(presentation.styleSettings?.footerArtwork, projectedFooter, onProgress);
   const pushWarnings = await completePushWarnings(
     {
       ...validated,
@@ -903,8 +1080,7 @@ export async function themePush(invocation, chromeDependencies) {
 
   const written = [
     ...APPEARANCE_FOOTER_FIELDS.map(field => `footerSettings.${field.name}`),
-    ...scalarOperations.map((operation) => `${operation.settingsType}.${operation.setting}`),
-    ...THEME_SETTINGS.map((setting) => `${SETTINGS_TYPE_TAPROOT_STYLES}.${setting}`),
+    ...comparison.changeSet.settings.map(({ settingsType, setting }) => `${settingsType}.${setting}`),
   ];
   const result = fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
     applied,

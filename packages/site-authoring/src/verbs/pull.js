@@ -25,7 +25,7 @@ import {
   SURFACE_DOCS_PRESENTATION,
   VERB_PULL,
 } from "../constants.js";
-import { tagDestinationCatalogSlugs } from "../appearance-contract.js";
+import { libraryForWorkspace, tagDestinationCatalogSlugs } from "../appearance-contract.js";
 import { ARTICLE_END_FILE, articleEndImageIds, readArticleEndPresentation } from "../article-end-settings.js";
 import { validateAuthoredTagNames } from "../authored-tag-names.js";
 import {
@@ -36,6 +36,7 @@ import {
 } from "../authors-contract.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry } from "../footer-workspace.js";
+import { footerDraftVersion } from "../footer-draft-hash.js";
 import { describeJsonDifferences, reportableDifferencePaths } from "../json-path-diff.js";
 import { projectRedirectMapForWorkspace, REDIRECTS_FILE_NAME } from "../redirects-contract.js";
 import { navigationManifestEntry } from "../navigation-workspace.js";
@@ -115,6 +116,7 @@ import {
   workspaceFileNameForPage,
   workspacePageSourceBodyHash,
   readManifest,
+  readMediaManifest,
   writeManifest,
   serializeManifest,
   writeWorkspaceFile,
@@ -995,7 +997,25 @@ async function requireWorkspaceBelongsToSite(workspaceDir, siteId) {
   }
 }
 
-async function readPullSettings(client, siteId, onProgress) {
+function isUnavailableSettingsRead(error) {
+  return error instanceof ApiError
+    && (error.refusalKind() === REFUSAL_UNCLASSIFIED || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
+    && UNAVAILABLE_SETTINGS_STATUSES.has(error.httpStatus);
+}
+
+async function projectPulledArtwork(workspaceDir, siteId, settingsType, projected) {
+  // The manifest below records the library's image ids as the site holds them; the file records them as files.
+  return settingsType === SETTINGS_TYPE_TAPROOT_STYLES && typeof projected.artworkLibrary === "object"
+    ? {
+      ...projected,
+      artworkLibrary: await libraryForWorkspace(
+        workspaceDir, projected.artworkLibrary, await readMediaManifest(workspaceDir, siteId).catch(() => undefined),
+      ),
+    }
+    : projected;
+}
+
+async function readPullSettings(client, siteId, onProgress, workspaceDir) {
   // Project every settings response before the first workspace write. Theme
   // decoding is a wire-contract check and can fail on malformed stored data;
   // discovering that after page bodies were written would strand an
@@ -1045,6 +1065,7 @@ async function readPullSettings(client, siteId, onProgress) {
   const settingsDocuments = [];
   let pulledFooter;
   const pulledAppearance = {};
+  let artworkImages = {};
   for (const group of SETTINGS_GROUPS) {
     let response;
     if (presentation !== undefined) {
@@ -1054,12 +1075,7 @@ async function readPullSettings(client, siteId, onProgress) {
       try {
         response = await getSettingsGroup(client, siteId, group.settingsType);
       } catch (error) {
-        if (
-          error instanceof ApiError
-          && (error.refusalKind() === REFUSAL_UNCLASSIFIED
-            || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
-          && UNAVAILABLE_SETTINGS_STATUSES.has(error.httpStatus)
-        ) {
+        if (isUnavailableSettingsRead(error)) {
           onProgress(`Settings group ${group.settingsType} is not readable by this credential; skipping it.`);
           skippedSettings.push(group.settingsType);
           continue;
@@ -1069,12 +1085,13 @@ async function readPullSettings(client, siteId, onProgress) {
     }
     const file = `${SETTINGS_DIRECTORY}/${group.file}`;
     const projected = projectSettingsGroup(group, response);
+    const written = await projectPulledArtwork(workspaceDir, siteId, group.settingsType, projected);
     settingsDocuments.push({
       file,
       value: {
         settingsType: group.settingsType,
         entityId: siteId,
-        settings: projected,
+        settings: written,
       },
     });
     if (group.settingsType === SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES) {
@@ -1082,6 +1099,9 @@ async function readPullSettings(client, siteId, onProgress) {
     }
     if (APPEARANCE_SETTINGS_TYPES.includes(group.settingsType)) {
       pulledAppearance[group.settingsType] = projected;
+    }
+    if (group.settingsType === SETTINGS_TYPE_TAPROOT_STYLES) {
+      artworkImages = libraryImageSizes(response.styleSettings);
     }
     pulledSettings.push({ settingsType: group.settingsType, file });
   }
@@ -1091,7 +1111,19 @@ async function readPullSettings(client, siteId, onProgress) {
   if (reusableDocument !== undefined) settingsDocuments.push({ file: REUSABLE_BLOCKS_FILE, value: reusableDocument });
   const articleEnd = readArticleEndPresentation(presentation);
   if (articleEnd !== undefined) settingsDocuments.push({ file: ARTICLE_END_FILE, value: articleEnd.document });
-  return { presentation, pulledSettings, skippedSettings, settingsDocuments, pulledFooter, pulledAppearance, reusable, articleEnd };
+  return { presentation, pulledSettings, skippedSettings, settingsDocuments, pulledFooter, pulledAppearance, artworkImages, reusable, articleEnd };
+}
+
+/** The pixel size of each library raster the site reports, keyed by image id (TR01480). */
+function libraryImageSizes(styleSettings) {
+  const images = styleSettings?.artworkLibraryImages;
+  const sizes = {};
+  for (const image of Array.isArray(images) ? images : []) {
+    if (isCanonicalUuid(image?.imageId) && image.width > 0 && image.height > 0) {
+      sizes[image.imageId] = { width: image.width, height: image.height };
+    }
+  }
+  return sizes;
 }
 
 const pullSettingsResult = ({ pulledSettings, skippedSettings, settingsDocuments }) => ({
@@ -1100,15 +1132,18 @@ const pullSettingsResult = ({ pulledSettings, skippedSettings, settingsDocuments
   files: settingsDocuments.map(({ file }) => file),
 });
 
-function pulledSettingsBaselines({ presentation, pulledSettings, skippedSettings, pulledFooter, pulledAppearance, reusable, articleEnd }) {
+function pulledSettingsBaselines(
+  { presentation, pulledSettings, skippedSettings, pulledFooter, pulledAppearance, artworkImages, reusable, articleEnd },
+  draftVersion,
+) {
   const reusableBlocks = reusableWorkspaceEvidence(reusable);
   const articleEndOwnedImages = articleEnd === undefined ? [] : articleEndImageIds(articleEnd.document);
   return {
     settings: pulledSettings,
     settingsSkipped: skippedSettings,
-    ...(pulledFooter === undefined ? {} : { footer: footerManifestEntry(pulledFooter) }),
+    ...(pulledFooter === undefined ? {} : { footer: footerManifestEntry(pulledFooter, draftVersion) }),
     ...(APPEARANCE_SETTINGS_TYPES.every((type) => pulledAppearance[type] !== undefined)
-      ? { appearance: appearanceManifestEntry(pulledAppearance) } : {}),
+      ? { appearance: appearanceManifestEntry(pulledAppearance, artworkImages) } : {}),
     ...(presentation === undefined ? {} : {
       presentation: presentationManifestEntry(
         presentation.revision, presentation.sitePublishingPreferences?.tagDestinations,
@@ -1122,10 +1157,10 @@ function pulledSettingsBaselines({ presentation, pulledSettings, skippedSettings
   };
 }
 
-async function pullSettingsOnly({ client, config, siteId, surface, now, onProgress }) {
+async function pullSettingsOnly({ client, config, siteId, surface, now, onProgress, release }) {
   const previous = await readManifest(config.workspaceDir, siteId, { required: false });
-  const snapshot = await withRefusalGuidance(onProgress, "pull", () => readPullSettings(client, siteId, onProgress));
-  const baselines = pulledSettingsBaselines(snapshot);
+  const snapshot = await withRefusalGuidance(onProgress, "pull", () => readPullSettings(client, siteId, onProgress, config.workspaceDir));
+  const baselines = pulledSettingsBaselines(snapshot, footerDraftVersion(release?.latestVersion));
   const manifest = previous ?? {
     manifestVersion: MANIFEST_VERSION,
     siteId,
@@ -1395,11 +1430,7 @@ export async function pull(invocation) {
       try {
         authorListing = await listSiteAuthors(client, siteId);
       } catch (error) {
-        if (
-          error instanceof ApiError
-          && (error.refusalKind() === REFUSAL_UNCLASSIFIED || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
-          && UNAVAILABLE_SETTINGS_STATUSES.has(error.httpStatus)
-        ) {
+        if (isUnavailableSettingsRead(error)) {
           onProgress(`The site's authors are not readable by this credential or this Taproot; ${AUTHORS_FILE_NAME} is not written.`);
         } else {
           throw error;
@@ -1407,7 +1438,7 @@ export async function pull(invocation) {
       }
     }
 
-    const settingsSnapshot = await readPullSettings(client, siteId, onProgress);
+    const settingsSnapshot = await readPullSettings(client, siteId, onProgress, config.workspaceDir);
 
     // Phase one: the pages whose source this workspace already tracks. They are
     // the only ones a remote edit can collide with, and the collision has to be
@@ -2011,7 +2042,7 @@ export async function pull(invocation) {
       pagesTruncated: truncated,
       ...(navigation === undefined ? {} : { navigation: navigationManifestEntry(navigation) }),
       ...(redirectMap === undefined ? {} : { redirects: redirectsManifestEntry(redirectMap) }),
-      ...pulledSettingsBaselines(settingsSnapshot),
+      ...pulledSettingsBaselines(settingsSnapshot, footerDraftVersion(session.release?.latestVersion)),
       ...(formsBaseline === undefined ? {} : { forms: formsBaseline }),
       ...(pageBlockCatalog === undefined ? {} : { pageBlockCatalog }),
       ...(marketingBaseline === undefined ? {} : { [MARKETING_MANIFEST_KEY]: marketingBaseline }),

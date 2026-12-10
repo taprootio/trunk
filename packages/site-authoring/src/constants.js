@@ -127,6 +127,9 @@ export function changelogCommandSince(version) {
   return `${CLI_BINARY_NAME} ${VERB_CHANGELOG} --since ${version}`;
 }
 
+/** The page revision an authoring preview froze, in the order a page is looked up (TR01477). */
+export const AUTHORING_PREVIEW_REVISIONS = Object.freeze(["draft", "approved", "published"]);
+
 /**
  * How long a staging review lasts and what ends it (TR01237). The numbers come from the API's
  * StagingPreviewProtocol (handoff 2 minutes, session 5 minutes, no renewal); every help topic, verb note and
@@ -138,7 +141,66 @@ export const STAGING_REVIEW_SESSION_NOTE = "A review handoff works once and expi
   + "site needs a fresh link. Minting another handoff with the same key for the same site (staging review, "
   + "deploy --staging on a Standard site or with --handoff, redirects check or delivery check --staging) ends the earlier link and any session opened "
   + "from it, and that browser then shows 'Staging preview unavailable'; mint the link last, just before the "
-  + "reviewer opens it.";
+  + "reviewer opens it. The session stays five minutes because it is the final staging check; to review a design "
+  + "over several rounds, use the authoring preview instead (preview page): its snapshot lasts one hour and needs "
+  + "no deploy.";
+
+/** The design loop and its limits, short because help appearance --json is near its output bound (TR01477). */
+export const PREVIEW_DESIGN_LOOP_NOTE = "Design loop with no deploy: theme push, then preview page <path> [<path>...] "
+  + "under the draft theme; repeat, and deploy --staging only for the final check. Limits: Standard sites with a "
+  + "ready staging address, up to five pages a command, one snapshot each; a page with no draft previews its "
+  + "approved, then its published revision.";
+export const PREVIEW_DESIGN_LOOP_POINTER = "The no-deploy design loop (theme push, then preview page, repeated) is described in help preview.";
+
+/**
+ * What an unset font weight means and how to fix a single-face family (TR01485). `validate`, `theme push` and
+ * `help fonts` repeat this one text, so they cannot disagree.
+ */
+export const FONT_WEIGHT_DEFAULTS_RULE = "An unset weight is 700 for headings, brand and menu and 400 for body and monospace, "
+  + "so a family without that face fails until the slot's own weight field names a face it has.";
+
+/** What a single-face family's weight field takes: `normal` for a 400 face, otherwise the weight itself. */
+export function singleFaceWeightValue(weight) {
+  return Number(weight) === 400 ? "normal" : String(weight);
+}
+
+/**
+ * What follows an approval (TR01485 F10). A bare `deploy --staging` stages the site's default selection, which can
+ * include unrelated approved work, and `status` reports only counts, so the author checks the Deployments page first.
+ */
+export const DEPLOY_SELECTION_CHECK = "check the selected pages, settings groups and navigation on the site's "
+  + "Deployments page, then run deploy --staging only when that whole default selection is wanted (otherwise stage "
+  + "from the Deployments page's selective controls)";
+
+/**
+ * What follows a push of the named pages. A bare `approve` takes the whole workspace, so the step names each page
+ * it approves and then sends the author to the Deployments page.
+ */
+export function pageApprovalSequence(pagePaths) {
+  return `approve ${pagePaths.join(" ")}, then ${DEPLOY_SELECTION_CHECK}`;
+}
+
+/** The step for a push too large to name every page in: approve the pages it was given, a few paths at a time. */
+export const BATCHED_APPROVAL_SEQUENCE = `approve the pages you passed to pages push, a few paths at a time, then ${DEPLOY_SELECTION_CHECK}`;
+
+/**
+ * The sequence after a change that moves a page. A bare `pages push` or `approve` takes the whole workspace, so each
+ * step names the page.
+ */
+export function pageChangeSequence(pagePath) {
+  return `pages push ${pagePath}, then ${pageApprovalSequence([pagePath])}`;
+}
+
+/** `approve` refuses a legal page, so a person approves and publishes its saved draft in the app. */
+export function legalApprovalStep(pageCount = 1) {
+  return `approve and publish ${pageCount === 1 ? "it" : "them"} in the app`;
+}
+
+/** The sequence after a legal page changes: the CLI saves its draft under the site's legal grant, then the app takes over. */
+export function legalPageChangeSequence(pagePath) {
+  return `${CLI_BINARY_NAME} --legal-drafts pages push ${pagePath}, then ${legalApprovalStep()}`;
+}
+
 export const VERB_PLAN = "plan";
 export const VERB_APPLY = "apply";
 export const VERB_PLACES_SEARCH = "places search";
@@ -314,6 +376,8 @@ export const LIMITS = Object.freeze({
   videoUploadMilliseconds: 2 * 60 * 60_000,
   deploymentMilliseconds: 30 * 60_000,
   previewMilliseconds: 5 * 60_000,
+  // One command previews at most this many pages: the generator's render concurrency per site (TR01477).
+  previewPages: 5,
   pollIntervalMilliseconds: 2_000,
   // How long after a staging deployment completes the edge can still serve the
   // previous release (TR01236): up to a minute for Workers KV to propagate the

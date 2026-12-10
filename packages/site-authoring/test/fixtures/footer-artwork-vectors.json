@@ -1,0 +1,1103 @@
+{
+  "version": 1,
+  "description": "Footer artwork layers (TR01481). shared/footer-artwork.ts and Taproot.Domain/Styling/FooterArtworkValues.cs both pass these vectors; the CLI keeps a copy. A vector gives the stored value as `input` (a JSON value) or `text` (the exact stored text). `reason` is the refusal code and `field` the path the message starts with. The `resolve` vectors are for the generator's TypeScript only.",
+  "limits": {
+    "layers": 4,
+    "wideMin": 1,
+    "wideMax": 20,
+    "compactMin": 0,
+    "compactMax": 12
+  },
+  "accepted": [
+    {
+      "name": "scheme-precedes-layer-keys-and-both-is-omitted",
+      "input": [
+        {
+          "height": {
+            "wide": 3
+          },
+          "art": "paper",
+          "scheme": "dark"
+        },
+        {
+          "height": {
+            "wide": 3
+          },
+          "art": "paper",
+          "scheme": "both"
+        }
+      ],
+      "canonical": "[{\"art\":\"paper\",\"scheme\":\"dark\",\"height\":{\"wide\":3}},{\"art\":\"paper\",\"height\":{\"wide\":3}}]"
+    },
+    {
+      "name": "positioned-footer-color-stops",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                45
+              ],
+              [
+                "--esp-color-layer-2",
+                100
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"fill\":{\"stops\":[[\"--esp-color-layer-2\",0],[\"--esp-color-layer-2\",45],[\"--esp-color-layer-2\",100]],\"direction\":\"to bottom\"},\"height\":{\"wide\":4}}]"
+    },
+    {
+      "name": "empty-text",
+      "text": "",
+      "canonical": ""
+    },
+    {
+      "name": "empty-array",
+      "input": [],
+      "canonical": ""
+    },
+    {
+      "name": "empty-array-text",
+      "text": "[]",
+      "canonical": ""
+    },
+    {
+      "name": "minimal-layer",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":3}}]"
+    },
+    {
+      "name": "stored-text",
+      "text": "[ { \"height\": { \"wide\": 3 }, \"art\": \"ornament\" } ]",
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":3}}]"
+    },
+    {
+      "name": "defaults-dropped",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3,
+            "compact": 2
+          },
+          "align": "start",
+          "repeat": "x"
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":3,\"compact\":2}}]"
+    },
+    {
+      "name": "every-key-in-canonical-order",
+      "input": [
+        {
+          "repeat": "none",
+          "rotate": -15,
+          "align": "end",
+          "height": {
+            "compact": 12,
+            "wide": 20
+          },
+          "flip": "x",
+          "blur": 0.25,
+          "opacity": 0.5,
+          "context": "stamp",
+          "fill": {
+            "from": "--esp-color-layer-1",
+            "to": "--esp-color-layer-2",
+            "direction": "to bottom"
+          },
+          "paint": "original",
+          "art": "ornament"
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"paint\":\"original\",\"fill\":{\"from\":\"--esp-color-layer-1\",\"to\":\"--esp-color-layer-2\",\"direction\":\"to bottom\"},\"context\":\"stamp\",\"opacity\":0.5,\"blur\":0.25,\"flip\":\"x\",\"rotate\":-15,\"height\":{\"wide\":20,\"compact\":12},\"align\":\"end\",\"repeat\":\"none\"}]"
+    },
+    {
+      "name": "band-recipe-fill",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "from": "--esp-color-layer-1",
+            "to": "--esp-color-layer-2",
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4,
+            "compact": 2
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"fill\":{\"from\":\"--esp-color-layer-1\",\"to\":\"--esp-color-layer-2\",\"direction\":\"to bottom\"},\"height\":{\"wide\":4,\"compact\":2}}]"
+    },
+    {
+      "name": "compact-zero-hides-the-layer",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 2,
+            "compact": 0
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":2,\"compact\":0}}]"
+    },
+    {
+      "name": "compact-above-wide",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 2,
+            "compact": 8
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":2,\"compact\":8}}]"
+    },
+    {
+      "name": "decimal-heights",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 2.5,
+            "compact": 1.25
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":2.5,\"compact\":1.25}}]"
+    },
+    {
+      "name": "height-limits",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 1,
+            "compact": 0
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 20,
+            "compact": 12
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":1,\"compact\":0}},{\"art\":\"ornament\",\"height\":{\"wide\":20,\"compact\":12}}]"
+    },
+    {
+      "name": "four-layers",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 1
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 2
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "canonical": "[{\"art\":\"ornament\",\"height\":{\"wide\":1}},{\"art\":\"ornament\",\"height\":{\"wide\":2}},{\"art\":\"ornament\",\"height\":{\"wide\":3}},{\"art\":\"ornament\",\"height\":{\"wide\":4}}]"
+    }
+  ],
+  "refused": [
+    {
+      "name": "layer-with-invalid-scheme",
+      "input": [
+        {
+          "art": "paper",
+          "scheme": "auto",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "scheme_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "stop-positions-decrease",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                50
+              ],
+              [
+                "--esp-color-layer-2",
+                45
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "reason": "fill_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "stop-percent-above-100",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                45
+              ],
+              [
+                "--esp-color-layer-2",
+                101
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "reason": "fill_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "stop-percent-exceeds-decimal-precision",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                45.00001
+              ],
+              [
+                "--esp-color-layer-2",
+                100
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "reason": "fill_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "footer-gradient-has-too-few-stops",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "reason": "fill_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "footer-gradient-has-too-many-stops",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                25
+              ],
+              [
+                "--esp-color-layer-2",
+                50
+              ],
+              [
+                "--esp-color-layer-2",
+                75
+              ],
+              [
+                "--esp-color-layer-2",
+                100
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "reason": "fill_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "footer-gradient-stops-require-semantic-tokens",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "#fff",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                45
+              ],
+              [
+                "--esp-color-layer-2",
+                100
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "reason": "fill_not_token",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "null",
+      "input": null,
+      "reason": "footer_artwork_invalid",
+      "field": "footerArtwork"
+    },
+    {
+      "name": "not-json",
+      "text": "[",
+      "reason": "footer_artwork_invalid",
+      "field": "footerArtwork"
+    },
+    {
+      "name": "object",
+      "input": {},
+      "reason": "footer_artwork_invalid",
+      "field": "footerArtwork"
+    },
+    {
+      "name": "string",
+      "text": "\"x\"",
+      "reason": "footer_artwork_invalid",
+      "field": "footerArtwork"
+    },
+    {
+      "name": "fifth-layer",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "footer_artwork_too_many_layers",
+      "field": "footerArtwork"
+    },
+    {
+      "name": "layer-not-an-object",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        1
+      ],
+      "reason": "layer_invalid",
+      "field": "footerArtwork[1]"
+    },
+    {
+      "name": "layer-unknown-key",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          },
+          "color": "red"
+        }
+      ],
+      "reason": "use_unknown_key",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "missing-art",
+      "input": [
+        {
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "art_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "bad-art-name",
+      "input": [
+        {
+          "art": "Not A Name",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "art_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "literal-color-fill",
+      "input": [
+        {
+          "art": "ornament",
+          "fill": "#ff0000",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "fill_not_token",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "bad-context-name",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "context": "Bad Name",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "context_invalid",
+      "field": "footerArtwork[1]"
+    },
+    {
+      "name": "opacity-out-of-range",
+      "input": [
+        {
+          "art": "ornament",
+          "opacity": 2,
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "opacity_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "rotate-out-of-range",
+      "input": [
+        {
+          "art": "ornament",
+          "rotate": 181,
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "reason": "rotate_invalid",
+      "field": "footerArtwork[0]"
+    },
+    {
+      "name": "height-missing",
+      "input": [
+        {
+          "art": "ornament"
+        }
+      ],
+      "reason": "height_invalid",
+      "field": "footerArtwork[0].height"
+    },
+    {
+      "name": "height-bare-number",
+      "input": [
+        {
+          "art": "ornament",
+          "height": 3
+        }
+      ],
+      "reason": "height_invalid",
+      "field": "footerArtwork[0].height"
+    },
+    {
+      "name": "height-unknown-key",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3,
+            "narrow": 2
+          }
+        }
+      ],
+      "reason": "height_invalid",
+      "field": "footerArtwork[0].height"
+    },
+    {
+      "name": "wide-missing",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "compact": 2
+          }
+        }
+      ],
+      "reason": "height_wide_invalid",
+      "field": "footerArtwork[0].height.wide"
+    },
+    {
+      "name": "wide-zero",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 0
+          }
+        }
+      ],
+      "reason": "height_wide_invalid",
+      "field": "footerArtwork[0].height.wide"
+    },
+    {
+      "name": "wide-twenty-one",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 21
+          }
+        }
+      ],
+      "reason": "height_wide_invalid",
+      "field": "footerArtwork[0].height.wide"
+    },
+    {
+      "name": "wide-a-string",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": "3"
+          }
+        }
+      ],
+      "reason": "height_wide_invalid",
+      "field": "footerArtwork[0].height.wide"
+    },
+    {
+      "name": "wide-five-decimals",
+      "text": "[{\"art\":\"ornament\",\"height\":{\"wide\":1.23456}}]",
+      "reason": "height_wide_invalid",
+      "field": "footerArtwork[0].height.wide"
+    },
+    {
+      "name": "compact-thirteen",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3,
+            "compact": 13
+          }
+        }
+      ],
+      "reason": "height_compact_invalid",
+      "field": "footerArtwork[1].height.compact"
+    },
+    {
+      "name": "compact-negative",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3,
+            "compact": -1
+          }
+        }
+      ],
+      "reason": "height_compact_invalid",
+      "field": "footerArtwork[0].height.compact"
+    },
+    {
+      "name": "align-unknown",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          },
+          "align": "left"
+        }
+      ],
+      "reason": "align_invalid",
+      "field": "footerArtwork[0].align"
+    },
+    {
+      "name": "repeat-unknown",
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          },
+          "repeat": "y"
+        }
+      ],
+      "reason": "repeat_invalid",
+      "field": "footerArtwork[0].repeat"
+    }
+  ],
+  "references": [
+    {
+      "name": "single-scheme-layer-keeps-its-artwork-reference",
+      "library": {
+        "paper": {
+          "imageId": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "input": [
+        {
+          "art": "paper",
+          "scheme": "dark",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "contexts": [],
+      "problems": []
+    },
+    {
+      "name": "a-positioned-gradient-keeps-a-real-artwork-reference",
+      "library": {
+        "ornament": {
+          "svg": {
+            "viewBox": "0 0 20 10",
+            "paths": [
+              {
+                "d": "M0 0 L20 5 L0 10 Z",
+                "fill": "currentColor",
+                "stroke": "none",
+                "strokeWidth": "0",
+                "strokeLinecap": "butt",
+                "strokeLinejoin": "miter",
+                "fillRule": "nonzero"
+              }
+            ]
+          }
+        }
+      },
+      "input": [
+        {
+          "art": "ornament",
+          "fill": {
+            "stops": [
+              [
+                "--esp-color-layer-2",
+                0
+              ],
+              [
+                "--esp-color-layer-2",
+                45
+              ],
+              [
+                "--esp-color-layer-2",
+                100
+              ]
+            ],
+            "direction": "to bottom"
+          },
+          "height": {
+            "wide": 4
+          }
+        }
+      ],
+      "contexts": [],
+      "problems": []
+    },
+    {
+      "name": "every-layer-resolves",
+      "library": {
+        "ornament": {
+          "svg": {
+            "viewBox": "0 0 20 10",
+            "paths": [
+              {
+                "d": "M0 0 L20 5 L0 10 Z",
+                "fill": "currentColor",
+                "stroke": "none",
+                "strokeWidth": "0",
+                "strokeLinecap": "butt",
+                "strokeLinejoin": "miter",
+                "fillRule": "nonzero"
+              }
+            ]
+          }
+        }
+      },
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "ornament",
+          "context": "stamp",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "contexts": [
+        "stamp"
+      ],
+      "problems": []
+    },
+    {
+      "name": "no-layers",
+      "library": {
+        "ornament": {
+          "svg": {
+            "viewBox": "0 0 20 10",
+            "paths": [
+              {
+                "d": "M0 0 L20 5 L0 10 Z",
+                "fill": "currentColor",
+                "stroke": "none",
+                "strokeWidth": "0",
+                "strokeLinecap": "butt",
+                "strokeLinejoin": "miter",
+                "fillRule": "nonzero"
+              }
+            ]
+          }
+        }
+      },
+      "input": [],
+      "contexts": [],
+      "problems": []
+    },
+    {
+      "name": "unknown-name",
+      "library": {
+        "ornament": {
+          "svg": {
+            "viewBox": "0 0 20 10",
+            "paths": [
+              {
+                "d": "M0 0 L20 5 L0 10 Z",
+                "fill": "currentColor",
+                "stroke": "none",
+                "strokeWidth": "0",
+                "strokeLinecap": "butt",
+                "strokeLinejoin": "miter",
+                "fillRule": "nonzero"
+              }
+            ]
+          }
+        }
+      },
+      "input": [
+        {
+          "art": "ornament",
+          "height": {
+            "wide": 3
+          }
+        },
+        {
+          "art": "missing",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "contexts": [],
+      "problems": [
+        {
+          "field": "footerArtwork[1].art",
+          "reason": "art_unknown"
+        }
+      ]
+    },
+    {
+      "name": "undeclared-context",
+      "library": {
+        "ornament": {
+          "svg": {
+            "viewBox": "0 0 20 10",
+            "paths": [
+              {
+                "d": "M0 0 L20 5 L0 10 Z",
+                "fill": "currentColor",
+                "stroke": "none",
+                "strokeWidth": "0",
+                "strokeLinecap": "butt",
+                "strokeLinejoin": "miter",
+                "fillRule": "nonzero"
+              }
+            ]
+          }
+        }
+      },
+      "input": [
+        {
+          "art": "ornament",
+          "context": "stamp",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "contexts": [
+        "inverted"
+      ],
+      "problems": [
+        {
+          "field": "footerArtwork[0].context",
+          "reason": "context_undeclared"
+        }
+      ]
+    },
+    {
+      "name": "both-faults-in-one-layer",
+      "library": {
+        "ornament": {
+          "svg": {
+            "viewBox": "0 0 20 10",
+            "paths": [
+              {
+                "d": "M0 0 L20 5 L0 10 Z",
+                "fill": "currentColor",
+                "stroke": "none",
+                "strokeWidth": "0",
+                "strokeLinecap": "butt",
+                "strokeLinejoin": "miter",
+                "fillRule": "nonzero"
+              }
+            ]
+          }
+        }
+      },
+      "input": [
+        {
+          "art": "missing",
+          "context": "stamp",
+          "height": {
+            "wide": 3
+          }
+        }
+      ],
+      "contexts": [],
+      "problems": [
+        {
+          "field": "footerArtwork[0].art",
+          "reason": "art_unknown"
+        },
+        {
+          "field": "footerArtwork[0].context",
+          "reason": "context_undeclared"
+        }
+      ]
+    }
+  ],
+  "resolve": [
+    {
+      "name": "defaults",
+      "layer": {
+        "art": "ornament",
+        "height": {
+          "wide": 3
+        }
+      },
+      "resolved": {
+        "use": {
+          "art": "ornament",
+          "paint": "mask",
+          "fill": "--esp-color-headings",
+          "opacity": 1,
+          "blur": 0,
+          "flip": "none",
+          "rotate": 0
+        },
+        "wide": 3,
+        "compact": 3,
+        "align": "start",
+        "repeat": "x"
+      }
+    },
+    {
+      "name": "compact-defaults-to-wide-capped-at-twelve",
+      "layer": {
+        "art": "ornament",
+        "height": {
+          "wide": 20
+        }
+      },
+      "resolved": {
+        "use": {
+          "art": "ornament",
+          "paint": "mask",
+          "fill": "--esp-color-headings",
+          "opacity": 1,
+          "blur": 0,
+          "flip": "none",
+          "rotate": 0
+        },
+        "wide": 20,
+        "compact": 12,
+        "align": "start",
+        "repeat": "x"
+      }
+    },
+    {
+      "name": "authored-keys-win",
+      "layer": {
+        "art": "ornament",
+        "height": {
+          "wide": 2,
+          "compact": 0
+        },
+        "align": "center",
+        "repeat": "none",
+        "context": "stamp"
+      },
+      "resolved": {
+        "use": {
+          "art": "ornament",
+          "paint": "mask",
+          "fill": "--esp-color-headings",
+          "context": "stamp",
+          "opacity": 1,
+          "blur": 0,
+          "flip": "none",
+          "rotate": 0
+        },
+        "wide": 2,
+        "compact": 0,
+        "align": "center",
+        "repeat": "none"
+      }
+    }
+  ]
+}

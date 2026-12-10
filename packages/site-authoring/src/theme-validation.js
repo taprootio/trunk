@@ -70,6 +70,8 @@ export const REQUIRED_THEME_PROPERTIES = Object.freeze([
 
 export const OPTIONAL_THEME_FIELDS = Object.freeze([
   "explicitMappingTokens",
+  "pageBackgroundImageSize",
+  "pageBackgroundImageBlendMode",
   "boxBackgroundImage",
   "boxBackgroundImageOpacity",
   "vellumOpacity",
@@ -77,6 +79,7 @@ export const OPTIONAL_THEME_FIELDS = Object.freeze([
   "vellumBackgroundImageOpacity",
   "typeRatioMin",
   "componentProperties",
+  "contrastTargets",
 ]);
 
 export const THEME_FIELD_NAMES = Object.freeze([
@@ -122,9 +125,36 @@ export const HEADER_BRAND_COLOR_TOKENS = Object.freeze(
   ]),
 );
 
+function surfaceContextEntries(contexts, current) {
+  const publishing = current?.sitePublishingPreferences ?? {};
+  return [
+    ["header", "site-header.context", contexts.headerContext, current?.headerSettings?.context ?? ""],
+    ["footer", "footerSettings.context", contexts.footerContext, publishing.footerSettings?.context ?? ""],
+    ...PUBLISHING_CONTEXT_FIELDS.map(([surface, field]) => [
+      surface, `site-publishing-preferences.${field}`, contexts[field], publishing[field] ?? "",
+    ]),
+  ];
+}
+
+const PUBLISHING_CONTEXT_FIELDS = [
+  ["listing card", "listingCardContext"],
+  ["place card", "placeCardContext"],
+  ["place verdict", "placeVerdictContext"],
+  ["save button", "saveButtonContext"],
+];
+
 /** Validate the complete post-save state, including an atomic repoint and context removal. */
 export function requireSurfaceContexts(
-  { lightTheme, darkTheme, headerContext = "", footerContext = "", listingCardContext = "" },
+  {
+    lightTheme,
+    darkTheme,
+    headerContext = "",
+    footerContext = "",
+    listingCardContext = "",
+    placeCardContext = "",
+    placeVerdictContext = "",
+    saveButtonContext = "",
+  },
   current,
 ) {
   const declared = new Set(sharedDeclaredThemeContextNames(lightTheme, darkTheme));
@@ -132,23 +162,10 @@ export function requireSurfaceContexts(
     current.styleSettings?.lightTheme,
     current.styleSettings?.darkTheme,
   ));
-  for (
-    const [surface, field, context, stored] of [
-      ["header", "site-header.context", headerContext, current?.headerSettings?.context ?? ""],
-      [
-        "footer",
-        "footerSettings.context",
-        footerContext,
-        current?.sitePublishingPreferences?.footerSettings?.context ?? "",
-      ],
-      [
-        "listing card",
-        "site-publishing-preferences.listingCardContext",
-        listingCardContext,
-        current?.sitePublishingPreferences?.listingCardContext ?? "",
-      ],
-    ]
-  ) {
+  for (const [surface, field, context, stored] of surfaceContextEntries(
+    { headerContext, footerContext, listingCardContext, placeCardContext, placeVerdictContext, saveButtonContext },
+    current,
+  )) {
     if (context === "" || declared.has(context)) continue;
     const removingUsedContext = context === stored && previous.has(context);
     fail(
@@ -159,6 +176,62 @@ export function requireSurfaceContexts(
       field,
     );
   }
+}
+
+/**
+ * Refuses a theme that drops a context a folder in this workspace still gives its pages as card colors (TR01474).
+ * `folders` are `{ path, file, context }` rows. Only a context the site's themes declare now counts as dropped: one
+ * they never declared fails when its page is pushed. The workspace is the only evidence here, so a folder saved on
+ * the site but absent from it is left to the release check.
+ */
+export function requireFolderCardContexts({ lightTheme, darkTheme }, current, folders) {
+  if (current === undefined || folders.length === 0) return;
+  const declared = new Set(sharedDeclaredThemeContextNames(lightTheme, darkTheme));
+  const previous = new Set(sharedEncodedThemeContextNames(
+    current.styleSettings?.lightTheme,
+    current.styleSettings?.darkTheme,
+  ));
+  const dropped = folders.find(({ context }) => !declared.has(context) && previous.has(context));
+  if (dropped === undefined) return;
+  fail(
+    "theme.context_in_use",
+    `The folder '${dropped.path}' ('${dropped.file}') still gives its pages the card colors '${dropped.context}'. `
+      + `Keep that context in both themes, or clear the folder's card colors first: run 'pages meta set `
+      + `${dropped.path} --card-context ""', push the page, then push the theme again.`,
+    dropped.file,
+  );
+}
+
+const CARD_CONTEXT_ECHO_LENGTH = 128;
+
+/**
+ * Refuses a folder's card colors that the staged light and dark themes do not both declare (TR01474, TR01485 F7).
+ * `pages push` and `pages meta set` both call it, so the two checks cannot drift. `contexts` is every name both themes
+ * declare, or undefined when the themes could not be read, which is reported as its own problem.
+ * `subject` names the file or folder; `clearWith` says how the author clears the name.
+ */
+export function requireDeclaredCardContext(contexts, cardContext, { subject, clearWith, field }) {
+  if (cardContext === "" || contexts === undefined) return;
+  const declared = [...contexts].sort();
+  if (declared.includes(cardContext)) return;
+  // The recovery step comes first and the list is cut to what is left of the diagnostic cap, so no number of
+  // declared names can cut the instruction off.
+  const shownName = cardContext.length > CARD_CONTEXT_ECHO_LENGTH ? `${cardContext.slice(0, CARD_CONTEXT_ECHO_LENGTH)}…` : cardContext;
+  const head = `${subject} names card colors '${shownName}', which the staged light and dark themes do not both declare. `
+    + `Name a context both declare, or ${clearWith} to inherit.`;
+  fail("settings.context_unknown", `${head} ${declaredContextList(declared, LIMITS.diagnosticScalars - head.length - 1)}`, field);
+}
+
+/** The declared names that fit in `room` characters, then how many were left out. A name too long to fit is skipped. */
+function declaredContextList(names, room) {
+  if (names.length === 0) return "The themes declare none in common.";
+  const listed = [];
+  const render = () => `Declared in both themes: ${listed.join(", ")}${listed.length < names.length ? `, and ${names.length - listed.length} more` : ""}.`;
+  for (const name of names) {
+    listed.push(name);
+    if (render().length > room) listed.pop();
+  }
+  return listed.length === 0 ? `${names.length} contexts are declared in both themes.` : render();
 }
 
 export const APPEARANCE_COLOR_CONSTRAINT = Object.freeze({
@@ -526,12 +599,13 @@ function effectiveComponentProperty(theme, context, { name, default: fallback })
 }
 
 function comparableComponentProperty(value, unit) {
-  if (unit === undefined) return value;
+  if (value === undefined || unit === undefined) return value;
   if (value === "0") return 0;
   return value.endsWith(unit) ? Number(value.slice(0, -unit.length)) : value;
 }
 
 function displayComponentProperty(authored, comparable, unit) {
+  if (authored === undefined) return "the component default";
   if (typeof comparable !== "number") return authored;
   const compact = comparable === 0 ? "0" : `${comparable}${unit}`;
   return compact.length < authored.length ? compact : authored;
@@ -543,12 +617,55 @@ export function abbreviateThemeContext(context, maximumLength, position) {
   return context.slice(0, maximumLength - ending.length) + ending;
 }
 
+// ESP0286: a crumb with any of these set is framed, which insets it, and a frame with only a color gets a
+// default width. Comparing the properties one at a time would miss both effects (TR01476).
+const BREADCRUMB_BACKGROUND = "--esp-breadcrumb-background";
+const BREADCRUMB_BORDER_COLOR = "--esp-breadcrumb-border-color";
+const BREADCRUMB_BORDER_WIDTH = "--esp-breadcrumb-border-width";
+const BREADCRUMB_DEFAULT_BORDER_WIDTH = 0.0625;
+
+function authoredComponentProperty(theme, context, name) {
+  return (context === null ? undefined : theme.contexts[context]?.componentProperties?.[name])
+    ?? theme.componentProperties?.[name];
+}
+
+/** What a crumb's box becomes in one scheme and surface: inset or not, and its border width in rem. */
+function effectiveBreadcrumbFrame(theme, context) {
+  const [fill, color, width] = [BREADCRUMB_BACKGROUND, BREADCRUMB_BORDER_COLOR, BREADCRUMB_BORDER_WIDTH]
+    .map((name) => authoredComponentProperty(theme, context, name));
+  const borderWidth = width !== undefined
+    ? comparableComponentProperty(width, "rem")
+    : color !== undefined ? BREADCRUMB_DEFAULT_BORDER_WIDTH : 0;
+  return { framed: fill !== undefined || color !== undefined || width !== undefined, borderWidth };
+}
+
+// ESP0286: a header button frame with only a color also gets the default width, so its width is compared
+// effectively, like the breadcrumb's, not as authored.
+const HEADER_BUTTON_BORDER_COLOR = "--esp-header-button-border-color";
+const HEADER_BUTTON_BORDER_WIDTH = "--esp-header-button-border-width";
+
+function effectiveHeaderButtonBorderWidth(theme, context) {
+  const width = authoredComponentProperty(theme, context, HEADER_BUTTON_BORDER_WIDTH);
+  if (width !== undefined) return comparableComponentProperty(width, "rem");
+  return authoredComponentProperty(theme, context, HEADER_BUTTON_BORDER_COLOR) !== undefined
+    ? BREADCRUMB_DEFAULT_BORDER_WIDTH
+    : 0;
+}
+
 function componentPropertyReflowWarnings(lightTheme, darkTheme) {
   // Espalier marks a property paintOnly when its value cannot move layout, so a scheme difference there is harmless.
-  const properties = getSettableComponentProperties().filter(({ syntax, paintOnly }) => syntax !== "color" && paintOnly !== true);
+  // The breadcrumb and header button border widths are compared effectively below, not alone.
+  const properties = getSettableComponentProperties().filter(({ name, syntax, paintOnly }) =>
+    syntax !== "color" && paintOnly !== true && name !== BREADCRUMB_BORDER_WIDTH && name !== HEADER_BUTTON_BORDER_WIDTH);
   const contexts = sharedDeclaredThemeContextNames(lightTheme, darkTheme);
   const prefix = "theme.component_property_scheme_differs: ";
   const warnings = [];
+  const warn = (context, position, details) => {
+    const nameBudget = Math.min(LIMITS.diagnosticScalars, MAXIMUM_THEME_WARNING_SCALARS)
+      - prefix.length - "contexts.".length - details.length;
+    const surface = context === null ? "root" : `contexts.${abbreviateThemeContext(context, nameBudget, position)}`;
+    warnings.push(prefix + surface + details);
+  };
   for (const [position, context] of [null, ...contexts].entries()) {
     for (const property of properties) {
       const light = effectiveComponentProperty(lightTheme, context, property);
@@ -558,11 +675,23 @@ function componentPropertyReflowWarnings(lightTheme, darkTheme) {
       if (lightComparable === darkComparable) continue;
       const lightValue = displayComponentProperty(light, lightComparable, property.unit);
       const darkValue = displayComponentProperty(dark, darkComparable, property.unit);
-      const details = ` ${property.name} can move layout and is ${lightValue} in light and ${darkValue} in dark.`;
-      const nameBudget = Math.min(LIMITS.diagnosticScalars, MAXIMUM_THEME_WARNING_SCALARS)
-        - prefix.length - "contexts.".length - details.length;
-      const surface = context === null ? "root" : `contexts.${abbreviateThemeContext(context, nameBudget, position)}`;
-      warnings.push(prefix + surface + details);
+      warn(context, position, ` ${property.name} can move layout and is ${lightValue} in light and ${darkValue} in dark.`);
+    }
+    const lightFrame = effectiveBreadcrumbFrame(lightTheme, context);
+    const darkFrame = effectiveBreadcrumbFrame(darkTheme, context);
+    if (lightFrame.framed !== darkFrame.framed) {
+      const [framedIn, unframedIn] = lightFrame.framed ? ["light", "dark"] : ["dark", "light"];
+      warn(context, position, ` a breadcrumb fill or border is set in ${framedIn} but not in ${unframedIn}, which adds inline padding to each crumb in ${framedIn} only.`);
+    }
+    if (lightFrame.borderWidth !== darkFrame.borderWidth) {
+      const shown = (width) => (width === 0 ? "0" : `${width}rem`);
+      warn(context, position, ` the effective ${BREADCRUMB_BORDER_WIDTH} can move layout and is ${shown(lightFrame.borderWidth)} in light and ${shown(darkFrame.borderWidth)} in dark.`);
+    }
+    const lightButtonWidth = effectiveHeaderButtonBorderWidth(lightTheme, context);
+    const darkButtonWidth = effectiveHeaderButtonBorderWidth(darkTheme, context);
+    if (lightButtonWidth !== darkButtonWidth) {
+      const shown = (width) => (width === 0 ? "0" : typeof width === "number" ? `${width}rem` : String(width));
+      warn(context, position, ` the effective ${HEADER_BUTTON_BORDER_WIDTH} can move layout and is ${shown(lightButtonWidth)} in light and ${shown(darkButtonWidth)} in dark.`);
     }
   }
   return warnings;

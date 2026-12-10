@@ -22,6 +22,7 @@ import {
   ROLE_NAMES,
   SEMANTIC_COLOR_NAMES,
   STATUS_COLOR_SOURCES,
+  TOKEN_PAIRINGS,
   VARIANT_COLOR_SOURCES,
 } from "@taprootio/espalier/shared/theme";
 
@@ -36,8 +37,10 @@ import {
   CHROME_OFFLINE_PAGE_LIMITATION,
   CHROME_REPORT_NAME_RULE,
 } from "./chrome-input.js";
-import { CLI_BINARY_NAME } from "./constants.js";
+import { CLI_BINARY_NAME, PREVIEW_DESIGN_LOOP_POINTER } from "./constants.js";
 import { getSettableComponentProperties } from "./espalier-shared.js";
+import { FOOTER_ARTWORK_MAX_LAYERS, parseFooterArtwork } from "./footer-artwork.js";
+import { withinByteBudget } from "./problems.js";
 import { APPEARANCE_FIXED_VALUES, FOOTER_FIXED_VALUES, FOOTER_LINK_DEFAULTS, formatFixedValues } from "./styling-fixed-values.js";
 import { FOOTER_LOGO_BOX, FOOTER_LOGO_SCALE_LIMITS } from "./footer-branding.js";
 import { FOOTER_ALIGNMENT_LAYOUTS, FOOTER_POSITION_VALUES, FOOTER_TEXT_ALIGN_VALUES } from "./footer-alignment.js";
@@ -59,7 +62,10 @@ import {
   formatReferenceDefault,
   formatSettingSizes,
   formatSettingsReference,
+  HEADING_SPACING_DEFAULTS,
   PAGE_BACKGROUND_IMAGE_RENDERING,
+  PAGE_TEXTURE_BLEND_HELP,
+  PAGE_TEXTURE_SIZE_HELP,
   PAGE_BACKGROUND_VERSUS_CANVAS,
 } from "./setting-reference.js";
 import { SETTINGS_TYPE_BRAND, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, SETTINGS_TYPE_TAPROOT_STYLES } from "./settings-catalog.js";
@@ -87,13 +93,32 @@ const THEME_FIELD_TYPES = Object.freeze({
   stylesheets: "string[]",
   pageBackgroundImage: "string",
   pageBackgroundImageOpacity: "number",
+  pageBackgroundImageSize: "string",
+  pageBackgroundImageBlendMode: "string",
   boxBackgroundImage: "string",
   boxBackgroundImageOpacity: "number",
   vellumOpacity: "number",
   vellumBackgroundImage: "string",
   vellumBackgroundImageOpacity: "number",
   typeRatioMin: "number",
+  // No default exists to infer a type from (ESP0285).
+  contrastTargets: "object",
 });
+
+/** The lowest Lc a theme may declare (ESP0285, WCAG AA 4.5:1 still applies). */
+const CONTRAST_TARGET_FLOOR_LC = 60;
+
+/**
+ * The paired inks whose APCA target a theme may lower, with their default Lc. Derived from Espalier's
+ * pairing table the way Espalier derives its own list: above the floor, and not the action label.
+ */
+export function getContrastTargetMaximums() {
+  return Object.fromEntries(
+    Object.entries(TOKEN_PAIRINGS)
+      .filter(([token, { targetLc }]) => token !== "actionText" && targetLc > CONTRAST_TARGET_FLOOR_LC)
+      .map(([token, { targetLc }]) => [token, targetLc]),
+  );
+}
 
 function exampleTheme(defaults, scheme) {
   return {
@@ -143,6 +168,9 @@ function exampleTheme(defaults, scheme) {
         // carries the midnight label at Lc 83 without crowding the status
         // colours, which a paler stop does.
         tones: { "paper-band": 0.88 },
+        // The band runs quieter than the root and relaxes its links to Lc 60.
+        chroma: { background: { min: 0.01, max: 0.04 } },
+        contrastTargets: { link: 60 },
         semanticMappings: { actionBackground: { source: "anchor:paper", lightness: "tone:paper-band" } },
         lightness: scheme === "light"
           ? { surface: 0.16, raised1: 0.2, raised2: 0.25, raised3: 0.3, raised4: 0.36, text: 0.96, ink: 0.99 }
@@ -150,6 +178,8 @@ function exampleTheme(defaults, scheme) {
       },
     },
     intents: { info: "#1467a8", danger: "#9c2433" },
+    // Captions sit below body contrast on purpose: a deliberate theme choice, never below WCAG AA.
+    contrastTargets: { typeCaption: 75 },
   };
 }
 
@@ -185,7 +215,8 @@ const THEME_GROUPS = Object.freeze([
         maximumNameScalars: MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS,
       }),
       themeField("roles", "Closed map of designer-facing functional color roles.", { keys: ROLE_NAMES }),
-      themeField("contexts", "Open map of named zones with role, lightness, tone, mapping, and component property overrides. "
+      themeField("contexts", "Open map of named zones with role, lightness, tone, mapping, chroma, contrastTargets, and "
+        + "component property overrides. A context may set its own chroma range, which replaces the root's for that token. "
         + "See taproot-site help tokens for the header and footer hairlines under border.", {
         additionalProperties: true,
         maximumEntries: MAXIMUM_THEME_OPEN_MAP_ENTRIES,
@@ -214,10 +245,21 @@ const THEME_GROUPS = Object.freeze([
         minimum: 0,
         maximum: 1,
       }),
-      themeField("chroma", "Closed semantic-token map of { min, max }; min ≥ 0, max ≤ 0.4, min ≤ max.", {
+      themeField("chroma", "Closed semantic-token map of { min, max }; min ≥ 0, max ≤ 0.4, min ≤ max. A context may set "
+        + "its own chroma map; its range replaces the root's for that token only, so a zone can run muted or saturated.", {
         keys: SEMANTIC_COLOR_NAMES,
         minimum: 0,
         maximum: 0.4,
+      }),
+      themeField("contrastTargets", "Optional map from a paired ink to the APCA Lc it is fitted to, set at the root or in "
+        + "a context. A theme lowers a target from its default down to Lc 60 and never raises it; a lowered ink still "
+        + "holds WCAG AA 4.5:1, so on a mid-tone ground it can land short of the declared Lc, and theme resolve and the "
+        + "apca-target-unmet lint say so. theme resolve checks the full declared target; the lint stays quiet unless an ink "
+        + "also misses Lc 75, so a caption lowered to Lc 85 that reaches Lc 80 is below target in resolve only. A context's "
+        + "map merges over the root's per token. Example for a caption and a chrome band: {\"typeCaption\": 75, \"link\": 60}.", {
+        keys: Object.keys(getContrastTargetMaximums()),
+        minimum: CONTRAST_TARGET_FLOOR_LC,
+        targetMaximums: getContrastTargetMaximums(),
       }),
       themeField("semanticMappings", "Closed semantic-token map of { source, lightness }.", {
         keys: SEMANTIC_COLOR_NAMES,
@@ -256,7 +298,8 @@ const THEME_GROUPS = Object.freeze([
             name,
             "CSS font-weight. For a catalog family it must be one of the family's weights in 'help fonts' "
               + "(normal is 400, bold 700); validate and theme push refuse any other value, which would fail the "
-              + "publish. Unset, it defaults to 400 for body and monospace and 700 for headings, brand and menu.",
+              + "publish. Unset, it defaults to 400 for body and monospace and 700 for headings, brand and menu. A "
+              + "single-face family needs its one weight; see 'help fonts'.",
           ),
       ),
       themeField("rootFontSize", "Root font size in px.", { minimum: 1, warningMaximum: 100 }),
@@ -300,13 +343,21 @@ const THEME_GROUPS = Object.freeze([
         "pageBackgroundImage",
         "CSS background-image (the app's Page style > Background image). " + PAGE_BACKGROUND_IMAGE_RENDERING
           + " Today it is a CSS url(...) of a delivered image, the src that .taproot-site-media.json records; it tiles "
-          + "at the image's natural pixel size from the top-left. See canvas image in help appearance for the "
-          + "separate side margins. The complete Taproot workspace includes an empty value.",
+          + "from the top-left at its natural pixel size unless pageBackgroundImageSize sets one. See canvas image in "
+          + "help appearance for the separate side margins. The complete Taproot workspace includes an empty value.",
       ),
       themeField(
         "pageBackgroundImageOpacity",
         "How strongly the page background image shows, from 0 (invisible) to 1 (fully opaque).",
         { minimum: 0, maximum: 1 },
+      ),
+      themeField(
+        "pageBackgroundImageSize",
+        PAGE_TEXTURE_SIZE_HELP,
+      ),
+      themeField(
+        "pageBackgroundImageBlendMode",
+        PAGE_TEXTURE_BLEND_HELP,
       ),
       themeField(
         "boxBackgroundImage",
@@ -446,6 +497,37 @@ const ELEVATION_RULE = Object.freeze([
   'Example componentProperties for a hard-offset look: {"--esp-shadow-1-geometry": "2px 2px 0", "--esp-shadow-2-geometry": "4px 4px 0"}.',
 ]);
 
+/** ESP0285: a zone's own chroma, and deliberately lowered contrast targets. */
+const CONTEXT_CHROMA_AND_CONTRAST = Object.freeze([
+  "A context may set chroma, a { min, max } range per semantic color. Its range replaces the root's for that color only, so one zone can run muted or saturated while the rest of the theme keeps its palette. Layered themes merge it per color.",
+  "contrastTargets lowers a paired ink's APCA target from its default toward Lc 60, at the root or in a context: typeOverline and typeCaption (default Lc 90), and typeLabel, typeLead, text, link, linkHover and dangerText (default Lc 75). A theme only lowers a target, never raises it, and actionText cannot be set. A lowered ink still holds WCAG AA 4.5:1, so on a mid-tone ground it can land short of the declared Lc; theme resolve reports each pair against its full effective target and where it came from (theme or context). The apca-target-unmet lint judges against the lower of that target and Lc 75, so a caption lowered to Lc 85 that reaches Lc 80 is below target in resolve while the lint stays quiet. A context's map merges over the root's per token, so a context can set a token back to its default. Example: {\"typeCaption\": 75} at the root, and {\"link\": 60} in a chrome band's context.",
+]);
+
+/**
+ * Example for the header control properties (ESP0289). The help text and the
+ * tests share it, so the example cannot drift from what validate accepts.
+ */
+export const HEADER_CONTROLS_EXAMPLE = Object.freeze({
+  "--esp-header-theme-toggle-style": "plain",
+  "--esp-header-menu-button-style": "plain",
+  "--esp-header-plain-icon-color": "--esp-color-headings",
+});
+
+/** Where the properties Espalier 7.15.0 and 7.16.0 add are found, so a designer need not read the manifest. */
+const NEWER_PROPERTIES = Object.freeze([
+  "Espalier 7.15.0 and 7.16.0 added these settable properties. help theme <component> lists each with its range and default, and help theme --find <text> finds a property by a word in its name or description.",
+  "Breadcrumb pills (esp-breadcrumb): --esp-breadcrumb-background, --esp-breadcrumb-border-color, --esp-breadcrumb-border-width, --esp-breadcrumb-shape. The link and current-page inks are fitted to an authored fill.",
+  "Header buttons (esp-header-button): --esp-header-button-background, --esp-header-button-color, --esp-header-button-border-color, --esp-header-button-border-width, --esp-header-button-shadow, --esp-header-button-shape. Use shadow elevation 1 or 2: a step-3 shadow can be clipped by a standard header.",
+  "Button shape (esp-button): --esp-button-shape. Shapes take pill, theme or square.",
+  "Image frame and banner overlay ink (esp-image): --esp-image-border-color, --esp-image-overlay-color.",
+  "Info cards (esp-info): --esp-info-background, --esp-info-color, --esp-info-border-color, --esp-info-border-width, --esp-info-border-style, --esp-info-icon-color. The text color is fitted to an authored fill.",
+  "Elevation opacity (esp-root): --esp-shadow-1-opacity, --esp-shadow-2-opacity, --esp-shadow-3-opacity.",
+  "Heading glow (esp-root): --esp-heading-glow-color, --esp-heading-glow-blur, --esp-heading-glow-opacity. A context can turn it off or back on.",
+  "Header controls (esp-header, 7.16.0): --esp-header-theme-toggle-style, --esp-header-menu-button-style, --esp-header-plain-icon-color. These are theme properties, set per scheme or in a context; Taproot has no setting for them. Set a style to plain to draw that control as a bare icon, which suits a header over a photograph or a tinted ground where a filled button looks heavy. The compiler fits the plain icon only against the solid grounds (layer 2 in the header bar, layer 1 for the full-screen drawer's close control), so check the icon and its focus ring against the real image in both schemes, including before scroll for a transparent header. Example componentProperties: " + JSON.stringify(HEADER_CONTROLS_EXAMPLE) + ".",
+  "The page sheet is not a theme property: its width, corners and canvas inset are Taproot page settings.",
+  "The gutter beside a page sheet is the page canvas fill, --esp-page-canvas-background (esp-page), and it is a theme property: set it per scheme under componentProperties, to a semantic color token such as --esp-color-layer-3 or a { source, lightness } mapping, never a literal color. It is layer 1 until you set it. A named context changes the gutter only when it contains esp-page.",
+]);
+
 export function getThemeReference() {
   const version = getEspalierVersion();
   return {
@@ -460,6 +542,8 @@ export function getThemeReference() {
     componentProperties: structuredClone(getSettableComponentProperties()),
     headingAndQuoteColors: HEADING_AND_QUOTE_COLORS,
     elevationRule: ELEVATION_RULE,
+    contextChromaAndContrast: CONTEXT_CHROMA_AND_CONTRAST,
+    newerProperties: NEWER_PROPERTIES,
     vocabulary: {
       roles: ROLE_NAMES,
       colorSources: COLOR_SOURCES,
@@ -474,9 +558,17 @@ export function getThemeReference() {
       "Define brand anchors, then canvas, ink, accent, action and structure roles in both schemes. Canvas chroma applies to the background, layers and borders, so use the saturation you want on those surfaces.",
       "Check filled actions early. The engine picks a mid-band stop independently of ramp seating and the action role. Set semanticMappings.actionBackground to pin it. Around L 0.55–0.83 no ink reaches APCA Lc 75 for a button label. An L 0.81 gold may compile to a brown fill with a pale label. Pinning L 0.85 instead reached Lc 76 with a dark label.",
       "Name custom tones with lowercase slugs such as gold-band. theme push refuses a mapping to an undeclared tone.",
-      "Run taproot-site theme resolve offline after editing. Use --scheme, --context, --json or --site for stored values. It reports oklch and hex, origin (compiled, pinned, inherited_pin), and WCAG AA ratios (4.5:1 text, 3:1 large text and UI) for semantic and site-chrome pairs. Paired component properties include APCA measurements and adjustment. theme.contrast_text_below_aa flags the field without failing the run.",
-      "theme push, its --dry-run, and offline validate report each Espalier fit lint <id> in both schemes and all contexts. Read action-anchor-inversion (a flipped fill), apca-target-unmet (an unresolved pair), action-canvas-separation and link-hover-ordering. Where available, 'Nearest passing value: …' was checked against the theme for new warnings. validate and theme push refuse missing font faces with theme.font_weight_unavailable and name the nearest weight.",
+      "Run taproot-site theme resolve offline after editing. Use --scheme, --context, --json or --site for stored values. It reports oklch and hex, origin (compiled, pinned, inherited_pin), and WCAG AA ratios (4.5:1 text, 3:1 large text and UI) for semantic and site-chrome pairs. Paired component properties include APCA measurements and adjustment. theme.contrast_text_below_aa flags the field without failing the run. When the printed report lists omittedSurfaces, add --out <file.json> to also write the complete report to a new file: every scheme and context, every token paint, no omissions; stdout still prints the bounded result with outFile.",
+      "theme push, its --dry-run, and offline validate report each Espalier fit lint <id> in both schemes. A component pair is linted where it is authored or where a context changes its ground. Read action-anchor-inversion (a flipped fill), apca-target-unmet (an unresolved pair), action-canvas-separation and link-hover-ordering. Where available, 'Nearest passing value: …' was checked against the theme for new warnings. validate and theme push refuse missing font faces with theme.font_weight_unavailable and name the nearest weight.",
       "Use contexts for whole zones. When brightness changes, rebind lightness. A context's own action needs its own actionBackground pin to avoid the compiled mid-band or inherited root pin.",
+      "Style place reviews through three site-publishing-preferences contexts: placeCardContext for the address card (esp-info), placeVerdictContext for the verdict badge (esp-badge) and saveButtonContext for the Save button (esp-button). Set componentProperties inside each named context.",
+      "Set a published comments band's surface or top divider with the properties in help theme esp-section. "
+      + "Use the scheme's componentProperties, or add them to a context named comments declared in both schemes. "
+      + "Use transparent to show the page's texture, and set --esp-section-band-border-width to 0rem or "
+      + "--esp-section-band-border-style to none to hide the divider.",
+      "In the context named by saveButtonContext, set --esp-button-font-family to body or heading and "
+      + "--esp-button-font-size to a size from 0.75rem through 2rem. See help theme esp-button.",
+      "Set purpose to artwork on a context reserved for artwork tint. The compiler still checks semantic colors and component paint you explicitly opt into.",
       "Tune type, space ratios, radii and viewport interpolation together. Each scheme can use different heading, body and brand faces.",
       "For published preformatted code, set --esp-pre-background and --esp-pre-color together. Espalier checks "
       + "the pair for contrast. --esp-pre-shadow chooses an elevation using the theme’s shadow geometry. Set these "
@@ -484,12 +576,101 @@ export function getThemeReference() {
       + "On Standard sites, enable codeCopyEnabled in site publishing preferences to add a keyboard-accessible Copy button.",
       `For call-to-action panels, the artwork's mask uses the tint token from the panel context. ${CTA_ART_GUIDANCE} Run validate for possible low contrast in each scheme, and see help component cta for the Markdown fields.`,
       "Retune status intents at the root and data palettes separately. Statuses and action are re-rendered at the action color's lightness stop and chroma. Fills closer than 0.045 apart in OKLab raise an advisory warning. Intents are set per scheme at the root; a context cannot set its own. For a context warning involving action, adjust that context's action color. For a warning between two statuses, adjust the root intents. statusWarningPaints shows which components paint the color and statusWarningPaintsOmitted counts dropped warnings. A proposal stays within 16 degrees of its hue. When none passes, adjust the action stop, chroma or other hue family.",
-      "theme resolve reports contextUsage for every named context. scope is workspace or site, status is complete, partial or unavailable, and contexts holds { context, usedBy } rows. usedBy gives header, footer and listingCards booleans (null if unknown), plus sections and ctas counts (null without page evidence, including --site and settings-only Docs workspaces). Partial counts cover valid readable sources. Inventory errors supply reason. omitted counts rows left out of JSON. Use narrowWith or --context to narrow. An omitted report sets contextUsageOmitted if it fits, or prints progress. The text view prints usage rows. "
+      "theme resolve reports contextUsage for every named context. scope is workspace or site, status is complete, partial or unavailable, and contexts holds { context, usedBy } rows. usedBy gives header, footer, listingCards, placeCard, placeVerdict and saveButton booleans (null if unknown), plus folders (folder pages that name the context as their card colors), sections and ctas counts (null without page evidence, including --site and settings-only Docs workspaces). Partial counts cover valid readable sources. Inventory errors supply reason. omitted counts rows left out of JSON. Use narrowWith or --context to narrow. An omitted report sets contextUsageOmitted if it fits, or prints progress. The text view prints usage rows. "
       + "Context warnings retain usedBy (null when no uses were found). The first paint record for each warning can include usedIn: { items: [{ file, kind, position }], total, truncated }, at most 20 in document order. position is the one-based ordinal among all sections or CTAs of that kind. contextUsageSkipped has the same limit and { file, code } rows for sources that fail the offline content checks. Text shows 'Not counted' and explains an unreadable inventory. JSON may omit these bounded details. validate reports skipped sources in progress.",
       "Use semanticMappings only for meanings roles and contexts cannot express; scattered pins shadow the coherent model. pull keeps only authored pins there and lists them in explicitMappingTokens; a mapping the marker does not name is never applied, so a hand-added pin at the root needs its token added to the marker or theme push reports it as inert. A pin inside a context needs no marker.",
-      "Run theme push --dry-run and clear its warnings, fit lints included (a status-color warning in a context that renders no status UI may stay); then run theme push and verify text, actions, focus states, and both schemes in authoring previews.",
+      "Run theme push --dry-run and clear its warnings, fit lints included (a status-color warning in a context that renders no status UI may stay); then run theme push and verify text, actions, focus states, and both schemes in authoring previews. " + PREVIEW_DESIGN_LOOP_POINTER,
     ],
     example: THEME_EXAMPLE,
+  };
+}
+
+/** The group name of the manifest entries that belong to no component. */
+export const SHARED_HOOKS_GROUP = "shared-hooks";
+
+function withoutRepeatedFields(entries) {
+  return entries.map(({ category: _category, settable: _settable, ...entry }) => entry);
+}
+
+function propertyGroups(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const name = entry.component ?? SHARED_HOOKS_GROUP;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(entry);
+  }
+  return groups;
+}
+
+/**
+ * `help theme --json` must fit the GitHub output limit (TR01476), so its default response lists each
+ * component with its property names and counts, and `help theme <component>` returns the full entries.
+ * `getThemeReference()` and the text listing stay complete.
+ */
+export function getThemeIndexReference() {
+  const { componentProperties, ...reference } = getThemeReference();
+  return {
+    ...reference,
+    componentPropertyGroups: [...propertyGroups(componentProperties)].map(([group, entries]) => ({
+      group,
+      count: entries.length,
+      properties: entries.map(({ name }) => name),
+      helpCommand: `${CLI_BINARY_NAME} help theme ${group}`,
+    })),
+  };
+}
+
+/** One component's full settable entries, or undefined for a name with none. */
+export function getThemeComponentReference(group) {
+  const entries = propertyGroups(getThemeReference().componentProperties).get(group);
+  if (entries === undefined) return undefined;
+  return {
+    title: `Espalier ${getEspalierVersion()} settable properties: ${group}`,
+    referenceKind: "theme-component",
+    espalierVersion: getEspalierVersion(),
+    group,
+    usage: `${CLI_BINARY_NAME} help theme ${group} [--json]`,
+    componentProperties: withoutRepeatedFields(entries),
+  };
+}
+
+export function listThemeComponentGroups() {
+  return [...propertyGroups(getSettableComponentProperties()).keys()];
+}
+
+// A search answer keeps well inside the 64 KiB output bound beside its envelope.
+const THEME_SEARCH_BYTES = 40 * 1024;
+
+/**
+ * The settable properties whose name contains `text`, or, with `inDescriptions`, whose name or description does,
+ * across every group (TR01485 F9). A designer who knows a feature by its words (`esp-heading`, `glow`) finds the
+ * property and its owning group without reading each group. Undefined when nothing matches.
+ */
+export function searchThemeProperties(text, { inDescriptions = false } = {}) {
+  // The trimmed term is what matches and what every echo below shows, so padding cannot grow the answer.
+  const term = text.trim();
+  const needle = term.toLowerCase();
+  if (needle === "") return undefined;
+  const matches = getSettableComponentProperties().filter((entry) =>
+    entry.name.toLowerCase().includes(needle) || (inDescriptions && entry.description?.toLowerCase().includes(needle) === true)
+  );
+  if (matches.length === 0) return undefined;
+  const entries = withoutRepeatedFields(matches).map((entry) => ({ group: entry.component ?? SHARED_HOOKS_GROUP, ...entry }));
+  const shown = withinByteBudget(entries, THEME_SEARCH_BYTES);
+  const flag = inDescriptions ? `--find ${JSON.stringify(term)}` : term;
+  return {
+    title: `Espalier ${getEspalierVersion()} settable properties matching '${term}'`,
+    referenceKind: "theme-search",
+    espalierVersion: getEspalierVersion(),
+    search: term,
+    searched: inDescriptions ? "names and descriptions" : "names",
+    usage: `${CLI_BINARY_NAME} help theme ${flag} [--json]`,
+    matchCount: matches.length,
+    ...(shown.length < matches.length
+      ? { truncated: true, narrowWith: `Search a longer term; ${matches.length - shown.length} more properties match.` }
+      : {}),
+    groups: [...new Set(matches.map((entry) => entry.component ?? SHARED_HOOKS_GROUP))].sort(),
+    componentProperties: shown,
   };
 }
 
@@ -504,14 +685,44 @@ function appearanceColorReference(definition) {
 }
 
 const TAG_LISTING_WORKFLOW = Object.freeze([
-  "Set tags: [Soups] on your recipes (see help recipe), then run pages push.",
+  "Assign tags: [Soups] to your recipes (help recipe).",
   'Create pages/soups.md with an introduction and a component:latest-posts fence containing {"tags":["Soups"],"count":"all"}.',
-  "Run pages push and pull, then find the /soups page's resourceId in .taproot-site-manifest.json.",
-  'In settings/site-publishing-preferences.json set settings.tagDestinations to {"Soups":"<resourceId>"} '
-    + 'and pageTagBadges to "page-and-cards". Teammates need Design permission (site.theme.manage) for these settings.',
-  "Run validate, preview with theme push --dry-run, then run theme push. Approve the pages and deploy to staging.",
-  "The Soups badge on each published recipe and card opens /soups. Taproot does not generate tag pages.",
+  "Run pages push and pull. Find the /soups resourceId in .taproot-site-manifest.json.",
+  'Set settings.tagDestinations to {"Soups":"<resourceId>"} and pageTagBadges to "page-and-cards" in settings/site-publishing-preferences.json. Design permission (site.theme.manage) is required.',
+  "Validate, run theme push --dry-run, then theme push. Approve the pages and deploy to staging.",
+  "The Soups badges open /soups. Taproot does not generate tag pages.",
 ]);
+
+/**
+ * Values several appearance fields share. The JSON topic states each once under sharedValues and the fields name it
+ * ("sharedValues.<name>"), which keeps help appearance --json inside the output bound.
+ */
+const APPEARANCE_SHARED_VALUES = Object.freeze({
+  colorCustomForms: APPEARANCE_COLOR_CONSTRAINT.customForms,
+  ...HEADING_SPACING_DEFAULTS,
+});
+const SHARED_VALUE_PREFIX = "sharedValues.";
+const SHARED_VALUE_KEYS = ["customForms", "defaultRendering"];
+
+function withSharedValueNames(field) {
+  const named = { ...field };
+  for (const key of SHARED_VALUE_KEYS) {
+    const name = Object.keys(APPEARANCE_SHARED_VALUES).find((candidate) => APPEARANCE_SHARED_VALUES[candidate] === field[key]);
+    if (name !== undefined) named[key] = SHARED_VALUE_PREFIX + name;
+  }
+  return named;
+}
+
+/** Puts a field's shared values back for the text help. */
+export function withSharedValues(reference, field) {
+  const resolved = { ...field };
+  for (const key of SHARED_VALUE_KEYS) {
+    if (typeof field[key] === "string" && field[key].startsWith(SHARED_VALUE_PREFIX)) {
+      resolved[key] = reference.sharedValues[field[key].slice(SHARED_VALUE_PREFIX.length)];
+    }
+  }
+  return resolved;
+}
 
 export function getAppearanceReference() {
   const scalarFields = APPEARANCE_SCALAR_FIELDS.map((field) => ({
@@ -530,6 +741,7 @@ export function getAppearanceReference() {
     title: "Site appearance workspace and theme-push contract",
     referenceKind: "appearance",
     usage: CLI_BINARY_NAME + " theme push",
+    designLoop: PREVIEW_DESIGN_LOOP_POINTER,
     fixedValues: structuredClone(APPEARANCE_FIXED_VALUES),
     fields: [
       {
@@ -551,7 +763,8 @@ export function getAppearanceReference() {
         ...describeFooterField("FooterSettings", field.name),
         optional: field.optional,
       })),
-    ],
+    ].map(withSharedValueNames),
+    sharedValues: APPEARANCE_SHARED_VALUES,
     readOnlyProjections: APPEARANCE_READ_ONLY_FIELDS.map((field) => ({
       ...field,
       ...describeSettingField(
@@ -566,117 +779,78 @@ export function getAppearanceReference() {
     imageReferences:
       "Use site-owned image ids retained from pull or returned by media upload. URLs are server projections, never authored inputs.",
     logoContract:
-      "lightLogoId and darkLogoId are the expanded logos. lightCompactLogoId and darkCompactLogoId supply compact "
-      + "art for Fixed headers above 1.0 when a regular logo resolves. Shrinking uses ready compact art or keeps "
-      + "the regular logo while it is pending or failed. Inactive choices are retained. For each slot, upload the highest-resolution file you have and assign it. "
-      + "Taproot generates sizes from one image id. An @2x or @3x suffix is just a filename, and nothing pairs it with another file. Prefer PNG or WebP with genuine alpha, "
-      + "including inside letter counters. Trim padding and verify the delivered artwork and its contrast in both schemes.",
+      "lightLogoId and darkLogoId supply expanded artwork. lightCompactLogoId and darkCompactLogoId supply compact artwork for Fixed headers above 1.0 when a regular logo resolves. "
+      + "Pending or failed compact art keeps the regular logo. Inactive choices are retained. For each slot, upload the highest-resolution file you have and assign it. Taproot makes WebP sizes from one image ID. "
+      + "An @2x or @3x suffix is just a filename, and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text. Profiles fall back to Taproot for light and to light for dark. "
+      + "Use PNG or WebP with genuine alpha, including inside letters. Trim padding and check the delivered mark in both schemes.",
     faviconContract:
       "Upload a square, simplified brand mark and set brand.faviconId in settings/brand.json, then run theme push. "
       + "faviconUrl is read-only. Check that the published icon loads and reads at 16 and 32 pixels in light and dark tabs.",
     logoContrastContract:
-      "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo); auto is refused. Header and footer choose independently. Deleting the key clears a forced choice on theme push. Footer artwork is chosen after its per-scheme overrides and keeps its own scale. validate reports brand.logo_on_surface when a changeable artwork slot appears on the opposite layer2 brightness; it is a heuristic, not a pixel test, and ignores footer background art. Offline workspaces do not know profile fallback metadata; unknown fallback slots are unchecked. "
-      + "Evaluate lightLogoId against the rendered light-scheme header and darkLogoId against the rendered dark-scheme "
-      + "header at desktop and compact/mobile widths. Transparent pixels provide no contrast: inspect the visible mark, "
-      + "not its canvas bounds. When one asset does not remain distinct in both schemes, supply scheme-specific logo "
-      + "assets rather than relying on a shadow, outline, or header color that has not been previewed.",
+      "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo). The header and footer choose independently. Deleting the key resets it on theme push. Footer overrides and scale still apply. "
+      + "validate flags brand.logo_on_surface as a layer2 brightness heuristic. Footer background art and unknown offline profile fallbacks are unchecked. "
+      + "Evaluate lightLogoId against the rendered light-scheme header and darkLogoId against the rendered dark-scheme header at desktop and compact/mobile widths. "
+      + "Transparent pixels provide no contrast. Inspect the visible mark and supply scheme-specific logo assets if one mark lacks contrast in either scheme.",
     chromeContrastContract:
-      "Theme resolve, validate and theme push check registered header and footer text, icons and focus indicators against the "
-      + "base colors they use in both schemes. Text needs 4.5:1. Icons and focus indicators need 3:1. Inspect "
-      + "background artwork and states outside the audited interactions on staging. "
+      "theme resolve, validate and theme push check registered header and footer colors in both schemes. Text needs 4.5:1. Icons and focus indicators need 3:1. "
+      + "Inspect background artwork and states outside the audited interactions on staging. "
       + `Offline reports leave ${CHROME_OFFLINE_PAGE_LIMITATION} unchecked. `
-      + "Approved pages count as links, as staging renders them. A draft page, a page the inventory lacks, or a page "
-      + "with no usable path is left out and listed in skippedNavigationLinks with the reason draft_page, missing_page "
-      + "or unknown_path. Each item also names its location (header or footer), resourceId and path (null when no known page has that id), so the two copies of one page are told apart. theme resolve --site reads the site's page inventory instead of assuming every page is linked. "
-      + "A staged edit to a live page or a truncated inventory can leave its production path unknown. "
-      + "Settings-only Docs validation lacks the navigation and page inventory for navigation and footer page links. "
-      + CHROME_NAVIGATION_UNAVAILABLE_MESSAGE + " When report-name display eligibility is unknown, only validate "
+      + "Approved pages count as links on staging. skippedNavigationLinks lists draft_page, missing_page or unknown_path with location, resourceId and path. The path is null when no known page has that ID. "
+      + "theme resolve --site reads the page inventory. A staged edit to a live page or a truncated inventory can leave its production path unknown. "
+      + "Settings-only Docs validation lacks the navigation and page inventory. "
+      + CHROME_NAVIGATION_UNAVAILABLE_MESSAGE + " If report-name eligibility is unknown, only validate "
       + `lists ${CHROME_REPORT_NAME_RULE} in siteChecks.skipped.`,
-    headerWidthContract: "headerWidth 'contained' keeps the brand and the header buttons at the page content edges; "
-      + "'wide' moves them to the viewport edges. Pages with root-band components (image-banner) span the viewport, "
-      + "so full-bleed designs usually pair headerWidth 'wide' with headerLayout 'centered-menu', which keeps the "
-      + "brand left, the buttons right, and the navigation centered. validate prints a hint, never a failure, when a "
-      + "root-band page ships with a contained header.",
+    headerWidthContract: "headerWidth 'contained' aligns the brand and controls with content. 'wide' moves them to the viewport edges. "
+      + "For viewport-wide image banners, pair headerWidth 'wide' with headerLayout 'centered-menu'. validate hints when a root-band page keeps a contained header.",
     blockSpacingContract:
-      "Blocks on a page space themselves: text, tables and components all sit one gap apart, and the gap follows the "
-      + "site's text size. blockSpacing scales it for the whole site in both color schemes: 'standard' keeps the gap "
-      + "equal to the text spacing, 'compact' is three quarters of it and 'roomy' is one and a half times it. "
-      + "A heading's top margin scales the same way. The last text block in a padded section gets the gap as extra "
-      + "room before the section ends, and an image banner stays flush with its neighbors. A spacer block adds its "
-      + "own height to the gap, so review spacers placed by hand. A site shows the change after its next whole-site "
-      + "render. Heading spacing fields take canonical strings from 0 to 6 rem in 0.25 steps, with no units, "
-      + 'leading zeroes or trailing decimal zeroes. For example, "2.5" sets two and a half rem, "0" sets an '
-      + "exact zero gap, and an empty string follows Block spacing. Each value sets the distance between an "
-      + "authored heading and an eligible immediate sibling. Together, the heading’s before value takes precedence "
-      + "over the previous heading’s after value, including zero. Page preview styles its authored levels. Published "
-      + "pages and staged server preview use the normalized published outline. Content edges and boundaries beside "
-      + "banners, spacers, layout-empty blocks or unclassified elements follow Block spacing. A flow with a float "
-      + "or an inheriting image whose effective placement is unknown also keeps the preset. An authored body with "
-      + "adopted content or an integration placement keeps the preset throughout its sections and columns. "
+      "Block spacing scales gaps and heading margins with text size. Compact uses ¾ of standard and roomy 1½ in both schemes. "
+      + "A padded section keeps its last text gap. Banners stay flush and spacers add height. Select Taproot styles at deploy. "
+      + 'For heading gaps, use 0 to 6 rem in 0.25 steps as strings such as "2.5" or "0". Omit units and extra zeroes. Empty follows Block spacing. Gaps apply beside eligible adjacent blocks. '
+      + "The before value takes precedence over the previous heading’s after value, including zero. "
+      + "Page preview styles its authored levels. Published pages and staged server preview use the normalized published outline. "
+      + "Content edges and boundaries beside banners, spacers, layout-empty blocks or unclassified elements follow Block spacing. "
+      + "A flow with a float or an inheriting image whose effective placement is unknown keeps the preset. "
+      + "A body with adopted content or an integration placement keeps the preset throughout its sections and columns. "
       + "Headings outside authored flows, such as generated introductions and managed static output, keep their original geometry. "
-      + "For article, album, recipe and place review titles, headingH1SpaceAfter also customizes the gap to the first metadata row. "
-      + "By default, the gaps from the title to metadata and from the byline to tags follow Block spacing. "
-      + "The header has its own gap before the body.",
+      + "In articles, albums, recipes and place reviews, headingH1SpaceAfter also customizes the gap to the first metadata row. "
+      + "By default, the title-to-metadata and byline-to-tags gaps follow Block spacing. The header-to-body gap is separate.",
     breadcrumbContract:
-      "On Standard sites, published breadcrumb trails show folder ancestors only. breadcrumbSeparator chooses the mark between crumbs, "
-      + "so it needs at least two folder ancestors to be visible. breadcrumbTrailEnd chooses the mark after the last "
-      + "ancestor, with 'same' using the separator and 'none' hiding the end. The marks are site-wide. Set "
-      + "--esp-breadcrumb-separator-color and --esp-breadcrumb-separator-size in each scheme's theme component properties. "
-      + "Set --esp-breadcrumb-separator-stroke-width to a number string from 0.5 to 6 (default 2) for built-in chevron, line-arrow and slash. "
-      + 'For custom artwork, set breadcrumbSeparatorArtwork or breadcrumbTrailEndArtwork under settings in taproot-styles.json '
-      + 'to { "file": "sprig.svg", "color": "theme" }. The file path is relative to the workspace. Theme color follows each scheme. '
-      + 'Use "original" to keep solid artwork colors. Pull returns the normalized geometry, which can be kept or replaced with a new file. '
-      + 'Set an artwork field to "" to restore its preset. Custom between-crumb marks mirror in right-to-left trails. '
-      + "A separate end mark keeps its orientation. The 'same' end reuses the between-crumb mark. "
-      + "Use an ASCII SVG up to 8 KiB with one positive viewBox and 1 to 16 direct paths, up to 1024 characters each. "
-      + "Use solid #RGB, #RRGGBB, currentColor or none paints and optional numeric stroke width from 0 to 64. "
-      + "Separate viewBox numbers and arc flags with spaces. Coordinates must fit ±32768. "
-      + "Groups, transforms, styles, links, XML declarations, DOCTYPE and scripts are refused. "
-      + "An invalid file reports theme.breadcrumb_artwork_invalid and names the file.",
+      "On Standard sites, published breadcrumb trails show folder ancestors only. breadcrumbSeparator requires at least two folder ancestors. "
+      + "breadcrumbTrailEnd 'same' reuses it and 'none' hides the end. Set --esp-breadcrumb-separator-color and --esp-breadcrumb-separator-size per theme. "
+      + "For spacing and unframed shape at 50em and narrower, see help theme --find breadcrumb. "
+      + "Built-in chevron, line-arrow and slash take --esp-breadcrumb-separator-stroke-width from 0.5 to 6 (default 2). "
+      + 'In taproot-styles.json, set breadcrumbSeparatorArtwork or breadcrumbTrailEndArtwork to a workspace file such as {"file":"sprig.svg","color":"theme"}. '
+      + 'Paths are workspace-relative. "theme" follows each scheme and "original" preserves paint. Pull returns geometry. Clear with "". The separator mirrors in RTL and a separate end mark keeps its direction. '
+      + "Use an ASCII SVG up to 8 KiB, a positive viewBox, and 1 to 16 direct paths of up to 1024 characters each. "
+      + "Paint accepts #RGB, #RRGGBB, currentColor or none. Stroke width is 0 to 64. Separate viewBox numbers and arc flags with spaces. Coordinates must fit ±32768. "
+      + "Groups, transforms, styles, links, XML declarations, DOCTYPE and scripts are refused with theme.breadcrumb_artwork_invalid, which names the file. Help artwork covers the library uses.",
     menuContract:
-      "navDrawerStyle 'full-screen' (the published default) opens the mobile menu over the whole viewport with the "
-      + "brand centered above large centered items and navDrawerTransition choosing how it appears (fade, slide-down, "
-      + "slide-up, slide-left, or slide-right); 'panel' keeps the side panel, which exists for application-style "
-      + "menus with many groups. The navigation face itself is not an appearance scalar: fontMenu and fontWeightMenu "
-      + "are per-scheme theme fields set in settings.lightTheme/darkTheme the same way fontBrand is, and an empty "
-      + "fontMenu falls back to the body font, never to headings.",
+      "navDrawerStyle 'full-screen' (the published default) centers the brand above the mobile menu. 'panel' keeps a side panel for grouped menus. "
+      + "navDrawerTransition chooses fade, slide-down, slide-up, slide-left or slide-right. Set fontMenu and fontWeightMenu per theme alongside fontBrand, and an empty fontMenu falls back to the body font.",
     changeSet: [
       "the footer context and logo variant, saved alongside the theme and header presentation",
       "default scheme, assets, favicon, breadcrumbs, heading spacing, article and header settings. Omit article fields to preserve them. Use an empty string to reset.",
-      "recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, the listing card default and optional destination maps in settings/site-publishing-preferences.json",
+      'recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, listing cards (e.g. "listingCardLayout": "below", "listingCardImageShape": "arch"), place review contexts, Save button style and alignment, and optional destination maps in settings/site-publishing-preferences.json',
       "the complete light theme and the complete dark theme",
     ],
     atomic: true,
     revision:
-      "pull reads the settings and revision together. theme push saves atomically against that baseline or refuses with "
-      + "theme.concurrent_modification. The revision covers writable appearance and includes recipeJumpControl, recipeTagsIcon "
-      + "and pageTagBadges when they differ from their defaults, as well as nondefault listing card and breadcrumb settings, "
-      + "nonempty heading spacing overrides (including zero), tag bar overrides, destination maps, reusable blocks and article-end rules. "
-      + "Nondefault recipeTagsContent and enabled codeCopyEnabled also affect the revision. "
-      + "Footer prose, links, images and other publishing scalars are outside the revision. Footer saves retain the theme context and baseline.",
-    dryRun: CLI_BINARY_NAME + " theme push --dry-run reads the site, lists the JSON paths at which each settings file "
-      + "differs from it, and says whether the recorded baseline is still current or a pending save of the same "
-      + "change set would be replayed; it writes nothing.",
-    retry: "The save is recorded as pending in the manifest before it is sent. A save whose response was lost is "
-      + "replayed by running theme push again with the same settings files: it goes under the baseline it was "
-      + "first sent with, even after the site's revision moved, and the site answers applied=false when it already "
-      + "holds the change set, so nothing is applied twice and no partial write is ever reported. Editing the "
-      + "files before retrying makes the pending record moot and a moved revision refuses toward pull.",
-    recovery: "On theme.concurrent_modification keep copies of the edited settings files, run " + CLI_BINARY_NAME
-      + " pull to refresh the baseline, re-apply the edits, and push again. A Taproot without the atomic save "
-      + "refuses with theme.server_unsupported; theme push never falls back to sequential writes.",
+      "pull records the appearance revision. theme push saves atomically against it or returns theme.concurrent_modification. "
+      + "The revision includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults. "
+      + "Nondefault appearance (including recipeTagsContent and codeCopyEnabled), destination maps, reusable blocks and article-end rules also count, including explicit zero heading gaps. "
+      + "Footer prose, links, images and other publishing scalars are outside the revision. Footer saves retain context and baseline.",
+    dryRun: CLI_BINARY_NAME + " theme push --dry-run lists changed JSON paths and shows whether the baseline is current or a pending save would replay, without writing.",
+    retry: "theme push records a pending save before sending it. After a lost response, rerun with the same files to replay the original baseline. "
+      + "The site returns applied=false when the change is already saved. Editing the files breaks the replay, so pull again if the revision moved.",
+    recovery: "On theme.concurrent_modification save copies of your edits, run " + CLI_BINARY_NAME
+      + " pull, reapply the edits and push again. A server without atomic save returns theme.server_unsupported.",
     footerBoundary:
       "theme push owns header and footer contexts and logo variants. Use footer push for prose, links, layout, logos, images, fade and padding.",
     surfaceContexts:
-      "Set site-header.context, footerSettings.context and site-publishing-preferences.listingCardContext to a name declared by both themes, or empty to follow the page. Deleting the header or footer key clears it on theme push; omitting listingCardContext keeps the current choice. Invalid names fail settings.context_unknown; dropping a context a surface still uses fails theme.context_in_use. Repoint the surface and drop the old context in one atomic push.",
-    footerColorMigration:
-      "Before upgrading a site with custom footer colors, pull and record its five values per scheme. In each theme declare a context: the background is layer2, text is ink.color, headings are ink.heading, links are accent.text and hover is accent.hover. Add named color anchors for literal values and bind those roles to the anchors. For a semantic background such as --esp-color-layer-1, copy that token's source/lightness mapping into the context's semanticMappings.layer2. Set footerSettings.context to the shared name, remove backgroundColor/textColor/headingColor/linkColor/linkHoverColor from both footer schemes, then theme push. Retired keys fail appearance.retired_footer_color; images, fade and padding remain footer content.",
-    footerContentGuard: "theme push --dry-run includes unpushed local footer content in its checks and reports the "
-      + "footerContent differences separately. A live theme push refuses while settings.footerSettings carries unpushed content edits: "
-      + "theme.unpushed_footer_content names " + CLI_BINARY_NAME + " footer push to save them "
-      + "(" + CLI_BINARY_NAME + " pull discards them). A workspace pulled before this baseline "
-      + "fails theme.pull_required; footer push records it non-destructively, while pull "
-      + "discards local edits and re-records it.",
+      "Header, footer, listing card, place card, verdict and Save contexts must be declared in both themes. Empty follows the page. Omitted header and footer contexts clear on theme push, and omitted publishing contexts stay. "
+      + "Unknown names fail settings.context_unknown. Repoint a surface in the same push when dropping its context to avoid theme.context_in_use. Clear any folder card colors that use it and push the page first (help page generated).",
+    footerContentGuard: "theme push --dry-run lists unpushed footerContent differences separately. A live push returns theme.unpushed_footer_content until those edits are saved with footer push or discarded with pull. "
+      + "For theme.pull_required on an older workspace, footer push records the baseline while keeping edits. Pull records it and discards edits.",
   };
 }
 
@@ -839,10 +1013,19 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
   "FooterLinkGroup.id": { type: "canonical-lowercase-uuid", required: true },
   "FooterLinkGroup.heading": {
     type: "plain-text",
-    requiredWhen: "links is nonempty",
+    default: "",
+    description: "An empty string shows only the links. The navigation is labeled Footer links.",
     maximumLength: FOOTER_LIMITS.groupHeadingLength,
   },
   "FooterLinkGroup.links": { type: "FooterLink[]", default: [], maximumItems: FOOTER_LIMITS.linksPerGroup },
+  "FooterLinkGroup.layout": {
+    type: "enum",
+    values: ["stack", "inline"],
+    default: "stack",
+    description: "stack puts one link per row. inline wraps the links in a row. A stacked group writes no layout.",
+    renders: "The links of this group in the enabled footer.",
+    omittedWhenDefault: true,
+  },
   "FooterLink.id": { type: "canonical-lowercase-uuid", required: true },
   "FooterLink.label": { type: "plain-text", required: true, maximumLength: FOOTER_LIMITS.linkLabelLength },
   "FooterLink.pageResourceId": { type: "tracked-page-resource-uuid", exclusiveWith: "externalUrl" },
@@ -960,6 +1143,28 @@ function footerMessages() {
   }));
 }
 
+/** The footer artwork a site copies, with the library entries it names. The tests run it through the real validators. */
+export const FOOTER_STYLES_EXAMPLE = Object.freeze({
+  file: APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES],
+  note: "Styles, not footer content: save with theme push. The second layer fades into the footer band.",
+  settings: Object.freeze({
+    artworkLibrary: Object.freeze({
+      hills: Object.freeze({ file: "artwork/hills.svg" }),
+      mist: Object.freeze({ file: "artwork/mist.svg" }),
+    }),
+    footerArtwork: Object.freeze([
+      Object.freeze({ art: "hills", height: Object.freeze({ wide: 6, compact: 3 }), fill: "--esp-color-border" }),
+      Object.freeze({
+        art: "mist",
+        height: Object.freeze({ wide: 4, compact: 0 }),
+        fill: Object.freeze({ from: "--esp-color-layer-1", to: "--esp-color-layer-2", direction: "to bottom" }),
+        repeat: "none",
+        align: "end",
+      }),
+    ]),
+  }),
+});
+
 export function getFooterReference() {
   return {
     title: "Complete footer workspace and save contract",
@@ -976,6 +1181,48 @@ export function getFooterReference() {
       + "rendered link font size in pixels, for example 4 px at 16 px is 0.25em. Covered links underline on hover. Social icons keep "
       + "their own decoration and the button uses the footer action colors. Heading marks (the --esp-heading-N-mark-* "
       + "properties) do not reach footer headings; set --esp-footer-heading-background to fill behind them.",
+    navigationRule:
+      "Footer columns and bottom links are footer document data. They never come from nav.json, and a page in the header "
+      + "navigation is not in the footer unless you add it as a link here.",
+    groupLayoutRule:
+      "A group's layout is stack (one link per row, the default and the omitted form) or inline (the links wrap in a row "
+      + "under the heading when present). Set heading to an empty string for a group of links without a visible title. "
+      + "Screen readers announce its navigation as Footer links. Combine layout with a column's span and alignment.",
+    borderRule:
+      "The footer's top border and the divider above the bottom content are esp-footer theme properties: "
+      + "--esp-footer-border-width, -style and -color, and --esp-footer-bottom-border-width, -style and -color. Set them "
+      + "per scheme or in the footer context, and save with theme push. They are listed under the component properties "
+      + "below; no Taproot setting exists for either.",
+    borderExample: {
+      componentProperties: {
+        "--esp-footer-border-width": "0.125rem",
+        "--esp-footer-border-style": "solid",
+        "--esp-footer-border-color": "--esp-color-link",
+        "--esp-footer-bottom-border-width": "0.0625rem",
+        "--esp-footer-bottom-border-style": "solid",
+        "--esp-footer-bottom-border-color": "--esp-color-border",
+      },
+    },
+    artworkRule:
+      `footerArtwork in ${APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES]} raises up to ${FOOTER_ARTWORK_MAX_LAYERS} layers of artwork out of the top of the footer. `
+      + "It is styles, not footer content: footer push never reads or writes it, and theme push saves it. Each layer is an "
+      + "artwork use from artworkLibrary (help artwork) with height { wide 1-20 rem, compact 0-12 rem }, align "
+      + "(start, center or end) and repeat (x or none). x tiles edge to edge from align before any flip or rotation of "
+      + "the strip. An outer edge can crop a tile. "
+      + "none draws one aligned tile. Compact applies at 50em and narrower, defaults to the lesser of wide and 12, "
+      + "and 0 hides the layer there. Budget: at most four layers, 8 KiB of geometry per SVG entry, and a raster of "
+      + "about 200 KiB at most 2400 px wide; prefer SVG line art. Art that sits inside the footer band stays the per-scheme "
+      + "background image in footerSettings. For a seamless join, use an opaque mask that reaches the footer edge "
+      + "without rotation or vertical flip. Use a solid base color and keep the footer's top edge clear of background images. "
+      + "Set --esp-footer-border-width to 0rem in both themes' componentProperties and in any footer context that overrides it. "
+      + "Fill the mask from --esp-color-layer-1 to --esp-color-layer-2, to bottom. The "
+      + "last stop follows the footer band, including a background set in CSS through --esp-footer-background, "
+      + "a hook outside theme componentProperties. "
+      + "For a longer plateau, use a fill with direction and two to four ordered stops such as "
+      + '[["--esp-color-layer-1",0],["--esp-color-layer-1",45],["--esp-color-layer-2",100]]. '
+      + "Each stop is [token, percent] and the percent runs from 0 to 100. Artwork draws only while footerSettings.enabled "
+      + "is true; validate warns (appearance.footer_artwork_inert) otherwise. [] clears it.",
+    stylesExample: structuredClone(FOOTER_STYLES_EXAMPLE),
     workspaceFile: APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES],
     workspacePath: "settings.footerSettings",
     messages: footerMessages(),
@@ -1019,9 +1266,14 @@ export function getFooterReference() {
       + "The deployment check covers standard and profile sites; managed Docs sites use validate and the Footer tab.",
     readOnlyProjections: FOOTER_READ_ONLY_FIELDS,
     concurrency:
-      `pull records the ${FOOTER_DRAFT_VERSION} expectedDraftHash, including asideCtaStyle, brandHoverGrow, effective logoScale, logoBox, all sparse profiles `
-      + "and both logo ids, but no context, logoVariant, retired colors, response URLs or effective inherited choices. Earlier draft hash versions are refused. Upgrade and pull again. A conflict returns "
-      + "footer.concurrent_modification; pull, reconcile, and retry.",
+      `pull computes expectedDraftHash for the connected API. With ${FOOTER_DRAFT_VERSION} it covers asideCtaStyle, brandHoverGrow, `
+      + "effective logoScale, logoBox, each group's layout, all sparse profiles and both logo ids. It excludes context, "
+      + "logoVariant, retired colors, response URLs and effective inherited choices. When sign-in reports the previous API, "
+      + "the CLI uses its v10 hash for ordinary edits. Without a reported release it uses the current hash. Inline groups "
+      + "require the new API. After an API upgrade, pull again. "
+      + "A conflict returns footer.concurrent_modification. Pull, reconcile, and retry.",
+    colorMigration:
+      "Before upgrading a site with custom footer colors, pull and record its five values per scheme. In each theme declare a context: the background is layer2, text is ink.color, headings are ink.heading, links are accent.text and hover is accent.hover. Add named color anchors for literal values and bind those roles to the anchors. For a semantic background such as --esp-color-layer-1, copy that token's source/lightness mapping into the context's semanticMappings.layer2. Set footerSettings.context to the shared name, remove backgroundColor/textColor/headingColor/linkColor/linkHoverColor from both footer schemes, then theme push. Retired keys fail appearance.retired_footer_color; images, fade and padding remain footer content.",
     themeInteraction:
       "theme push saves the footer context and logoVariant atomically with the themes and rewrites the file from the saved result. "
       + "A live theme push refuses while unpushed footer-content edits exist (theme.unpushed_footer_content); run " + CLI_BINARY_NAME
@@ -1048,6 +1300,30 @@ export async function assertPresentationExamples() {
   assertExampleContrast(THEME_EXAMPLE.lightTheme, "light");
   assertExampleContrast(THEME_EXAMPLE.darkTheme, "dark");
   validateFooterDocument(FOOTER_EXAMPLE);
+  const parsed = parseFooterArtwork(FOOTER_STYLES_EXAMPLE.settings.footerArtwork);
+  if (!parsed.ok) throw new Error(`The footer artwork example is invalid: ${parsed.message}`);
+}
+
+const FIELD_COUNT_BOUNDS = [
+  ["warningMaximum", "warning above", ""],
+  ["maximumItems", "maximum", " items"],
+  ["maximumEntries", "maximum", " entries"],
+  ["maximumLength", "maximum", " characters"],
+  ["maximumCharacters", "maximum", " characters total"],
+  ["maximumParagraphs", "maximum", " paragraphs"],
+  ["maximumNameScalars", "maximum", " name characters"],
+];
+
+function appendFieldBounds(details, field) {
+  if (field.minimum !== undefined) details.push(`minimum ${field.minimum}`);
+  if (field.exclusiveMinimum !== undefined) details.push(`greater than ${field.exclusiveMinimum}`);
+  if (field.maximum !== undefined) details.push(`maximum ${field.maximum}`);
+  if (field.targetMaximums !== undefined) {
+    details.push(`maximum Lc per token ${Object.entries(field.targetMaximums).map(([token, lc]) => `${token} ${lc}`).join(", ")}`);
+  }
+  for (const [name, label, unit] of FIELD_COUNT_BOUNDS) {
+    if (field[name] !== undefined) details.push(`${label} ${field[name]}${unit}`);
+  }
 }
 
 function fieldConstraint(field) {
@@ -1075,16 +1351,7 @@ function fieldConstraint(field) {
     );
   }
   if (field.keys) details.push(`keys ${field.keys.join(", ")}`);
-  if (field.minimum !== undefined) details.push(`minimum ${field.minimum}`);
-  if (field.exclusiveMinimum !== undefined) details.push(`greater than ${field.exclusiveMinimum}`);
-  if (field.maximum !== undefined) details.push(`maximum ${field.maximum}`);
-  if (field.warningMaximum !== undefined) details.push(`warning above ${field.warningMaximum}`);
-  if (field.maximumItems !== undefined) details.push(`maximum ${field.maximumItems} items`);
-  if (field.maximumEntries !== undefined) details.push(`maximum ${field.maximumEntries} entries`);
-  if (field.maximumLength !== undefined) details.push(`maximum ${field.maximumLength} characters`);
-  if (field.maximumCharacters !== undefined) details.push(`maximum ${field.maximumCharacters} characters total`);
-  if (field.maximumParagraphs !== undefined) details.push(`maximum ${field.maximumParagraphs} paragraphs`);
-  if (field.maximumNameScalars !== undefined) details.push(`maximum ${field.maximumNameScalars} name characters`);
+  appendFieldBounds(details, field);
   if (field.namePattern) details.push(`names are ${field.namePattern}`);
   if (field.sourceValues) details.push(`sources ${field.sourceValues.join(", ")}`);
   if (field.lightnessValues) details.push(`lightness ${field.lightnessValues.join(", ")}`);
@@ -1114,13 +1381,32 @@ function formatComponentProperties(entries, { tables = false } = {}) {
     if (entry.unit !== undefined) constraints.push(`Range ${entry.min}${entry.unit} to ${entry.max}${entry.unit}.`);
     if (entry.allowedValues !== undefined) constraints.push(`Allowed values ${entry.allowedValues.join(", ")}.`);
     if (entry.pairsWith !== undefined) constraints.push(`Pairs with ${entry.pairsWith} at APCA Lc ${entry.targetLc}.`);
-    return `  ${entry.name} (${entry.component ?? "shared hook"})\n    ${entry.description}\n`
-      + `    CSS default ${entry.default}. ${constraints.join(" ")}`;
+    const cssDefault = entry.default === undefined ? [] : [`CSS default ${entry.default}.`];
+    // A search row names its group as `help theme <group>` accepts it, so a shared hook reads `shared-hooks`.
+    return `  ${entry.name} (${entry.group ?? entry.component ?? "shared hook"})\n    ${entry.description}\n`
+      + `    ${[...cssDefault, ...constraints].join(" ")}`;
   });
   return ["Component properties", ...guidance, "", ...rows].join("\n");
 }
 
 export function formatPresentationReference(reference) {
+  if (reference.referenceKind === "theme-search") {
+    const lines = [
+      reference.title,
+      `Usage: ${reference.usage}`,
+      `Searched ${reference.searched}; ${reference.matchCount} ${reference.matchCount === 1 ? "property matches" : "properties match"}.`,
+      `Each property's group is in parentheses. Run '${CLI_BINARY_NAME} help theme <group>' for the whole group: ${reference.groups.join(", ")}.`,
+      ...(reference.truncated ? [reference.narrowWith] : []),
+    ];
+    return lines.join("\n") + "\n\n" + formatComponentProperties(reference.componentProperties, {
+      tables: reference.componentProperties.some(({ name }) => name.startsWith("--esp-table-")),
+    }) + "\n";
+  }
+  if (reference.referenceKind === "theme-component") {
+    return reference.title + "\nUsage: " + reference.usage + "\n\n" + formatComponentProperties(reference.componentProperties, {
+      tables: reference.componentProperties.some(({ name }) => name.startsWith("--esp-table-")),
+    }) + "\n";
+  }
   if (reference.referenceKind === "theme") {
     const groups = reference.groups.map((group) =>
       "\n" + group.name + ": " + group.summary + "\n"
@@ -1142,12 +1428,14 @@ export function formatPresentationReference(reference) {
       + "\n\nTheme groups:\n" + groups + "\n\n" + formatComponentProperties(reference.componentProperties, { tables: true })
       + "\n\nElevation\n" + reference.elevationRule.map((line) => "  " + line).join("\n")
       + "\n\nHeading and quote colors\n" + reference.headingAndQuoteColors.map((line) => "  " + line).join("\n")
+      + "\n\nContext chroma and contrast targets\n" + reference.contextChromaAndContrast.map((line) => "  " + line).join("\n")
+      + "\n\nNewer settable properties\n" + reference.newerProperties.map((line) => "  " + line).join("\n")
       + "\n\nValid complete pair (both schemes resolved and contrast-checked):\n"
       + JSON.stringify(reference.example, null, 2) + "\n";
   }
   if (reference.referenceKind === "appearance") {
     return reference.title + "\nUsage: " + reference.usage + "\n\nWritable fields:\n"
-      + reference.fields.map((field) =>
+      + reference.fields.map((field) => withSharedValues(reference, field)).map((field) =>
         "  " + field.file + " :: " + field.path + " — " + fieldConstraint(field)
         + "\n      app: " + field.appLabel + ". " + field.description
         + (field.renders === undefined ? "" : "\n      renders: " + field.renders)
@@ -1159,6 +1447,7 @@ export function formatPresentationReference(reference) {
         "  " + field.file + " :: " + field.path + " — " + formatReferenceDefault(field)
         + "\n      renders: " + field.renders
       ).join("\n")
+      + "\n\nDesign loop: " + reference.designLoop
       + "\n\nPage background image versus canvas image:\n  - " + reference.pageBackgroundVersusCanvas.pageBackground
       + "\n  - " + reference.pageBackgroundVersusCanvas.canvas
       + "\n  - " + reference.pageBackgroundVersusCanvas.shared
@@ -1173,7 +1462,7 @@ export function formatPresentationReference(reference) {
       + "\nBreadcrumbs: " + reference.breadcrumbContract
       + "\nMobile menu and menu font: " + reference.menuContract
       + "\nSurface contexts: " + reference.surfaceContexts
-      + "\nRetired footer color recipe: " + reference.footerColorMigration
+      + "\nRetired footer colors: help footer gives the migration to a footer context (appearance.retired_footer_color)."
       + "\nFooter: " + reference.footerBoundary
       + "\nFooter content guard: " + reference.footerContentGuard + "\n\nAtomic change set (one transaction):\n"
       + reference.changeSet.map((step, index) => "  " + (index + 1) + ". " + step).join("\n")
@@ -1196,18 +1485,25 @@ export function formatPresentationReference(reference) {
       + reference.workspaceFile + " :: " + reference.workspacePath + "\n\nClosed schema:\n"
       + messages + "\n\nTargets: " + reference.targetRule + "\nSocial links: " + reference.socialLinkRule
       + "\nImages: " + reference.imageRule
+      + "\nNavigation: " + reference.navigationRule + "\nGroup layout: " + reference.groupLayoutRule
       + "\nLayout: " + reference.layoutRule + "\nAlignment: " + reference.alignmentRule
       + "\nLogo space: " + reference.logoSpaceRule + "\nFit check: " + reference.fitCheck
-      + "\n\nFooter styling: " + reference.footerStyleRule + "\n"
+      + "\n\nFooter styling: " + reference.footerStyleRule + "\nFooter border: " + reference.borderRule
+      + "\nFooter artwork: " + reference.artworkRule + "\n"
       + formatComponentProperties(reference.componentProperties)
       + "\nDefault link appearance by role:\n"
       + Object.entries(reference.linkDefaults).map(([role, values]) => `  ${role}: ${JSON.stringify(values)}`).join("\n")
       + "\nConcurrency: " + reference.concurrency
-      + "\nTheme interaction: " + reference.themeInteraction + "\nRead-only projections: "
+      + "\nTheme interaction: " + reference.themeInteraction
+      + "\nRetired footer color recipe: " + reference.colorMigration + "\nRead-only projections: "
       + reference.readOnlyProjections.join(", ") + "\n\nWorkflow:\n"
       + reference.workflow.map((step, index) => "  " + (index + 1) + ". " + step).join("\n")
       + "\n\nValid marketing-site example:\n"
-      + JSON.stringify(reference.example, null, 2) + formatFixedValues(reference.fixedValues);
+      + JSON.stringify(reference.example, null, 2)
+      + "\n\nFooter border and divider example (scheme or footer context):\n"
+      + JSON.stringify(reference.borderExample, null, 2)
+      + "\n\nFooter artwork example (" + reference.stylesExample.file + "; " + reference.stylesExample.note + "):\n"
+      + JSON.stringify(reference.stylesExample.settings, null, 2) + formatFixedValues(reference.fixedValues);
   }
   throw new TypeError("Unknown presentation reference kind '" + reference.referenceKind + "'.");
 }

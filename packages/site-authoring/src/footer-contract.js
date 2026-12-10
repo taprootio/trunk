@@ -92,7 +92,7 @@ export const FOOTER_FIELD_INVENTORY = Object.freeze({
   FooterResponsiveAlignment: FOOTER_ALIGNMENT_LAYOUTS,
   FooterInlineAlignment: Object.freeze(["horizontal", "textAlign"]),
   FooterResponsiveInlineAlignment: FOOTER_ALIGNMENT_LAYOUTS,
-  FooterLinkGroup: Object.freeze(["id", "heading", "links"]),
+  FooterLinkGroup: Object.freeze(["id", "heading", "links", "layout"]),
   FooterLink: Object.freeze(["id", "label", "pageResourceId", "externalUrl"]),
   FooterSocialLink: Object.freeze(["id", "platform", "url", "label"]),
   FooterRichText: Object.freeze(["paragraphs"]),
@@ -615,9 +615,13 @@ function normalizeFooterDocument(
               group.heading,
               FOOTER_LIMITS.groupHeadingLength,
               `${groupPath}.heading`,
-              { required: links.length > 0, tolerateStoredValues },
+              { tolerateStoredValues },
             ),
             links,
+            // Stack is the default, so only an inline group carries the key (TR01481).
+            ...(choice(group.layout === "" ? undefined : group.layout, "stack", ["stack", "inline"], `${groupPath}.layout`) === "inline"
+              ? { layout: "inline" }
+              : {}),
           };
         });
       return {
@@ -843,15 +847,35 @@ export const FOOTER_EXAMPLE = Object.freeze({
     id: "84bf7531-dfc8-453e-a78d-a5fa3348d56b",
     span: 1,
     alignment: Object.freeze({ stacked: Object.freeze({ horizontal: "start", textAlign: "start" }) }),
-    groups: Object.freeze([Object.freeze({
-      id: "64789fae-8862-43ab-85ca-f3b41819bddb",
-      heading: "Explore",
-      links: Object.freeze([Object.freeze({
-        id: "b84094e6-ebd3-42ce-8c32-80166d73391a",
-        label: "About",
-        pageResourceId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-      })]),
-    })]),
+    groups: Object.freeze([
+      Object.freeze({
+        id: "64789fae-8862-43ab-85ca-f3b41819bddb",
+        heading: "Explore",
+        links: Object.freeze([Object.freeze({
+          id: "b84094e6-ebd3-42ce-8c32-80166d73391a",
+          label: "About",
+          pageResourceId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        })]),
+      }),
+      // `inline` wraps the links in a row under the heading; a stacked group writes no layout.
+      Object.freeze({
+        id: "0f3c6d1a-7c3e-4a52-9f6e-2b1d8e5a4c90",
+        heading: "Elsewhere",
+        layout: "inline",
+        links: Object.freeze([
+          Object.freeze({
+            id: "e5c7a0b2-1d34-4f8a-8b6c-3a9d2f1e7b45",
+            label: "Journal",
+            externalUrl: "https://example.com/journal",
+          }),
+          Object.freeze({
+            id: "a2b4c6d8-3e5f-4a71-9c0d-5b7e9f1a3c26",
+            label: "Press",
+            externalUrl: "https://example.com/press",
+          }),
+        ]),
+      }),
+    ]),
   })]),
   asideHeadingContent: Object.freeze({
     paragraphs: Object.freeze([Object.freeze({
