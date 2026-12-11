@@ -31,7 +31,6 @@ const WIRE_SURFACES = Object.freeze({
 const WIRE_SITE_KINDS = Object.freeze({
   SITE_TYPE_STANDARD: "standard",
   SITE_TYPE_DOCS: "docs",
-  SITE_TYPE_PROFILE: "profile",
 });
 
 const WIRE_DOCS_MODES = Object.freeze({

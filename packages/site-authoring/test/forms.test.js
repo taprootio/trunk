@@ -1350,7 +1350,6 @@ for (
     ["the 404 page", { path: "404", templateType: "TEMPLATE_TYPE_FREE_FORM" }],
     ["an integration-managed page", { path: "thanks", templateType: "TEMPLATE_TYPE_INTEGRATION_MANAGED" }],
     ["a legal page", { path: "terms", templateType: "TEMPLATE_TYPE_LEGAL" }],
-    ["a profile home page", { path: "me", templateType: "TEMPLATE_TYPE_PROFILE_HOME" }],
   ]
 ) {
   test(`forms push refuses ${label} as a page_path or resource id before any write`, async (t) => {

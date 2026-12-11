@@ -49,12 +49,11 @@ export function resolveHeaderLogoPairs(input) {
     const pair = (url = "", aspectRatio = "") => ({ url, aspectRatio: url ? aspectRatio : "" });
     const light = pair(input.lightLogoUrl, input.lightLogoAspectRatio);
     const dark = pair(input.darkLogoUrl, input.darkLogoAspectRatio);
-    const profile = pair(input.profileLogoFallbackUrl, input.profileLogoAspectRatio);
     const compactLight = pair(input.lightCompactLogoUrl, input.lightCompactLogoAspectRatio);
     const compactDark = pair(input.darkCompactLogoUrl, input.darkCompactLogoAspectRatio);
     const first = (...pairs) => pairs.find(candidate => candidate.url !== "") ?? pairs[0];
-    const resolvedLight = first(light, profile, dark);
-    const resolvedDark = first(dark, light, profile);
+    const resolvedLight = first(light, dark);
+    const resolvedDark = first(dark, light);
     const variant = resolveLogoVariant(input.logoVariant);
     if (variant) {
         const regular = variant === "light" ? resolvedLight : resolvedDark;

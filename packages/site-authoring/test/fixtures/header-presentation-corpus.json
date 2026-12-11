@@ -567,60 +567,6 @@
       }
     },
     {
-      "name": "profile-no-upload-match",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "logoVariant": ""
-      },
-      "expected": {
-        "light": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "lightCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "darkCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        }
-      }
-    },
-    {
-      "name": "profile-dark-only-match",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "darkLogoUrl": "dark.svg",
-        "darkLogoAspectRatio": "1 / 1",
-        "logoVariant": ""
-      },
-      "expected": {
-        "light": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "dark.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "lightCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "darkCompact": {
-          "url": "dark.svg",
-          "aspectRatio": "1 / 1"
-        }
-      }
-    },
-    {
       "name": "full-artwork-light",
       "input": {
         "lightLogoUrl": "light.svg",
@@ -763,60 +709,6 @@
         "darkCompact": {
           "url": "compact-dark.svg",
           "aspectRatio": "2 / 1"
-        }
-      }
-    },
-    {
-      "name": "profile-no-upload-light",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "logoVariant": "light"
-      },
-      "expected": {
-        "light": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "lightCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "darkCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        }
-      }
-    },
-    {
-      "name": "profile-dark-only-light",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "darkLogoUrl": "dark.svg",
-        "darkLogoAspectRatio": "1 / 1",
-        "logoVariant": "light"
-      },
-      "expected": {
-        "light": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "lightCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "darkCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
         }
       }
     },
@@ -967,60 +859,6 @@
       }
     },
     {
-      "name": "profile-no-upload-dark",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "logoVariant": "dark"
-      },
-      "expected": {
-        "light": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "lightCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "darkCompact": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        }
-      }
-    },
-    {
-      "name": "profile-dark-only-dark",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "darkLogoUrl": "dark.svg",
-        "darkLogoAspectRatio": "1 / 1",
-        "logoVariant": "dark"
-      },
-      "expected": {
-        "light": {
-          "url": "dark.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "dark.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "lightCompact": {
-          "url": "dark.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "darkCompact": {
-          "url": "dark.svg",
-          "aspectRatio": "1 / 1"
-        }
-      }
-    },
-    {
       "name": "forced-dark-prefers-own-regular-to-light-compact",
       "input": {
         "lightLogoUrl": "light.svg",
@@ -1060,34 +898,6 @@
         "darkCompactLogoUrl": "compact-dark.svg",
         "darkCompactLogoAspectRatio": "2 / 1",
         "logoVariant": "light"
-      },
-      "expected": {
-        "light": {
-          "url": "light.svg",
-          "aspectRatio": "4 / 1"
-        },
-        "dark": {
-          "url": "light.svg",
-          "aspectRatio": "4 / 1"
-        },
-        "lightCompact": {
-          "url": "light.svg",
-          "aspectRatio": "4 / 1"
-        },
-        "darkCompact": {
-          "url": "light.svg",
-          "aspectRatio": "4 / 1"
-        }
-      }
-    },
-    {
-      "name": "profile-forced-dark-falls-back-to-uploaded-light-before-mark",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "lightLogoUrl": "light.svg",
-        "lightLogoAspectRatio": "4 / 1",
-        "logoVariant": "dark"
       },
       "expected": {
         "light": {
@@ -1353,27 +1163,6 @@
       }
     },
     {
-      "name": "profile-inheritance-beside-override-match",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "lightFooterLogoUrl": "footer-light.svg",
-        "lightFooterLogoAspectRatio": "1 / 3",
-        "lightFooterLogoId": "footerLight",
-        "logoVariant": ""
-      },
-      "expected": {
-        "light": {
-          "url": "footer-light.svg",
-          "aspectRatio": "1 / 3"
-        },
-        "dark": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        }
-      }
-    },
-    {
       "name": "separate-footer-overrides-light",
       "input": {
         "lightLogoUrl": "light.svg",
@@ -1444,27 +1233,6 @@
       }
     },
     {
-      "name": "profile-inheritance-beside-override-light",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "lightFooterLogoUrl": "footer-light.svg",
-        "lightFooterLogoAspectRatio": "1 / 3",
-        "lightFooterLogoId": "footerLight",
-        "logoVariant": "light"
-      },
-      "expected": {
-        "light": {
-          "url": "footer-light.svg",
-          "aspectRatio": "1 / 3"
-        },
-        "dark": {
-          "url": "footer-light.svg",
-          "aspectRatio": "1 / 3"
-        }
-      }
-    },
-    {
       "name": "separate-footer-overrides-dark",
       "input": {
         "lightLogoUrl": "light.svg",
@@ -1531,27 +1299,6 @@
         "dark": {
           "url": "footer-dark.svg",
           "aspectRatio": "3 / 1"
-        }
-      }
-    },
-    {
-      "name": "profile-inheritance-beside-override-dark",
-      "input": {
-        "profileLogoFallbackUrl": "profile.svg",
-        "profileLogoAspectRatio": "1 / 1",
-        "lightFooterLogoUrl": "footer-light.svg",
-        "lightFooterLogoAspectRatio": "1 / 3",
-        "lightFooterLogoId": "footerLight",
-        "logoVariant": "dark"
-      },
-      "expected": {
-        "light": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
-        },
-        "dark": {
-          "url": "profile.svg",
-          "aspectRatio": "1 / 1"
         }
       }
     },

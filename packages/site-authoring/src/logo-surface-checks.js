@@ -17,10 +17,9 @@ function result(items, skipped = false) {
 }
 
 /** A brightness heuristic over the selected artifacts, not pixel analysis or background-image analysis. */
-export async function evaluateLogoSurfaceChecks({ styles, header = {}, footer = {}, profileLogoFallbackUrl, onProgress = () => {} } = {}, { loadEngines = loadThemeEngines } = {}) {
+export async function evaluateLogoSurfaceChecks({ styles, header = {}, footer = {}, onProgress = () => {} } = {}, { loadEngines = loadThemeEngines } = {}) {
   if (!styles?.lightTheme || !styles?.darkTheme) return result([], true);
-  // Ordinary workspaces have no site-kind metadata. Only an explicit caller can supply the profile fallback.
-  const input = { ...logoInputsFromSettings(styles, footer), profileLogoFallbackUrl };
+  const input = logoInputsFromSettings(styles, footer);
   const regular = resolveHeaderLogoPairs(input);
   const compact = canUseCompactHeaderLogo(header.headerPosition, header.headerHeightMultiplier, Boolean(regular.light.url || regular.dark.url), header.headerMinHeightMultiplier);
   const headerInput = compact ? input : { ...input, lightCompactLogoUrl: "", darkCompactLogoUrl: "" };

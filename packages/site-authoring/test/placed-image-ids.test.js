@@ -32,7 +32,7 @@ test("an id placed only as a section decoration is reported as decoration only (
 });
 
 test("an unknown template type, or an integration-managed page, places nothing", () => {
-  for (const templateType of ["integration-managed", "profile-home", "unknown", "", undefined, null, 7]) {
+  for (const templateType of ["integration-managed", "unknown", "", undefined, null, 7]) {
     assert.deepEqual(placedImageIds(templateType, { body: doc(image(A)) }), []);
   }
 });

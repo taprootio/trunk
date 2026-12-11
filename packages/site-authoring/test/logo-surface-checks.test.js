@@ -85,7 +85,6 @@ test("one-image, hidden, absent and ambiguous-artwork slots remain unchecked", a
     ["hidden brand", { styles: styles({ lightLogoId: "", darkLogoId: "" }), footer: { enabled: true, showBrand: false, light: { logoId: LIGHT }, dark: { logoId: DARK } } }],
     ["no artwork", { styles: styles({ lightLogoId: "", darkLogoId: "" }) }],
     ["same artwork both schemes", { styles: styles({ darkLogoId: LIGHT }) }],
-    ["explicit profile only", { styles: styles({ lightLogoId: "", darkLogoId: "" }), profileLogoFallbackUrl: "profile" }],
   ]) {
     await context.test(name, async () => {
       const result = await check(input, async () => assert.fail("an unfixable slot should not load engines"));
@@ -93,14 +92,6 @@ test("one-image, hidden, absent and ambiguous-artwork slots remain unchecked", a
       assert.deepEqual(result.siteChecks.skipped, [LOGO_ON_SURFACE_RULE]);
     });
   }
-});
-
-test("explicit profile fallback is resolved without treating it as light-scheme uploaded artwork", async () => {
-  const input = { styles: styles({ lightLogoId: "" }), profileLogoFallbackUrl: "profile", header: { context: "pale", logoVariant: "dark" } };
-  const result = await check(input);
-  assert.deepEqual(result.findings.items.map(item => item.detail), ["light:dark", "dark:dark"]);
-  const profile = await check({ ...input, header: { ...input.header, logoVariant: "light" } });
-  assert.equal(profile.findings.total, 0);
 });
 
 test("the step names unavailable engines and absent themes as skipped", async () => {

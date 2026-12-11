@@ -246,7 +246,7 @@ function rejectNonTarget(file, pages, id, field, name) {
   if (!pages.notTargetIds?.has(id)) return;
   throw new SiteAuthoringError(
     "forms.page_not_allowed",
-    `${file}: '${name ?? id}' is a generated, system, legal, profile or integration page. A form can send visitors only to a page you created. Name another page.`,
+    `${file}: '${name ?? id}' is a generated, system, legal or integration page. A form can send visitors only to a page you created. Name another page.`,
     { field: `${file}:definition.after_submit.${field}` },
   );
 }

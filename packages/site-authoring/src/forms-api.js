@@ -96,12 +96,11 @@ export async function getPageIndex(client, siteId, options) {
 }
 
 // The site's rule for where a form may send visitors: a page an author creates, the home page included.
-// Generated pages, the 404 page, integration-managed pages, legal pages and a profile home are not targets.
+// Generated pages, the 404 page, integration-managed pages, and legal pages are not targets.
 const NOT_TARGET_TEMPLATES = new Set([
   "TEMPLATE_TYPE_GENERATED",
   "TEMPLATE_TYPE_INTEGRATION_MANAGED",
   "TEMPLATE_TYPE_LEGAL",
-  "TEMPLATE_TYPE_PROFILE_HOME",
 ]);
 function isAfterSubmitTarget(page, path) {
   return !page.isGenerated && !NOT_TARGET_TEMPLATES.has(page.templateType) && path.toLowerCase() !== "/404";

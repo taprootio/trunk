@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "0.77.0",
+      "note": "Remove retired site and page types from the authoring API and CLI.",
+      "behavior": [
+        "The authoring CLI recognizes Standard and Docs site kinds. Profile sites and their home pages are no longer part of the site authoring contract.",
+        "The help reference version is 101."
+      ],
+      "help": []
+    },
+    {
       "version": "0.76.0",
       "note": "Stage a Standard site privately before verifying its custom domain.",
       "behavior": [
