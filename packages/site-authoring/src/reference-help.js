@@ -125,7 +125,7 @@ export {
   searchThemeProperties,
 };
 
-export const REFERENCE_VERSION = 100;
+export const REFERENCE_VERSION = 101;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -1283,6 +1283,9 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "opens the review on that page instead of the home page. Handoffs never go to GITHUB_OUTPUT.",
       `Review session: ${STAGING_REVIEW_SESSION_NOTE} Once the session has ended, run staging review again for a `
       + "fresh link, or stay signed in to the Taproot app in a browser whose account can preview the site, to review longer.",
+      "A Standard site can stage and review changes privately before a custom domain is connected and verified. "
+      + "If you staged before verification, review the preview and address any redirect follow-ups, then connect "
+      + "and verify the custom domain and run deploy --staging again before publishing.",
       "For a Standard site, deploy --reset-staging restores the current production release on staging without making it eligible for promotion. Use deploy --staging for your later candidate.",
       "To identify the release Taproot acknowledged, compare status stagingHosting.currentAcknowledgedStagingDeploymentId "
       + "with deploy --staging deployment.id. status stagingHosting.stagingPointerPending reports an update awaiting "

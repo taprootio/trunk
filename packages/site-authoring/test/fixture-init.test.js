@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CHROME_REPORT_NAME_RULE } from "../src/chrome-input.js";
 import { runCli } from "../src/cli.js";
 import { shippedFixtureDirectory } from "../src/fixture-contract.js";
 import { appearanceManifestEntry, footerManifestEntry } from "../src/footer-workspace.js";
@@ -120,12 +119,8 @@ test("init exports a self-contained version-7 fixture, remaps identities and ori
   const result = await invoke(source, ["validate", output]);
   assert.equal(result.exit, 0, result.stderr);
   assert.equal(result.result.validated.pages.total, 6);
-  assert.ok(!initialized.result.siteChecks.ranOffline.includes(CHROME_REPORT_NAME_RULE));
-  assert.ok(!initialized.result.siteChecks.skipped?.includes(CHROME_REPORT_NAME_RULE));
   assert.ok(initialized.result.warnings.items.every((warning) => !warning.startsWith("chrome:")));
   assert.ok(result.result.warnings.items.some((warning) => warning.startsWith("chrome:")));
-  assert.equal(result.result.siteChecks.ranOffline.filter((id) => id === CHROME_REPORT_NAME_RULE).length, 1);
-  assert.equal(result.result.siteChecks.skipped.filter((id) => id === CHROME_REPORT_NAME_RULE).length, 1);
   const fixture = JSON.parse(await readFile(path.join(output, "manifest.fixture.json"), "utf8"));
   assert.equal(fixture.manifestVersion, 8);
   assert.ok(fixture.appearance && fixture.footer);

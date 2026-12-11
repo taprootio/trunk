@@ -2,7 +2,6 @@ import { parseTheme, semanticToCSS, wcagRatio } from "@taprootio/espalier/shared
 
 import { APPEARANCE_FILES } from "./appearance-contract.js";
 import { RECIPE_TAGS_BAR_PAINT_DEFAULTS, resolveRecipeTagsBarColor } from "./brand-color.js";
-import { standaloneFooterActionEntries } from "./chrome-features.js";
 import { buildChromeInput } from "./chrome-input.js";
 import { CHROME_UNAVAILABLE_MESSAGE, displayChromeContext, displayChromeRatio } from "./chrome-output.js";
 import taprootCatalog from "./chrome-paint-catalog-taproot.json" with { type: "json" };
@@ -111,14 +110,14 @@ function fieldFor(role, context, scheme, pair, brandColorSourceFields) {
     : { field: "site-publishing-preferences.footerSettings.context", file: APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES] };
 }
 
-async function extraPaintEntries(nameReportEnabled) {
+async function extraPaintEntries() {
   const { PAINT_CATALOG } = await loadEspalierShared("paint-catalog.js");
   const hasFittedFooter = PAINT_CATALOG.footer.some(entry => entry.foreground === "footer-link-ink");
   const footer = hasFittedFooter ? taprootCatalog.footer : taprootCatalog.footer.map(entry =>
     entry.foreground === "footer-link-ink" ? { ...entry, foreground: "link" } : entry);
   return {
     ...taprootCatalog,
-    footer: nameReportEnabled === true ? [...footer, ...standaloneFooterActionEntries(PAINT_CATALOG.footer)] : footer,
+    footer,
   };
 }
 
@@ -164,14 +163,14 @@ export async function completeChromeReport(inputs, { loadFit = loadFitReport } =
   let navigationUnavailable = true;
   let skippedNavigationLinks;
   try {
-    const { themes, appearance, resources, nameReportEnabled, completeSkippedLinks } = inputs;
-    const input = buildChromeInput({ appearance, resources, nameReportEnabled, completeSkippedLinks });
+    const { themes, appearance, resources, completeSkippedLinks } = inputs;
+    const input = buildChromeInput({ appearance, resources, completeSkippedLinks });
     ({ navigationUnavailable, skippedNavigationLinks } = input);
     const light = parseTheme(themes.light);
     const dark = parseTheme(themes.dark);
     if (!light || !dark) throw new Error("Missing accepted theme pair.");
     const fit = await loadFit();
-    const extraEntries = await extraPaintEntries(nameReportEnabled);
+    const extraEntries = await extraPaintEntries();
     const suite = fit.themeFitReportSuite(light, dark, { paintSurfaces: input.paintSurfaces, extraEntries });
     const { paint: entries } = suite;
     const badges = await measureBadgePaint(suite, input.badgeSettings, fit.ROOT_SURFACE);

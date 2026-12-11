@@ -27,38 +27,25 @@ async function reportInputs(header = {}, footer = {}) {
   };
 }
 
-test("measures configured alpha, opposite-scheme provenance, and the standalone action with the released catalog", async () => {
+test("measures configured alpha, and opposite-scheme provenance with the released catalog", async () => {
   const inputs = await reportInputs({ darkBrandColor: "#0000", context: "inverted" }, { context: "raised" });
-  const unknown = await completeChromeReport(inputs);
-  assert.equal(unknown.unavailable, false);
-  assert.equal(unknown.navigationUnavailable, false);
-  assert.equal(unknown.entries.light.length, 1);
-  assert.equal(unknown.entries.dark.length, 1);
+  const report = await completeChromeReport(inputs);
+  assert.equal(report.unavailable, false);
+  assert.equal(report.navigationUnavailable, false);
+  assert.equal(report.entries.light.length, 1);
+  assert.equal(report.entries.dark.length, 1);
   for (const scheme of ["light", "dark"]) {
-    const entry = unknown.entries[scheme][0];
+    const entry = report.entries[scheme][0];
     assert.equal(entry.context, "inverted");
     const brand = entry.pairs.find(({ element, state }) => element === "brand-text" && state === "rest");
     assert.equal(brand.foreground, "brand-color");
     assert.equal(brand.ratio, 1);
     assert.equal(brand.required, 4.5);
-    const flag = unknown.flags.find(({ element, state, scheme: actual }) => element === "brand-text" && state === "rest" && actual === scheme);
+    const flag = report.flags.find(({ element, state, scheme: actual }) => element === "brand-text" && state === "rest" && actual === scheme);
     assert.equal(flag.field, "site-header.darkBrandColor");
     assert.equal(flag.file, "settings/site-header.json");
     assert.ok(flag.message.includes(`paints brand-color over ${HEADER_LAYER_2_REACH} at 1.00:1.`));
   }
-  assert.deepEqual(await completeChromeReport({ ...inputs, nameReportEnabled: false }), unknown);
-  const eligible = await completeChromeReport({ ...inputs, nameReportEnabled: true });
-  for (const scheme of ["light", "dark"]) {
-    const footer = eligible.entries[scheme].find(({ role }) => role === "footer");
-    assert.equal(footer.context, null);
-    assert.ok(footer.pairs.some(({ element }) => element === "footer-action-button"));
-    assert.ok(footer.pairs.some(({ background, kind }) => background === "background" && kind === "ring"));
-  }
-  const standalone = eligible.flags.find(({ role, element, state }) =>
-    role === "footer" && element === "footer-action-button" && state === "focus");
-  assert.deepEqual([standalone.context, standalone.field, standalone.file, standalone.ratio, standalone.required], [
-    null, "lightTheme", "settings/taproot-styles.json", 2.73, 3,
-  ]);
 });
 
 test("omits unknown contexts and preserves independent broken delivery evidence", async () => {

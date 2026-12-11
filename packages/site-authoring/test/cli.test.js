@@ -1306,7 +1306,7 @@ test("appearance reference requires scheme-specific header-logo contrast checks"
   assert.match(result.reference.faviconContract, /16 and 32 pixels/u);
 });
 
-test("appearance help explains measured contrast, missing evidence and report-name accounting", async () => {
+test("appearance help explains measured contrast and missing evidence", async () => {
   const json = sink();
   assert.equal(await runCli({ arguments_: ["help", "appearance", "--json"], environment: {}, stdout: json, stderr: sink() }), 0);
   const contract = JSON.parse(json.read()).reference.chromeContrastContract;
@@ -1316,7 +1316,6 @@ test("appearance help explains measured contrast, missing evidence and report-na
   assert.match(contract, /Approved pages count as links.*skippedNavigationLinks.*draft_page, missing_page or unknown_path/u);
   assert.match(contract, /Settings-only Docs validation lacks the navigation and page inventory/u);
   assert.match(contract, /Navigation contrast was not checked because navigation information was unavailable/u);
-  assert.match(contract, /only validate lists theme\.chrome_report_name in siteChecks\.skipped/u);
   const human = sink();
   assert.equal(await runCli({ arguments_: ["help", "appearance"], environment: {}, stdout: human, stderr: sink() }), 0);
   assert.ok(human.read().includes(contract));

@@ -31,7 +31,6 @@ import {
   CAPABILITY_LEGAL_DRAFTS,
   SITE_AUTHORING_CAPABILITIES,
 } from "../src/capabilities.js";
-import { CHROME_REPORT_NAME_RULE } from "../src/chrome-input.js";
 import { CHROME_UNAVAILABLE_MESSAGE } from "../src/chrome-report.js";
 import { runCli, VERB_CAPABILITIES, VERB_SURFACES, verbCapabilitiesForSurface } from "../src/cli.js";
 import { CLI_VERSION, CAPABILITY_REFUSAL_REASON, EXTERNAL_WRITES_SETTING_KEY, LIMITS, STAGING_REVIEW_SESSION_NOTE } from "../src/constants.js";
@@ -14666,6 +14665,14 @@ async function stagingDeploy(site, routeOptions) {
   return { result, progress, wire, elapsed: timing.now() - started, servedReads };
 }
 
+test("deploy --staging guides a Standard site with an unverified domain to restage before publishing", async (site) => {
+  const { result } = await stagingDeploy(site, { readiness: { productionDomainVerified: false } });
+
+  assert.equal(result.deployment.status, "DEPLOYMENT_STATUS_COMPLETED");
+  assert.equal(result.redirects.verified, true);
+  assert.match(result.nextStep, /connect and verify a custom domain, then run deploy --staging again before publishing/u);
+});
+
 test("deploy --staging reports served only once a different release answers twice in a row", async (site) => {
   // The first read is the release served before the deploy. A new release seen once and then
   // the old one again is a second cached copy of the route, not a finished switch.
@@ -15147,7 +15154,10 @@ test("deploy --staging warns without failing when the configured host does not r
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([{ pageId: ABOUT_PAGE_ID, path: "about", title: "About" }]),
   });
-  const wire = api(deployRoutes({ stagingProbeResponse: new Response("Site not found", { status: 404 }) }));
+  const wire = api(deployRoutes({
+    readiness: { productionDomainVerified: false },
+    stagingProbeResponse: new Response("Site not found", { status: 404 }),
+  }));
   const { invocation, progress } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging", handoff: true });
 
   const result = await deploy(invocation);
@@ -18013,8 +18023,8 @@ test("site health precheck: a managed Docs workspace gets the docs_site reason a
     assert.equal(exitCode, 0);
     assert.equal(result.imageCheckReason.code, "docs_site");
     assert.deepEqual(result.siteChecks, {
-      ranOffline: ["footer.word_breaks", "brand.logo_on_surface", CHROME_REPORT_NAME_RULE],
-      skipped: ["footer.word_breaks", "brand.logo_on_surface", CHROME_REPORT_NAME_RULE],
+      ranOffline: ["footer.word_breaks", "brand.logo_on_surface"],
+      skipped: ["footer.word_breaks", "brand.logo_on_surface"],
     });
     assert.equal(result.findings.total, 0);
     assert.equal(result.offline, true);
@@ -21328,7 +21338,7 @@ test("validate checks a pulled workspace with no credential or request and repor
   for (const [, file] of found) assert.ok(failed.stderr.includes(file), `stderr names ${file}`);
 });
 
-test("validate publishes chrome warnings once and records unknown eligibility even without a fit report", async (site) => {
+test("validate publishes chrome warnings once and reports an unavailable fit", async (site) => {
   const files = wholeWorkspace({ uploaded: true });
   const header = files["settings/site-header.json"];
   header.settings.lightBrandColor = "#0000";
@@ -21348,10 +21358,6 @@ test("validate publishes chrome warnings once and records unknown eligibility ev
   });
   assert.equal(unavailable.exitCode, 0, unavailable.stderr);
   assert.equal(unavailable.result.warnings.items.filter((item) => item === CHROME_UNAVAILABLE_MESSAGE).length, 1);
-  for (const { result } of [compare, unavailable]) {
-    assert.equal(result.siteChecks.ranOffline.filter((id) => id === CHROME_REPORT_NAME_RULE).length, 1);
-    assert.equal(result.siteChecks.skipped.filter((id) => id === CHROME_REPORT_NAME_RULE).length, 1);
-  }
 
   const publishing = files["settings/site-publishing-preferences.json"];
   publishing.settings.footerSettings.showBrand = "invalid";
@@ -21417,8 +21423,8 @@ test("validate checks a settings-only workspace footer without claiming page rul
   assert.equal(checked.result.findings.warnings, words.length);
   assert.equal(checked.result.findings.items.length, 12);
   assert.deepEqual(checked.result.siteChecks, {
-    ranOffline: ["footer.word_breaks", "brand.logo_on_surface", CHROME_REPORT_NAME_RULE],
-    skipped: ["brand.logo_on_surface", CHROME_REPORT_NAME_RULE],
+    ranOffline: ["footer.word_breaks", "brand.logo_on_surface"],
+    skipped: ["brand.logo_on_surface"],
   });
   assert.match(checked.stderr, /and 3 more footer fit/u);
   assert.equal(Object.hasOwn(checked.result.validated, "pages"), false);
@@ -21693,7 +21699,7 @@ test("validate names the form key check as skipped when no form file could be re
   const none = await fixture(site, wholeWorkspace({ uploaded: true, files: { "pages/about.md": aboutPlacingForm("contakt") } }));
   const skipped = await cliRun(none, ["validate"]);
   assert.equal(skipped.exitCode, 0, skipped.stderr);
-  assert.deepEqual(skipped.result.siteChecks.skipped, ["a11y.image_default_missing", "form.key_unknown", "footer.word_breaks", "brand.logo_on_surface", CHROME_REPORT_NAME_RULE]);
+  assert.deepEqual(skipped.result.siteChecks.skipped, ["a11y.image_default_missing", "form.key_unknown", "footer.word_breaks", "brand.logo_on_surface"]);
 
   const broken = await fixture(site, wholeWorkspace({
     uploaded: true,
@@ -25916,9 +25922,8 @@ test("real page validation preserves evaluator coverage when the logo engine loa
   assert.deepEqual(unavailable.result.findings.items.filter(value => value.rule !== "brand.logo_on_surface"), ordinary.result.findings.items.filter(value => value.rule !== "brand.logo_on_surface"));
   for (const name of ["deferredToDeployment", "checkedBySite", "checkedAtDeploy", "checkedInEditor", "imageCheckReason"]) assert.deepEqual(unavailable.result.siteChecks[name], ordinary.result.siteChecks[name], name);
   assert.deepEqual(unavailable.result.siteChecks.skipped, [
-    ...ordinary.result.siteChecks.skipped.filter((rule) => rule !== CHROME_REPORT_NAME_RULE),
+    ...ordinary.result.siteChecks.skipped,
     "brand.logo_on_surface",
-    CHROME_REPORT_NAME_RULE,
   ]);
   for (const rule of ["link.page_missing", "a11y.image_default_missing", "form.key_unknown", "footer.word_breaks", "brand.logo_on_surface"]) assert.ok(unavailable.result.siteChecks.skipped.includes(rule));
   assert.equal(unavailable.result.siteChecks.ranOffline.filter(value => value === "brand.logo_on_surface").length, 1);
@@ -25945,7 +25950,7 @@ test("settings-only validation merges real logo warnings with footer word findin
   const logos = checked.result.findings.items.filter(value => value.rule === "brand.logo_on_surface");
   assert.deepEqual(logos.map(value => [value.subject, value.detail]), [["footer", "light:light"], ["footer", "dark:light"]]);
   assert.equal(checked.result.findings.total, words.length + logos.length);
-  assert.deepEqual(checked.result.siteChecks.ranOffline, ["footer.word_breaks", "brand.logo_on_surface", CHROME_REPORT_NAME_RULE]);
+  assert.deepEqual(checked.result.siteChecks.ranOffline, ["footer.word_breaks", "brand.logo_on_surface"]);
   assert.equal(checked.result.siteChecks.checkedBySite, undefined);
 });
 

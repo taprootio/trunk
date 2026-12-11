@@ -35,7 +35,6 @@ import {
 import {
   CHROME_NAVIGATION_UNAVAILABLE_MESSAGE,
   CHROME_OFFLINE_PAGE_LIMITATION,
-  CHROME_REPORT_NAME_RULE,
 } from "./chrome-input.js";
 import { CLI_BINARY_NAME, PREVIEW_DESIGN_LOOP_POINTER } from "./constants.js";
 import { getSettableComponentProperties } from "./espalier-shared.js";
@@ -798,8 +797,7 @@ export function getAppearanceReference() {
       + "Approved pages count as links on staging. skippedNavigationLinks lists draft_page, missing_page or unknown_path with location, resourceId and path. The path is null when no known page has that ID. "
       + "theme resolve --site reads the page inventory. A staged edit to a live page or a truncated inventory can leave its production path unknown. "
       + "Settings-only Docs validation lacks the navigation and page inventory. "
-      + CHROME_NAVIGATION_UNAVAILABLE_MESSAGE + " If report-name eligibility is unknown, only validate "
-      + `lists ${CHROME_REPORT_NAME_RULE} in siteChecks.skipped.`,
+      + CHROME_NAVIGATION_UNAVAILABLE_MESSAGE,
     headerWidthContract: "headerWidth 'contained' aligns the brand and controls with content. 'wide' moves them to the viewport edges. "
       + "For viewport-wide image banners, pair headerWidth 'wide' with headerLayout 'centered-menu'. validate hints when a root-band page keeps a contained header.",
     blockSpacingContract:

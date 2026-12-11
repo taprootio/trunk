@@ -4,7 +4,7 @@ import test from "node:test";
 import { describePaintDerivation } from "@taprootio/espalier/shared/theme";
 
 import { resolveBrandColors, resolveBrandColorToken, resolveFooterBrandColors } from "../src/brand-color.js";
-import { chromeFeatures, standaloneFooterActionEntries } from "../src/chrome-features.js";
+import { chromeFeatures } from "../src/chrome-features.js";
 import { decodeChromeGround, decodeChromePair, displayChromeContext, indexChromePaint } from "../src/chrome-output.js";
 import taprootCatalog from "../src/chrome-paint-catalog-taproot.json" with { type: "json" };
 import { loadEspalierShared } from "../src/espalier-shared.js";
@@ -123,6 +123,8 @@ function maximalNavigation() {
 
 const MAXIMAL_FOOTER = {
   enabled: true,
+  asideCtaStyle: "button",
+  asideCta: { label: "Get started", externalUrl: "https://example.test/start" },
   asideBodyContent: { paragraphs: [{ runs: [{ text: "Footer copy" }] }] },
   linkColumns: [{ groups: [{ heading: "Read more", links: [{ label: "Guide", externalUrl: "https://example.test/guide" }] }] }],
   socialLinks: [{ platform: "instagram", url: "https://www.instagram.com/taprootwitness" }],
@@ -142,7 +144,7 @@ test("bounds every reachable selection of the released and Taproot paint catalog
   const [
     { PAINT_CATALOG, PAINT_FLAG_DERIVERS, enabledPaintEntries }, { resolveConfiguredBrandColor }, { firstPaintByIdentity }, { paintRequiredRatio },
   ] = await Promise.all(["paint-catalog.js", "configured-brand-color.js", "paint-identity.js", "paint-color.js"].map(loadEspalierShared));
-  const extras = { footer: [...taprootCatalog.footer, ...standaloneFooterActionEntries(PAINT_CATALOG.footer)] };
+  const extras = taprootCatalog;
   // The compiler appends the flags its derivers read from the surface's compiled theme values, then selects entries.
   const withCompilerFlags = (facts, scheme, theme) => ({
     ...facts,
@@ -161,7 +163,7 @@ test("bounds every reachable selection of the released and Taproot paint catalog
   let maxBytes = 0;
   let sawGround = false;
   for (const navDrawerStyle of ["full-screen", "panel"]) {
-    for (const footer of ["embedded", "standalone", "off"]) {
+    for (const footer of ["enabled", "off"]) {
       for (const headerColors of optionalBrandSettings()) {
         const headerBrand = resolveBrandColors(headerColors, resolveBrandColorToken);
         const footerBrand = resolveFooterBrandColors(headerBrand);
@@ -175,13 +177,13 @@ test("bounds every reachable selection of the released and Taproot paint catalog
               navDrawerStyle, navMenuDisplay: "auto", headerLayout: "standard", headerPosition: "fixed",
               headerHeightMultiplier: "3.0", headerMinHeightMultiplier: "1.0", brandText: "Budget witness", showThemeToggle: true,
             },
-            footerSettings: footer === "embedded" ? { ...MAXIMAL_FOOTER, showBrandText: brand === "text" } : { enabled: false },
+            footerSettings: footer === "enabled" ? { ...MAXIMAL_FOOTER, showBrandText: brand === "text" } : { enabled: false },
             navItems,
             logoPairs: { footer: {
               light: { url: brand === "light-only" ? "https://example.test/light.png" : "" },
               dark: { url: brand === "dark-only" ? "https://example.test/dark.png" : "" },
             } },
-            searchEnabled: true, hasIconSprite: true, nameReportEnabled: footer !== "off",
+            searchEnabled: true, hasIconSprite: true,
           });
           if (!hasConfiguredBrand && brand === "text" && controls === CONTROL_SCHEMES[0]) {
             for (const [role, facts] of Object.entries(features)) {
@@ -199,10 +201,10 @@ test("bounds every reachable selection of the released and Taproot paint catalog
             // own longest ground, and the index keeps it only on the rows whose ground Espalier explains.
             const pairs = [...firstPaintByIdentity([...builtIn, ...extension]).values()]
               .map((pair) => ({ ...pair, ratio: 20.99, required: paintRequiredRatio(pair.kind), groundColor: worstGround(serial += 1) }));
-            if (role === "footer" && footer === "embedded") {
+            if (role === "footer" && footer === "enabled") {
               assert.equal(pairs.some(({ element }) => element === "brand-link"), brand === "text" || brand === `${scheme}-only`);
             }
-            return { role, context: role === "footer" && footer === "standalone" ? null : contextName, pairs };
+            return { role, context: contextName, pairs };
           })]));
           const payload = indexChromePaint(entries);
           for (const cards of Object.values(payload.chrome)) {

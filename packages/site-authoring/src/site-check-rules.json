@@ -36,7 +36,6 @@
     { "id": "seo.place_review_author_missing", "severity": "warning", "scope": "document", "appliesTo": ["place_review"], "runsAt": ["validate", "deploy", "health"], "subject": "none", "detail": "none" },
     { "id": "seo.social_image_fallback", "severity": "warning", "scope": "document", "appliesTo": ["free_form"], "runsAt": ["edit"], "subject": "none", "detail": "social_image_source" },
     { "id": "footer.word_breaks", "severity": "warning", "scope": "site", "runsAt": ["validate", "edit", "deploy", "health"], "subject": "footer_word", "detail": "width_and_region" },
-    { "id": "brand.logo_on_surface", "severity": "warning", "scope": "site", "runsAt": ["validate"], "subject": "surface", "detail": "scheme_and_variant" },
-    { "id": "theme.chrome_report_name", "severity": "warning", "scope": "site", "runsAt": ["validate"], "subject": "none", "detail": "none" }
+    { "id": "brand.logo_on_surface", "severity": "warning", "scope": "site", "runsAt": ["validate"], "subject": "surface", "detail": "scheme_and_variant" }
   ]
 }

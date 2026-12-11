@@ -167,6 +167,15 @@ export function siteWideChanges(readiness) {
   ].filter(Boolean);
 }
 
+function standardStagingNextStep(redirects, productionDomainVerified) {
+  if (redirects.verified !== true) return "redirects check";
+  if (redirects.waitingForMove !== undefined) return "deploy --staging";
+  if (productionDomainVerified === false) {
+    return "connect and verify a custom domain, then run deploy --staging again before publishing";
+  }
+  return "deploy --production";
+}
+
 function reportReadiness(readiness) {
   const blockers = boundedList(readiness.blockers, MAXIMUM_REPORTED_BLOCKERS);
   return {
@@ -598,9 +607,7 @@ export async function deploy(invocation) {
       redirects,
       stagingPreview,
       ...certificateField,
-      nextStep: redirects.verified !== true ? "redirects check"
-        : redirects.waitingForMove !== undefined ? "deploy --staging"
-        : "deploy --production",
+      nextStep: standardStagingNextStep(redirects, readiness.productionDomainVerified),
     });
   });
 }

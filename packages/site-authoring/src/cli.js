@@ -1057,7 +1057,10 @@ const VERBS = Object.freeze([
       + `missing the staging host. ${LOCAL_CERTIFICATE_RECOVERY} `
       + "If a requested handoff could not be minted, stagingPreview.reason names why and "
       + "stagingPreview.recovery the next step; 'staging review' mints another. On a Standard site the result also "
-      + "carries the automatic redirect check: routeCheck and redirects (see 'help redirects'). The edge can keep "
+      + "carries the automatic redirect check: routeCheck and redirects (see 'help redirects'). A Standard site can "
+      + "stage privately before its custom domain is verified. If you staged before verification, review the preview "
+      + "and address any redirect follow-ups, then connect and verify the custom domain and run deploy --staging again "
+      + "before publishing. The edge can keep "
       + `serving the previous release for up to ${LIMITS.stagingPropagationCeilingSeconds} seconds after a deployment completes, so a Standard site's `
       + "deploy --staging waits until staging serves the new release and reports stagingServed: state served, "
       + "propagating (still the previous release at the bound) or unverified (the change cannot be attributed to this deployment, or the last read did not name the previous release), "

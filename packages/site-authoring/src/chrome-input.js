@@ -35,13 +35,6 @@ const NAVIGATION_KINDS = {
   groupHeader: NAV_ITEM_KIND_GROUP_HEADER,
 };
 
-export const CHROME_REPORT_NAME_RULE = "theme.chrome_report_name";
-
-// The workspace has no eligibility projection until TR01385.
-export function selectNameReportEligibility({ saved, current, manifest }) {
-  return undefined;
-}
-
 function isSettingsOnly(resources) {
   return resources.settingsOnly === true || resources.manifest?.settingsOnly === true || resources.manifest?.authoringSurface !== undefined;
 }
@@ -253,7 +246,7 @@ function checkedFooterSettings(publishing, resources) {
 }
 
 /** The report uses the appearance and resources already accepted by the caller. */
-export function buildChromeInput({ appearance, resources, nameReportEnabled, completeSkippedLinks = false }) {
+export function buildChromeInput({ appearance, resources, completeSkippedLinks = false }) {
   const { style, header, footerPresentation } = appearance;
   const publishing = resources.presentation === undefined
     ? appearance.publishing
@@ -275,7 +268,6 @@ export function buildChromeInput({ appearance, resources, nameReportEnabled, com
     logoPairs,
     searchEnabled: publishing?.allowSearch === true,
     hasIconSprite: true,
-    nameReportEnabled: footerSettings === undefined ? undefined : nameReportEnabled,
     themes: { light: style?.lightTheme, dark: style?.darkTheme },
   });
   const contexts = new Set(sharedDeclaredThemeContextNames(style?.lightTheme, style?.darkTheme));

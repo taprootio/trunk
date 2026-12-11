@@ -6,7 +6,7 @@ import { resolveHeaderChromePresentation } from "./header-presentation.js";
 import { describeHeaderNavigationItem, MAX_NAVIGATION_DEPTH, prepareHeaderNavigation, SITE_NAVIGATION_KINDS, } from "./site-navigation-groups.js";
 import { isRenderableSocialLink } from "./social-link-url.js";
 /** Flags describe reachable paint across pages, viewport sizes and header scroll positions. */
-export function chromeFeatures({ headerSettings, footerSettings, navItems, footerPagePaths, logoPairs, searchEnabled, hasIconSprite, nameReportEnabled, themes, }) {
+export function chromeFeatures({ headerSettings, footerSettings, navItems, footerPagePaths, logoPairs, searchEnabled, hasIconSprite, themes, }) {
     const features = {};
     if (headerSettings) {
         const header = resolveHeaderChromePresentation(headerSettings);
@@ -40,8 +40,6 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
         const flags = footerContentFlags(footerSettings, footerPagePaths);
         if (hasIconSprite && footerSettings.socialLinks?.some(isRenderableSocialLink))
             flags.push("socialLinks");
-        if (nameReportEnabled === true && !flags.includes("footerActionButton"))
-            flags.push("footerActionButton");
         const showBrand = footerSettings.showBrand !== false;
         features.footer = schemeFeatures(flags, [], showBrand && footerSettings.showBrandText !== false ? headerSettings?.brandText : undefined, {
             // A one-scheme footer override must not become the opposite scheme's logo.
@@ -49,19 +47,7 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
             dark: showBrand && Boolean(logoPairs?.footer?.dark.url),
         }, themeFlags(themes, footerSettings.context));
     }
-    else if (nameReportEnabled === true) {
-        // The standalone action sits outside any footer context, so only root properties apply.
-        features.footer = schemeFeatures(["footerActionButton:standalone"], [], undefined, { light: false, dark: false }, themeFlags(themes, undefined));
-    }
     return features;
-}
-/** Use the released button paint, with the page's footer wrapper as the ring backdrop. */
-export function standaloneFooterActionEntries(entries) {
-    return entries.filter(entry => entry.flags.includes("footerActionButton")).map(entry => ({
-        ...entry,
-        flags: entry.flags.map(flag => flag === "footerActionButton" ? "footerActionButton:standalone" : flag),
-        background: entry.kind === "ring" ? "background" : entry.background,
-    }));
 }
 function schemeFeatures(flags, navigation, brandText, logos, themed = { light: [], dark: [] }) {
     const paintedText = hasText(brandText) ? ["brandText"] : [];

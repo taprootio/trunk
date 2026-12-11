@@ -6,9 +6,7 @@ import path from "node:path";
 import { NAVIGATION_MAXIMUM_DEPTH, withRefusalGuidance } from "../api.js";
 import {
   CHROME_OFFLINE_PAGE_LIMITATION,
-  CHROME_REPORT_NAME_RULE,
   describeSkippedLinks,
-  selectNameReportEligibility,
 } from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
 import { ctaArtworkWarnings } from "../cta-artwork-warnings.js";
@@ -726,8 +724,7 @@ function pageHints(checked, onProgress) {
  * The offline site checks (TR01085) over the planned pages: the rules the shared
  * catalogue lists for `validate`, with the rest named as checked by the site.
  */
-async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, imageCheck, options) {
-  const { reportChrome, nameReportEnabled, loadLogoEngines } = options;
+async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, imageCheck, loadLogoEngines) {
   const footer = checked.footer?.footerSettings;
   const footerInput = footer === undefined
     ? undefined
@@ -754,19 +751,7 @@ async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, i
     footer,
     onProgress,
   }, { loadEngines: loadLogoEngines });
-  const merged = mergeOfflineSiteChecks(evaluated, logos);
-  if (!reportChrome) {
-    merged.siteChecks.ranOffline = merged.siteChecks.ranOffline.filter((id) => id !== CHROME_REPORT_NAME_RULE);
-    return merged;
-  }
-
-  return mergeOfflineSiteChecks(merged, {
-    findings: { total: 0, errors: 0, warnings: 0, items: [] },
-    siteChecks: {
-      ...(checked.settingsOnly ? { ranOffline: [CHROME_REPORT_NAME_RULE] } : {}),
-      ...(nameReportEnabled === undefined ? { skipped: [CHROME_REPORT_NAME_RULE] } : {}),
-    },
-  });
+  return mergeOfflineSiteChecks(evaluated, logos);
 }
 
 async function completeValidationWarnings(checked, resources, options, onProgress, problems) {
@@ -782,7 +767,6 @@ async function completeValidationWarnings(checked, resources, options, onProgres
         navigation: checked.navigation,
         settingsOnly: checked.settingsOnly,
       },
-      nameReportEnabled: options.nameReportEnabled,
     }, { loadFit: options.loadChromeFit });
     appearance.themes = withChromeWarnings(appearance.themes, warnings);
     if (skippedNavigationLinks?.count > 0) {
@@ -1002,8 +986,7 @@ export async function validateFixture(invocation = {}, {
     // A forms folder that failed to read is already its own problem.
     if (checked.forms !== undefined) requireFixtureFormsBound(manifest.forms, checked.forms);
   });
-  const options = { ...reporting, nameReportEnabled: selectNameReportEligibility({ manifest }) };
-  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: problems.length === 0 }, options, onProgress, problems);
+  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: problems.length === 0 }, reporting, onProgress, problems);
   refuseProblems(problems, "validate found problems in the fixture");
 
   const hints = pageHints(checked, onProgress);
@@ -1011,7 +994,7 @@ export async function validateFixture(invocation = {}, {
     ...autolinkWarnings(checked.pages?.planned, onProgress),
     ...descriptionWarnings(checked.pages?.planned, onProgress),
     ...authorWarnings(checked.pages?.planned, onProgress),
-    ...await offlineSiteChecks(checked, manifest, mediaManifest, onProgress, imageCheckSkipped(IMAGE_CHECK_DIRECTORY_ARGUMENT), options),
+    ...await offlineSiteChecks(checked, manifest, mediaManifest, onProgress, imageCheckSkipped(IMAGE_CHECK_DIRECTORY_ARGUMENT), reporting.loadLogoEngines),
   };
   onProgress(
     `Validated ${validatedPages.length} page(s), ${checked.navigation.items} navigation item(s), two themes, appearance, and footer without credentials or mutation.`,
@@ -1045,7 +1028,7 @@ export async function validateFixture(invocation = {}, {
       "preview or published rendering",
     ],
     nextStep: "Run a real pull and authorized preview before approval or deployment.",
-  })), checked, onProgress, options);
+  })), checked, onProgress, reporting);
 }
 
 /**
@@ -1066,8 +1049,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     platformLegalSite: await storedPlatformLegalSite(invocation, siteId),
     onProgress,
   });
-  const options = { ...reporting, nameReportEnabled: selectNameReportEligibility({ manifest }) };
-  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: checked.problems.length === 0 }, options, onProgress, checked.problems);
+  await completeValidationWarnings(checked, { manifest, mediaManifest, valid: checked.problems.length === 0 }, reporting, onProgress, checked.problems);
   refuseProblems(checked.problems, "validate found problems in the workspace");
 
   // Only --site reads the site; without it the image rule is skipped with the reason (TR01371).
@@ -1086,7 +1068,7 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
       ...descriptionWarnings(checked.pages.planned, onProgress),
       ...authorWarnings(checked.pages.planned, onProgress),
     }),
-    ...await offlineSiteChecks(checked, manifest, mediaManifest, onProgress, site.imageCheck, options),
+    ...await offlineSiteChecks(checked, manifest, mediaManifest, onProgress, site.imageCheck, reporting.loadLogoEngines),
   };
   // The Docs settings checks do not own the skipped image reason reported by --site.
   if (checked.latestPostsWarnings?.count > 0) warnings.latestPostsWarnings = checked.latestPostsWarnings;
@@ -1151,11 +1133,11 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
     ...footerLinkWarnings(manifest.pages, checked.footer.footerSettings, onProgress,
       LIMITS.githubOutputBytes - Buffer.byteLength(JSON.stringify(base), "utf8") - 2048 - 256),
   };
-  if (site.block === undefined) return finishValidationResult(withFooterLinks, checked, onProgress, options);
+  if (site.block === undefined) return finishValidationResult(withFooterLinks, checked, onProgress, reporting);
   const fitted = fitPrecheckToBudget(
     withFooterLinks,
     { imageFindings: site.block.imageFindings, notInSiteLibrary: site.block.notInSiteLibrary },
     ["notInSiteLibrary", "imageFindings"],
   );
-  return finishValidationResult({ ...withFooterLinks, ...fitted }, checked, onProgress, options);
+  return finishValidationResult({ ...withFooterLinks, ...fitted }, checked, onProgress, reporting);
 }

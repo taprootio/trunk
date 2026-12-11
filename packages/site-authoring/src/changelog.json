@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "0.76.0",
+      "note": "Stage a Standard site privately before verifying its custom domain.",
+      "behavior": [
+        "deploy --staging can stage a Standard site without a verified custom domain. Review the private preview and address any redirect follow-ups, then connect and verify the domain and stage again before publishing.",
+        "validate no longer checks the footer's public name report. Published footers keep their links and calls to action.",
+        "The help reference version is 101."
+      ],
+      "help": ["appearance", "preview", "redirects"]
+    },
+    {
       "version": "0.75.0",
       "note": "Remove author follows and profile page listings, and use site ID addresses for private staging.",
       "behavior": [

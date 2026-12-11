@@ -45,7 +45,7 @@ import {
   tagDestinationCatalogSlugs,
   footerPresentationOverlay,
 } from "../appearance-contract.js";
-import { captureChromeResources, describeSkippedLinks, selectNameReportEligibility } from "../chrome-input.js";
+import { captureChromeResources, describeSkippedLinks } from "../chrome-input.js";
 import { completeChromeReport } from "../chrome-report.js";
 import { fitChromeAdditions } from "../chrome-additions.js";
 import { readWorkspaceContextUsage, readWorkspaceFolderCardContexts } from "../workspace-context-usage.js";
@@ -713,13 +713,12 @@ function reportPushWarnings(themes, onProgress, paints = statusWarningPaints(the
   };
 }
 
-async function completePushWarnings(appearance, resources, evidence, onProgress, chromeDependencies, usageRead) {
+async function completePushWarnings(appearance, resources, onProgress, chromeDependencies, usageRead) {
   const { themes } = appearance;
   const { warnings, skippedNavigationLinks } = await completeChromeReport({
     themes,
     appearance,
     resources,
-    nameReportEnabled: selectNameReportEligibility(evidence),
   }, chromeDependencies);
   const bounded = withChromeWarnings(themes, warnings);
   const paints = statusWarningPaints(bounded.warnings, { usage: usageRead?.usage });
@@ -1012,7 +1011,6 @@ export async function themePush(invocation, chromeDependencies) {
         presentation: current,
         badgeSettings: proposedPublishing,
       },
-      { current, manifest },
       onProgress,
       chromeDependencies,
       usageRead,
@@ -1066,7 +1064,6 @@ export async function themePush(invocation, chromeDependencies) {
       footerPresentation: { context: projectedFooter.context, logoVariant: projectedFooter.logoVariant },
     },
     { ...resources, footerSettings: projectedFooter, presentation },
-    { saved, current, manifest },
     onProgress,
     chromeDependencies,
     usageRead,

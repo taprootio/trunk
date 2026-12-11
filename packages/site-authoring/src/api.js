@@ -1792,6 +1792,7 @@ export async function getPublishingReadiness(client, siteId, selection = {}) {
     protectedCarryCount: safeCount(response.protectedCarryCount),
     hasCandidateChanges: response.hasCandidateChanges === true,
     hasSuccessfulStagingDeployment: response.hasSuccessfulStagingDeployment === true,
+    productionDomainVerified: typeof response.productionDomainVerified === "boolean" ? response.productionDomainVerified : undefined,
     stagedReleaseUpdateState: text(response.stagedReleaseUpdateState),
     stagedReleaseUpdateMessage: text(response.stagedReleaseUpdateMessage),
     // Site-wide inputs frozen with every release that differ from production's.
