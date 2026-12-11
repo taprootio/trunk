@@ -85,7 +85,7 @@ export async function pagesMetaSet(invocation) {
   const author = invocation.metaAuthor === undefined || clearAuthor
     ? undefined
     : requireAuthorReference(invocation.metaAuthor, "author");
-  // An empty --display-author declares a clear, which is different from not naming it (TR01465).
+  // An explicit empty --display-author asks the site to use the default (TR01490).
   const displayAuthor = invocation.metaDisplayAuthor === undefined
     ? undefined
     : requireDisplayAuthor(invocation.metaDisplayAuthor, "--display-author");

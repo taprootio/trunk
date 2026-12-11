@@ -557,18 +557,9 @@ export function isGonePage(summary) {
 }
 
 /**
- * The one inbound conversion of the wire's `excludeFromProfile` (absent means
- * false) to the workspace's positive `showOnProfile` (TR01403). Pull, the push
- * baseline and the push guard all compare in this sense.
- */
-export function showOnProfileOf(wire) {
-  return wire?.excludeFromProfile !== true;
-}
-
-/**
  * The one inbound conversion of the wire's `omitStructuredDataPerson` to the workspace's positive
- * `structuredDataPerson` (TR01465). Unlike `showOnProfileOf`, a missing field stays missing: an older replica says
- * nothing about the setting, and that must neither replace a stored declaration nor raise a conflict.
+ * `structuredDataPerson` (TR01465). An older replica can omit the field, so preserve the stored setting and
+ * skip its conflict check when the field is absent.
  */
 export function structuredDataPersonOf(wire) {
   return typeof wire?.omitStructuredDataPerson === "boolean" ? { structuredDataPerson: !wire.omitStructuredDataPerson } : {};
@@ -609,13 +600,9 @@ export function normalizePageSummary(value) {
     // The page's calendar date, empty when it has none. It is not part of
     // `bodyRevision`, so a typed page's push guard compares it separately.
     displayDate: typeof summary.displayDate === "string" ? summary.displayDate : "",
-    // The site author the byline shows instead of the member who wrote the page
-    // (TR01402): a folded handle, empty for none. Like the date it is not part
-    // of `bodyRevision`. Only a site-authoring credential sees it, and an older
-    // Taproot sends none.
+    // The saved site author's handle, empty if no display author is selected.
+    // Like the date it is not part of `bodyRevision`. A site-authoring credential can read it.
     displayAuthor: displayAuthorOf(summary),
-    // Whether the page may appear on its author's Taproot profile (TR01403).
-    showOnProfile: showOnProfileOf(summary),
     ...structuredDataPersonOf(summary),
     ...(typeof summary.structuredDataPatchJson === "string" ? { structuredDataPatchJson: summary.structuredDataPatchJson } : {}),
     ...(typeof summary.hasBoundPlaceStructuredData === "boolean" ? { hasBoundPlaceStructuredData: summary.hasBoundPlaceStructuredData } : {}),
@@ -746,23 +733,15 @@ function requireAuthoredTagNames(tags) {
   return result.names;
 }
 
-/**
- * The one outbound conversion: the workspace's `showOnProfile` and `structuredDataPerson` leave as the wire's
- * `excludeFromProfile` and `omitStructuredDataPerson`, and only when the document stated them (TR01403, TR01465).
- */
-function withWireProfileFlag(body) {
-  const { showOnProfile, structuredDataPerson, ...rest } = body;
-  return {
-    ...rest,
-    ...(showOnProfile === undefined ? {} : { excludeFromProfile: !showOnProfile }),
-    ...(structuredDataPerson === undefined ? {} : { omitStructuredDataPerson: !structuredDataPerson }),
-  };
+function withWirePageFlags(source) {
+  const { articleEnd, structuredDataPerson, ...body } = source;
+  if (articleEnd !== undefined) body.suppressArticleEnd = !articleEnd;
+  if (structuredDataPerson !== undefined) body.omitStructuredDataPerson = !structuredDataPerson;
+  return body;
 }
 
 function pageMutationBody(source, updating) {
-  const { articleEnd, ...otherFields } = source;
-  const body = withWireProfileFlag(otherFields);
-  if (articleEnd !== undefined) body.suppressArticleEnd = !articleEnd;
+  const body = withWirePageFlags(source);
   if (updating && body.formPlacementPresentationEdit === true && normalizePageBodyRevision(body.expectedBodyRevision) === undefined) {
     throw new SiteAuthoringError("pages.form_presentation_pull_required",
       "Pull this page before editing its Form presentation so the update can check the editable body revision.",
@@ -817,7 +796,7 @@ export async function getPage(client, pageId, status) {
     "api.page_contract",
     "page",
   );
-  return { ...page, showOnProfile: showOnProfileOf(page), ...structuredDataPersonOf(page), ...articleEndOf(page) };
+  return { ...page, ...structuredDataPersonOf(page), ...articleEndOf(page) };
 }
 
 const HTTP_METHOD_NOT_ALLOWED = 405;
@@ -1863,8 +1842,9 @@ export function describePageEstimate(estimate) {
   return `${generates} · ${left}${resets}`;
 }
 
-export const STAGING_HOSTING_SETUP_GUIDANCE = "Activate a staging hostname in the site's Settings under License & domain. "
-  + "For a local Taproot stack, check the stack's staging hostname setup.";
+const STAGING_UNAVAILABLE_MESSAGE = "Staging is not available here yet.";
+export const STAGING_HOSTING_UNAVAILABLE = `${STAGING_UNAVAILABLE_MESSAGE} `
+  + "On a local Taproot stack, check its user-content domain configuration.";
 
 function normalizeStagingPreviewUrl(value) {
   let url;
@@ -2192,11 +2172,10 @@ async function requestDeployment(client, siteId, path, body) {
       );
     }
     if (error instanceof ApiError && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.hasField("Hosting")) {
-      const staging = path !== "deploy" || body.environment === DEPLOYMENT_ENVIRONMENT_STAGING;
       const detail = error.descriptionFor("Hosting") ?? "Taproot could not use the site's hosting configuration.";
       throw new SiteAuthoringError(
         "deploy.hosting_unavailable",
-        staging ? detail + " " + STAGING_HOSTING_SETUP_GUIDANCE : detail,
+        detail === STAGING_UNAVAILABLE_MESSAGE ? STAGING_HOSTING_UNAVAILABLE : detail,
         { field: "Hosting", status: error.status },
       );
     }

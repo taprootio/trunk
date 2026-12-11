@@ -2,6 +2,7 @@ import {
   DEPLOYMENT_ENVIRONMENT_PRODUCTION,
   DEPLOYMENT_ENVIRONMENT_STAGING,
   DEPLOYMENT_STATUS_COMPLETED,
+  STAGING_HOSTING_UNAVAILABLE,
   getStagingPreviewStatus,
   listDeployments,
   mintStagingPreviewHandoff,
@@ -114,8 +115,7 @@ async function resolveTarget(client, siteId, target, invocation, onProgress, now
     if (!status.ready) {
       throw new SiteAuthoringError(
         "delivery.staging_unavailable",
-        "The site has no acknowledged staging host yet, so there is nothing a visitor could receive. Wait for the "
-          + "staging hostname to become ready (taproot-site status), then run delivery check again.",
+        STAGING_HOSTING_UNAVAILABLE,
         { field: "stagingUrl" },
       );
     }

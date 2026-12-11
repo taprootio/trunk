@@ -5,14 +5,16 @@ import { getStagingPreviewStatus } from "./api.js";
 /**
  * The local-stack warning for a staging host the development certificate does not cover (TR01477).
  *
- * On the local stack a customer-owned `.test` staging host has a certificate only after
- * `devenv/setup-staging-host.sh` regenerates it, and a browser refuses the review link until then. The CLI cannot
- * read the certificate file (it lives in the Taproot checkout), so it asks the host: one TLS handshake with the
- * staging host as the server name, and nothing else is sent, so no credential can leave. Only a hostname
- * mismatch is this warning; an untrusted CA, a refused connection or a timeout says nothing rather than guess.
+ * A stage uses the site ID under the local user-content domain. Ask the TLS server whether its certificate covers
+ * that address. The probe sends only a TLS handshake with the staging server name. The warning is specific to a
+ * hostname mismatch, so an untrusted CA, a refused connection or a timeout does not trigger it.
  */
 
 export const LOCAL_CERTIFICATE_HOST_CODE = "status.local_certificate_host";
+const LOCAL_CERTIFICATE_SETUP_COMMAND = "devenv/setup-ssl.sh";
+export const LOCAL_CERTIFICATE_RECOVERY = `Run '${LOCAL_CERTIFICATE_SETUP_COMMAND}' from the Taproot checkout to regenerate the wildcard certificate. `
+  + "Pass any extra local site domains again to keep them on the certificate. "
+  + "If Tilt is running, follow the Traefik restart instruction it prints.";
 const PROBE_TIMEOUT_MS = 3_000;
 const TLS_PORT = 443;
 const HOSTNAME_MISMATCH = "ERR_TLS_CERT_ALTNAME_INVALID";
@@ -61,7 +63,6 @@ function isOutsideCertificate(hostname, connect, timeoutMilliseconds) {
  */
 export async function localCertificateWarning({
   apiBaseUrl,
-  siteId,
   stagingUrl,
   connect = tls.connect,
   timeoutMilliseconds = PROBE_TIMEOUT_MS,
@@ -74,13 +75,12 @@ export async function localCertificateWarning({
     return undefined;
   }
   if (!hostname.endsWith(".test") || !await isOutsideCertificate(hostname, connect, timeoutMilliseconds)) return undefined;
-  const command = `devenv/setup-staging-host.sh ${hostname} ${siteId}`;
   return {
     code: LOCAL_CERTIFICATE_HOST_CODE,
     host: hostname,
     message: `The local development certificate does not cover the staging host ${hostname}, so a browser will refuse `
-      + `its review link. From the Taproot checkout run '${command}', which adds the host and regenerates the certificate.`,
-    command,
+      + `its review link. ${LOCAL_CERTIFICATE_RECOVERY}`,
+    command: LOCAL_CERTIFICATE_SETUP_COMMAND,
   };
 }
 
@@ -98,7 +98,7 @@ export async function stagingCertificateWarnings({ client, siteId, apiBaseUrl, o
     return [];
   }
   if (!hosting.ready) return [];
-  const warning = await localCertificateWarning({ apiBaseUrl, siteId, stagingUrl: hosting.stagingUrl, connect });
+  const warning = await localCertificateWarning({ apiBaseUrl, stagingUrl: hosting.stagingUrl, connect });
   if (warning === undefined) return [];
   onProgress(`Warning: ${warning.message}`);
   return [warning];

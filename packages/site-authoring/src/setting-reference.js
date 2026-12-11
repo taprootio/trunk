@@ -118,8 +118,8 @@ const COMPACT_LOGO_RENDERS =
 
 const FAVICON_RENDERS =
   "Linked from the head of every published page as favicon.ico, square PNGs from 16 to 512 px and a 180 px Apple "
-  + "touch icon. A site with no favicon still serves /favicon.ico: a neutral mark on a standard site, the Taproot mark on a "
-  + "profile site. Use a simplified square mark with a readable silhouette.";
+  + "touch icon. Taproot-rendered sites without a custom favicon serve a neutral mark at /favicon.ico. "
+  + "Use a simplified square mark with a readable silhouette.";
 
 /** The page background image's rendering, stated once for the theme reference, `help settings` and the README. */
 export const PAGE_BACKGROUND_IMAGE_RENDERING =
@@ -183,12 +183,11 @@ export const PAGE_DECORATION_CONTRACT =
   + "Verdict artwork starts with the item nearest the badge and mirrors the group on the end side. At 50em and narrower only "
   + "the first item shows on each side, up to 2rem high. The row can wrap. Tint tokens follow the page, or the card context "
   + "for an in-card verdict. Each item's own context overrides that lookup. placeVerdictContext styles the badge. "
-  + "See help artwork for the library, use keys and formats. Docs and profile sites are unaffected. "
+  + "See help artwork for the library, use keys and formats. "
   + "Select Taproot styles for the next deploy.";
 
 const LISTING_CARD_CONTRACT =
   "Card layout and image shape apply site-wide after deployment, including folder indexes, the archive and every Latest Posts list. "
-  + "Profile sites accept overlay for layout and theme for shape, or empty values. "
   + "Use below to put titles under busy photos or keep them clear of an arch. Use square for straight corners or arch for rounded top corners. "
   + "Folder collages use the card image shape. Featured images use featuredImageShape. "
   + "If an overlay title is hard to read, check --esp-image-overlay-color. Scope the hero ink to the hero context, "
@@ -534,14 +533,6 @@ const PREFERENCES_ENTRIES = {
     "The header search button. A change applies after a deployment.",
     false,
   ),
-  showFollowButton: entry(
-    `${FEATURES} > Follow button`,
-    "Whether pages show a Follow button. Readers need a Taproot account to follow an author, so leave it off until "
-      + "reader sign-up is available.",
-    "The byline of article, album, recipe and place-review pages and the profile home. A change applies after a "
-      + "deployment.",
-    false,
-  ),
   codeCopyEnabled: entry(
     "Settings > Footer > Publishing preferences > Code copy",
     "Whether readers can copy the text of a preformatted code block with one button.",
@@ -687,19 +678,18 @@ const PREFERENCES_ENTRIES = {
   listingCardContext: entry(
     `${FEATURES} > Listing cards > Card colors`,
     "Name a context declared by both lightTheme and darkTheme, or leave it empty to follow the page. Leave the field out to keep the site's value. "
-      + "A context that no longer exists in both themes fails settings.context_unknown, and dropping one the listing cards still use fails theme.context_in_use. "
-      + "A profile site renders in its owner's own theme, so it accepts only an empty value.",
+      + "A context that no longer exists in both themes fails settings.context_unknown, and dropping one the listing cards still use fails theme.context_in_use.",
     "The card fill, border and shadow colors of every generated listing and every Latest Posts list. Define a context whose border and shadow roles differ from the page to give cards their own. "
       + "A folder can override it for its own cards (help page generated); this setting is the fallback. Applies after deployment.",
   ),
   placeCardContext: entry(
     `${FEATURES} > Place reviews > Place card colors`,
-    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. Same checks as listingCardContext; a profile site accepts only empty.",
+    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. The same checks apply as for listingCardContext.",
     "The fill, border and ink of the address card on every place review (the context's --esp-info-* properties). Applies after deployment.",
   ),
   placeVerdictContext: entry(
     `${FEATURES} > Place reviews > Verdict colors`,
-    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. Same checks as listingCardContext; a profile site accepts only empty.",
+    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. The same checks apply as for listingCardContext.",
     "The verdict badge on every place review (the context's --esp-badge-* properties). The verdict is a badge on every site. Applies after deployment.",
   ),
   placeCardLayout: entry(
@@ -739,12 +729,12 @@ const PREFERENCES_ENTRIES = {
   ),
   saveButtonContext: entry(
     `${FEATURES} > Place reviews > Save button colors`,
-    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. Same checks as listingCardContext; a profile site accepts only empty.",
+    "A context name both themes declare, or empty to follow the page; omit to keep the site's value. The same checks apply as for listingCardContext.",
     "The Save button on every place review (the context's --esp-button-* properties, such as shape and outline fill). Applies after deployment.",
   ),
   saveButtonAlignment: entry(
     `${FEATURES} > Place reviews > Save button alignment`,
-    "Choose inline (default) or end. Empty resets to inline. Omit to keep the site's value. A profile site accepts only inline or empty.",
+    "Choose inline (default) or end. Empty resets to inline. Omit to keep the site's value.",
     "Where the Save button sits in the byline on every place review. Applies after deployment.",
   ),
   tagDestinations: entry(

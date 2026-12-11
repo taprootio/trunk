@@ -249,7 +249,6 @@ export const SETTINGS_GROUPS = Object.freeze([
       // never set one, so a pulled snapshot is never empty.
       ...stringFields("timeZone"),
       { name: "allowSearch", wireType: "boolean" },
-      { name: "showFollowButton", wireType: "boolean" },
       { name: "codeCopyEnabled", wireType: "boolean" },
       { name: "albumSeamless", wireType: "boolean" },
       // Negative sense on the wire (TR00868): an omitted value means the site

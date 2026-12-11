@@ -76,6 +76,7 @@ import {
   internalPageObservedRevisionFile,
   MANIFEST_VERSION,
   pageContentKey,
+  pageSourceRegistry,
   readWorkspaceFile,
   WORKSPACE_LIMITS,
   workspaceContentHash,
@@ -1441,7 +1442,6 @@ test("the settings catalog materializes only real enum members", async (site) =>
     "settings/site-publishing-preferences.json": {
       commentsMode: "SITE_COMMENTS_MODE_UNSPECIFIED",
       allowSearch: false,
-      showFollowButton: false,
       codeCopyEnabled: false,
       albumSeamless: false,
       hideLightboxComments: false,
@@ -9563,15 +9563,15 @@ function displayAuthorSite(state) {
     path: "blog/story",
     title: "Story",
     templateType: "TEMPLATE_TYPE_ARTICLE",
+    authorRef: state.authorRef,
+    authorDisplayName: state.authorDisplayName,
     displayAuthor: state.displayAuthor,
-    excludeFromProfile: state.excludeFromProfile,
     // Left out when the test never sets it, the way an older Taproot omits the field (TR01465).
     omitStructuredDataPerson: state.omitStructuredDataPerson,
     ...overrides,
   });
   const store = (body) => {
     if (body.displayAuthor !== undefined) state.displayAuthor = body.displayAuthor;
-    if (body.excludeFromProfile !== undefined) state.excludeFromProfile = body.excludeFromProfile;
     if (body.omitStructuredDataPerson !== undefined) state.omitStructuredDataPerson = body.omitStructuredDataPerson;
   };
   return [
@@ -9590,7 +9590,6 @@ function displayAuthorSite(state) {
         path: "blog/story",
         bodyRevision: `v2:${(state.revisionMark ?? "a").repeat(64)}`,
         displayAuthor: state.displayAuthor,
-        excludeFromProfile: state.excludeFromProfile,
         omitStructuredDataPerson: state.omitStructuredDataPerson,
         template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument(state.text ?? "Once.") } },
       }),
@@ -9603,7 +9602,7 @@ function displayAuthorSite(state) {
       reply: (call) => {
         state.created = true;
         store(call.body);
-        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile, omitStructuredDataPerson: state.omitStructuredDataPerson });
+        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, omitStructuredDataPerson: state.omitStructuredDataPerson });
       },
     },
     {
@@ -9611,7 +9610,7 @@ function displayAuthorSite(state) {
       pattern: PAGE_BY_ID,
       reply: (call) => {
         store(call.body);
-        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, excludeFromProfile: state.excludeFromProfile, omitStructuredDataPerson: state.omitStructuredDataPerson });
+        return draftSummary(STORY_PAGE_ID, call.body.path, { templateType: "TEMPLATE_TYPE_ARTICLE", displayAuthor: state.displayAuthor, omitStructuredDataPerson: state.omitStructuredDataPerson });
       },
     },
   ];
@@ -9685,6 +9684,20 @@ test("a display author changed on the site is not overwritten by a stale local c
   const idle = api(routes);
   await pagesPush(invoke(workspace, idle, { verb: "pages push", content: REAL_CONTENT }).invocation);
   assert.equal(idle.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("pull records a member-owned page's chosen pen name as its display author", async (site) => {
+  const workspace = await fixture(site, {});
+  const authorRef = "jane@example.com";
+  const displayAuthor = "mary-poe";
+  const state = { authorRef, authorDisplayName: "Jane Doe", displayAuthor };
+
+  await pull(invoke(workspace, api(displayAuthorSite(state)), { verb: "pull" }).invocation);
+
+  const [entry] = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages;
+  assert.equal(entry.author, authorRef);
+  assert.equal(entry.baseline.displayAuthor, displayAuthor);
+  assert.equal((await readWorkspaceJson(workspace, entry.file)).displayAuthor, displayAuthor);
 });
 
 test("pull refreshes an unedited document and keeps a Markdown source when the display author moved", async (site) => {
@@ -10149,63 +10162,10 @@ test("articleEnd true agrees with omission on older servers while clear of a kno
   }
 });
 
-// ── showOnProfile (TR01403) ──────────────────────────────────────────────
-
-const profileSource = (line, body = "Once.") =>
-  `---\ntitle: Story\npath: blog/story\ntemplate: article\n${line}---\n\n${body}\n`;
-
-test("showOnProfile reaches the wire as excludeFromProfile, with no tags, and the baseline follows the answer", async (site) => {
-  const workspace = await fixture(site, {
-    ".taproot-site-manifest.json": manifestFixture([]),
-    "pages/story.md": profileSource("showOnProfile: false\n"),
-  });
-  const state = { created: false };
-  const wire = api(displayAuthorSite(state));
-  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
-  const baseline = async () =>
-    (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.showOnProfile;
-  const lastBody = () => wire.matching("PATCH", PAGE_BY_ID).at(-1).body;
-  const write = (text) => writeWorkspaceFile(workspace.workspaceDir, "pages/story.md", Buffer.from(text));
-
-  await push();
-  const created = wire.matching("POST", PAGES_COLLECTION)[0].body;
-  assert.equal(created.excludeFromProfile, true);
-  assert.equal("showOnProfile" in created, false, "the workspace's key never reaches the wire");
-  assert.equal(await baseline(), false);
-
-  // An explicit true over an excluded page sends false.
-  await write(profileSource("showOnProfile: true\n"));
-  await push();
-  assert.equal(lastBody().excludeFromProfile, false);
-  assert.equal(await baseline(), true);
-
-  // An absent key leaves the site's setting alone.
-  state.excludeFromProfile = true;
-  await write(profileSource("", "Twice."));
-  await push();
-  assert.equal("excludeFromProfile" in lastBody(), false);
-  assert.equal(state.excludeFromProfile, true);
-});
-
-test("a showOnProfile value that is not true or false is refused before anything is sent", async (site) => {
-  for (const bad of ["yes", "False", "0", '""']) {
-    const workspace = await fixture(site, {
-      ".taproot-site-manifest.json": manifestFixture([]),
-      "pages/story.md": profileSource(`showOnProfile: ${bad}\n`),
-    });
-    const wire = api(displayAuthorSite({ created: false }));
-    const refused = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation)
-      .then(() => undefined, (error) => error);
-    const codes = [refused?.code, ...(refused?.problems ?? []).map((problem) => problem.code)];
-    assert.ok(codes.includes("pages.show_on_profile_invalid"), `${bad}: ${codes.join()}`);
-    assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0, bad);
-  }
-});
-
 test("a bare displayAuthor line is refused, so an unfinished field cannot clear a pen name", async (site) => {
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([]),
-    "pages/story.md": profileSource("displayAuthor:\n"),
+    "pages/story.md": displayAuthorSource("displayAuthor:\n"),
   });
   const wire = api(displayAuthorSite({ created: false }));
   const refused = await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation)
@@ -10213,71 +10173,6 @@ test("a bare displayAuthor line is refused, so an unfinished field cannot clear 
   const codes = [refused?.code, ...(refused?.problems ?? []).map((problem) => problem.code)];
   assert.ok(codes.includes("pages.display_author_invalid"), codes.join());
   assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
-});
-
-test("showOnProfile changed on the site is not overwritten, and pull adopts it", async (site) => {
-  const workspace = await fixture(site, {});
-  const state = { excludeFromProfile: true };
-  const routes = displayAuthorSite(state);
-  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
-  const { file, baseline } = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
-  assert.equal(baseline.showOnProfile, false);
-  assert.equal((await readWorkspaceJson(workspace, file)).showOnProfile, false);
-
-  // Someone turns the profile listing back on in the app, and the author edits the body.
-  state.excludeFromProfile = false;
-  const document_ = await readWorkspaceJson(workspace, file);
-  document_.data.body.content[0].content[0].text = "Twice.";
-  await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(`${JSON.stringify(document_)}\n`));
-  const pushWire = api(routes);
-  await assert.rejects(
-    pagesPush(invoke(workspace, pushWire, { verb: "pages push", content: REAL_CONTENT }).invocation),
-    (error) => error?.code === "pages.push_conflict" && error.alternatives.join() === "false,true",
-  );
-  assert.equal(pushWire.matching("PATCH", PAGE_BY_ID).length, 0);
-  await assert.rejects(pull(invoke(workspace, api(routes), { verb: "pull" }).invocation), {
-    code: "pages.pull_conflict",
-  });
-
-  // Taking the site's version drops the key from the document: a pulled document names it only when false.
-  await rm(workspacePath(workspace, file));
-  await pull(invoke(workspace, api(routes), { verb: "pull" }).invocation);
-  assert.equal("showOnProfile" in await readWorkspaceJson(workspace, file), false);
-  assert.equal((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline.showOnProfile, true);
-  const idle = api(routes);
-  await pagesPush(invoke(workspace, idle, { verb: "pages push", content: REAL_CONTENT }).invocation);
-  assert.equal(idle.matching("PATCH", PAGE_BY_ID).length, 0);
-});
-
-test("pull refreshes an unedited document and keeps a Markdown source when showOnProfile moved", async (site) => {
-  const state = { excludeFromProfile: false };
-  const routes = displayAuthorSite(state);
-  const json = await fixture(site, {});
-  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
-  const { file } = (await readWorkspaceJson(json, ".taproot-site-manifest.json")).pages[0];
-  state.excludeFromProfile = true;
-  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
-  assert.equal((await readWorkspaceJson(json, file)).showOnProfile, false);
-
-  // A baseline written before showOnProfile existed has not seen the value: no conflict.
-  const manifest = await readWorkspaceJson(json, ".taproot-site-manifest.json");
-  delete manifest.pages[0].baseline.showOnProfile;
-  await writeWorkspaceJson(json.workspaceDir, ".taproot-site-manifest.json", manifest);
-  state.excludeFromProfile = false;
-  await pull(invoke(json, api(routes), { verb: "pull" }).invocation);
-  assert.equal("showOnProfile" in await readWorkspaceJson(json, file), false);
-
-  const markdownSite = { created: false };
-  const markdownRoutes = displayAuthorSite(markdownSite);
-  const markdown = await fixture(site, {
-    ".taproot-site-manifest.json": manifestFixture([]),
-    "pages/story.md": profileSource("showOnProfile: false\n"),
-  });
-  await pagesPush(invoke(markdown, api(markdownRoutes), { verb: "pages push", content: REAL_CONTENT }).invocation);
-  markdownSite.excludeFromProfile = false;
-  await assert.rejects(pull(invoke(markdown, api(markdownRoutes), { verb: "pull" }).invocation), {
-    code: "pages.pull_conflict",
-  });
 });
 
 test("a node the API refuses in an album introduction stops the whole push before any send", async (site) => {
@@ -15458,7 +15353,7 @@ test("deploy --staging refuses a candidate Taproot reports media blockers on", a
 
 test("deploy --staging explains a Hosting refusal even when the candidate is ready", async (site) => {
   const workspace = await fixture(site);
-  const serverDetail = "Configure and activate a staging hostname before deploying to staging.";
+  const serverDetail = "Staging is not available here yet.";
   const wire = api(deployRoutes({
     deployReply: jsonResponse({
       code: 3,
@@ -15468,7 +15363,7 @@ test("deploy --staging explains a Hosting refusal even when the candidate is rea
   const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
   await assert.rejects(deploy(invocation), (error) =>
     error.code === "deploy.hosting_unavailable" && error.field === "Hosting"
-    && error.message.startsWith(serverDetail) && /License & domain/u.test(error.message));
+    && error.message.startsWith(serverDetail) && /user-content domain configuration/u.test(error.message));
   assert.equal(wire.matching("POST", DEPLOY).length, 1);
 });
 
@@ -17054,8 +16949,9 @@ test("status reports unavailable staging hosting independently from a ready cand
   assert.deepEqual(result.readiness.blockers, []);
   assert.equal(result.stagingHosting.ready, false);
   assert.equal(result.stagingHosting.hasStagedRelease, false);
-  assert.match(result.stagingHosting.guidance, /License & domain/u);
-  assert.ok(progress.some((line) => /Staging hosting: no ready address/u.test(line)));
+  assert.match(result.stagingHosting.guidance, /^Staging is not available here yet\./u);
+  assert.match(result.stagingHosting.guidance, /user-content domain configuration/u);
+  assert.ok(progress.includes(result.stagingHosting.guidance));
 });
 
 test("status reports the staged release update and omits promotion guidance while waiting", async (site) => {
@@ -22239,6 +22135,88 @@ test("tagged writes report server refusals that occur after preflight", async (c
   }
 });
 
+test("pages push refuses the retired showOnProfile field as an unknown key", async (context) => {
+  const key = "showOnProfile";
+  const body = paragraphDocument("Once.");
+  const articleFile = "pages/story.pm.json";
+  const scenarios = [
+    {
+      name: "article Markdown",
+      file: "pages/story.md",
+      source: displayAuthorSource(`${key}: false\n`),
+      pages: [],
+      code: "pages.front_matter_unknown",
+      field: key,
+    },
+    {
+      name: "article JSON",
+      file: articleFile,
+      source: { template: "article", [key]: false, data: { body } },
+      pages: [{ file: articleFile, path: "blog/story", title: "Story" }],
+      code: "pages.document_shape",
+      field: `${articleFile}:document.${key}`,
+    },
+    {
+      name: "free-form JSON wrapper",
+      file: HOME_ENTRY.file,
+      source: { body, [key]: false },
+      pages: [HOME_ENTRY],
+      code: "pages.document_shape",
+      field: `${HOME_ENTRY.file}:document.${key}`,
+    },
+    {
+      name: "bare free-form JSON",
+      file: HOME_ENTRY.file,
+      source: { ...body, [key]: false },
+      pages: [HOME_ENTRY],
+      code: "pages.document_shape",
+      field: `${HOME_ENTRY.file}:document.${key}`,
+    },
+  ];
+  for (const { name, file, source, pages, code, field } of scenarios) {
+    await context.test(name, async (site) => {
+      const workspace = await fixture(site, {
+        ".taproot-site-manifest.json": manifestFixture(pages),
+        [file]: source,
+      });
+      const wire = api(siteRoutes());
+      const result = await cliRun(workspace, ["pages", "push"], wire);
+      assert.equal(result.exitCode, 1, result.stderr);
+      assert.equal(result.result.error?.code, code, result.stderr);
+      assert.equal(result.result.error.field, field);
+      assert.deepEqual(writes(wire), []);
+    });
+  }
+});
+
+test("the workspace loads a baseline with showOnProfile and keeps the supported fields", async (site) => {
+  const file = "pages/story.md";
+  const baseline = {
+    sourceHash: workspaceContentHash(displayAuthorSource("showOnProfile: false\n")),
+    displayAuthor: "jane-doe",
+  };
+  const manifestFile = ".taproot-site-manifest.json";
+  const workspace = await fixture(site, {
+    [manifestFile]: manifestFixture([{
+      file, pageId: STORY_PAGE_ID, title: "Story", path: "blog/story", baseline: { ...baseline, showOnProfile: false },
+    }]),
+    [file]: displayAuthorSource(""),
+  });
+  const stored = await readWorkspaceJson(workspace, manifestFile);
+  assert.deepEqual(pageSourceRegistry(stored).get(STORY_PAGE_ID).baseline, baseline);
+});
+
+test("pages push still accepts a free-form JSON body wrapper with an explicit template", async (site) => {
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ ...HOME_ENTRY, workspaceMode: "editable" }]),
+    [HOME_ENTRY.file]: { template: "free-form", body: paragraphDocument("Welcome home.") },
+  });
+  const wire = api(siteRoutes());
+  const result = await cliRun(workspace, ["pages", "push", "--dry-run"], wire);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(writes(wire), []);
+});
+
 test("a free-form JSON body wrapper cannot silently drop tags", async (site) => {
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([{ ...HOME_ENTRY, workspaceMode: "editable" }]),
@@ -22253,7 +22231,7 @@ test("a free-form JSON body wrapper cannot silently drop tags", async (site) => 
 
 // A dropped displayAuthor would publish the page under the member's own byline, and a dropped
 // structuredDataPerson would still publish its Person (TR01402, TR01465).
-for (const [key, value] of [["displayAuthor", "jane-doe"], ["showOnProfile", false], ["structuredDataPerson", false]]) {
+for (const [key, value] of [["displayAuthor", "jane-doe"], ["structuredDataPerson", false]]) {
   test(`a free-form JSON body wrapper cannot silently drop ${key}`, async (site) => {
     const workspace = await fixture(site, {
       ".taproot-site-manifest.json": manifestFixture([{ ...HOME_ENTRY, workspaceMode: "editable" }]),
@@ -26864,7 +26842,7 @@ test("pages push reports the missing-reviewer warning for a place review it send
   }
 });
 
-test("a typed page's Person setting is pulled from the site and its stale value is refused like showOnProfile", async (site) => {
+test("a typed page's Person setting is pulled from the site and push refuses a stale value", async (site) => {
   const workspace = await fixture(site, {});
   const state = { omitStructuredDataPerson: true };
   const routes = displayAuthorSite(state);
@@ -27504,18 +27482,17 @@ test("authors list stays under the result bound with every author's profile link
 // The local certificate warning on status and deploy --staging (TR01477)
 // ---------------------------------------------------------------------------
 
-// A customer-owned staging host on the local stack has a certificate only after setup-staging-host.sh runs. Each
-// test runs a real handshake against a loopback server, so the warning rests on what TLS reports, not on a fake.
-const CUSTOM_STAGING_HOST = "review.example-site.test";
+// A real loopback handshake checks whether the wildcard certificate covers the site ID host.
+const LOCAL_STAGING_HOST = `${SITE_ID}.ontaproot.test`;
 const LOCAL_CERTIFICATE_WARNING_CODE = "status.local_certificate_host";
 const PRODUCTION_API_BASE_URL = "https://app.taproot.io/api";
 
 let certificateFixtures;
 function certificates() {
-  // The stack's own certificate names its own hosts only; the covered one names the customer host as setup would.
+  // The current setup adds the user-content wildcard to the development certificate.
   certificateFixtures ??= createCertificates({
     stackOnly: ["app.taproot.test", "authoring-preview.taproot.test"],
-    covered: [CUSTOM_STAGING_HOST],
+    covered: ["*.ontaproot.test"],
   });
   return certificateFixtures;
 }
@@ -27526,7 +27503,7 @@ async function certificateServer(testContext, label) {
   return server;
 }
 
-function stagingStatusRoute(stagingUrl = `https://${CUSTOM_STAGING_HOST}/`) {
+function stagingStatusRoute(stagingUrl = `https://${LOCAL_STAGING_HOST}/`) {
   return { method: "GET", pattern: STAGING_PREVIEW_STATUS, reply: { siteId: SITE_ID, ready: true, stagingUrl } };
 }
 
@@ -27554,7 +27531,7 @@ async function useProductionApi(workspace) {
 }
 
 function certificateWarningLines(progress) {
-  return progress.filter((line) => line.startsWith("Warning: ") && line.includes(CUSTOM_STAGING_HOST));
+  return progress.filter((line) => line.startsWith("Warning: ") && line.includes(LOCAL_STAGING_HOST));
 }
 
 test("status names a staging host the local certificate does not cover, once, with the command that fixes it", async (site) => {
@@ -27567,16 +27544,18 @@ test("status names a staging host the local certificate does not cover, once, wi
   const result = await status(invocation);
 
   assert.equal(result.stagingHosting.ready, true);
-  assert.equal(result.stagingHosting.url, `https://${CUSTOM_STAGING_HOST}/`);
+  assert.equal(result.stagingHosting.url, `https://${LOCAL_STAGING_HOST}/`);
   assert.equal(result.warnings.length, 1);
   const [warning] = result.warnings;
   assert.equal(warning.code, LOCAL_CERTIFICATE_WARNING_CODE);
-  assert.equal(warning.host, CUSTOM_STAGING_HOST);
-  assert.equal(warning.command, `devenv/setup-staging-host.sh ${CUSTOM_STAGING_HOST} ${SITE_ID}`);
+  assert.equal(warning.host, LOCAL_STAGING_HOST);
+  assert.equal(warning.command, "devenv/setup-ssl.sh");
   assert.ok(warning.message.includes(warning.command));
+  assert.match(warning.message, /pass any extra local site domains again/iu);
+  assert.match(warning.message, /if Tilt is running, follow the Traefik restart instruction/iu);
   assert.equal(certificateWarningLines(progress).length, 1);
   // One handshake, to the staging host as the server name and the default TLS port, and nothing else.
-  assert.deepEqual(connectTls.calls, [{ host: CUSTOM_STAGING_HOST, port: 443, servername: CUSTOM_STAGING_HOST }]);
+  assert.deepEqual(connectTls.calls, [{ host: LOCAL_STAGING_HOST, port: 443, servername: LOCAL_STAGING_HOST }]);
 });
 
 test("status stays silent when the certificate covers the staging host, and the probe sends nothing", async (site) => {
@@ -27615,8 +27594,9 @@ for (const [name, routeOptions] of [
     assert.equal(result.deployment.status, "DEPLOYMENT_STATUS_COMPLETED");
     assert.equal(result.warnings.length, 1);
     assert.equal(result.warnings[0].code, LOCAL_CERTIFICATE_WARNING_CODE);
-    assert.equal(result.warnings[0].host, CUSTOM_STAGING_HOST);
-    assert.equal(result.warnings[0].command, `devenv/setup-staging-host.sh ${CUSTOM_STAGING_HOST} ${SITE_ID}`);
+    assert.equal(result.warnings[0].host, LOCAL_STAGING_HOST);
+    assert.equal(result.warnings[0].command, "devenv/setup-ssl.sh");
+    assert.match(result.warnings[0].message, /if Tilt is running, follow the Traefik restart instruction/iu);
     assert.equal(certificateWarningLines(progress).length, 1);
     assert.equal(connectTls.calls.length, 1);
     if (routeOptions.stagingProbeError !== undefined) assert.equal(result.routeCheck, "unresolved");
@@ -27681,8 +27661,7 @@ test("the local-certificate probe says nothing unless the handshake reports a ho
   const refusedPort = await closedPort();
   const probe = (connect, extra = {}) => localCertificateWarning({
     apiBaseUrl: API_BASE_URL,
-    siteId: SITE_ID,
-    stagingUrl: `https://${CUSTOM_STAGING_HOST}/`,
+    stagingUrl: `https://${LOCAL_STAGING_HOST}/`,
     connect,
     ...extra,
   });

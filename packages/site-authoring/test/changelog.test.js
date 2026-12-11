@@ -174,7 +174,7 @@ test("changelog --since 0.58.0 holds the whole record of the 0.58.0 trial's foll
   const { exitCode, result } = await run(["changelog", "--since", "0.58.0"]);
   assert.equal(exitCode, 0);
   assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0", "0.59.0"]);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0", "0.59.0"]);
   const entry = result.entries.find((candidate) => candidate.version === "0.59.0");
   // Every topic a change touched is listed, so a bare changelog is enough to find the help.
   assert.deepEqual(new Set(entry.help), new Set(["theme", "footer", "delivery", "page", "component", "import"]));
@@ -196,7 +196,7 @@ test("changelog --since 0.59.0 is enough to find the emptied folder index fix (T
   const { exitCode, result } = await run(["changelog", "--since", "0.59.0"]);
   assert.equal(exitCode, 0);
   assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
   const entry = result.entries.find((candidate) => candidate.version === "0.60.0");
   assert.deepEqual(new Set(entry.help), new Set(["pages", "page"]));
   const text = entry.behavior.join("\n");

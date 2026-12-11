@@ -482,7 +482,7 @@ function assertExampleContrast(theme, scheme) {
 }
 
 const HEADING_AND_QUOTE_COLORS = Object.freeze([
-  "Per-level colors apply to native h1–h4 under esp-root, including prose, folder, archive, not-found, docs, and profile headings. The published page title uses the h1 color and the recipe card title uses the h2 color. Ingredients and group headings use their own rendered levels.",
+  "Per-level colors apply to native h1–h4 under esp-root, including prose, folder, archive, not-found, and Docs headings. The published page title uses the h1 color and the recipe card title uses the h2 color. Ingredients and group headings use their own rendered levels.",
   "Light-DOM component headings can inherit those colors, such as a slotted product-grid title. Component shadow headings and locally styled chrome headings keep the semantic headings color. This is guidance about the per-level heading tokens: --esp-footer-heading-color sets the footer heading ink.",
   "The editor and app draft preview color an authored h3 as h3. If publishing normalizes it to h2, the published page uses the h2 color.",
   "Set --esp-blockquote-bar-color for the quote bar and --esp-blockquote-glyph-color for the glyph. The glyph follows the bar when unset. --esp-blockquote-font-family sets the font of the quote's own paragraphs and lists. The quote fill defaults to layer 1, and --esp-blockquote-surface (layer1, layer2 or background) sets it.",
@@ -783,12 +783,12 @@ export function getAppearanceReference() {
       "Use site-owned image ids retained from pull or returned by media upload. URLs are server projections, never authored inputs.",
     logoContract:
       "Set lightLogoId and darkLogoId for expanded art. Fixed headers above 1.0 can use lightCompactLogoId and darkCompactLogoId when a regular logo resolves. Pending or failed compact art keeps the regular logo, and inactive choices are retained. " +
-      "For each slot, upload the highest-resolution file you have and assign it. Use PNG or WebP with genuine alpha and trim its padding. Taproot makes WebP sizes from one ID. An @2x suffix is a filename, and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text. Profiles fall back to Taproot for light and to light for dark. Check both schemes.",
+      "For each slot, upload the highest-resolution file you have and assign it. Use PNG or WebP with genuine alpha and trim its padding. Taproot makes WebP sizes from one ID. An @2x suffix is a filename, and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text. Check both schemes.",
     faviconContract:
       "Set brand.faviconId to an uploaded square icon and run theme push. faviconUrl is read-only. Check the icon at 16 and 32 pixels in light and dark tabs.",
     logoContrastContract:
       "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo). The header and footer choose independently. Deleting the key resets it on theme push. Footer overrides and scale still apply. "
-      + "validate flags brand.logo_on_surface as a layer2 brightness heuristic. Footer background art and unknown offline profile fallbacks are unchecked. "
+      + "validate flags brand.logo_on_surface as a layer2 brightness heuristic. Footer background art is unchecked. "
       + "Evaluate lightLogoId against the rendered light-scheme header and darkLogoId against the rendered dark-scheme header at desktop and compact/mobile widths. "
       + "Transparent pixels provide no contrast. Inspect the visible mark and supply scheme-specific logo assets if one mark lacks contrast in either scheme.",
     chromeContrastContract:
@@ -1263,7 +1263,7 @@ export function getFooterReference() {
       + "Supported whitespace, hyphen and zero-width break opportunities are estimated; contextual shaping is bounded, "
       + "and Han, Kana or Thai fragments are skipped. When local upload dimensions are unavailable the CLI assumes a maximum "
       + "4:1 logo ratio, so it can over-report brand words beside a narrow logo. Known dimensions follow the footer's own forced artwork. Warnings never refuse a save. "
-      + "The deployment check covers standard and profile sites; managed Docs sites use validate and the Footer tab.",
+      + "The deployment check covers Standard sites; managed Docs sites use validate and the Footer tab.",
     readOnlyProjections: FOOTER_READ_ONLY_FIELDS,
     concurrency:
       `pull computes expectedDraftHash for the connected API. With ${FOOTER_DRAFT_VERSION} it covers asideCtaStyle, brandHoverGrow, `

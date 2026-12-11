@@ -82,6 +82,7 @@ import {
   posterlessVideoEmbeds,
   freeFormPersonFromFields,
   requireDisplayAuthor,
+  requireKeys,
   requireStructuredDataPerson,
   FRONT_MATTER_KEYS,
   PAGE_TEMPLATES,
@@ -92,7 +93,6 @@ import {
   isLegalTemplateType,
   sentDisplayAuthor,
   sentDisplayDate,
-  sentShowOnProfile,
   sentStructuredDataPerson,
   TEMPLATE_FREE_FORM,
   TEMPLATE_GENERATED,
@@ -328,13 +328,12 @@ export function parseFrontMatter(source, file) {
       ));
       continue;
     }
-    // A bare `displayAuthor:` reads as empty, and empty clears the pen name. Only a quoted empty value may
-    // do that, so an unfinished line cannot put the member's own byline back on the page (TR01402).
+    // Require an explicit empty value so an unfinished line cannot reset the saved byline (TR01402).
     if (key === "displayAuthor" && rawValue.trim() === "") {
       record(documentError(
         "pages.display_author_invalid",
-        `'${file}' declares displayAuthor with no value. Write displayAuthor: "" to clear the display author, `
-          + "or a site author's handle.",
+        `'${file}' declares displayAuthor with no value. Use a site author's handle or write displayAuthor: "" `
+          + "to use the owner's default when the owner is a current site member, or to clear the display-author selection otherwise.",
         key,
       ));
       continue;
@@ -450,8 +449,16 @@ export async function readSharedThemeContexts(workspaceDir, siteId) {
 
 function unwrapProseMirrorDocument(parsed, file) {
   if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-    if (parsed.type === "doc") return parsed;
-    if (parsed.body !== null && typeof parsed.body === "object" && parsed.body?.type === "doc") return parsed.body;
+    const nodeFields = ["type", "attrs", "content", "marks", "text"];
+    if (parsed.type === "doc") {
+      const fields = parsed.template === TEMPLATE_FREE_FORM ? ["template", ...nodeFields] : nodeFields;
+      return requireKeys(parsed, fields, file, "document");
+    }
+    if (parsed.body?.type === "doc") {
+      const fields = parsed.template === TEMPLATE_FREE_FORM ? ["template", "body"] : ["body"];
+      requireKeys(parsed, fields, file, "document");
+      return requireKeys(parsed.body, nodeFields, file, "document.body");
+    }
   }
   throw documentError(
     "pages.document_shape",
@@ -783,8 +790,8 @@ export function requireReconciledRevision({ file, pagePath, target, entry, obser
 }
 
 /**
- * The same guard for a page's display date, display author, showOnProfile and
- * Person setting, which the revision does not cover. It refuses only when this
+ * The same guard for a page's display date, display author and Person setting,
+ * which the revision does not cover. It refuses only when this
  * push would change a value that moved on the site since the workspace last saw
  * it: an unset value is left alone by the update, and a pull that showed the
  * operator a conflict has already handed them the site's version. `key` names
@@ -956,15 +963,14 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
     throw documentError("pages.tags_unsupported", `'${file}' declares tags, which the free-form template does not accept.`, "tags");
   }
   // Dropping one of these silently would publish the page under the member's own byline, or still publish its
-  // Person (TR01402, TR01403, TR01465). The two person keys have a home: the manifest entry.
-  for (const key of ["displayAuthor", "showOnProfile", "structuredDataPerson"]) {
+  // Person (TR01402, TR01465). The two person keys belong in the manifest entry.
+  for (const key of ["displayAuthor", "structuredDataPerson"]) {
     if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, key)) {
-      const home = key === "displayAuthor" || key === "structuredDataPerson"
-        ? ` Set it with 'pages meta set <path> ${key === "displayAuthor" ? "--display-author" : "--structured-data-person"}'.`
-        : "";
+      const flag = key === "displayAuthor" ? "--display-author" : "--structured-data-person";
       throw documentError(
         "pages.document_shape",
-        `'${file}' declares ${key}, which the free-form template does not accept in its document.${home}`,
+        `'${file}' declares ${key}, which the free-form template does not accept in its document.`
+          + ` Set it with 'pages meta set <path> ${flag}'.`,
         key,
       );
     }
@@ -1336,7 +1342,7 @@ async function resolvePageAuthor({ file, pagePath, declared, recorded, markdown,
  * `resolvePageAuthor` checks a new author: `authors.json` first, then, online,
  * the site's own list once, refusing only a handle the site really lacks. An
  * offline run cannot ask, so it flags the handle as unverified. The empty value
- * clears the display author and a value the site already holds needs no check.
+ * requests the default and a value the site already holds needs no check.
  */
 async function checkDisplayAuthor({ file, declared, held, knownAuthors, refreshAuthors }) {
   if (declared === undefined || declared === "" || declared === held) return {};
@@ -1749,9 +1755,6 @@ export async function planPages({
             requireReconciledPageValue("displayAuthor", "display author", {
               ...guard, sent: declaredPerson.displayAuthor, observed, strictObserved: freeFormPage,
             });
-            requireReconciledPageValue("showOnProfile", "showOnProfile setting", {
-              ...guard, sent: freeFormPage ? undefined : document_.showOnProfile, observed,
-            });
             requireReconciledPageValue("structuredDataPerson", "structuredDataPerson setting", {
               ...guard, sent: declaredPerson.structuredDataPerson, observed, strictObserved: true,
             });
@@ -1867,8 +1870,8 @@ export async function planPages({
           file,
         );
       }
-      // The byline the page will have after this push (TR01402): the declared
-      // display author, none after an explicit clear, else the site's value.
+      // Use the declared or saved display author for the missing-reviewer check (TR01402).
+      // An explicit empty value leaves the default to the site.
       const declaredDisplayAuthor = declaredPerson.displayAuthor;
       const siteDisplayAuthor = (online && target !== undefined ? target.displayAuthor : baseline?.displayAuthor) ?? "";
       const reviewAuthorMissing = documentTemplate(document_) === TEMPLATE_PLACE_REVIEW
@@ -2490,8 +2493,6 @@ export async function pagesPush(invocation) {
             // Recorded from the handle the write's answer returns, so a second
             // push with no pull between compares with what the site holds now.
             ...(sentDisplayAuthor(page.templateType) ? { displayAuthor: summary.displayAuthor } : {}),
-            // The value the write's answer returns, in the workspace's sense (TR01403).
-            ...(sentShowOnProfile(page.templateType) ? { showOnProfile: summary.showOnProfile } : {}),
             // The setting the answer reports, or the one already recorded when an older replica says nothing (TR01465).
             ...(sentStructuredDataPerson(page.templateType) && baselineStructuredDataPerson !== undefined
               ? { structuredDataPerson: baselineStructuredDataPerson }

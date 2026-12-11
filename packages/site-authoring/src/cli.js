@@ -85,6 +85,7 @@ import {
   normalizePreviewRecovery,
   SiteAuthoringError,
 } from "./errors.js";
+import { LOCAL_CERTIFICATE_RECOVERY } from "./local-certificate.js";
 import { failureResult, humanFailure, serializeResult, writeGithubActionsOutput } from "./output.js";
 import { createProgressReporter } from "./progress.js";
 import {
@@ -395,8 +396,9 @@ const VERBS = Object.freeze([
       + "--display-author, --structured-data-person, --card-context, or any of "
       + "them, in the workspace's record of that page. A .pm.json page keeps its title, description and author "
       + "there, so this is the supported way to change them; a Markdown page keeps them in its front matter, which "
-      + "is edited instead. A free-form page may also name a --display-author (a site author's handle; '' clears "
-      + "it): the page shows no byline, but that person becomes its author in its structured data. "
+      + "is edited instead. A free-form page shows no byline. --display-author chooses its author in structured data. "
+      + "An empty value uses the owner's site author when the owner is a current site member. Otherwise it clears the display-author selection. "
+      + "Credit from author: <handle> still supplies the author when there is no displayAuthor. "
       + "--structured-data-person false leaves the Person out of that structured data and true restores it; both "
       + "options are refused on any other page (pages.meta_free_form_only). --author names a site author by handle or a member by email address (see 'authors "
       + "list'); it only fills a page that has no author, and a page that already has a different one is refused "
@@ -445,10 +447,10 @@ const VERBS = Object.freeze([
     // list and the creation on the permission that creates pages (TR01196).
     capabilities: [CAPABILITY_CONTENT],
     tokens: ["authors", "list"],
-    summary: "List the site authors and the members a page can be credited to; refreshes authors.json.",
-    note: "A page's author is a site author without a Taproot account (named by handle, such as jane-doe) or a site "
-      + "member who can create pages (named by email address). Pages are authorless unless a source names one, and "
-      + "an author already on a page is never replaced. The result lists authors { handle, displayName, hasEmail } "
+    summary: "List site authors, including those linked to members, and members who can create pages. Refreshes authors.json.",
+    note: "Use a site author's handle, such as jane-doe, or an eligible member's email to credit a page. A member "
+      + "named by email becomes the page owner and their site author supplies its default byline. "
+      + "The result lists authors { handle, displayName, hasEmail } "
       + "and members { email, displayName }, and rewrites authors.json, which the offline checks ('validate', "
       + "'pages meta set') read to warn about a name it lacks. authors.json holds members' email addresses: keep it "
       + "out of a public repository. "
@@ -461,7 +463,7 @@ const VERBS = Object.freeze([
     tokens: ["authors", "add"],
     positionals: "authorHandle",
     authorOptions: true,
-    summary: "Create a site author, someone a page can be credited to who has no Taproot account.",
+    summary: "Create an added site author, such as a pen name or someone you want to credit.",
     note: "Give the handle (lowercase letters, digits and single hyphens, at most 64 characters; it never changes) "
       + "and --name, the name readers see on the byline. --email is optional: it is kept private, never published, "
       + "and lets the person be linked to a Taproot account later. --link-page <site path or resourceId> or "
@@ -480,8 +482,8 @@ const VERBS = Object.freeze([
       + "existing: true. A link, image or --same-as list is compared only when its option was passed, so repeating "
       + "a command after someone added a link still succeeds; a passed value that differs is refused with "
       + "authors.handle_taken and points at 'authors set'. Against a Taproot whose sign-in exchange reports it has "
-      + "not rolled out profile links, --same-as is refused before anything is sent (cli.taproot_outdated). Site "
-      + "authors have no Taproot account or follow button. authors.json is updated with the new author.",
+      + "not rolled out profile links, --same-as is refused before anything is sent (cli.taproot_outdated). "
+      + "authors.json is updated with the author.",
   },
   {
     name: VERB_AUTHORS_SET,
@@ -553,7 +555,7 @@ const VERBS = Object.freeze([
       + "Repeating the author a page already has sends no author update. "
       + "A page is created without an author unless its source names one ('author:' in the front matter, or 'pages "
       + "meta set --author'); the pages created that way are listed in pages.authorless with how to credit them, except one whose "
-      + "typed source names a displayAuthor (a site author's handle the byline shows instead of the member). "
+      + "source names a displayAuthor (the site author's handle). "
       + "The homepage is recorded with an empty path, so address it as '/'. "
       + "A selected path resolves to its one authoritative source from metadata alone, and that page is then validated "
       + "exactly as a whole push would validate it — site binding, manifest integrity, live create-or-update "
@@ -809,7 +811,7 @@ const VERBS = Object.freeze([
       + "version moved since the last pull is refused (forms.concurrent_modification), and a form the site has "
       + "that this workspace never pulled is refused (forms.pull_required). Editing a definition appends a version; "
       + "a page keeps the version it was published with until the next deploy. An after_submit page_path is looked "
-      + "up on the site, and a path that names no page is refused (forms.page_not_found), as is a generated, 404, legal, profile or integration page (forms.page_not_allowed). Name form keys to narrow "
+      + "up on the site, and a path that names no page is refused (forms.page_not_found), as is a generated, 404, legal or integration page (forms.page_not_allowed). Name form keys to narrow "
       + "the push. See 'taproot-site help forms'.",
   },
   {
@@ -1045,15 +1047,15 @@ const VERBS = Object.freeze([
     summary: "Deploy a candidate, reset staging, or promote a reviewed stage.",
     target: true,
     handoffOptions: true,
-    note: "If deploy.hosting_unavailable names Hosting, check stagingHosting in status. Activate the staging "
-      + "hostname in Settings > License & domain. For a missing Taproot-provided address on a local stack, "
+    note: "For staging availability, check stagingHosting in status. If the address is missing on a local stack, "
       + "check its user-content domain configuration. deploy --staging does not report a review URL, because the URL is a live single-use credential and this "
       + "JSON is often saved to logs. Run 'staging review' to mint one, or pass --handoff to get a fresh "
       + "single-use one in stagingPreview.url (on a managed Docs site too, where it stages settings only): open it "
       + "once, then switch the site's theme toggle to review both schemes before deploy --production. Without "
       + "--handoff, stagingPreview.reason is staging.handoff_not_requested and stagingPreview.recovery names the "
-      + "command. On a local stack, deploy --staging reports the same status.local_certificate_host warning in warnings "
-      + "before you open a review link. If a requested handoff could not be minted, stagingPreview.reason names why and "
+      + "command. On a local stack, the status.local_certificate_host warning means the development certificate is "
+      + `missing the staging host. ${LOCAL_CERTIFICATE_RECOVERY} `
+      + "If a requested handoff could not be minted, stagingPreview.reason names why and "
       + "stagingPreview.recovery the next step; 'staging review' mints another. On a Standard site the result also "
       + "carries the automatic redirect check: routeCheck and redirects (see 'help redirects'). The edge can keep "
       + `serving the previous release for up to ${LIMITS.stagingPropagationCeilingSeconds} seconds after a deployment completes, so a Standard site's `
@@ -1173,14 +1175,13 @@ const VERBS = Object.freeze([
     tokens: ["status"],
     summary:
       "Report the platform authoring switch, CLI release, deployments, readiness, image processing, and site health.",
-    note: "stagingHosting reports staging host setup separately from candidate readiness; stagingHosting.url is the "
-      + "staging host. On the local stack the default has the form <siteId>.ontaproot.test, not the site's own .test "
-      + "name (the stack also accepts configured staging domains). Status needs Deployments permission: a Content-only "
-      + "author reads the host from the stagingHost field that preview page returns. If the host is missing, "
-      + "check the site's License & domain settings and local staging host configuration. On a local stack, warnings "
-      + "carries status.local_certificate_host when the development certificate does not cover a ready .test staging "
-      + "host, with the setup-staging-host.sh command to run from the Taproot checkout; no other certificate problem is reported. "
-      + "readiness shows candidate changes and any staged release update. Compare stagingHosting.currentAcknowledgedStagingDeploymentId "
+    note: "stagingHosting reports the private staging address and acknowledged release separately from candidate readiness. "
+      + "stagingHosting.url uses <siteId>.ontaproot.io in production and <siteId>.ontaproot.test locally. Status needs "
+      + "Deployments permission. A Content-only author can read the host from the stagingHost field in preview page. "
+      + "If the address is missing on a local stack, check its user-content domain configuration. "
+      + "On a local stack, warnings includes status.local_certificate_host when the development certificate is missing "
+      + `the staging host. ${LOCAL_CERTIFICATE_RECOVERY} `
+      + "The readiness field shows candidate changes and any staged release update. Compare stagingHosting.currentAcknowledgedStagingDeploymentId "
       + "with deployment.id from deploy --staging. stagingHosting.currentAcknowledgedStagingAt gives the acknowledgement "
       + "time when available, and stagingHosting.stagingPointerPending marks a release still awaiting acknowledgement. "
       + "Use the deploy result's stagingServed to verify edge delivery. Review the current acknowledged stage before using "
@@ -1406,7 +1407,7 @@ function verbHelp(verb) {
     ? `\n  --title <text>       The page's title.
   --description <text> The page's description for search results and link previews; '' clears it.
   --author <ref>       Credit a page that has no author: a site author's handle or a member's email address.
-  --display-author <handle>  Free-form pages only: name a site author in the page's structured data (no byline is shown); '' clears it.
+  --display-author <handle>  Free-form pages only. Choose a site author for structured data. Use '' for the current site member owner's author, or to clear the display-author selection if there is no current member owner.
   --structured-data-person <true|false>  Free-form pages only: false leaves the page's author out of its structured data.
   --card-context <name>  Folder pages only: the theme context whose colors the cards of this folder's pages use; '' inherits.`
     : "";
@@ -2397,7 +2398,7 @@ function parseArguments(arguments_) {
       if (metaDisplayAuthor !== undefined) {
         throw usageError("cli.duplicate_option", "--display-author may be supplied only once.");
       }
-      // An empty value clears the display author the page declares (TR01465).
+      // An empty value requests the default display author (TR01490).
       metaDisplayAuthor = parseAuthorOption(rest, index, argument, { allowEmpty: true });
       index += 1;
       continue;

@@ -5,6 +5,7 @@ import {
   DEPLOYMENT_REQUEST_OUTCOME_COALESCED,
   DEPLOYMENT_REQUEST_OUTCOME_UNCHANGED,
   DEPLOYMENT_STATUS_COMPLETED,
+  STAGING_HOSTING_UNAVAILABLE,
   deploySite,
   describePageEstimate,
   getDeploySelection,
@@ -212,8 +213,7 @@ function presentationHandoffUnavailable(error) {
     if (refusal === REFUSAL_UNCLASSIFIED && error.hasField("Host")) {
       return {
         reason: "staging.host_unavailable",
-        recovery: "The site has no acknowledged staging host yet. Wait for the staging hostname to become ready "
-          + "(check 'taproot-site status'), then run 'taproot-site staging review' to mint a review handoff.",
+        recovery: `${STAGING_HOSTING_UNAVAILABLE} When staging is available, run 'taproot-site staging review' to mint a handoff.`,
       };
     }
   }

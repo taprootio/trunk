@@ -989,7 +989,7 @@ test("deploy reset is a separate target with no promotion or preview override", 
   assert.match(stdout.read(), /resetStatus is unchanged/u);
 });
 
-test("deploy and status help explain recovery using the reviewed staging deployment ID", async () => {
+test("deploy and status help explain staging retry and local TLS recovery", async () => {
   for (const [verb, patterns] of [
     ["deploy", [/--staging-deployment-id <id>/u, /deploy\.stage_again/u, /deploy\.stage_updating/u]],
     ["status", [/current acknowledged stage/u, /stagingHosting\.productionRetryCommand/u]],
@@ -998,6 +998,8 @@ test("deploy and status help explain recovery using the reviewed staging deploym
     assert.equal(await runCli({ arguments_: [verb, "--help"], environment: {}, stdout, stderr: sink() }), 0);
     const text = stdout.read();
     for (const pattern of patterns) assert.match(text, pattern);
+    assert.match(text, /devenv\/setup-ssl\.sh/u);
+    assert.match(text, /if Tilt is running, follow the Traefik restart instruction/iu);
   }
 });
 
@@ -1033,7 +1035,7 @@ test("help states the facts that were trimmed for size, each in its own topic (T
   const flat = (text) => text.replace(/\s+/gu, " ");
   assert.match(flat(await output("pull", "--help")), /you can ignore that folder in version control/u);
   assert.match(flat(await output("pull", "--help")), /never saved \(no pageId\).+keptPendingPages/u);
-  assert.match(flat(await output("authors", "add", "--help")), /Site authors have no Taproot account or follow button/u);
+  assert.match(flat(await output("authors", "add", "--help")), /Create an added site author, such as a pen name/u);
   assert.match(flat(await output("pages", "push", "--help")), /Repeating the author a page already has sends no author update/u);
   assert.match(flat(await output("help", "page", "place-review")), /category override affects the release alone/u);
   // The Person setting and what it does to a place review are part of the page help (TR01465).
@@ -1236,8 +1238,9 @@ test("preview help says previews coexist in one browser, handoffs are single-use
   }
   const help = await output("help", "preview");
   assert.ok(help.includes("reopening a link that was already opened returns 404"));
-  // F13: the host comes from the preview result, and the local default is not the site's own .test name.
+  // Status and preview help both explain the site ID staging addresses.
   for (const text of [help, await output("status", "--help")]) {
+    assert.ok(text.includes("<siteId>.ontaproot.io"), text);
     assert.ok(text.includes("<siteId>.ontaproot.test"), text);
     assert.ok(text.includes("stagingHost"), text);
   }
@@ -1946,8 +1949,11 @@ test("the authors help and the free-form page help describe the profile links an
     assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
     return stdout.read().replace(/\s+/gu, " ");
   };
+  const listHelp = await output("authors", "list", "--help");
   const setHelp = await output("authors", "set", "--help");
   const addHelp = await output("authors", "add", "--help");
+  assert.match(listHelp, /site authors, including those linked to members/u);
+  assert.match(addHelp, /Create an added site author/u);
   for (const text of [setHelp, addHelp]) {
     assert.match(text, /--same-as <url>/u);
     assert.match(text, /authors\.same_as_invalid/u);
@@ -1959,6 +1965,7 @@ test("the authors help and the free-form page help describe the profile links an
   const metaHelp = await output("pages", "meta", "set", "--help");
   assert.match(metaHelp, /pages\.meta_free_form_only/u);
   assert.match(metaHelp, /shows no byline/u);
+  assert.match(metaHelp, /uses the owner's site author when the owner is a current site member/u);
   const freeForm = await output("help", "page", "free-form");
   assert.match(freeForm, /displayAuthor/u);
   assert.match(freeForm, /structuredDataPerson/u);
@@ -1966,4 +1973,5 @@ test("the authors help and the free-form page help describe the profile links an
   assert.match(workspace.formats.find((format) => format.extension === ".pm.json").metadataSource, /--display-author\/--structured-data-person/u);
   assert.match(workspace.sourceRule.authorship, /--same-as/u);
   assert.match(workspace.sourceRule.authorship, /cli\.taproot_outdated/u);
+  assert.match(workspace.sourceRule.authorship, /pull records the saved handle/u);
 });

@@ -9,7 +9,7 @@ import {
   IMAGE_PROCESSING_STATE_FAILED,
   listDeployments,
   listSiteImages,
-  STAGING_HOSTING_SETUP_GUIDANCE,
+  STAGING_HOSTING_UNAVAILABLE,
   withRefusalGuidance,
 } from "../api.js";
 import { SiteAuthoringError } from "../errors.js";
@@ -202,11 +202,11 @@ async function reportStagingHosting({ client, siteId, apiBaseUrl, connectTls }, 
   }
   const releaseStatus = reportAcknowledgedStage(hosting, stagedReleaseUpdateState, onProgress);
   if (!hosting.ready) {
-    onProgress(`Staging hosting: no ready address. ${STAGING_HOSTING_SETUP_GUIDANCE}`);
-    return { stagingHosting: { ready: false, guidance: STAGING_HOSTING_SETUP_GUIDANCE, ...releaseStatus }, warnings: [] };
+    onProgress(STAGING_HOSTING_UNAVAILABLE);
+    return { stagingHosting: { ready: false, guidance: STAGING_HOSTING_UNAVAILABLE, ...releaseStatus }, warnings: [] };
   }
   onProgress(`Staging hosting: ${hosting.stagingUrl}`);
-  const warning = await localCertificateWarning({ apiBaseUrl, siteId, stagingUrl: hosting.stagingUrl, connect: connectTls });
+  const warning = await localCertificateWarning({ apiBaseUrl, stagingUrl: hosting.stagingUrl, connect: connectTls });
   if (warning !== undefined) onProgress(`Warning: ${warning.message}`);
   return {
     stagingHosting: { ready: true, url: hosting.stagingUrl, ...releaseStatus },

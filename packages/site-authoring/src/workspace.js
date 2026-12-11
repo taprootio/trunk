@@ -265,7 +265,6 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     // the revision, so the record has to name it to say what was seen.
     displayDate: normalizeBaselineDisplayDate(parsed.displayDate),
     displayAuthor: normalizeBaselineDisplayAuthor(parsed.displayAuthor),
-    showOnProfile: normalizeBaselineBoolean(parsed.showOnProfile),
     structuredDataPerson: normalizeBaselineBoolean(parsed.structuredDataPerson),
     ...(typeof parsed.articleEnd === "boolean" ? { articleEnd: parsed.articleEnd } : {}),
     ...(parsed.formPresentationHash === null ||
@@ -546,7 +545,6 @@ export function pageSourceRegistry(manifest) {
     const revision = normalizePageBodyRevision(declared?.revision);
     const displayDate = normalizeBaselineDisplayDate(declared?.displayDate);
     const displayAuthor = normalizeBaselineDisplayAuthor(declared?.displayAuthor);
-    const showOnProfile = normalizeBaselineBoolean(declared?.showOnProfile);
     const structuredDataPerson = normalizeBaselineBoolean(declared?.structuredDataPerson);
     const articleEnd = normalizeBaselineBoolean(declared?.articleEnd);
     const formPresentationHash = normalizeBaselineHash(declared?.formPresentationHash);
@@ -554,7 +552,7 @@ export function pageSourceRegistry(manifest) {
     const tagBaseline = normalizeAuthoredTagBaseline(declared);
     const baseline =
       remoteHash === undefined && sourceHash === undefined && revision === undefined && displayDate === undefined
-        && displayAuthor === undefined && showOnProfile === undefined && structuredDataPerson === undefined
+        && displayAuthor === undefined && structuredDataPerson === undefined
         && articleEnd === undefined
         && sourceBodyHash === undefined && contentKey === undefined && author === undefined && tagBaseline === undefined
         && formPresentationHash === undefined
@@ -567,7 +565,6 @@ export function pageSourceRegistry(manifest) {
           ...(revision === undefined ? {} : { revision }),
           ...(displayDate === undefined ? {} : { displayDate }),
           ...(displayAuthor === undefined ? {} : { displayAuthor }),
-          ...(showOnProfile === undefined ? {} : { showOnProfile }),
           ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
           ...(articleEnd === undefined ? {} : { articleEnd }),
           ...(formPresentationHash === undefined ? {} : { formPresentationHash }),

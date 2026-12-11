@@ -28,8 +28,8 @@ import {
 const MAXIMUM_REPORTED = 200;
 
 /**
- * `authors list` — who a page can be credited to (TR01196): the site's authors
- * without a Taproot account and the members who can create pages. It also
+ * `authors list` — site authors, including those linked to members, and the
+ * members who can create pages (TR01196). It also
  * rewrites `authors.json`, the copy `validate` and `pages push` check an
  * author reference against when they run offline.
  */
@@ -40,7 +40,7 @@ export async function authorsList(invocation) {
 
   onProgress(
     listing.authors.length === 0
-      ? "This site has no site authors without a Taproot account."
+      ? "This site has no site authors yet."
       : `Site authors (handle: name):\n${
         listing.authors.map((author) => `  ${author.handle}: ${author.displayName}`).join("\n")
       }`,
@@ -199,9 +199,8 @@ function requireSameAsRolledOut(session, command) {
 }
 
 /**
- * `authors add` — creates a site author, someone a page can be credited to who
- * has no Taproot account, such as one of an imported blog's authors. The
- * author may carry a byline link and an image (TR01401).
+ * `authors add` — creates an added site author, such as a pen name or one of
+ * an imported blog's authors. The author may carry a byline link and image (TR01401).
  */
 export async function authorsAdd(invocation) {
   const handle = requireHandle(invocation.authorHandle);

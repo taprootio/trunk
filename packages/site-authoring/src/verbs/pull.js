@@ -73,7 +73,6 @@ import {
   projectAuthoredTagSnapshot,
   sentDisplayAuthor,
   sentDisplayDate,
-  sentShowOnProfile,
   sentStructuredDataPerson,
   supportsAuthoredTagWireType,
   TEMPLATE_LEGAL,
@@ -872,11 +871,6 @@ function trackedDisplayAuthor(page, templateType) {
   return typeof page.displayAuthor === "string" ? normalizeAuthorHandle(page.displayAuthor) ?? "" : "";
 }
 
-/** Whether a read says the page may be on its author's profile, or `undefined` for pages that carry no such setting. */
-function trackedShowOnProfile(page, templateType) {
-  return sentShowOnProfile(templateType) ? page.showOnProfile !== false : undefined;
-}
-
 /**
  * Whether a read says the page keeps its Person (`true`), leaves it out (`false`), or does not say (`undefined`: an
  * older Taproot that omits the field), or `undefined` for pages that carry no such setting (TR01465).
@@ -1257,7 +1251,6 @@ export async function pull(invocation) {
       const formHash = revision === undefined ? undefined : formPresentationHash(body);
       const displayDate = trackedDisplayDate(page, summary.templateType);
       const displayAuthor = trackedDisplayAuthor(page, summary.templateType);
-      const showOnProfile = trackedShowOnProfile(page, summary.templateType);
       const structuredDataPerson = trackedStructuredDataPerson(page, summary.templateType);
       const entryPerson = entryPersonFromSite(page, summary.templateType, undefined);
       return {
@@ -1282,7 +1275,6 @@ export async function pull(invocation) {
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...(displayDate === undefined ? {} : { displayDate }),
             ...(displayAuthor === undefined ? {} : { displayAuthor }),
-            ...(showOnProfile === undefined ? {} : { showOnProfile }),
             ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
             ...(page.articleEnd === undefined ? {} : { articleEnd: page.articleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
@@ -1561,10 +1553,6 @@ export async function pull(invocation) {
       const displayAuthorChanged = remoteDisplayAuthor !== undefined
         && source.baseline?.displayAuthor !== undefined
         && source.baseline.displayAuthor !== remoteDisplayAuthor;
-      const remoteShowOnProfile = trackedShowOnProfile(page, summary.templateType);
-      const showOnProfileChanged = remoteShowOnProfile !== undefined
-        && source.baseline?.showOnProfile !== undefined
-        && source.baseline.showOnProfile !== remoteShowOnProfile;
       const structuredDataPersonChanged = remoteStructuredDataPerson !== undefined
         && source.baseline?.structuredDataPerson !== undefined
         && source.baseline.structuredDataPerson !== remoteStructuredDataPerson;
@@ -1657,7 +1645,7 @@ export async function pull(invocation) {
           ? keepLocal && localArticleEnd() !== remoteArticleEnd
           : source.baseline.articleEnd !== remoteArticleEnd
       );
-      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged || showOnProfileChanged
+      const remoteChanged = revisionChanged || dateChanged || displayAuthorChanged
         || structuredDataPersonChanged || articleEndChanged;
       const conflicted = (keepLocal || metadataEdited) && remoteChanged;
       const reconciled = reconcileTrackedTags({
@@ -1736,7 +1724,6 @@ export async function pull(invocation) {
             ...(formHash === undefined || formHash !== source.baseline?.formPresentationHash ? {} : { formPresentationHash: formHash }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
-            ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
             ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
             ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
@@ -1751,7 +1738,6 @@ export async function pull(invocation) {
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
-            ...(remoteShowOnProfile === undefined ? {} : { showOnProfile: remoteShowOnProfile }),
             ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
             ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
             ...(summary.authorRef === "" ? {} : { author: summary.authorRef }),
@@ -1786,8 +1772,6 @@ export async function pull(invocation) {
           && observed.displayDate === remoteDisplayDate
           && (remoteDisplayAuthor === undefined || observed.displayAuthor === remoteDisplayAuthor
             || (observed.displayAuthor === undefined && !freeFormPage))
-          && (remoteShowOnProfile === undefined || observed.showOnProfile === undefined
-            || observed.showOnProfile === remoteShowOnProfile)
           && (remoteStructuredDataPerson === undefined || observed.structuredDataPerson === remoteStructuredDataPerson)
           && (remoteArticleEnd === undefined || observed.articleEnd === remoteArticleEnd)
           && (revision === undefined
@@ -1831,7 +1815,6 @@ export async function pull(invocation) {
             observedRemoteHash: remoteHash,
             observedDisplayDate: remoteDisplayDate,
             observedDisplayAuthor: remoteDisplayAuthor,
-            observedShowOnProfile: remoteShowOnProfile,
             observedStructuredDataPerson: remoteStructuredDataPerson,
             changedPersonValues,
             observedArticleEnd: remoteArticleEnd,
@@ -1904,7 +1887,6 @@ export async function pull(invocation) {
             : { revision: conflict.observedRevision }),
           ...(conflict.observedDisplayDate === undefined ? {} : { displayDate: conflict.observedDisplayDate }),
           ...(conflict.observedDisplayAuthor === undefined ? {} : { displayAuthor: conflict.observedDisplayAuthor }),
-          ...(conflict.observedShowOnProfile === undefined ? {} : { showOnProfile: conflict.observedShowOnProfile }),
           ...(conflict.observedStructuredDataPerson === undefined
             ? {}
             : { structuredDataPerson: conflict.observedStructuredDataPerson }),

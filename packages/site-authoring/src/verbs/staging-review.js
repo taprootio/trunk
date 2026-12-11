@@ -2,7 +2,7 @@ import {
   AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS,
   getStagingPreviewStatus,
   mintStagingPreviewHandoff,
-  STAGING_HOSTING_SETUP_GUIDANCE,
+  STAGING_HOSTING_UNAVAILABLE,
   withRefusalGuidance,
 } from "../api.js";
 import { STAGING_REVIEW_SESSION_NOTE, VERB_STAGING_REVIEW } from "../constants.js";
@@ -30,7 +30,7 @@ export async function stagingReview(invocation) {
   return await withRefusalGuidance(onProgress, "staging review", async () => {
     const staging = await getStagingPreviewStatus(client, siteId);
     if (!staging.ready) {
-      throw new SiteAuthoringError("staging.host_unavailable", STAGING_HOSTING_SETUP_GUIDANCE, { field: "Hosting" });
+      throw new SiteAuthoringError("staging.host_unavailable", STAGING_HOSTING_UNAVAILABLE, { field: "Hosting" });
     }
     if (staging.hasStagedRelease === false) {
       throw new SiteAuthoringError(

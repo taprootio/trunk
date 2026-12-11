@@ -93,8 +93,7 @@ for (const { name, unit } of BODY_CORPORA) {
     const bytes = Buffer.from(JSON.stringify(expected));
     assert(bytes.byteLength < EXISTING_READER_BYTES);
     const { page, metrics } = await readColumnsWireResponse(bytes);
-    // The reader adds the workspace's showOnProfile, true when the wire sends no excludeFromProfile (TR01403).
-    assert.deepEqual(page, { ...expected, showOnProfile: true });
+    assert.deepEqual(page, expected);
     assert.deepEqual(metrics, {
       responseBytes: bytes.byteLength,
       readerLimitBytes: EXISTING_READER_BYTES,
@@ -108,8 +107,7 @@ for (const { name, unit } of BODY_CORPORA) {
   test(`the real page reader admits the existing exact 1 MiB response boundary with a ${name} body`, async () => {
     const { page: expected, bytes } = bytesAtResponseBoundary(EXISTING_READER_BYTES, unit);
     const { page, metrics } = await readColumnsWireResponse(bytes);
-    // The reader adds the workspace's showOnProfile, true when the wire sends no excludeFromProfile (TR01403).
-    assert.deepEqual(page, { ...expected, showOnProfile: true });
+    assert.deepEqual(page, expected);
     assert.equal(metrics.responseBytes, EXISTING_READER_BYTES);
     assert.equal(metrics.reencodedBodyBytes, BODY_CANDIDATE_BYTES);
     assert.equal(metrics.requests, 1);

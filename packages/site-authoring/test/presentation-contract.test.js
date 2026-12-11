@@ -831,7 +831,8 @@ test("footer defaults, pull projection and closed brand sizes agree", () => {
   assert.deepEqual([projected.brandSpan, projected.brandSize, projected.asideSpan, projected.linkColumns[0].span], [3, "large", 2, 2]);
   const reference = getFooterReference();
   assert.match(reference.fitCheck, /footer\.word_breaks/u);
-  assert.match(reference.fitCheck, /standard and profile sites/u);
+  assert.match(reference.fitCheck, /deployment check covers Standard sites/u);
+  assert.match(reference.fitCheck, /managed Docs sites use validate and the Footer tab/u);
   assert.match(reference.fitCheck, /over-report/u);
   assert.equal(reference.example.brandSize, "large");
 });

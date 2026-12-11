@@ -1,6 +1,25 @@
 {
   "entries": [
     {
+      "version": "0.75.0",
+      "note": "Remove author follows and profile page listings, and use site ID addresses for private staging.",
+      "behavior": [
+        "The CLI rejects showFollowButton as an unknown setting. Pull your workspace again or delete the key from settings/site-publishing-preferences.json before your next settings push.",
+        "Before your first pages push with this release, delete the showOnProfile line from every page file that contains it in each local workspace. Earlier CLI releases wrote the key on pull only for pages kept off a profile. Workspaces with no such pages need no edits. Republishing a site leaves local page files as they are. Removing the line changes the file's hash, so the next pages push saves each affected page as a draft.",
+        "Run approve with only the affected page paths to leave other tracked drafts out of this release. Run deploy --staging, review the staging release, then run deploy --production. The deploy command requires a target.",
+        "An empty displayAuthor uses the owner's site author when the owner is a current site member. Otherwise it clears the display-author selection. Any credit assigned by author: <handle> still supplies the byline when displayAuthor is empty.",
+        "Pull records the saved displayAuthor handle, including a member's generated handle or a chosen pen name. After removing any old showOnProfile lines and before your first push, run taproot-site pull and reconcile any member-owned page with an explicitly empty displayAuthor. The site now reports the generated handle, so a push against the old baseline can report pages.push_conflict.",
+        "Taproot provides private staging at <siteId>.ontaproot.io in production and <siteId>.ontaproot.test locally. Check stagingHosting.url in status for the site’s address.",
+        "The help reference version is 100."
+      ],
+      "help": [
+        "settings",
+        "page",
+        "preview",
+        "redirects"
+      ]
+    },
+    {
       "version": "0.74.0",
       "note": "Use one button style for the theme toggle, menu and search.",
       "behavior": [

@@ -73,22 +73,12 @@ const FIELD_HELP = Object.freeze({
     type: "site author handle",
     required: false,
     description:
-      "The site author the byline shows instead of the member who wrote the page, such as jane-doe. Every handle "
-      + "names an author, including none; a member's email address is refused. A page with a display author carries no "
-      + "trace of the member and stays off their Taproot profile. Omit it to leave the site's value alone; a quoted "
-      + "empty value (\"\") clears it and a bare key is refused. It can be changed at any time, but a page that must be kept apart from the member needs it "
-      + "before the page is first published: a page already published under the member's name was public with it. "
+      "The site author's handle, such as jane-doe. The value none is a handle. A member's email address is refused. "
+      + "Choose a separate added author before publishing under a pen name. Omit the key to keep the saved value. A quoted empty value "
+      + "(\"\") uses the owner's site author when the owner is a current site member. Otherwise it clears the selection. Credit from "
+      + "author: <handle> still supplies the byline when there is no displayAuthor. A bare key is refused. "
       + "An unknown handle is refused (pages.display_author_unknown); offline validate only warns "
       + "(pages.display_author_unverified) about one authors.json lacks.",
-  },
-  showOnProfile: {
-    type: "true or false",
-    required: false,
-    description:
-      "false keeps a member's page (one with no display author) off that member's Taproot profile; it keeps its byline "
-      + "and profile link. Omit it to leave "
-      + "the site's setting alone. Only true and false are accepted (pages.show_on_profile_invalid). The profile "
-      + "changes after the page is published and its release goes live. A displayAuthor keeps a page apart entirely.",
   },
   structuredDataPerson: {
     type: "true or false",
@@ -624,7 +614,7 @@ function typedReference(type) {
           purpose: generated
             ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
               + `are the custom ones in data. Use pages structured-data for overrides. See '${CLI_BINARY_NAME} help structured-data'.`
-            : "The pulled form: { template, displayDate?, displayAuthor?, showOnProfile?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, structuredData?, data }. "
+            : "The pulled form: { template, displayDate?, displayAuthor?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, structuredData?, data }. "
               + "structuredData is an optional JSON-LD patch. tags is "
               + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
               + "writes now. Title, path and description come from the manifest.",

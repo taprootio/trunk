@@ -125,7 +125,7 @@ export {
   searchThemeProperties,
 };
 
-export const REFERENCE_VERSION = 99;
+export const REFERENCE_VERSION = 100;
 
 // The date-limit examples `help forms` prints; tests run them through the form validator.
 export const FORM_DATE_WINDOW_FIELD = Object.freeze({
@@ -881,7 +881,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "two-minute handoff, minted after checks. It is emitted only in final JSON, excluded from progress and "
       + "GITHUB_OUTPUT; keep it private. Without it, stagingPreview.reason is staging.handoff_not_requested and "
       + "'staging review' mints one after the first successful staging deployment. Check stagingHosting in status "
-      + "for staging host setup and acknowledged release separately from candidate readiness. The staging cookie lasts "
+      + "for the staging address and acknowledged release separately from candidate readiness. The staging cookie lasts "
       + "five minutes and remains subject to current "
       + "site/host/credential permission. Each run mints its own handoff, which ends an earlier review link "
       + "minted with the same key (see 'help preview').",
@@ -1060,7 +1060,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "a deploy whose release does not publish that page is refused, naming the form and the page. The path in "
       + "each release is the one the page has in that release, so the published form never asks the site where "
       + "to go. The page must be one you created, the home page included: a generated page (a folder index or "
-      + "the published archive), the 404 page, a legal page (help page legal), a profile home and an integration-managed page are refused as forms.page_not_allowed. The button text and the confirmation belong to the form, not to the page that places it: "
+      + "the published archive), the 404 page, a legal page (help page legal) and an integration-managed page are refused as forms.page_not_allowed. The button text and the confirmation belong to the form, not to the page that places it: "
       + "the form block takes formKey and optional layout: compact. Compact needs a required contact email and one consent checkbox, with no other fields.",
       "A form's contact address is the value of one email field, stored with each submission. That is what lets the "
       + "owner find and delete every row for a visitor who asks. With exactly one email field, that field is the "
@@ -1300,14 +1300,11 @@ const WORKFLOW_REFERENCES = Object.freeze({
       + "after it), or state pending with a message and no expectedBy while a newer release awaits acknowledgement, "
       + "because no deadline is known then. An absent propagation field means no warning was emitted, not that the "
       + "edge is verified: an older server that omits both status fields adds none even during propagation.",
-      "A preview is served on the site's staging address: its own address under Taproot's user-content domain "
-      + "(ontaproot.io in production), or its customer staging domain once that is active. The address has to be "
-      + "live, so a site that has never deployed to staging, or whose staging host is changing, answers "
-      + "preview.staging_unavailable; run 'deploy --staging' once, or wait for the change to finish. The result's "
-      + "stagingHost field names that address, and every handoff note uses it: read the host there, not from the "
-      + "site's own name. An author without Deployments permission cannot read status (stagingHosting.url), so "
-      + "stagingHost is the field to use. On the local stack the default has the form <siteId>.ontaproot.test, not "
-      + "the site's own .test name (the stack also accepts configured staging domains).",
+      "A preview uses the site's private staging address, <siteId>.ontaproot.io in production and "
+      + "<siteId>.ontaproot.test locally. Run 'deploy --staging' once to make the address live for page previews. "
+      + "If preview.staging_unavailable persists, check stagingHosting in status. The result's stagingHost field "
+      + "names the address and every handoff uses it. Authors with only Content permission can read stagingHost "
+      + "in the preview result. Reading stagingHosting.url in status requires Deployments permission.",
       "A page path resolves through .taproot-site-manifest.json; a canonical page UUID works directly.",
       "The homepage's manifest path is empty; address it as '/', which resolves to that empty root path.",
       "A draft-backed snapshot ends when approve consumes its draft; an approved or published page's snapshot stays readable while you can still edit the page. Any snapshot stays revocable by its ids.",
@@ -1981,11 +1978,11 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "until push and refuses a concurrent site edit. Descriptions over 160 characters get a search cutoff warning. "
         + "Over 1000 is refused.",
       authorship:
-        "Pages start authorless. pages push lists new pages without a byline in pages.authorless. Set author: in front "
-        + "matter for any template or use pages meta set <path> --author for .pm.json. Use a site author's handle "
-        + "(jane-doe) or the email of a member who can create pages. authors list refreshes authors.json. "
-        + "authors add <handle> --name <name> [--email <address>] creates a site author with a private email, "
-        + "a byline and structured data. "
+        "The CLI creates pages without an author unless you credit them. pages push lists those pages in pages.authorless. "
+        + "Set author: in front matter or use pages meta set <path> --author for .pm.json. Use a site author's handle or "
+        + "an eligible member's email. A member becomes the page owner and their site author supplies its default byline. "
+        + "authors list includes member-linked site authors and refreshes authors.json. "
+        + "authors add <handle> --name <name> [--email <address>] creates an added author. The email stays private. "
         + "A site author's byline can link to a page on the site (--link-page <path or resourceId>) or a web address "
         + "(--link-url <address>), never both (authors.link_conflict), and show an image from the media library "
         + "(--image <media path or image id>). --same-as <url>, repeated, lists the author's profile links "
@@ -1999,16 +1996,14 @@ const FREE_FORM_REFERENCE = Object.freeze({
         + "each author's link, image and sameAs list; authors list leaves the lists out of its result. "
         + "Reusing a handle and name returns existing: true; a link, image or --same-as list is compared only when its "
         + "option is passed. A difference triggers authors.handle_taken and points at authors set. "
-        + "Only the CLI assigns authors, and only to authorless pages. "
+        + "Set author: only on a page that has no author. "
         + "A different author triggers pages.author_conflict. Restore the site's author in front matter or with "
         + "pages meta set <path> --author. Use --author \"\" to clear an unsent assignment. "
         + "Offline validate and pages meta set warn pages.author_unverified on authors.json misses. pages push "
         + "and plan check the live list once on a miss. Unknown or ineligible authors trigger pages.author_unknown. "
         + "Text that is neither a handle nor an address triggers pages.author_invalid. "
-        // Kept to one sentence: every page type's help carries this rule, and the free-form help is near its
-        // output bound. The typed page's field help holds the detail (TR01402).
-        + "displayAuthor on a typed page names a site author for the byline instead of the member; that page "
-        + "type's field help has the rules.",
+        // Every page type's help carries this line. Each type's field help holds the details.
+        + "displayAuthor chooses the site author shown, and pull records the saved handle.",
       authorshipErrors: Object.freeze([
         "pages.author_invalid",
         "pages.author_unknown",
@@ -2080,7 +2075,8 @@ const FREE_FORM_REFERENCE = Object.freeze({
             defaultForNew: "",
             description:
               "A site author's handle. The page shows no byline; the person is its author in its structured data. "
-              + "\"\" clears it.",
+              + "An empty value uses the owner's site author when the owner is a current site member. Otherwise it clears the display-author selection. "
+              + "Credit from author: <handle> still supplies the author when there is no displayAuthor.",
           }),
           Object.freeze({
             name: "structuredDataPerson",

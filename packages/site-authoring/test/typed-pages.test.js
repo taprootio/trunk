@@ -552,53 +552,14 @@ test("a display author is a site author's handle: set, cleared or absent, in bot
   }
 });
 
-test("showOnProfile is true or false: a Markdown literal or a JSON boolean, and nothing else", async (context) => {
-  const markdown = (line) => `---\ntitle: T\npath: t\ntemplate: article\n${line}---\n\nx\n`;
-  const off = (await readSource(context, "off.md", markdown("showOnProfile: false\n"))).document;
-  const on = (await readSource(context, "on.md", markdown('showOnProfile: "true"\n'))).document;
-  const absent = (await readSource(context, "absent.md", markdown(""))).document;
-
-  assert.equal(off.showOnProfile, false);
-  assert.deepEqual(wirePageFields(off), { showOnProfile: false });
-  assert.equal(on.showOnProfile, true);
-  assert.deepEqual(wirePageFields(on), { showOnProfile: true });
-  assert.equal("showOnProfile" in absent, false);
-  assert.deepEqual(wirePageFields(absent), {});
-  assert.equal(typedDocumentFromJson({ template: "article", showOnProfile: false, data: absent.data }, "p.pm.json").showOnProfile, false);
-
-  for (const bad of ["yes", "False", "1", "null", '""']) {
-    await assert.rejects(readSource(context, "bad.md", markdown(`showOnProfile: ${bad}\n`)), {
-      code: "pages.show_on_profile_invalid",
-    });
-  }
-  // A JSON document holds a boolean, so even the right word as a string is refused.
-  for (const bad of ["false", "true", 0, null]) {
-    assert.throws(() => typedDocumentFromJson({ template: "article", showOnProfile: bad, data: absent.data }, "p.pm.json"), {
-      code: "pages.show_on_profile_invalid",
-    });
-  }
-
-  // A pulled document names the key only when the page is kept off the profile.
-  const pulled = (showOnProfile) =>
-    workspaceDocumentFromPage({ showOnProfile, ...pageEcho(absent) }, "TEMPLATE_TYPE_ARTICLE");
-  assert.equal(pulled(false).showOnProfile, false);
-  assert.equal("showOnProfile" in pulled(true), false);
-  assert.equal("showOnProfile" in pulled(undefined), false);
-  assert.deepEqual(typedDocumentFromJson(pulled(false), "p.pm.json"), pulled(false));
-});
-
-test("the person keys are front-matter keys of the byline templates, and free-form takes two of them", () => {
-  for (const template of ["article", "album", "recipe", "place-review"]) {
-    for (const key of ["displayAuthor", "showOnProfile", "structuredDataPerson"]) {
+test("both person keys are front-matter keys of the byline and free-form templates", () => {
+  for (const template of ["article", "album", "recipe", "place-review", "free-form"]) {
+    for (const key of ["displayAuthor", "structuredDataPerson"]) {
       assert.ok(frontMatterKeysFor(template).includes(key), `${template} ${key}`);
     }
   }
-  // A free-form page has no profile setting, but it can credit a site author and leave its Person out (TR01465).
-  assert.ok(frontMatterKeysFor("free-form").includes("displayAuthor"));
-  assert.ok(frontMatterKeysFor("free-form").includes("structuredDataPerson"));
-  assert.equal(frontMatterKeysFor("free-form").includes("showOnProfile"), false);
   for (const template of ["generated", "legal"]) {
-    for (const key of ["displayAuthor", "showOnProfile", "structuredDataPerson"]) {
+    for (const key of ["displayAuthor", "structuredDataPerson"]) {
       assert.equal(frontMatterKeysFor(template).includes(key), false, `${template} ${key}`);
     }
   }
@@ -1238,7 +1199,7 @@ test("legal drafts project defaults and omit assigned metadata, then round-trip 
     assert.throws(() => typedDocumentFromJson({ ...pulled, data: { ...pulled.data, [key]: "1" } }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }
-  for (const key of ["displayDate", "displayAuthor", "showOnProfile", "structuredDataPerson", "coverImageId"]) {
+  for (const key of ["displayDate", "displayAuthor", "structuredDataPerson", "coverImageId"]) {
     assert.throws(() => typedDocumentFromJson({ ...pulled, [key]: "" }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }

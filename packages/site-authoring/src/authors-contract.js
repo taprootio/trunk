@@ -7,7 +7,7 @@ import { isSocialLinkUrl, trimSocialLinkInput } from "./social-link-url.js";
  * A page's author is one of two kinds of person, named by one string:
  *
  * - a site member who can create pages, by email address; or
- * - a site author without a Taproot account, by handle. Handles are a
+ * - a site author, by handle. A handle is a
  *   lowercase slug the site fixes when the author is created, so a page keeps
  *   pointing at the same person if their display name changes.
  *
