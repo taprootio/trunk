@@ -123,13 +123,14 @@ tree walk, and rejects identity, size, type, or ancestor races. Validation never
 executes or parses customer HTML, CSS, JavaScript, WebAssembly, Pagefind data,
 or SVG.
 
-Ordinary prebuilt output may execute only on separately verified customer
-production and staging hostnames. The only first-party platform-host exception
-is the closed Espalier tuple: hosts `espalier.taproot.io` and
-`espalier.taproot.test`, GitHub repository id `934883082` with locator
-`taprootio/taproot-controls`, and `refs/heads/main`. Product ingestion must
-enforce that complete tuple before serving executable prebuilt bytes beneath
-`taproot.io` or `taproot.test`. WTFM remains managed.
+Ordinary prebuilt output requires a verified customer hostname for production
+and stages on its own site's `{siteId}.ontaproot.io` address (`ontaproot.test`
+locally). The verified production hostname is required before staging. The
+first-party production exception is the exact Espalier tuple. It admits hosts
+`espalier.taproot.io` and `espalier.taproot.test` for GitHub repository ID
+`934883082` with locator `taprootio/taproot-controls` and `refs/heads/main`.
+Product ingestion enforces that tuple for executable prebuilt output on those
+platform production hosts. WTFM remains managed.
 
 ## Artifact layout and portability
 
