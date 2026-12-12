@@ -27,10 +27,10 @@ import {
   parseArtworkUse,
   parseVerdictArtwork,
   resolveArtworkUse,
-} from "../src/artwork.js";
+} from "../src/_shared/artwork.js";
 import { ARTWORK_EXAMPLE } from "../src/artwork-reference.js";
 import { contentHash } from "../src/image-metadata.js";
-import { pageArtworkItemUses, parsePageArtwork } from "../src/page-artwork.js";
+import { pageArtworkItemUses, parsePageArtwork } from "../src/_shared/page-artwork.js";
 import {
   projectSettingsGroup,
   SETTINGS_GROUPS,
@@ -40,7 +40,7 @@ import {
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../src/settings-catalog.js";
 
-const vectors = JSON.parse(await readFile(new URL("./fixtures/artwork-vectors.json", import.meta.url), "utf8"));
+const vectors = JSON.parse(await readFile(new URL("./fixtures/_shared/artwork-vectors.json", import.meta.url), "utf8"));
 
 const SVG = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M1 1L4 8" fill="none" stroke="#8c4" stroke-width="3"/></svg>';
 const PNG_ID = "11111111-1111-4111-8111-111111111111";

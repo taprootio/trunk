@@ -24,8 +24,8 @@ import {
   reusableWorkspaceReport,
   REUSABLE_BLOCKS_FILE,
 } from "../reusable-blocks.js";
-import { isReadingLayoutField } from "../article-appearance.js";
-import { FOOTER_ARTWORK_FIELD } from "../footer-artwork.js";
+import { isReadingLayoutField } from "../_shared/article-appearance.js";
+import { FOOTER_ARTWORK_FIELD } from "../_shared/footer-artwork.js";
 import { footerDraftVersion } from "../footer-draft-hash.js";
 import { reportPageArtworkWarnings } from "../page-artwork-warnings.js";
 import { getSitePresentation, saveSitePresentation, withRefusalGuidance } from "../api.js";
@@ -77,7 +77,7 @@ import {
   requireFooterContentPushed,
 } from "../footer-workspace.js";
 import { parseJsonWithDuplicateGuard } from "../json-guard.js";
-import { PLACE_TAXONOMY_FIELD } from "../place-taxonomy.js";
+import { PLACE_TAXONOMY_FIELD } from "../_shared/place-taxonomy.js";
 import { describeJsonDifferences } from "../json-path-diff.js";
 import { boundedList, resolveSiteSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import {

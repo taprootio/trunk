@@ -5,8 +5,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { runCli } from "../src/cli.js";
-import campaignRules from "../src/analytics-campaign.json" with { type: "json" };
-import linkLabelRules from "../src/analytics-link-label.json" with { type: "json" };
+import campaignRules from "../src/_shared/analytics-campaign.json" with { type: "json" };
+import linkLabelRules from "../src/_shared/analytics-link-label.json" with { type: "json" };
 import {
   isMarketingKey,
   MARKETING_KINDS,

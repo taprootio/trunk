@@ -9,7 +9,7 @@ import { runCli } from "../src/cli.js";
 import { LIMITS } from "../src/constants.js";
 import { markdownToProseMirror, validateDocument } from "../src/content/index.js";
 import { getPageTypeReference } from "../src/reference-help.js";
-import { RECIPE_STEP_CONTRACT } from "../src/recipe-step-contract.js";
+import { RECIPE_STEP_CONTRACT } from "../src/_shared/recipe-step-contract.js";
 import { requireDeclaredCardContext } from "../src/theme-validation.js";
 import { formatTypedPageReference } from "../src/typed-page-reference.js";
 import {

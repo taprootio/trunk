@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { parseAuthoredPageJson, parseStructuredData } from "../src/structured-data.js";
-import corpus from "../src/structured-data-corpus.json" with { type: "json" };
+import corpus from "../src/_shared/structured-data-corpus.json" with { type: "json" };
 
 for (const { name, target, json, valid } of corpus.cases) {
   test(`structured data corpus: ${name}`, () => {

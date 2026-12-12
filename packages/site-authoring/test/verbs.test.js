@@ -23,7 +23,7 @@ import { APPEARANCE_SCALAR_FIELDS } from "../src/appearance-contract.js";
 import { normalizeImage, normalizeStagingReviewPath } from "../src/api.js";
 import { getSitePageBlockCatalog } from "../src/page-block-catalog.js";
 import { ApiError } from "../src/transport.js";
-import { HEADING_SPACING_FIELDS, readHeadingSpacing } from "../src/block-flow.js";
+import { HEADING_SPACING_FIELDS, readHeadingSpacing } from "../src/_shared/block-flow.js";
 import {
   CAPABILITY_CONTENT,
   CAPABILITY_DEPLOYMENTS,
@@ -45,7 +45,7 @@ import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry
 import { failureResult, writeGithubActionsOutput } from "../src/output.js";
 import { REDIRECT_LIMITS } from "../src/redirects-contract.js";
 import { SETTINGS_GROUPS } from "../src/settings-catalog.js";
-import structuredDataCorpus from "../src/structured-data-corpus.json" with { type: "json" };
+import structuredDataCorpus from "../src/_shared/structured-data-corpus.json" with { type: "json" };
 import { approve } from "../src/verbs/approve.js";
 import { deliveryCheck } from "../src/verbs/delivery-check.js";
 import { deploy } from "../src/verbs/deploy.js";

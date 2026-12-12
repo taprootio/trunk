@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import registry from "../../src/content/free-form-section-registry.json" with { type: "json" };
+import registry from "../../src/_shared/free-form-section-registry.json" with { type: "json" };
 import placements from "../fixtures/reusable-block-placements.json" with { type: "json" };
 import {
   canonicalizeComponentData,
@@ -10,7 +10,7 @@ import {
   reusablePlacementKey,
   validateComponentBlock,
 } from "../../src/content/components.js";
-import { stripImageDescriptionHydration } from "../../src/content/image-description-document.js";
+import { stripImageDescriptionHydration } from "../../src/_shared/image-description-document.js";
 import { validateDocument } from "../../src/content/validate-document.js";
 import { markdownToProseMirror } from "../../src/content/markdown.js";
 import { CONTENT_LIMITS } from "../../src/content/vocabulary.js";

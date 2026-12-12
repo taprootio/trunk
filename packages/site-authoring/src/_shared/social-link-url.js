@@ -10,10 +10,8 @@
  * CLI, the generator, the editor and the API's own port in agreement, which
  * `shared/social-link-url-corpus.json` proves in each of them.
  *
- * It uses the shared platform vocabulary. The generator and site-authoring CLI
- * cannot import this file, so `node scripts/sync-field-validation.mjs` writes
- * their copies; edit only this file and re-run it. The editor imports it by
- * relative path.
+ * It uses the shared platform vocabulary.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 import socialPlatforms from "./social-platforms.json" with { type: "json" };
 /** The vocabulary in its recorded order; `other` is last. */

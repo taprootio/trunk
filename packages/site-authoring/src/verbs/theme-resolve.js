@@ -2,9 +2,9 @@ import { AA_LARGE_RATIO, AA_TEXT_RATIO, SEMANTIC_COLOR_NAMES } from "@taprootio/
 
 import { getNavigation, getSitePresentation, isGonePage, listSitePages, withRefusalGuidance } from "../api.js";
 import { appearanceImageIds, footerPresentationOverlay, validateAppearanceScalarGroup } from "../appearance-contract.js";
-import { ARTWORK_LIBRARY_FIELD } from "../artwork.js";
-import { FOOTER_ARTWORK_FIELD } from "../footer-artwork.js";
-import { ARTWORK_FIELDS } from "../breadcrumb-artwork.js";
+import { ARTWORK_LIBRARY_FIELD } from "../_shared/artwork.js";
+import { FOOTER_ARTWORK_FIELD } from "../_shared/footer-artwork.js";
+import { ARTWORK_FIELDS } from "../_shared/breadcrumb-artwork.js";
 import { CAPABILITY_CONTENT } from "../capabilities.js";
 import { addUsageFields, boundSkippedLinks } from "../chrome-additions.js";
 import { captureChromeResources } from "../chrome-input.js";

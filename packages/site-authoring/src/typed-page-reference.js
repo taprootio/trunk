@@ -1,6 +1,6 @@
 import { LEGAL_ROLE_MEMBERSHIP_TERMS, LEGAL_ROLE_OTHER_NOTICE, TAPROOT_OWNED_LEGAL_ROLES } from "./legal-roles.js";
 import { CLI_BINARY_NAME } from "./constants.js";
-import { RECIPE_STEP_CONTRACT } from "./recipe-step-contract.js";
+import { RECIPE_STEP_CONTRACT } from "./_shared/recipe-step-contract.js";
 import { STRUCTURED_DATA_FRONT_MATTER_EXAMPLE } from "./structured-data.js";
 import {
   frontMatterKeysFor,

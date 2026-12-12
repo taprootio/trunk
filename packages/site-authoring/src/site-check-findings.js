@@ -1,12 +1,12 @@
-import { FOOTER_FIT_WIDTH_LABELS, footerFitFindings } from "./footer-fit.js";
+import { FOOTER_FIT_WIDTH_LABELS, footerFitFindings } from "./_shared/footer-fit.js";
 import { FOOTER_SETTINGS_FILE } from "./footer-workspace.js";
 import { sanitizeDiagnostic } from "./errors.js";
 import { boundedByBytes } from "./session.js";
-import rules from "./site-check-rules.json" with { type: "json" };
+import rules from "./_shared/site-check-rules.json" with { type: "json" };
 import { placedCompactFormKeys } from "./form-references.js";
 import { isFormKey } from "./forms-contract.js";
-import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, RULE_PLACE_REVIEW_AUTHOR_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./page-structure-checks.js";
-import { missingPageLinkFindings, normalizedPathSet } from "./site-checks.js";
+import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, RULE_PLACE_REVIEW_AUTHOR_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./_shared/page-structure-checks.js";
+import { missingPageLinkFindings, normalizedPathSet } from "./_shared/site-checks.js";
 import { documentTemplate, TEMPLATE_FREE_FORM, TEMPLATE_GENERATED, TEMPLATE_LEGAL } from "./typed-pages.js";
 import { displayPagePath } from "./workspace.js";
 

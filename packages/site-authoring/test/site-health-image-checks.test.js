@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { evaluateImageDefaultMissing } from "../src/site-health-image-checks.js";
+import { evaluateImageDefaultMissing } from "../src/_shared/site-health-image-checks.js";
 
 // The generator runs the same cases over its copy (generator/src/site-health-image-checks.test.ts).
 

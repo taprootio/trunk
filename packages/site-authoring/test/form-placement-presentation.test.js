@@ -5,7 +5,7 @@ import {
   formPlacementPresentationIssues,
   isSafeFormPlacementLink,
   readFormPlacementPresentation,
-} from "../src/content/form-placement-presentation.js";
+} from "../src/_shared/form-placement-presentation.js";
 
 test("form presentation text counts scalars and refuses unstorable values", () => {
   const fields = [

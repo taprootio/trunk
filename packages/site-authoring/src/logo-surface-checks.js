@@ -1,5 +1,5 @@
-import { resolveFooterLogoPairs } from "./footer-branding.js";
-import { canUseCompactHeaderLogo, LOGO_VARIANTS, resolveHeaderLogoPairs, resolveLogoVariant } from "./header-presentation.js";
+import { resolveFooterLogoPairs } from "./_shared/footer-branding.js";
+import { canUseCompactHeaderLogo, LOGO_VARIANTS, resolveHeaderLogoPairs, resolveLogoVariant } from "./_shared/header-presentation.js";
 import { logoArtworkScheme, logoInputsFromSettings } from "./logo-inputs.js";
 import { boundedByBytes } from "./session.js";
 import { describeSiteFinding, SITE_FINDINGS_MAX_BYTES } from "./site-check-findings.js";

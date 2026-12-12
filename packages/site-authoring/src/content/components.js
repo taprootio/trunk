@@ -4,15 +4,15 @@
 // copy — the generator's Playwright Node process, for one — cannot load this
 // pipeline at all once a component module is in the graph.
 import { BUILT_IN_IMAGE_TEXTURES } from "@taprootio/espalier/shared/image-texture-registry";
-import registry from "./free-form-section-registry.json" with { type: "json" };
+import registry from "../_shared/free-form-section-registry.json" with { type: "json" };
 import { hasAsciiControl } from "../errors.js";
 import { isFormKey } from "../forms-contract.js";
-import { validateAuthoredTagNames } from "../authored-tag-names.js";
-import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "../social-link-url.js";
-import socialPlatforms from "../social-platforms.json" with { type: "json" };
-import { IMAGE_DESCRIPTION_MODES } from "./image-description-validation.js";
-import { FORM_PLACEMENT_TEXT_LIMITS, formPlacementPresentationIssues, readFormPlacementPresentation } from "./form-placement-presentation.js";
-import { stripImageDescriptionHydration } from "./image-description-document.js";
+import { validateAuthoredTagNames } from "../_shared/authored-tag-names.js";
+import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "../_shared/social-link-url.js";
+import socialPlatforms from "../_shared/social-platforms.json" with { type: "json" };
+import { IMAGE_DESCRIPTION_MODES } from "../_shared/image-description-validation.js";
+import { FORM_PLACEMENT_TEXT_LIMITS, formPlacementPresentationIssues, readFormPlacementPresentation } from "../_shared/form-placement-presentation.js";
+import { stripImageDescriptionHydration } from "../_shared/image-description-document.js";
 import {
   CONTENT_ERROR_CODES as CODES,
   CONTENT_LIMITS,
@@ -28,23 +28,23 @@ import {
   CTA_BUTTON_STYLE_DEFAULT,
   HERO_PRIMARY_ACTION_STYLE_DEFAULT,
   HERO_SECONDARY_ACTION_STYLE_DEFAULT,
-} from "./button-styles.js";
-import { normalizeCssLengthOverride } from "./media-presentation.js";
+} from "../_shared/button-styles.js";
+import { normalizeCssLengthOverride } from "../_shared/media-presentation.js";
 import {
   CTA_ART_COMPACT_MAX,
   CTA_ART_GUIDANCE,
   CTA_ART_OPACITY,
   CTA_DECORATION_FIELDS,
   normalizeCtaDecoration,
-} from "./cta-decoration-paint.js";
-import { isVideoEmbedId, parseVideoEmbedUrl, VIDEO_EMBED_REFUSAL } from "./video-embed-url.js";
+} from "../_shared/cta-decoration-paint.js";
+import { isVideoEmbedId, parseVideoEmbedUrl, VIDEO_EMBED_REFUSAL } from "../_shared/video-embed-url.js";
 import {
   REVIEW_ID_PATTERN,
   TESTIMONIAL_MAX_CHOSEN_REVIEWS,
   TESTIMONIAL_MAX_ITEMS,
   TESTIMONIAL_REVIEW_SELECTIONS,
   TESTIMONIAL_SOURCES,
-} from "./testimonial-google-reviews.js";
+} from "../_shared/testimonial-google-reviews.js";
 
 /**
  * The eight canonical `componentBlock` data shapes. Seven remain mirrored

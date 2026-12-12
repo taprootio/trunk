@@ -14,7 +14,7 @@
  * `node scripts/sync-field-validation.mjs` writes that copy; edit only this file
  * and re-run it.
  */
-import { readFormPlacementPresentation } from "./content/form-placement-presentation.js";
+import { readFormPlacementPresentation } from "./form-placement-presentation.js";
 export const RULE_LINK_PAGE_MISSING = "link.page_missing";
 export const RULE_FORM_KEY_UNKNOWN = "form.key_unknown";
 export const RULE_REDIRECT_SOURCE_INVALID = "redirect.source_invalid";

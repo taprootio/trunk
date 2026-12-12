@@ -8,7 +8,7 @@ import {
 } from "@taprootio/espalier/shared/theme";
 
 import { BADGE_FOCUS_RING, getEspalierTokenManifest, supportsBadgeFocusRing } from "./espalier-shared.js";
-import templateTokenReach from "./template-token-reach.json" with { type: "json" };
+import templateTokenReach from "./_shared/template-token-reach.json" with { type: "json" };
 
 const DERIVATIONS = new Map();
 for (const [role, slots] of Object.entries(ROLE_TOKEN_PLAN)) {

@@ -4,8 +4,8 @@ import {
   isContactOrWebUrl,
 } from "./contact-url.js";
 import { hasControlCharacter, isCanonicalUuid, SiteAuthoringError } from "./errors.js";
-import { LOGO_VARIANTS, resolveLogoVariant } from "./header-presentation.js";
-import { parseFooterLogoScale, resolveFooterLogoScale } from "./footer-branding.js";
+import { LOGO_VARIANTS, resolveLogoVariant } from "./_shared/header-presentation.js";
+import { parseFooterLogoScale, resolveFooterLogoScale } from "./_shared/footer-branding.js";
 import {
   FOOTER_ALIGNMENT_LAYOUTS,
   FOOTER_POSITION_VALUES,
@@ -13,10 +13,10 @@ import {
   normalizeFooterLogoBox,
   normalizeFooterResponsiveAlignment,
   normalizeFooterResponsiveInlineAlignment,
-} from "./footer-alignment.js";
-import { DEFAULT_FOOTER_CTA_STYLE, FOOTER_CTA_STYLES, resolveFooterCtaStyle } from "./footer-cta-styles.js";
-import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "./social-link-url.js";
-import socialPlatforms from "./social-platforms.json" with { type: "json" };
+} from "./_shared/footer-alignment.js";
+import { DEFAULT_FOOTER_CTA_STYLE, FOOTER_CTA_STYLES, resolveFooterCtaStyle } from "./_shared/footer-cta-styles.js";
+import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "./_shared/social-link-url.js";
+import socialPlatforms from "./_shared/social-platforms.json" with { type: "json" };
 
 export const FOOTER_LIMITS = Object.freeze({
   linkColumns: 6,

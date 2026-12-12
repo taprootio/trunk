@@ -5,16 +5,16 @@ import {
   PAGE_STATUS_APPROVED,
   PAGE_STATUS_PUBLISHED,
 } from "./api.js";
-import { resolveBrandColors, resolveBrandColorSourceFields, resolveBrandColorToken, resolveFooterBrandColors } from "./brand-color.js";
-import { chromeFeatures } from "./chrome-features.js";
+import { resolveBrandColors, resolveBrandColorSourceFields, resolveBrandColorToken, resolveFooterBrandColors } from "./_shared/brand-color.js";
+import { chromeFeatures } from "./_shared/chrome-features.js";
 import { isCanonicalUuid, sanitizeDiagnostic } from "./errors.js";
 import { validateFooterDocument } from "./footer-contract.js";
-import { resolveFooterLogoPairs } from "./footer-branding.js";
-import { resolveHeaderLogoPairs } from "./header-presentation.js";
+import { resolveFooterLogoPairs } from "./_shared/footer-branding.js";
+import { resolveHeaderLogoPairs } from "./_shared/header-presentation.js";
 import { logoInputsFromSettings } from "./logo-inputs.js";
 import { capSkippedLinks } from "./report-caps.js";
-import { resolveNavigationItems } from "./site-navigation-groups.js";
-import { sharedDeclaredThemeContextNames } from "./theme-contexts.js";
+import { resolveNavigationItems } from "./_shared/site-navigation-groups.js";
+import { sharedDeclaredThemeContextNames } from "./_shared/theme-contexts.js";
 import { validateNavigationWorkspaceDocument } from "./verbs/nav-push.js";
 import { NAVIGATION_FILE_NAME, normalizePagePath, readWorkspaceJson, WORKSPACE_LIMITS } from "./workspace.js";
 

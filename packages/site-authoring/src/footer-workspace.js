@@ -2,7 +2,7 @@ import { HEX_DIGEST } from "./constants.js";
 import { FOOTER_GROUP_LAYOUT_RELEASE, taprootLacksFooterGroupLayout, taprootOutdatedError } from "./cli-release.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { appearanceImageIds } from "./appearance-contract.js";
-import { projectFooterContent } from "./footer-content.js";
+import { projectFooterContent } from "./_shared/footer-content.js";
 import { footerImageIds } from "./footer-contract.js";
 import { createHash } from "node:crypto";
 import { computeFooterContentHash, computeFooterDraftHash, stableJson } from "./footer-draft-hash.js";

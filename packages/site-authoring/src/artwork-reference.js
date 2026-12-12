@@ -12,7 +12,7 @@ import {
   ARTWORK_SVG_MAX_BYTES,
   VERDICT_ARTWORK_MAX_SIZE,
   VERDICT_ARTWORK_MIN_SIZE,
-} from "./artwork.js";
+} from "./_shared/artwork.js";
 import { CLI_BINARY_NAME } from "./constants.js";
 import { PAGE_LAYER_DETAILS, PAGE_LAYER_EXAMPLE } from "./page-artwork-reference.js";
 

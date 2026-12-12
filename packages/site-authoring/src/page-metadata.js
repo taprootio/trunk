@@ -1,6 +1,6 @@
 import { documentTemplate, TEMPLATE_LEGAL } from "./typed-pages.js";
 import { SiteAuthoringError } from "./errors.js";
-import { DESCRIPTION_WARN_LENGTH } from "./page-structure-checks.js";
+import { DESCRIPTION_WARN_LENGTH } from "./_shared/page-structure-checks.js";
 import { boundedByBytes } from "./session.js";
 import { displayPagePath } from "./workspace.js";
 

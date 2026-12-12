@@ -1,9 +1,9 @@
 import { encodeTheme } from "@taprootio/espalier/shared/theme";
 
 import { APPEARANCE_FILES } from "./appearance-contract.js";
-import { normalizeContentInset } from "./content-inset.js";
-import { resolveFooterLogoPairs } from "./footer-branding.js";
-import { buildFooterFitInput, footerLogoAspectRatio } from "./footer-fit.js";
+import { normalizeContentInset } from "./_shared/content-inset.js";
+import { resolveFooterLogoPairs } from "./_shared/footer-branding.js";
+import { buildFooterFitInput, footerLogoAspectRatio } from "./_shared/footer-fit.js";
 import { logoInputsFromSettings } from "./logo-inputs.js";
 import { SETTINGS_TYPE_SITE_HEADER, SETTINGS_TYPE_TAPROOT_STYLES } from "./settings-catalog.js";
 import { MEDIA_MANIFEST_FILE_NAME, readWorkspaceJson, WORKSPACE_LIMITS } from "./workspace.js";

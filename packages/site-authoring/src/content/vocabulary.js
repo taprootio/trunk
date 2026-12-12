@@ -1,11 +1,11 @@
 import { isContactOrWebUrl } from "../contact-url.js";
 import { sanitizeDiagnostic } from "../errors.js";
-import freeFormSectionRegistry from "./free-form-section-registry.json" with { type: "json" };
+import freeFormSectionRegistry from "../_shared/free-form-section-registry.json" with { type: "json" };
 import {
   normalizeCssLengthOverride,
   TIPTAP_IMAGE_MAX_HEIGHT_OPTIONS,
   TIPTAP_SITE_DEFAULT,
-} from "./media-presentation.js";
+} from "../_shared/media-presentation.js";
 
 /**
  * The primitives the content module shares: the accepted ProseMirror
@@ -15,8 +15,8 @@ import {
  * Everything in this file exists because the server does not validate page
  * bodies. `RichTextBody.IsPresent` checks that a document is a `doc` with at
  * least one meaningful node and nothing else; the renderer
- * (`shared/tiptap-prosemirror.ts`, copied verbatim next door as
- * `tiptap-prosemirror.ts`) then *silently drops* anything it does not
+ * (`shared/tiptap-prosemirror.ts`, copied verbatim to
+ * `../_shared/tiptap-prosemirror.ts`) then *silently drops* anything it does not
  * recognise — an unknown node renders its children, an unknown mark renders
  * bare text, an unsafe link loses its anchor, an out-of-range heading level
  * is clamped, an invalid CSS override disappears. Every one of those is a

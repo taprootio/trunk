@@ -7,10 +7,10 @@ import { encodeTheme, parseTheme } from "@taprootio/espalier/shared/theme";
 import { LIMITS } from "../src/constants.js";
 import { projectFooterSettingsForWorkspace } from "../src/footer-contract.js";
 import { computeFooterContentHash, computeFooterDraftHash } from "../src/footer-draft-hash.js";
-import { FOOTER_DRAFT_VERSION } from "../src/footer-content.js";
+import { FOOTER_DRAFT_VERSION } from "../src/_shared/footer-content.js";
 import { projectSettingsGroup, SETTINGS_GROUPS, SETTINGS_TYPE_TAPROOT_STYLES } from "../src/settings-catalog.js";
 
-import footerDraftVectors from "./fixtures/footer-draft-vectors.json" with { type: "json" };
+import footerDraftVectors from "./fixtures/_shared/footer-draft-vectors.json" with { type: "json" };
 import {
   isSupportedAppearanceColor,
   MAXIMUM_THEME_OPEN_MAP_ENTRIES,

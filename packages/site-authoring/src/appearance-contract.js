@@ -4,7 +4,7 @@ import {
   isArticleAppearanceValue,
   isReadingLayoutField,
   normalizeReadingLayoutValue,
-} from "./article-appearance.js";
+} from "./_shared/article-appearance.js";
 import {
   BLOCK_SPACINGS,
   DEFAULT_BLOCK_SPACING,
@@ -13,7 +13,7 @@ import {
   HEADING_SPACING_MIN,
   HEADING_SPACING_STEP,
   isHeadingSpacing,
-} from "./block-flow.js";
+} from "./_shared/block-flow.js";
 import {
   BREADCRUMB_ALIGNMENT_DEFAULT,
   BREADCRUMB_ALIGNMENTS,
@@ -23,7 +23,7 @@ import {
   BREADCRUMB_SEPARATOR_STYLES,
   BREADCRUMB_TRAIL_END_DEFAULT,
   BREADCRUMB_TRAIL_ENDS,
-} from "./breadcrumb-separators.js";
+} from "./_shared/breadcrumb-separators.js";
 import {
   ARTWORK_LIBRARY_FIELD,
   ARTWORK_LIBRARY_MAX_ENTRIES,
@@ -34,28 +34,28 @@ import {
   parseArtworkLibrary,
   parseArtworkUse,
   parseVerdictArtwork,
-} from "./artwork.js";
+} from "./_shared/artwork.js";
 import {
   ARTWORK_USE_FIELDS,
   BREADCRUMB_ARTWORK_FIELDS,
   BREADCRUMB_ARTWORK_MAX_BYTES,
   importBreadcrumbSvg,
   parseBreadcrumbArtwork,
-} from "./breadcrumb-artwork.js";
-import { PAGE_ARTWORK_FIELD, pageArtworkItemUses, parsePageArtwork } from "./page-artwork.js";
-import { PLACE_TAXONOMY_FIELD, parsePlaceTaxonomy } from "./place-taxonomy.js";
-import { RECIPE_TAGS_BAR_COLOR_TOKENS } from "./brand-color.js";
+} from "./_shared/breadcrumb-artwork.js";
+import { PAGE_ARTWORK_FIELD, pageArtworkItemUses, parsePageArtwork } from "./_shared/page-artwork.js";
+import { PLACE_TAXONOMY_FIELD, parsePlaceTaxonomy } from "./_shared/place-taxonomy.js";
+import { RECIPE_TAGS_BAR_COLOR_TOKENS } from "./_shared/brand-color.js";
 import {
   FOOTER_ARTWORK_FIELD,
   footerArtworkReferenceField,
   footerArtworkUses,
   parseFooterArtwork,
-} from "./footer-artwork.js";
-import { AUTHORED_TAG_SLUG, authoredTagSlug, validateAuthoredTagNames } from "./authored-tag-names.js";
-import { CONTENT_INSET_OPTIONS, DEFAULT_CONTENT_INSET } from "./content-inset.js";
+} from "./_shared/footer-artwork.js";
+import { AUTHORED_TAG_SLUG, authoredTagSlug, validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
+import { CONTENT_INSET_OPTIONS, DEFAULT_CONTENT_INSET } from "./_shared/content-inset.js";
 import { hasControlCharacter, isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { parseJsonWithDuplicateGuard } from "./json-guard.js";
-import { FOOTER_PRESENTATION_FIELDS } from "./footer-content.js";
+import { FOOTER_PRESENTATION_FIELDS } from "./_shared/footer-content.js";
 import {
   LATEST_POSTS_INTERACTIONS,
   LISTING_CARD_BORDER_WIDTH_MAX,
@@ -63,7 +63,7 @@ import {
   LISTING_CARD_IMAGE_SHAPES,
   LISTING_CARD_LAYOUT_DEFAULT,
   LISTING_CARD_LAYOUTS,
-} from "./latest-posts-settings.js";
+} from "./_shared/latest-posts-settings.js";
 import {
   DEFAULT_PLACE_CARD_LAYOUT,
   DEFAULT_PLACE_CARD_WIDTH,
@@ -77,11 +77,11 @@ import {
   PLACE_VERDICT_ALIGNMENTS,
   PLACE_VERDICT_LABELS,
   SAVE_BUTTON_ALIGNMENTS,
-} from "./place-review-options.js";
-import { DEFAULT_SAVE_BUTTON_STYLE, SAVE_BUTTON_STYLES } from "./save-button-styles.js";
-import { DEFAULT_PAGE_TAG_BADGES, PAGE_TAG_BADGE_MODES } from "./page-tag-badge-modes.js";
+} from "./_shared/place-review-options.js";
+import { DEFAULT_SAVE_BUTTON_STYLE, SAVE_BUTTON_STYLES } from "./_shared/save-button-styles.js";
+import { DEFAULT_PAGE_TAG_BADGES, PAGE_TAG_BADGE_MODES } from "./_shared/page-tag-badge-modes.js";
 import { refuseRetiredFooterColors } from "./footer-contract.js";
-import { HEADER_HEIGHT_MULTIPLIER_LIMITS, LOGO_VARIANTS, parseHeaderHeightMultiplier } from "./header-presentation.js";
+import { HEADER_HEIGHT_MULTIPLIER_LIMITS, LOGO_VARIANTS, parseHeaderHeightMultiplier } from "./_shared/header-presentation.js";
 import {
   DEFAULT_RECIPE_JUMP_CONTROL,
   DEFAULT_RECIPE_TAGS_ICON,
@@ -89,7 +89,7 @@ import {
   RECIPE_TAGS_CONTENT,
   RECIPE_JUMP_CONTROLS,
   RECIPE_TAGS_ICONS,
-} from "./recipe-page-options.js";
+} from "./_shared/recipe-page-options.js";
 import {
   SETTINGS_TYPE_BRAND,
   SETTINGS_TYPE_SITE_HEADER,
@@ -97,7 +97,7 @@ import {
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "./settings-catalog.js";
 import { contentHash } from "./image-metadata.js";
-import { sharedDeclaredThemeContextNames } from "./theme-contexts.js";
+import { sharedDeclaredThemeContextNames } from "./_shared/theme-contexts.js";
 import { HEADER_BRAND_COLOR_TOKENS, requireAppearanceColor } from "./theme-validation.js";
 
 import { readWorkspaceFile, WORKSPACE_LIMITS } from "./workspace.js";

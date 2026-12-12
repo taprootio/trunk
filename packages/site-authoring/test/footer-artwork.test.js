@@ -8,9 +8,9 @@ import {
   footerArtworkUses,
   parseFooterArtwork,
   resolveFooterLayer,
-} from "../src/footer-artwork.js";
+} from "../src/_shared/footer-artwork.js";
 
-const vectors = JSON.parse(await readFile(new URL("./fixtures/footer-artwork-vectors.json", import.meta.url), "utf8"));
+const vectors = JSON.parse(await readFile(new URL("./fixtures/_shared/footer-artwork-vectors.json", import.meta.url), "utf8"));
 const textOf = vector => vector.text ?? JSON.stringify(vector.input);
 
 test("the footer artwork limits match the shared vectors", () => {

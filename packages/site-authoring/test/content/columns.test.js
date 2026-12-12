@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { markdownToProseMirror } from "../../src/content/markdown.js";
 import { validateDocument } from "../../src/content/validate-document.js";
-import { normalizeColumnsBody } from "../../src/content/free-form-columns.js";
+import { normalizeColumnsBody } from "../../src/_shared/free-form-columns.js";
 
 const convert = async source => (await markdownToProseMirror(source, {
   resolveImage: async () => ({ imageId: "3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607", width: 1200, height: 800, alt: "Garden" }),

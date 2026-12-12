@@ -10,7 +10,7 @@ import {
   normalizeFooterLogoBox,
   normalizeFooterResponsiveAlignment,
   normalizeFooterResponsiveInlineAlignment,
-} from "../src/footer-alignment.js";
+} from "../src/_shared/footer-alignment.js";
 
 test("alignment normalization retains sparse intent and discards invalid stored axes", () => {
   for (const value of [undefined, null, {}, [], "", { wide: null, wrapped: {}, stacked: { horizontal: "" } }]) {

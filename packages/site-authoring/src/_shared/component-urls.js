@@ -8,9 +8,7 @@
  * explicit http(s) URLs only. `sanitizeStructuredContentUrl` is the broader
  * structured-content contract the call-to-action and hero components use.
  *
- * The generator cannot import a repo-root file, so
- * `node scripts/sync-field-validation.mjs` writes its copy; edit only this
- * file and re-run it.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 function cleanedUrl(url) {
     if (!url || /[\x00-\x1f\x7f\\]/u.test(url))

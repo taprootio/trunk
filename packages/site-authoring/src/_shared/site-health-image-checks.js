@@ -5,9 +5,9 @@
  *
  * The generator runs this over a frozen deployment and the site-authoring CLI runs it over what a workspace
  * places, so the rule has one owner. Both sides pass pages with an opaque `key` (the generator uses the page id,
- * the CLI the workspace file) and the image records they hold. This file is dependency-free, so
- * `node scripts/sync-field-validation.mjs` writes the generator copy and the CLI's compiled copy; edit only this
- * file and re-run it. Findings carry values, never wording: each surface writes its own words.
+ * the CLI the workspace file) and the image records they hold. Each surface writes its own wording.
+ *
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /**
  * Every undescribed image the pages place, one finding per image, in the order of `images`, with no cap (the

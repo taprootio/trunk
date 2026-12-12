@@ -1,7 +1,7 @@
-import { sharedDeclaredThemeContextNames } from "../theme-contexts.js";
-import registry from "./free-form-section-registry.json" with { type: "json" };
-import { isSafeDecorationUrl as decorationDeliveryUrlIsSafe } from "./cta-decoration-paint.js";
-import { imageDescriptionIssues, pickImageDescriptionFields } from "./image-description-validation.js";
+import { sharedDeclaredThemeContextNames } from "../_shared/theme-contexts.js";
+import registry from "../_shared/free-form-section-registry.json" with { type: "json" };
+import { isSafeDecorationUrl as decorationDeliveryUrlIsSafe } from "../_shared/cta-decoration-paint.js";
+import { imageDescriptionIssues, pickImageDescriptionFields } from "../_shared/image-description-validation.js";
 
 import {
   CONTENT_ERROR_CODES as CODES,

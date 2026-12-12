@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import logoCorpus from "./fixtures/header-presentation-corpus.json" with { type: "json" };
-import { LOGO_VARIANTS, resolveHeaderLogoPairs } from "../src/header-presentation.js";
-import { resolveFooterLogoPairs } from "../src/footer-branding.js";
+import logoCorpus from "./fixtures/_shared/header-presentation-corpus.json" with { type: "json" };
+import { LOGO_VARIANTS, resolveHeaderLogoPairs } from "../src/_shared/header-presentation.js";
+import { resolveFooterLogoPairs } from "../src/_shared/footer-branding.js";
 import { appearanceImageIds, buildAppearanceScalarOperations, APPEARANCE_SCALAR_FIELDS } from "../src/appearance-contract.js";
 import {
   projectSettingsGroup,

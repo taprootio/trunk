@@ -181,7 +181,7 @@ test("header logo caps and height factors agree with installed Espalier", () => 
 });
 
 test("published header's bar base and large and full logo factors agree with help", { skip: MONOREPO_ONLY }, () => {
-  const generator = source("generator/src/pipeline/render-page.ts");
+  const generator = source("generator/src/pipeline/base-context/chrome.ts");
   const shell = source("generator/src/templates/page-shell.css");
   const { barBase, brandLogoSize } = fixed(getAppearanceReference(), "header.logoHeight").value;
   const base = shell.match(/--esp-header-height:\s*calc\(([\d.]+) \* var\((--esp-size-[\w-]+)\)\)/u);

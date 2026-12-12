@@ -9,9 +9,7 @@
  * shell inlines `BLOCK_FLOW_CSS` in its core section and the editor's page
  * preview, which has no shell, applies the same string, so both agree.
  *
- * The generator and the site-authoring CLI cannot import a repo-root file, so
- * `node scripts/sync-field-validation.mjs` writes their copies; edit only this
- * file and re-run it. The editor imports it by relative path.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /** The scale each choice puts on the gap and on a heading's top margin. */
 export const BLOCK_SPACINGS = {

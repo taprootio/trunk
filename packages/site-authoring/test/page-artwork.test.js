@@ -17,7 +17,7 @@ import {
   pageArtworkWarnings,
   parsePageArtwork,
   resolvePageArtworkItem,
-} from "../src/page-artwork.js";
+} from "../src/_shared/page-artwork.js";
 import { inertPageTextureFields, pageArtworkFindings } from "../src/page-artwork-warnings.js";
 import {
   projectSettingsGroup,
@@ -28,7 +28,7 @@ import {
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "../src/settings-catalog.js";
 
-const vectors = JSON.parse(await readFile(new URL("./fixtures/page-artwork-vectors.json", import.meta.url), "utf8"));
+const vectors = JSON.parse(await readFile(new URL("./fixtures/_shared/page-artwork-vectors.json", import.meta.url), "utf8"));
 
 const textOf = vector => vector.text ?? JSON.stringify(vector.input);
 const IMAGE_ID = "11111111-1111-4111-8111-111111111111";

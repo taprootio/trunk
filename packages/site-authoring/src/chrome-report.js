@@ -1,14 +1,14 @@
 import { parseTheme, semanticToCSS, wcagRatio } from "@taprootio/espalier/shared/theme";
 
 import { APPEARANCE_FILES } from "./appearance-contract.js";
-import { RECIPE_TAGS_BAR_PAINT_DEFAULTS, resolveRecipeTagsBarColor } from "./brand-color.js";
+import { RECIPE_TAGS_BAR_PAINT_DEFAULTS, resolveRecipeTagsBarColor } from "./_shared/brand-color.js";
 import { buildChromeInput } from "./chrome-input.js";
 import { CHROME_UNAVAILABLE_MESSAGE, displayChromeContext, displayChromeRatio } from "./chrome-output.js";
-import taprootCatalog from "./chrome-paint-catalog-taproot.json" with { type: "json" };
+import taprootCatalog from "./_shared/chrome-paint-catalog-taproot.json" with { type: "json" };
 import { CLI_BINARY_NAME } from "./constants.js";
 import { BADGE_FOCUS_RING, loadEspalierShared, supportsBadgeFocusRing } from "./espalier-shared.js";
-import { normalizePageTagBadges } from "./page-tag-badge-modes.js";
-import { normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./recipe-page-options.js";
+import { normalizePageTagBadges } from "./_shared/page-tag-badge-modes.js";
+import { normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./_shared/recipe-page-options.js";
 import { SETTINGS_TYPE_SITE_HEADER, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES } from "./settings-catalog.js";
 import { CONTRAST_TEXT_BELOW_AA, describeLoweredTarget, THEME_STYLES_FILE } from "./theme-resolve.js";
 import { loadFitReport } from "./theme-validation.js";

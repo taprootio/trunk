@@ -1,9 +1,9 @@
 import { parseTheme } from "@taprootio/espalier/shared/theme";
 
-import { normalizeReadingLayoutValue, READING_LAYOUT_PAGE_TYPES } from "./article-appearance.js";
-import { parseArtworkLibrary } from "./artwork.js";
-import { artworkGeometryAspectRatio } from "./breadcrumb-artwork.js";
-import { pageArtworkColumnRem, pageArtworkWarnings, parsePageArtwork } from "./page-artwork.js";
+import { normalizeReadingLayoutValue, READING_LAYOUT_PAGE_TYPES } from "./_shared/article-appearance.js";
+import { parseArtworkLibrary } from "./_shared/artwork.js";
+import { artworkGeometryAspectRatio } from "./_shared/breadcrumb-artwork.js";
+import { pageArtworkColumnRem, pageArtworkWarnings, parsePageArtwork } from "./_shared/page-artwork.js";
 
 // TR01480: non-blocking notes about page artwork layers and the page texture. A save still goes ahead.
 

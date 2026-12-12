@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import corpus from "./fixtures/image-reference-corpus.json" with { type: "json" };
-import { decorationOnlyImageIds, placedImageIds } from "../src/placed-image-ids.js";
+import corpus from "./fixtures/_shared/image-reference-corpus.json" with { type: "json" };
+import { decorationOnlyImageIds, placedImageIds } from "../src/_shared/placed-image-ids.js";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";

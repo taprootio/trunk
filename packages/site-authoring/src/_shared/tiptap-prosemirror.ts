@@ -1,10 +1,7 @@
 /**
  * Shared ProseMirror JSON helpers for Taproot rich-text page bodies.
  *
- * This is the canonical publishing source. The generator and site-authoring
- * package keep local copies because importing across project roots changes
- * TypeScript output structure or falls outside Docker/package boundaries.
- * Keep those publishing copies in sync and covered by parity tests.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 
 import { blockquoteCaptionParts, readBlockquoteMetadata } from "./blockquote-metadata.js";

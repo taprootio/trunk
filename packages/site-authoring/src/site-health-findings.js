@@ -1,4 +1,4 @@
-import { visitImageDescriptionObjects, imageDescriptionImageId } from "./content/image-description-document.js";
+import { visitImageDescriptionObjects, imageDescriptionImageId } from "./_shared/image-description-document.js";
 import { CLI_BINARY_NAME } from "./constants.js";
 import { sanitizeDiagnostic } from "./errors.js";
 import { AFTER_PAGE_FIX, describeSiteFinding, MAXIMUM_PROGRESS_LINES, remedyForRule, siteFindingsForProgress } from "./site-check-findings.js";

@@ -27,7 +27,7 @@ import {
 } from "../constants.js";
 import { libraryForWorkspace, tagDestinationCatalogSlugs } from "../appearance-contract.js";
 import { ARTICLE_END_FILE, articleEndImageIds, readArticleEndPresentation } from "../article-end-settings.js";
-import { validateAuthoredTagNames } from "../authored-tag-names.js";
+import { validateAuthoredTagNames } from "../_shared/authored-tag-names.js";
 import {
   AUTHORS_FILE_NAME,
   normalizeAuthorHandle,

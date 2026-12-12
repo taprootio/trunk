@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { APPEARANCE_SCALAR_FIELDS, appearanceScalarInput, checkPlaceTaxonomyTargets } from "../src/appearance-contract.js";
-import { ARTICLE_APPEARANCE_FIELDS } from "../src/article-appearance.js";
-import { HEADING_SPACING_FIELDS } from "../src/block-flow.js";
-import { resolveHeaderHeightMultiplier } from "../src/header-presentation.js";
+import { ARTICLE_APPEARANCE_FIELDS } from "../src/_shared/article-appearance.js";
+import { HEADING_SPACING_FIELDS } from "../src/_shared/block-flow.js";
+import { resolveHeaderHeightMultiplier } from "../src/_shared/header-presentation.js";
 import {
   getAppearanceReference,
   getFooterReference,
@@ -19,7 +19,7 @@ import {
   describeSettingField,
   SETTING_FIELD_REFERENCE,
 } from "../src/setting-reference.js";
-import { parsePlaceTaxonomy } from "../src/place-taxonomy.js";
+import { parsePlaceTaxonomy } from "../src/_shared/place-taxonomy.js";
 import { projectSettingsGroup, SETTINGS_GROUPS, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES, SETTINGS_TYPE_TAPROOT_STYLES } from "../src/settings-catalog.js";
 import { MONOREPO_ONLY, monorepoPath } from "./monorepo.js";
 
@@ -596,7 +596,7 @@ test("help appearance shares settings metadata for writable fields and read-only
 });
 
 test("the Save button style normalizes to the two styles and defaults to filled (TR01473)", async () => {
-  const { normalizeSaveButtonStyle } = await import("../src/save-button-styles.js");
+  const { normalizeSaveButtonStyle } = await import("../src/_shared/save-button-styles.js");
   assert.equal(normalizeSaveButtonStyle("outline"), "outline");
   assert.equal(normalizeSaveButtonStyle("filled"), "filled");
   for (const value of ["", undefined, "ghost", 3]) assert.equal(normalizeSaveButtonStyle(value), "filled");

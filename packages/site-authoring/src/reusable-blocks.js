@@ -1,17 +1,17 @@
 import { pageLinkInventory } from "./chrome-input.js";
 import { LIMITS, SURFACE_STANDARD } from "./constants.js";
 import { ctaContrastFindings } from "./cta-artwork-warnings.js";
-import { normalizeCtaDecoration } from "./content/cta-decoration-paint.js";
-import { stripImageDescriptionHydration } from "./content/image-description-document.js";
-import { formPlacementPresentationIssues, readFormPlacementPresentation } from "./content/form-placement-presentation.js";
+import { normalizeCtaDecoration } from "./_shared/cta-decoration-paint.js";
+import { stripImageDescriptionHydration } from "./_shared/image-description-document.js";
+import { formPlacementPresentationIssues, readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
 import { canonicalizeComponentData, getComponentDefinition, mapComponentImages, validateComponentBlock } from "./content/components.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 import { stableJson } from "./footer-draft-hash.js";
 import { anyUnstorableString, FORM_LIMITS, isFormKey } from "./forms-contract.js";
 import { boundedByBytes } from "./session.js";
-import { missingPageLinkFindings, normalizedPathSet } from "./site-checks.js";
+import { missingPageLinkFindings, normalizedPathSet } from "./_shared/site-checks.js";
 import { fitPrecheckToBudget } from "./site-health-precheck.js";
-import { sharedDeclaredThemeContextNames } from "./theme-contexts.js";
+import { sharedDeclaredThemeContextNames } from "./_shared/theme-contexts.js";
 import { readWorkspaceJson, workspaceFileExists, workspaceImageFromReference, WORKSPACE_LIMITS } from "./workspace.js";
 
 export const REUSABLE_BLOCKS_FILE = "settings/reusable-blocks.json";

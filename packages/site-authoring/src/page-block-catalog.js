@@ -2,7 +2,7 @@ import { sitePath } from "./api.js";
 import { HTTP_NOT_FOUND, REFUSAL_UNCLASSIFIED } from "./constants.js";
 import { SiteAuthoringError } from "./errors.js";
 import { reusableDefinitionRows, reusableFormRows } from "./reusable-blocks.js";
-import { declaredThemeContextNames } from "./theme-contexts.js";
+import { declaredThemeContextNames } from "./_shared/theme-contexts.js";
 import { ApiError } from "./transport.js";
 
 const HTTP_METHOD_NOT_ALLOWED = 405;

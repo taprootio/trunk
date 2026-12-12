@@ -1,4 +1,4 @@
-import { parseFooterArtwork } from "./footer-artwork.js";
+import { parseFooterArtwork } from "./_shared/footer-artwork.js";
 
 // footerArtwork draws only above an enabled footer, so layers beside a disabled one are a note, never a refusal (TR01481).
 

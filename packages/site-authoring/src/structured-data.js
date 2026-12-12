@@ -3,8 +3,8 @@ import { resolve } from "node:path";
 import { readBoundedFile } from "./bounded-file.js";
 import { SiteAuthoringError } from "./errors.js";
 import { parseJsonWithDuplicateGuard } from "./json-guard.js";
-import rules from "./structured-data-rules.json" with { type: "json" };
-import { isSafeUrl } from "./url-safety.js";
+import rules from "./_shared/structured-data-rules.json" with { type: "json" };
+import { isSafeUrl } from "./_shared/url-safety.js";
 
 const properties = new Set(rules.properties);
 const types = new Set(rules.types);

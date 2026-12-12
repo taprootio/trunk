@@ -6,7 +6,7 @@ import { hasControlCharacter } from "./errors.js";
  * A local business's phone number and address are the two things a visitor
  * looks for in a header and a footer, and page links have accepted `tel:` and
  * `mailto:` since D12. This is the same permissive scheme set the published
- * renderer already applies to page content (`generator/src/url-safety.ts`,
+ * renderer already applies to page content (`shared/url-safety.ts`,
  * `shared/tiptap-prosemirror.ts`, `ux/client/src/common/sanitize-html.ts`),
  * narrowed to what a *stored* target may be: absolute, so there is no base to
  * resolve against at publish time, and credential-free, so a footer cannot

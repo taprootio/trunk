@@ -17,7 +17,7 @@ import {
   shellQuote,
   usableDescription,
 } from "../src/site-health-findings.js";
-import rules from "../src/site-check-rules.json" with { type: "json" };
+import rules from "../src/_shared/site-check-rules.json" with { type: "json" };
 import { remedyForRule, SITE_CHECK_REMEDIES } from "../src/site-check-findings.js";
 
 const IMAGE_ID = "cccc3333-dddd-4333-8333-eeee33333333";

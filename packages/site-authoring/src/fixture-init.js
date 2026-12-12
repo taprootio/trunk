@@ -3,8 +3,8 @@ import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { readBreadcrumbArtworkSettings } from "./appearance-contract.js";
-import { ARTWORK_LIBRARY_FIELD, parseArtworkLibrary } from "./artwork.js";
-import { authoredTagSlug } from "./authored-tag-names.js";
+import { ARTWORK_LIBRARY_FIELD, parseArtworkLibrary } from "./_shared/artwork.js";
+import { authoredTagSlug } from "./_shared/authored-tag-names.js";
 import { loadSiteConfig } from "./config.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { FIXTURE_CONTRACT_VERSION, FIXTURE_MANIFEST_FILE_NAME } from "./fixture-contract.js";

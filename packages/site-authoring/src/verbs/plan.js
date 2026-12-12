@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { appearanceImageIds } from "../appearance-contract.js";
-import { ARTWORK_LIBRARY_FIELD, artworkLibraryImageIds } from "../artwork.js";
+import { ARTWORK_LIBRARY_FIELD, artworkLibraryImageIds } from "../_shared/artwork.js";
 import { footerImageIds } from "../footer-contract.js";
 import { SETTINGS_TYPE_BRAND, SETTINGS_TYPE_SITE_HEADER, SETTINGS_TYPE_TAPROOT_STYLES } from "../settings-catalog.js";
 import {

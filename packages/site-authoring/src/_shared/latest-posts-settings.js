@@ -4,9 +4,7 @@
  * renderer and the editor's form and preview so all three agree on what a
  * stored value means.
  *
- * This file is the canonical source. The generator and the UX editor each keep
- * an identical copy (see `shared/css-validation.ts` for why the generator
- * cannot import from `shared/` directly); a parity test keeps them in step.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 export const LATEST_POSTS_MAX_COUNT = 12;
 /** How a card answers a pointer or keyboard focus; grow is the look cards have always had (TR01434). */

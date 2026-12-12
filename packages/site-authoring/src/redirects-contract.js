@@ -12,7 +12,7 @@ import {
   RULE_REDIRECT_SOURCE_INVALID,
   RULE_REDIRECT_SOURCE_NOT_STORABLE,
   RULE_REDIRECT_SOURCE_RUNTIME_MIRROR,
-} from "./site-checks.js";
+} from "./_shared/site-checks.js";
 
 export { normalizeRedirectPath };
 

@@ -1,7 +1,7 @@
 import { parseTheme } from "@taprootio/espalier/shared/theme";
 
-import { ARTICLE_APPEARANCE_FIELDS, isReadingLayoutField, normalizeReadingLayoutValue } from "./article-appearance.js";
-import { HEADING_SPACING_FIELDS, normalizeHeadingSpacing } from "./block-flow.js";
+import { ARTICLE_APPEARANCE_FIELDS, isReadingLayoutField, normalizeReadingLayoutValue } from "./_shared/article-appearance.js";
+import { HEADING_SPACING_FIELDS, normalizeHeadingSpacing } from "./_shared/block-flow.js";
 import {
   ARTWORK_LIBRARY_FIELD,
   ARTWORK_VERDICT_FIELD,
@@ -9,23 +9,23 @@ import {
   parseArtworkLibrary,
   parseArtworkUse,
   parseVerdictArtwork,
-} from "./artwork.js";
-import { ARTWORK_USE_FIELDS, BREADCRUMB_ARTWORK_FIELDS, decodeBreadcrumbArtwork } from "./breadcrumb-artwork.js";
+} from "./_shared/artwork.js";
+import { ARTWORK_USE_FIELDS, BREADCRUMB_ARTWORK_FIELDS, decodeBreadcrumbArtwork } from "./_shared/breadcrumb-artwork.js";
 import {
   normalizeBreadcrumbAlignment,
   normalizeBreadcrumbSeparator,
   normalizeBreadcrumbTrailEnd,
   normalizeBreadcrumbWidth,
-} from "./breadcrumb-separators.js";
-import { normalizeContentInset } from "./content-inset.js";
-import { FOOTER_ARTWORK_FIELD, parseFooterArtwork } from "./footer-artwork.js";
+} from "./_shared/breadcrumb-separators.js";
+import { normalizeContentInset } from "./_shared/content-inset.js";
+import { FOOTER_ARTWORK_FIELD, parseFooterArtwork } from "./_shared/footer-artwork.js";
 import { SiteAuthoringError } from "./errors.js";
 import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
 import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
-import { parseHeaderHeightMultiplier, resolveLogoVariant } from "./header-presentation.js";
-import { latestPostsInteraction, listingCardImageShape, listingCardLayout } from "./latest-posts-settings.js";
-import { PAGE_ARTWORK_FIELD, parsePageArtwork } from "./page-artwork.js";
-import { normalizePageTagBadges } from "./page-tag-badge-modes.js";
+import { parseHeaderHeightMultiplier, resolveLogoVariant } from "./_shared/header-presentation.js";
+import { latestPostsInteraction, listingCardImageShape, listingCardLayout } from "./_shared/latest-posts-settings.js";
+import { PAGE_ARTWORK_FIELD, parsePageArtwork } from "./_shared/page-artwork.js";
+import { normalizePageTagBadges } from "./_shared/page-tag-badge-modes.js";
 import {
   normalizePlaceCardLayout,
   normalizePlaceCardWidth,
@@ -33,10 +33,10 @@ import {
   normalizePlaceVerdictAlignment,
   normalizePlaceVerdictLabel,
   normalizeSaveButtonAlignment,
-} from "./place-review-options.js";
-import { normalizeSaveButtonStyle } from "./save-button-styles.js";
-import { PLACE_TAXONOMY_FIELD, parsePlaceTaxonomy } from "./place-taxonomy.js";
-import { normalizeRecipeJumpControl, normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./recipe-page-options.js";
+} from "./_shared/place-review-options.js";
+import { normalizeSaveButtonStyle } from "./_shared/save-button-styles.js";
+import { PLACE_TAXONOMY_FIELD, parsePlaceTaxonomy } from "./_shared/place-taxonomy.js";
+import { normalizeRecipeJumpControl, normalizeRecipeTagsContent, normalizeRecipeTagsIcon } from "./_shared/recipe-page-options.js";
 import { projectPulledTheme } from "./theme-projection.js";
 
 /**

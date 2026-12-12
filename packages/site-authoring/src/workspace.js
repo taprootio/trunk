@@ -4,11 +4,11 @@ import { lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { atomicWriteFile } from "./atomic-file.js";
-import { AUTHORED_TAG_SLUG, MAX_AUTHORED_TAG_NAME_SCALARS, MAX_AUTHORED_TAGS } from "./authored-tag-names.js";
+import { AUTHORED_TAG_SLUG, MAX_AUTHORED_TAG_NAME_SCALARS, MAX_AUTHORED_TAGS } from "./_shared/authored-tag-names.js";
 import { normalizeAuthorHandle, parseAuthorReference } from "./authors-contract.js";
 import { LIMITS } from "./constants.js";
 import { hasAsciiControl, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
-import { isSystemPageTypeTag } from "./page-type-tags.js";
+import { isSystemPageTypeTag } from "./_shared/page-type-tags.js";
 import {
   noteEntry,
   noteExists,

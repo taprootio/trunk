@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderProseMirrorDocumentToHtml } from "../../src/content/tiptap-prosemirror.ts";
+import { renderProseMirrorDocumentToHtml } from "../../src/_shared/tiptap-prosemirror.ts";
 import { validateDocument } from "../../src/content/validate-document.js";
 
 const attrs = { placementId: "placement", installationId: "installation", componentId: "list", config: '{"secret":"draft"}' };

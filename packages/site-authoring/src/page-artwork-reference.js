@@ -17,7 +17,7 @@ import {
   PAGE_ARTWORK_X_PERCENT,
   PAGE_ARTWORK_X_REM,
   PAGE_ARTWORK_Y_REM,
-} from "./page-artwork.js";
+} from "./_shared/page-artwork.js";
 
 const list = values => [...values].join(", ");
 

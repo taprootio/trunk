@@ -42,7 +42,7 @@ import {
   readAuthorsDocument,
 } from "../authors-contract.js";
 import { BATCHED_APPROVAL_SEQUENCE, legalApprovalStep, pageApprovalSequence, VERB_PAGES_PUSH } from "../constants.js";
-import { normalizeColumnsBody, validateColumnsBody } from "../content/free-form-columns.js";
+import { normalizeColumnsBody, validateColumnsBody } from "../_shared/free-form-columns.js";
 import { autolinkWarnings } from "../content/link-warnings.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements, normalizeReusablePlacements, requireSupportedReusablePlacements } from "../reusable-placements.js";
 import { formPresentationHash, liveFormIndexReader, placedFormKeys, withFormIds } from "../form-references.js";

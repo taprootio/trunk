@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { stripImageDescriptionHydration } from "../../src/content/image-description-document.js";
+import { stripImageDescriptionHydration } from "../../src/_shared/image-description-document.js";
 import { canonicalDocumentHash } from "../../src/workspace.js";
 
 const image = (mode, text) => ({

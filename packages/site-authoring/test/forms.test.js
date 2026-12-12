@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { runCli } from "../src/cli.js";
 import { validateComponentBlock } from "../src/content/components.js";
-import { DATE_ANCHORS } from "../src/field-validation.js";
+import { DATE_ANCHORS } from "../src/_shared/field-validation.js";
 import {
   FORM_DATE_WINDOW_FIELD,
   FORM_NEXT_MONTH_FIELD,

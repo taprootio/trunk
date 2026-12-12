@@ -1,5 +1,5 @@
 import { SiteAuthoringError } from "./errors.js";
-import { contactFieldId, hasRequiredContactEmailAndConsent, validateDefinition } from "./field-validation.js";
+import { contactFieldId, hasRequiredContactEmailAndConsent, validateDefinition } from "./_shared/field-validation.js";
 
 /**
  * The workspace contract for a form (TR01061).

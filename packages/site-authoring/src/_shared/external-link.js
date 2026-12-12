@@ -6,10 +6,7 @@
  * whose host is not one of the site's own. Everything else (relative paths,
  * fragments, mailto, tel, anything that does not parse) stays in the tab.
  *
- * It is pure and dependency-free. The generator, the editor and the
- * site-authoring CLI cannot import this file across project roots, so
- * `node scripts/sync-field-validation.mjs` writes their copies; edit only this
- * file and re-run it.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /** A host as the rule compares it: lowercase, with one leading `www.` dropped. */
 export function normalizeLinkHost(host) {

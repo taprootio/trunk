@@ -4,7 +4,7 @@ import { placedFormIds } from "./form-references.js";
 import { pageLinkInventory } from "./chrome-input.js";
 import { LIMITS } from "./constants.js";
 import { reusablePlacementKey } from "./content/components.js";
-import { readFormPlacementPresentation } from "./content/form-placement-presentation.js";
+import { readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
 import { SiteAuthoringError } from "./errors.js";
 import { getSitePageBlockCatalog } from "./page-block-catalog.js";
 import { appendAll, CHECK_AREA, problemsOf } from "./problems.js";

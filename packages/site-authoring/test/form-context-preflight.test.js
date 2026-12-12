@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formPlacementPresentationIssues } from "../src/content/form-placement-presentation.js";
+import { formPlacementPresentationIssues } from "../src/_shared/form-placement-presentation.js";
 import { formPresentationHash } from "../src/form-references.js";
 import { getSitePageBlockCatalog } from "../src/page-block-catalog.js";
 import { preflightFolderCardContexts, preflightFormPresentationWrites } from "../src/page-form-presentation.js";

@@ -7,11 +7,8 @@
  * from the text an author pasted. Anything that is not a YouTube watch, share,
  * Shorts or embed link, or a Vimeo video link, is refused.
  *
- * It is pure and dependency-free. The generator, the editor and the
- * site-authoring CLI cannot all import this file, so
- * `node scripts/sync-field-validation.mjs` writes their copies; edit only this
- * file and re-run it. `shared/video-embed-url-corpus.json` is the evidence
- * every copy agrees.
+ * The consumers share the cases in `shared/video-embed-url-corpus.json`.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 export const VIDEO_EMBED_PROVIDERS = ["youtube", "vimeo"];
 /** The one line shown for any link that is not accepted. */

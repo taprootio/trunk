@@ -8,11 +8,8 @@
  * settings (max height, border width) and take the same two optional per-block
  * overrides, so they share these functions and the custom properties they set.
  *
- * It is pure and dependency-free. The generator, the editor and the
- * site-authoring CLI cannot all import this file, so
- * `node scripts/sync-field-validation.mjs` writes their copies; edit only this
- * file and re-run it. The API mirrors the site-setting ranges in
- * `SiteSettings.cs`.
+ * The API mirrors the site-setting ranges in `SiteSettings.cs`.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /** The "no explicit choice" sentinel stored in place of an override. */
 export const TIPTAP_SITE_DEFAULT = "site-default";

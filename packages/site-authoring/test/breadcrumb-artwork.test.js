@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { readBreadcrumbArtworkSettings } from "../src/appearance-contract.js";
-import { decodeBreadcrumbArtwork, importBreadcrumbSvg, renderBreadcrumbArtwork } from "../src/breadcrumb-artwork.js";
+import { decodeBreadcrumbArtwork, importBreadcrumbSvg, renderBreadcrumbArtwork } from "../src/_shared/breadcrumb-artwork.js";
 
 const SVG = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M1 1L4 8" fill="none" stroke="#8c4" stroke-width="3"/></svg>';
 

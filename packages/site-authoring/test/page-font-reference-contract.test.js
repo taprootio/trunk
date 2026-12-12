@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { runCli } from "../src/cli.js";
-import { CONTENT_INSET_OPTIONS, contentInsetPixels } from "../src/content-inset.js";
+import { CONTENT_INSET_OPTIONS, contentInsetPixels } from "../src/_shared/content-inset.js";
 import { LIMITS } from "../src/constants.js";
 import { BADGE_FOCUS_RING, getSettableComponentProperties, supportsBadgeFocusRing } from "../src/espalier-shared.js";
 import { getFontCatalogReference } from "../src/font-catalog.js";
@@ -74,7 +74,7 @@ test("appearance help describes the five effective inset choices", async () => {
 
 test("page help shows the reach rows for that template in text and JSON", async () => {
   const reachPath = MONOREPO_ONLY
-    ? new URL("../src/template-token-reach.json", import.meta.url)
+    ? new URL("../src/_shared/template-token-reach.json", import.meta.url)
     : monorepoPath("shared", "template-token-reach.json");
   const hasFocusRing = supportsBadgeFocusRing();
   const templateReach = JSON.parse(await readFile(reachPath, "utf8")).filter(({ token, part }) =>

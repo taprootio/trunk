@@ -5,8 +5,8 @@ import {
   hasUnsupportedBlockquoteMetadata,
   readBlockquoteMetadata,
   validateBlockquoteMetadata,
-} from "../../src/content/blockquote-metadata.js";
-import corpus from "../fixtures/blockquote-metadata-corpus.json" with { type: "json" };
+} from "../../src/_shared/blockquote-metadata.js";
+import corpus from "../fixtures/_shared/blockquote-metadata-corpus.json" with { type: "json" };
 
 for (const fixture of corpus.cases) {
   test(`quote metadata: ${fixture.name}`, () => {

@@ -16,9 +16,7 @@
  * - the `Guid.TryParse` X format (`{0x...}`), and the numeric entities .NET also decodes with a sign or
  *   whitespace (`&#+34;`, `&# 34;`).
  *
- * It is dependency-free so the published site-authoring package can carry a compiled copy. The generator's Site
- * Health and the CLI use it, so `node scripts/sync-field-validation.mjs` writes both copies; edit only this file
- * and re-run it.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /** Matches the depth the link extractors use, so a hostile body cannot overflow the stack. */
 const MAXIMUM_DEPTH = 256;

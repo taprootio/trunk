@@ -20,7 +20,7 @@ import {
   successResult,
 } from "../session.js";
 import { readManifest } from "../workspace.js";
-import { ENGAGEMENT_HOST_PATTERN, normalizeSitePath, trackedAddress } from "../utm-link.js";
+import { ENGAGEMENT_HOST_PATTERN, normalizeSitePath, trackedAddress } from "../_shared/utm-link.js";
 
 function invalidOption(code, message, field) {
   return new SiteAuthoringError(code, message, { field, exitCode: 2 });

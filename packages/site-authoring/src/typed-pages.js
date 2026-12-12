@@ -1,12 +1,12 @@
 import { FREE_FORM_TEMPLATE_VERSION, TEMPLATE_TYPE_FREE_FORM } from "./api.js";
 import { normalizeAuthorHandle } from "./authors-contract.js";
-import { authoredTagSlug, validateAuthoredTagNames } from "./authored-tag-names.js";
-import { isVideoEmbedId } from "./content/video-embed-url.js";
+import { authoredTagSlug, validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
+import { isVideoEmbedId } from "./_shared/video-embed-url.js";
 import { hasControlCharacter, SiteAuthoringError } from "./errors.js";
-import { isImageDescriptionMode } from "./content/image-description-validation.js";
-import { stripImageDescriptionHydration } from "./content/image-description-document.js";
+import { isImageDescriptionMode } from "./_shared/image-description-validation.js";
+import { stripImageDescriptionHydration } from "./_shared/image-description-document.js";
 import { requireDescriptionLength } from "./page-metadata.js";
-import { recipeStepProblems } from "./recipe-step-contract.js";
+import { recipeStepProblems } from "./_shared/recipe-step-contract.js";
 
 /**
  * The authored page templates (TR00893).

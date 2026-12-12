@@ -1,4 +1,4 @@
-import { authoredTagSlug } from "./authored-tag-names.js";
+import { authoredTagSlug } from "./_shared/authored-tag-names.js";
 import { SiteAuthoringError } from "./errors.js";
 import { CHECK_AREA, problemsOf } from "./problems.js";
 import { contentDocuments, parseComponentData } from "./typed-pages.js";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { validateDocument } from "../../src/content/validate-document.js";
-import blockquoteCorpus from "../fixtures/blockquote-metadata-corpus.json" with { type: "json" };
+import blockquoteCorpus from "../fixtures/_shared/blockquote-metadata-corpus.json" with { type: "json" };
 
 // Every rejection below is something the published-site renderer accepts and
 // then silently mangles: an unknown node rendered as its children, a clamped

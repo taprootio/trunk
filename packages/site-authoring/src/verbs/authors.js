@@ -14,7 +14,7 @@ import { taprootLacksPagePersonFields, taprootOutdatedError } from "../cli-relea
 import { VERB_AUTHORS_ADD, VERB_AUTHORS_LIST, VERB_AUTHORS_SET } from "../constants.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { boundedList, openSession, resolveSiteSession, successResult } from "../session.js";
-import { trimSocialLinkInput } from "../social-link-url.js";
+import { trimSocialLinkInput } from "../_shared/social-link-url.js";
 import { ApiError } from "../transport.js";
 import {
   ensureWorkspaceRoot,

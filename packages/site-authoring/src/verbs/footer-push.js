@@ -1,7 +1,7 @@
 import { getSettingsGroup, PRESENTATION_REVISION, saveSiteFooterSettings, withRefusalGuidance } from "../api.js";
 import { VERB_FOOTER_PUSH } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
-import { FOOTER_PRESENTATION_FIELDS, projectFooterContent } from "../footer-content.js";
+import { FOOTER_PRESENTATION_FIELDS, projectFooterContent } from "../_shared/footer-content.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
 import { computeFooterDraftHash, footerDraftVersion } from "../footer-draft-hash.js";
 import { readFooterFitInput } from "../footer-brand-inputs.js";

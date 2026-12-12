@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import corpus from "./fixtures/footer-fit-corpus.json" with { type: "json" };
-import { buildFooterFitInput, CALIBRATION_FIT_ASSUMPTIONS, footerFitFindings } from "../src/footer-fit.js";
+import corpus from "./fixtures/_shared/footer-fit-corpus.json" with { type: "json" };
+import { buildFooterFitInput, CALIBRATION_FIT_ASSUMPTIONS, footerFitFindings } from "../src/_shared/footer-fit.js";
 import { readFooterBrandInputs } from "../src/footer-brand-inputs.js";
 
 for (const testCase of corpus.cases) {

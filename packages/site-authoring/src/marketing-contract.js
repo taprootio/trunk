@@ -1,6 +1,6 @@
-import campaignRules from "./analytics-campaign.json" with { type: "json" };
-import vocabulary from "./analytics-source-vocabulary.json" with { type: "json" };
-import linkLabelRules from "./analytics-link-label.json" with { type: "json" };
+import campaignRules from "./_shared/analytics-campaign.json" with { type: "json" };
+import vocabulary from "./_shared/analytics-source-vocabulary.json" with { type: "json" };
+import linkLabelRules from "./_shared/analytics-link-label.json" with { type: "json" };
 import { SiteAuthoringError } from "./errors.js";
 
 /**

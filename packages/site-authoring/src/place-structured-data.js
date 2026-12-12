@@ -4,8 +4,8 @@ import { SiteAuthoringError } from "./errors.js";
 import { parseJsonWithDuplicateGuard } from "./json-guard.js";
 import { getStructuredData, setStructuredData } from "./structured-data-api.js";
 import { readJsonFile, structuredDataObject, validateStructuredData } from "./structured-data.js";
-import catalogue from "./place-structured-data-questions.json" with { type: "json" };
-import rules from "./structured-data-rules.json" with { type: "json" };
+import catalogue from "./_shared/place-structured-data-questions.json" with { type: "json" };
+import rules from "./_shared/structured-data-rules.json" with { type: "json" };
 
 const ACCESSIBILITY_TYPE = "LocationFeatureSpecification";
 const questionsByCategory = new Map(

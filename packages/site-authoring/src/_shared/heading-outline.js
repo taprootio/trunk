@@ -6,11 +6,9 @@
  * checks in `page-structure-checks.ts` replay the same machine over a document
  * to tell an author which element claims the page's `<h1>` and which headings
  * the publisher renumbers. One owner keeps what the warning says in step with
- * what ships. The generator's `component-renderer.ts` and the site-authoring
- * package import copies of this file; `node scripts/sync-field-validation.mjs`
- * writes them, so edit only this file.
+ * what ships.
  *
- * It is dependency-free so every consumer can carry a copy.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 export function createHeadingOutlineState(options = {}) {
     const titleOpen = options.titleOpen === true;

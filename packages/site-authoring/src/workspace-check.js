@@ -7,7 +7,7 @@ import { latestPostsTagProblems } from "./latest-posts-tags.js";
 import { FORMS_DIRECTORY } from "./forms-contract.js";
 import { readWorkspaceForms } from "./forms-workspace.js";
 import { describeSiteFinding } from "./site-check-findings.js";
-import { unknownFormKeyFindings } from "./site-checks.js";
+import { unknownFormKeyFindings } from "./_shared/site-checks.js";
 import { CHECK_AREA, appendAll, collectProblems, problemsOf } from "./problems.js";
 import {
   checkReusableWorkspaceTargets,

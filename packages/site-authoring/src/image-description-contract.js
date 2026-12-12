@@ -1,4 +1,4 @@
-import { normalizeImageDescriptionRevision } from "./content/image-description-validation.js";
+import { normalizeImageDescriptionRevision } from "./_shared/image-description-validation.js";
 import { LIMITS } from "./constants.js";
 import { hasControlCharacter, SiteAuthoringError } from "./errors.js";
 
@@ -19,7 +19,7 @@ export function requireImageId(value) {
   return value;
 }
 
-export { normalizeImageDescriptionRevision as imageDescriptionRevision } from "./content/image-description-validation.js";
+export { normalizeImageDescriptionRevision as imageDescriptionRevision } from "./_shared/image-description-validation.js";
 
 export function imageListOptions(invocation = {}) {
   const pageSize = invocation.pageSize === undefined ? IMAGE_LIST_DEFAULT_PAGE_SIZE : Number(invocation.pageSize);

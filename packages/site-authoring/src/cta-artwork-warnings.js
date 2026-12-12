@@ -1,6 +1,6 @@
 import { AA_NON_TEXT_RATIO, AA_TEXT_RATIO, wcagRatio } from "@taprootio/espalier/shared/theme";
-import { CTA_BUTTON_STYLE_DEFAULT, resolveButtonStyle } from "./content/button-styles.js";
-import { effectiveCtaArtScrim, normalizeCtaDecoration } from "./content/cta-decoration-paint.js";
+import { CTA_BUTTON_STYLE_DEFAULT, resolveButtonStyle } from "./_shared/button-styles.js";
+import { effectiveCtaArtScrim, normalizeCtaDecoration } from "./_shared/cta-decoration-paint.js";
 import { namedContext } from "./content/free-form-sections.js";
 import { boundedByBytes } from "./session.js";
 import { SITE_FINDINGS_MAX_BYTES } from "./site-check-findings.js";

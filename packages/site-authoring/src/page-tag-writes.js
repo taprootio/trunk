@@ -6,7 +6,7 @@ import {
   requireAuthoredTagSnapshot,
   wireAuthoredTagFields,
 } from "./api.js";
-import { authoredTagSlug } from "./authored-tag-names.js";
+import { authoredTagSlug } from "./_shared/authored-tag-names.js";
 import { SiteAuthoringError } from "./errors.js";
 import { CHECK_AREA, collectProblems } from "./problems.js";
 import { ApiError } from "./transport.js";

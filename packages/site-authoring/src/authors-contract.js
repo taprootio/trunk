@@ -1,5 +1,5 @@
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
-import { isSocialLinkUrl, trimSocialLinkInput } from "./social-link-url.js";
+import { isSocialLinkUrl, trimSocialLinkInput } from "./_shared/social-link-url.js";
 
 /**
  * Who a page can be credited to (TR01196).

@@ -9,7 +9,7 @@
  * (`PublishedOutputPaths.IsRuntimeMirrorPath`); both pass the site-check corpus.
  */
 // The rule itself lives in the shared site-check source, which the redirect source rules also read.
-export { isRuntimeMirrorPath } from "./site-checks.js";
+export { isRuntimeMirrorPath } from "./_shared/site-checks.js";
 
 export const RUNTIME_MIRROR_PATH_REASON =
   "'/taproot/<version>/' is reserved for the published-site runtime, which the platform answers before any page "

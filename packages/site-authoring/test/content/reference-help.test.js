@@ -1,4 +1,4 @@
-import registry from "../../src/content/free-form-section-registry.json" with { type: "json" };
+import registry from "../../src/_shared/free-form-section-registry.json" with { type: "json" };
 import { BUILT_IN_IMAGE_TEXTURES } from "@taprootio/espalier/shared/image-texture-registry";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -22,7 +22,7 @@ import {
   MARK_TYPES,
   NODE_TYPES,
 } from "../../src/content/vocabulary.js";
-import { ARTWORK_COLOR_TOKENS, ARTWORK_USE_KEYS } from "../../src/artwork.js";
+import { ARTWORK_COLOR_TOKENS, ARTWORK_USE_KEYS } from "../../src/_shared/artwork.js";
 import {
   formatReferenceResult,
   getComponentReference,

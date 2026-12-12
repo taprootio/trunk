@@ -45,7 +45,7 @@ function switchLabels(source, functionName) {
   return [...body.matchAll(/case "([A-Za-z]+)":/gu)].map((match) => match[1]);
 }
 
-const copy = read(PACKAGE_ROOT, "src", "content", "tiptap-prosemirror.ts");
+const copy = read(PACKAGE_ROOT, "src", "_shared", "tiptap-prosemirror.ts");
 
 // Every comparison against a canonical source is monorepo-only: the public
 // Trunk tree carries this package alone (TR00635). Inside the monorepo none of
@@ -58,7 +58,7 @@ test("the copied renderer stays byte-identical to the canonical shared source", 
 
 test("the runtime section registry stays byte-identical to the canonical shared source", { skip: MONOREPO_ONLY }, () => {
   const canonical = read(MONOREPO_ROOT, "shared", "free-form-section-registry.json");
-  const runtime = read(PACKAGE_ROOT, "src", "content", "free-form-section-registry.json");
+  const runtime = read(PACKAGE_ROOT, "src", "_shared", "free-form-section-registry.json");
   assert.equal(runtime, canonical);
 });
 

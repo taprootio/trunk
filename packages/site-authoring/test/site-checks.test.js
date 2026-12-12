@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import corpus from "./fixtures/site-check-corpus.json" with { type: "json" };
-import { buildFooterFitInput, FOOTER_FIT_WIDTH_LABELS, FOOTER_WIDTHS, MAX_FOOTER_FIT_FINDINGS } from "../src/footer-fit.js";
+import corpus from "./fixtures/_shared/site-check-corpus.json" with { type: "json" };
+import { buildFooterFitInput, FOOTER_FIT_WIDTH_LABELS, FOOTER_WIDTHS, MAX_FOOTER_FIT_FINDINGS } from "../src/_shared/footer-fit.js";
 import { validateFooterDocument } from "../src/footer-contract.js";
-import { pageStructureFindings } from "../src/page-structure-checks.js";
+import { pageStructureFindings } from "../src/_shared/page-structure-checks.js";
 import {
   checkRedirectSource,
   extractPageLinks,
   missingPageLinkFindings,
   normalizedPathSet,
   unknownFormKeyFindings,
-} from "../src/site-checks.js";
+} from "../src/_shared/site-checks.js";
 import {
   describeSiteFinding,
   evaluateOfflineSiteChecks,
@@ -19,7 +19,7 @@ import {
   SITE_FINDINGS_MAX_BYTES,
   SITE_CHECK_RULES,
 } from "../src/site-check-findings.js";
-import rules from "../src/site-check-rules.json" with { type: "json" };
+import rules from "../src/_shared/site-check-rules.json" with { type: "json" };
 
 // The same cases the API's C# evaluator passes (shared/site-check-corpus.json), so the two
 // implementations cannot drift on link extraction or redirect source rules.

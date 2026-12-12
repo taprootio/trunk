@@ -19,7 +19,7 @@ import {
   APPEARANCE_SCALAR_FIELDS,
   validateAppearanceScalarGroup,
 } from "../src/appearance-contract.js";
-import { HEADING_SPACING_FIELDS, isHeadingSpacing, normalizeHeadingSpacing } from "../src/block-flow.js";
+import { HEADING_SPACING_FIELDS, isHeadingSpacing, normalizeHeadingSpacing } from "../src/_shared/block-flow.js";
 import { runCli } from "../src/cli.js";
 import { LIMITS } from "../src/constants.js";
 import {
@@ -33,7 +33,7 @@ import {
   validateFooterDocument,
 } from "../src/footer-contract.js";
 import { computeFooterDraftHash } from "../src/footer-draft-hash.js";
-import { parseFooterArtwork } from "../src/footer-artwork.js";
+import { parseFooterArtwork } from "../src/_shared/footer-artwork.js";
 import {
   assertPresentationExamples,
   getAppearanceReference,
@@ -490,7 +490,7 @@ test("theme help publishes the installed settable properties, including shared h
 test("help tokens stays within the output limit and decodes to the released paints and role plan", async () => {
   const { tokens: manifest } = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8"));
   const templateReachPath = MONOREPO_ONLY
-    ? new URL("../src/template-token-reach.json", import.meta.url)
+    ? new URL("../src/_shared/template-token-reach.json", import.meta.url)
     : monorepoPath("shared", "template-token-reach.json");
   const templatePaints = JSON.parse(readFileSync(templateReachPath, "utf8"));
   const derivations = new Map(Object.entries(ROLE_TOKEN_PLAN).flatMap(([role, slots]) =>
@@ -569,7 +569,7 @@ test("a caller can edit published breadcrumb choices without narrowing the contr
 
 test("the CLI heading fields accept the canonical quarter-step grid and refuse neighboring values", () => {
   const { minimum, maximum, step, invalid } = JSON.parse(readFileSync(
-    new URL("./fixtures/heading-spacing-corpus.json", import.meta.url),
+    new URL("./fixtures/_shared/heading-spacing-corpus.json", import.meta.url),
     "utf8",
   ));
   const styleFields = APPEARANCE_SCALAR_FIELDS.filter(field => field.settingsType === SETTINGS_TYPE_TAPROOT_STYLES);
@@ -1478,7 +1478,7 @@ test("theme help says which surfaces a root layer pin reaches", async () => {
 test("the decoration repeat keywords are Espalier's allowed values minus no-repeat (TR01421)", () => {
   const { tokens } = JSON.parse(readFileSync(ESPALIER_MANIFEST_PATH, "utf8"));
   const property = tokens.find((token) => token.name === "--esp-section-decoration-repeat");
-  const registry = JSON.parse(readFileSync(new URL("../src/content/free-form-section-registry.json", import.meta.url), "utf8"));
+  const registry = JSON.parse(readFileSync(new URL("../src/_shared/free-form-section-registry.json", import.meta.url), "utf8"));
   assert.deepEqual(
     registry.section.attrs.decoration.fields.repeat.values,
     property.allowedValues.filter((value) => value !== "no-repeat"),

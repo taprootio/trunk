@@ -15,7 +15,7 @@ import { hasControlCharacter, sanitizeDiagnostic, SiteAuthoringError } from "./e
 import { getSettableComponentProperties, loadEspalierShared } from "./espalier-shared.js";
 import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
 import { withinByteBudget } from "./problems.js";
-import { sharedDeclaredThemeContextNames, sharedEncodedThemeContextNames } from "./theme-contexts.js";
+import { sharedDeclaredThemeContextNames, sharedEncodedThemeContextNames } from "./_shared/theme-contexts.js";
 import { proposePassingValues, refuseUnavailableFontWeights } from "./theme-proposals.js";
 
 export const MAXIMUM_THEME_WARNINGS = 32;

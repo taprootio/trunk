@@ -1,6 +1,6 @@
-import { isCompactFormEligible } from "./field-validation.js";
+import { isCompactFormEligible } from "./_shared/field-validation.js";
 import { stableJson } from "./footer-draft-hash.js";
-import { readFormPlacementPresentation } from "./content/form-placement-presentation.js";
+import { readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
 import { recordedForm } from "./forms-workspace.js";
 import { listSiteForms } from "./forms-api.js";
 import { contentDocuments, parseComponentData } from "./typed-pages.js";

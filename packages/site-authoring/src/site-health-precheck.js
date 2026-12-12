@@ -9,7 +9,7 @@ import {
   REFUSAL_THROTTLED,
 } from "./constants.js";
 import { outcomeUnknown, SiteAuthoringError } from "./errors.js";
-import { decorationOnlyImageIds, placedImageIds } from "./placed-image-ids.js";
+import { decorationOnlyImageIds, placedImageIds } from "./_shared/placed-image-ids.js";
 import { boundedByBytes } from "./session.js";
 import {
   IMAGE_CHECK_READ_FAILED,
@@ -17,7 +17,7 @@ import {
   MAXIMUM_PROGRESS_LINES,
   SITE_CHECK_RULES,
 } from "./site-check-findings.js";
-import { evaluateImageDefaultMissing } from "./site-health-image-checks.js";
+import { evaluateImageDefaultMissing } from "./_shared/site-health-image-checks.js";
 import { altsFromDocument, buildImageFinding, imageFindingLine, mergeAlts, usableDescription } from "./site-health-findings.js";
 import { documentTemplate, PAGE_TEMPLATES, wireTemplate } from "./typed-pages.js";
 import { translateImageDescriptionRefusal } from "./verbs/media-images.js";

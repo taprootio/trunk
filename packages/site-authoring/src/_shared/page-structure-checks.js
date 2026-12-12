@@ -6,8 +6,8 @@
  * `shared/site-check-rules.json` is the catalogue; these are the `document`
  * scope rules in it. They read one document and the page's own metadata, never
  * the site's records, so the editor evaluates the open document in the browser
- * and the CLI evaluates a workspace file offline, from copies of this one
- * source. The API carries no second implementation: the rules are advice, and
+ * and the CLI evaluates a workspace file offline.
+ * The API carries no second implementation: the rules are advice, and
  * nothing on the server needs them to decide a save or a deploy.
  *
  * The heading rules replay the generator's own outline machine
@@ -16,9 +16,7 @@
  * heading case in `site-check-corpus.json` and compares it with what these
  * rules predicted.
  *
- * It is dependency-free so the editor and the published site-authoring package
- * can carry copies. `node scripts/sync-field-validation.mjs` writes them; edit
- * only this file and re-run it.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 import { bannerOpensPage, componentFixedHeadingLevel, createHeadingOutlineState, formPlacementHeadingLevel, htmlOpensH1, nextHeadingLevel, recordFixedHeading, } from "./heading-outline.js";
 export const RULE_H1_MISSING = "seo.h1_missing";

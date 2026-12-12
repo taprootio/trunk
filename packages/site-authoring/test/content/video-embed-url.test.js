@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import corpus from "../fixtures/video-embed-url-corpus.json" with { type: "json" };
-import { isVideoEmbedId, parseVideoEmbedUrl, videoEmbedPlayerUrl } from "../../src/content/video-embed-url.js";
+import corpus from "../fixtures/_shared/video-embed-url-corpus.json" with { type: "json" };
+import { isVideoEmbedId, parseVideoEmbedUrl, videoEmbedPlayerUrl } from "../../src/_shared/video-embed-url.js";
 
 // The same corpus runs through the generator's and the editor's copies of
 // shared/video-embed-url.ts, so a drift in any rule fails there or here.

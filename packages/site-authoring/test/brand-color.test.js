@@ -6,7 +6,7 @@ import {
   resolveBrandColorSourceFields,
   resolveFooterBrandColors,
   resolveHeaderBrandColor,
-} from "../src/brand-color.js";
+} from "../src/_shared/brand-color.js";
 
 for (const [value, token, rendered] of [
   [" --esp-color-link ", "--esp-color-link", "var(--esp-color-link)"],

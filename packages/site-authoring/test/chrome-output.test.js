@@ -3,10 +3,10 @@ import test from "node:test";
 
 import { describePaintDerivation } from "@taprootio/espalier/shared/theme";
 
-import { resolveBrandColors, resolveBrandColorToken, resolveFooterBrandColors } from "../src/brand-color.js";
-import { chromeFeatures } from "../src/chrome-features.js";
+import { resolveBrandColors, resolveBrandColorToken, resolveFooterBrandColors } from "../src/_shared/brand-color.js";
+import { chromeFeatures } from "../src/_shared/chrome-features.js";
 import { decodeChromeGround, decodeChromePair, displayChromeContext, indexChromePaint } from "../src/chrome-output.js";
-import taprootCatalog from "../src/chrome-paint-catalog-taproot.json" with { type: "json" };
+import taprootCatalog from "../src/_shared/chrome-paint-catalog-taproot.json" with { type: "json" };
 import { loadEspalierShared } from "../src/espalier-shared.js";
 import { CHROME_BYTE_BUDGET } from "../src/verbs/theme-resolve.js";
 

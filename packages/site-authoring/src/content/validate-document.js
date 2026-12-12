@@ -1,6 +1,6 @@
-import { validateColumnsBody } from "./free-form-columns.js";
-import { validateBlockquoteMetadata } from "./blockquote-metadata.js";
-import { IMAGE_DESCRIPTION_MODES } from "./image-description-validation.js";
+import { validateColumnsBody } from "../_shared/free-form-columns.js";
+import { validateBlockquoteMetadata } from "../_shared/blockquote-metadata.js";
+import { IMAGE_DESCRIPTION_MODES } from "../_shared/image-description-validation.js";
 import { validateComponentBlock } from "./components.js";
 import {
   FREE_FORM_SECTION_REGISTRY,

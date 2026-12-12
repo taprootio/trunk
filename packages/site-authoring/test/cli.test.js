@@ -1,4 +1,4 @@
-import { FOOTER_DRAFT_VERSION } from "../src/footer-content.js";
+import { FOOTER_DRAFT_VERSION } from "../src/_shared/footer-content.js";
 import { assertTimeCloseTo } from "../test-support/timing.js";
 import { CLI_VERSION, LIMITS, STAGING_REVIEW_SESSION_NOTE } from "../src/constants.js";
 import assert from "node:assert/strict";

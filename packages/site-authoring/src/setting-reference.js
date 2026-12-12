@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 
-import { ARTICLE_APPEARANCE_CONTRACT } from "./article-appearance.js";
+import { ARTICLE_APPEARANCE_CONTRACT } from "./_shared/article-appearance.js";
 import { APPEARANCE_SCALAR_FIELDS } from "./appearance-contract.js";
-import { BLOCK_SPACINGS, HEADING_SPACING_FIELDS } from "./block-flow.js";
-import { CONTENT_INSET_OPTIONS, CONTENT_WELL_MAX_REM, contentInsetPixels } from "./content-inset.js";
+import { BLOCK_SPACINGS, HEADING_SPACING_FIELDS } from "./_shared/block-flow.js";
+import { CONTENT_INSET_OPTIONS, CONTENT_WELL_MAX_REM, contentInsetPixels } from "./_shared/content-inset.js";
 import { projectFooterSettingsForWorkspace } from "./footer-contract.js";
 import {
   DEFAULT_RECIPE_JUMP_CONTROL,
@@ -12,7 +12,7 @@ import {
   RECIPE_TAGS_CONTENT,
   RECIPE_JUMP_CONTROLS,
   RECIPE_TAGS_ICONS,
-} from "./recipe-page-options.js";
+} from "./_shared/recipe-page-options.js";
 import {
   SETTINGS_GROUPS,
   SETTINGS_TYPE_BRAND,

@@ -10,15 +10,15 @@ import {
   sharedThemeContextNames,
   validateFreeFormSectionContexts,
 } from "../../src/content/free-form-sections.js";
-import { normalizeCtaDecoration } from "../../src/content/cta-decoration-paint.js";
+import { normalizeCtaDecoration } from "../../src/_shared/cta-decoration-paint.js";
 import { markdownToProseMirror } from "../../src/content/markdown.js";
 import { validateDocument } from "../../src/content/validate-document.js";
 import { CONTENT_LIMITS } from "../../src/content/vocabulary.js";
-import { declaredEncodedThemeContextNames, declaredThemeContextNames } from "../../src/theme-contexts.js";
+import { declaredEncodedThemeContextNames, declaredThemeContextNames } from "../../src/_shared/theme-contexts.js";
 import { TEMPLATE_FREE_FORM, wireTemplate, workspaceDocumentFromPage } from "../../src/typed-pages.js";
 import { convertWorkspacePageSource } from "../../src/verbs/pages-push.js";
 import { PAGE_SOURCE_FORMAT_PROSEMIRROR } from "../../src/workspace.js";
-import contextVectors from "../fixtures/theme-context-vectors.json" with { type: "json" };
+import contextVectors from "../fixtures/_shared/theme-context-vectors.json" with { type: "json" };
 
 const IMAGE_ID = "3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607";
 const processedImage = (overrides = {}) => {

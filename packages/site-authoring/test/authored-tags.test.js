@@ -8,13 +8,13 @@ import {
   updatePage,
   wireAuthoredTagFields,
 } from "../src/api.js";
-import { authoredTagSlug, validateAuthoredTagNames } from "../src/authored-tag-names.js";
+import { authoredTagSlug, validateAuthoredTagNames } from "../src/_shared/authored-tag-names.js";
 import { outcomeUnknown } from "../src/errors.js";
-import { isSystemPageTypeTag } from "../src/page-type-tags.js";
+import { isSystemPageTypeTag } from "../src/_shared/page-type-tags.js";
 import { ApiError } from "../src/transport.js";
 import { projectAuthoredTagSnapshot } from "../src/typed-pages.js";
 import { pageSourceRegistry } from "../src/workspace.js";
-import aliases from "./fixtures/authored-tag-alias-corpus.json" with { type: "json" };
+import aliases from "./fixtures/_shared/authored-tag-alias-corpus.json" with { type: "json" };
 
 const TAG_REVISION = `v1:${"a".repeat(64)}`;
 const BODY_REVISION = `v2:${"b".repeat(64)}`;

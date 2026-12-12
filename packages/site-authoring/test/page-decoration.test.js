@@ -46,7 +46,7 @@ test("sheet shape fields without a width are named in a warning and never block"
   assert.match(lines[0], /appearance\.page_sheet_inert.*pageSheetBlockInset/u);
 });
 
-const FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/article-appearance-vectors.json", import.meta.url), "utf8"));
+const FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/_shared/article-appearance-vectors.json", import.meta.url), "utf8"));
 
 test("page and reading layout fields follow the shared vectors", () => {
   for (const { field, value, valid } of FIXTURE.cases) {

@@ -1,7 +1,7 @@
 // Generated from shared/url-safety.ts by scripts/sync-field-validation.mjs. Do not edit.
 /**
- * The renderer's safe-link rule. The generator, editor and CLI copies are
- * written by scripts/sync-field-validation.mjs; edit this source only.
+ * The renderer's safe-link rule.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /**
  * Check whether a URL string is safe for use in an `href` attribute.

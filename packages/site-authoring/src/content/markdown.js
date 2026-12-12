@@ -1,7 +1,7 @@
 import { SiteAuthoringError } from "../errors.js";
 import { problemsOf } from "../problems.js";
-import { isRecipeStepLinkHref, recipeStepUnsupportedContentMessage } from "../recipe-step-contract.js";
-import { readBlockquoteMetadata, validateBlockquoteMetadata } from "./blockquote-metadata.js";
+import { isRecipeStepLinkHref, recipeStepUnsupportedContentMessage } from "../_shared/recipe-step-contract.js";
+import { readBlockquoteMetadata, validateBlockquoteMetadata } from "../_shared/blockquote-metadata.js";
 import {
   canonicalizeComponentData,
   expandComponentAuthoringShorthand,
@@ -15,7 +15,7 @@ import {
   normalizeFreeFormSectionDecoration,
   sectionBorderWidthProblem,
 } from "./free-form-sections.js";
-import { columnsAttributes, isColumnEligibleBlock, normalizeColumnsBody, validateColumnsBody } from "./free-form-columns.js";
+import { columnsAttributes, isColumnEligibleBlock, normalizeColumnsBody, validateColumnsBody } from "../_shared/free-form-columns.js";
 import { normalizeInlineFactsItems } from "./inline-facts.js";
 import { validateDocument } from "./validate-document.js";
 import {

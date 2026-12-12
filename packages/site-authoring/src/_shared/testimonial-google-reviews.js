@@ -9,9 +9,7 @@
  * read by this module's tests and by the C# extractor's tests, so the two never
  * disagree about what uses the Google source.
  *
- * It is pure and dependency-free. The generator, the editor and the CLI cannot import
- * this file across project roots, so `node scripts/sync-field-validation.mjs` writes
- * their copies; edit only this file and run it again.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 /** `manual` is the hand-written quotations; `google-reviews` is the site's selected Google reviews. */
 export const TESTIMONIAL_SOURCES = ["manual", "google-reviews"];

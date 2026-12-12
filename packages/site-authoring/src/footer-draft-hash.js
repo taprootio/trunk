@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 
 import { taprootLacksFooterGroupLayout } from "./cli-release.js";
 import { SiteAuthoringError } from "./errors.js";
-import { resolveFooterLogoScale } from "./footer-branding.js";
-import { footerAlignmentProfileValues, normalizeFooterLogoBox } from "./footer-alignment.js";
-import { FOOTER_DRAFT_VERSION, projectFooterContent } from "./footer-content.js";
-import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
+import { resolveFooterLogoScale } from "./_shared/footer-branding.js";
+import { footerAlignmentProfileValues, normalizeFooterLogoBox } from "./_shared/footer-alignment.js";
+import { FOOTER_DRAFT_VERSION, projectFooterContent } from "./_shared/footer-content.js";
+import { resolveFooterCtaStyle } from "./_shared/footer-cta-styles.js";
 
 // Matches the package's document-depth convention (CONTENT_LIMITS.documentDepth):
 // the baseline hashes raw hand-editable JSON, and unbounded nesting would

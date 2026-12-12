@@ -13,8 +13,7 @@
  * .NET agree. Keep `shared/field-schema.json` in step with the constants below;
  * a test compares them.
  *
- * The generator and published site-authoring package carry copies written by
- * `node scripts/sync-field-validation.mjs`. Edit this file and re-run it.
+ * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 export const FIELD_TYPES = [
     "text",

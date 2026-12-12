@@ -12,7 +12,7 @@ import { VERB_PAGES_DELETE } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
 import { afterSubmitPage, FORM_FILE_EXTENSION, FORMS_DIRECTORY, normalizePagePath as normalizeFormPagePath } from "../forms-contract.js";
-import { normalizeRedirectPath } from "../site-checks.js";
+import { normalizeRedirectPath } from "../_shared/site-checks.js";
 import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { reportTagDestinationWarnings, tagDestinationEntries } from "../tag-destination-warnings.js";
 import { isAuthorableTemplateType, isGeneratedTemplateType, isLegalTemplateType } from "../typed-pages.js";

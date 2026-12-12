@@ -1,4 +1,4 @@
-import { validateAuthoredTagNames } from "./authored-tag-names.js";
+import { validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
 import { normalizeNavigationReadiness } from "./navigation-readiness.js";
 import { isNavigationRevision } from "./navigation-workspace.js";
 import { normalizeLatestCliVersion } from "./cli-release.js";
