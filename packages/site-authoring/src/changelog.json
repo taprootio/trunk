@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "0.77.2",
+      "note": "Fix the font catalog test when npm installs Espalier at the workspace root.",
+      "behavior": [
+        "Upgrade to 0.77.2 or later to keep using the API. Font help is unchanged.",
+        "The help reference version is 101."
+      ],
+      "help": []
+    },
+    {
       "version": "0.77.1",
       "note": "Reorganize the CLI source files without changing how commands work.",
       "behavior": [

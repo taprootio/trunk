@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import catalog from "@taprootio/espalier/css/fonts/font-definitions.json" with { type: "json" };
+
 import { runCli } from "../src/cli.js";
 import { CONTENT_INSET_OPTIONS, contentInsetPixels } from "../src/_shared/content-inset.js";
 import { LIMITS } from "../src/constants.js";
@@ -195,8 +197,6 @@ test("recipe help matches the card's markup, Espalier's esp-info default and the
 });
 
 test("help fonts marks exactly the families whose catalog entry lists the optical-size axis (TR01476)", async () => {
-  const catalog = JSON.parse(await readFile(
-    new URL("../node_modules/@taprootio/espalier/css/fonts/font-definitions.json", import.meta.url), "utf8"));
   const expected = new Map(catalog.filter(({ axes }) => axes?.some(({ tag }) => tag === "opsz"))
     .map(({ family, axes }) => [family, axes.find(({ tag }) => tag === "opsz")]));
   assert.ok(expected.size > 0);
