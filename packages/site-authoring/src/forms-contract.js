@@ -96,8 +96,13 @@ export function anyUnstorableString(value) {
   return false;
 }
 
-function describeDefinitionErrors(errors) {
-  const shown = errors.slice(0, MAXIMUM_REPORTED_ERRORS).map((error) => `${error.path || "definition"}: ${error.code}`);
+function describeDefinitionErrors(errors, definition) {
+  const shown = errors.slice(0, MAXIMUM_REPORTED_ERRORS).map(({ path, code }) => {
+    const index = /^fields\[(\d+)\]\.required$/u.exec(path)?.[1];
+    const consent = code === "unknown_constraint" && definition.fields?.[index]?.type === "consent";
+    const hint = consent ? " (consent fields are always required, so omit required)" : "";
+    return `${path || "definition"}: ${code}${hint}`;
+  });
   const more = errors.length > shown.length ? ` (and ${errors.length - shown.length} more)` : "";
   return `${shown.join("; ")}${more}`;
 }
@@ -166,7 +171,7 @@ export function validateFormDocument(document_, expectedKey, { deferNewsletterSe
   }
   const errors = validateDefinition(shapeCheckedDefinition(file, document_.definition));
   if (errors.length > 0) {
-    throw invalid(file, `the definition is invalid: ${describeDefinitionErrors(errors)}`, "definition");
+    throw invalid(file, `the definition is invalid: ${describeDefinitionErrors(errors, document_.definition)}`, "definition");
   }
   if (document_.sink === "newsletter" && !deferNewsletterSemantics) validateNewsletterDefinition(file, document_.definition);
   if (anyUnstorableString(document_.definition)) {

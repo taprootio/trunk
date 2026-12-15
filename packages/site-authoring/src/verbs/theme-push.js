@@ -28,6 +28,7 @@ import { isReadingLayoutField } from "../_shared/article-appearance.js";
 import { FOOTER_ARTWORK_FIELD } from "../_shared/footer-artwork.js";
 import { footerDraftVersion } from "../footer-draft-hash.js";
 import { reportPageArtworkWarnings } from "../page-artwork-warnings.js";
+import { formWidthChanged, surfaceStylesChanged, presentationAuthoringV3Routing, requireAuthoringV3Writes } from "../authoring-v3.js";
 import { getSitePresentation, saveSitePresentation, withRefusalGuidance } from "../api.js";
 import {
   APPEARANCE_FOOTER_FIELDS,
@@ -49,6 +50,7 @@ import { captureChromeResources, describeSkippedLinks } from "../chrome-input.js
 import { completeChromeReport } from "../chrome-report.js";
 import { fitChromeAdditions } from "../chrome-additions.js";
 import { readWorkspaceContextUsage, readWorkspaceFolderCardContexts } from "../workspace-context-usage.js";
+import { appendSurfaceWarnings, createSurfaceCheck } from "../surface-reference-warnings.js";
 import {
   contextScopedNames,
   hasContextScopedStatusWarning,
@@ -222,8 +224,14 @@ export function requireNoMissingSettings(missing) {
   );
 }
 
-function requireCodeCopySurface(publishing, surface) {
-  if (publishing.codeCopyEnabled === true && surface !== undefined && surface !== SURFACE_STANDARD) {
+function requireStandardPublishingSurface(publishing, surface) {
+  if (surface === undefined || surface === SURFACE_STANDARD) return;
+  if (Object.hasOwn(publishing, "formBoxWidth")) {
+    throw new SiteAuthoringError("theme.form_width_unsupported", "Form width is available on Standard sites.", {
+      field: "site-publishing-preferences.formBoxWidth",
+    });
+  }
+  if (publishing.codeCopyEnabled === true) {
     throw new SiteAuthoringError("theme.code_copy_unsupported", "Code copy is available on Standard sites.", {
       field: "site-publishing-preferences.codeCopyEnabled",
     });
@@ -304,7 +312,7 @@ export async function validateThemeWorkspace(
     ),
   ]);
   const { settings: publishing } = publishingDocument;
-  requireCodeCopySurface(publishing, authoringSurface);
+  requireStandardPublishingSurface(publishing, authoringSurface);
   for (const name of ["tagDestinations", "recipeMetadataDestinations"]) {
     if (Object.hasOwn(publishing, name)) {
       publishing[name] = normalizeTagDestinations(publishing[name], `site-publishing-preferences.${name}`);
@@ -376,7 +384,7 @@ function buildChangeSet(validated, reusableBlocks, articleEnd) {
  */
 function withoutIdleOptionalStyles(changeSet, current) {
   const settings = changeSet.settings.filter(({ setting, value }) => {
-    if (value !== "" || (setting !== FOOTER_ARTWORK_FIELD && !isReadingLayoutField(setting))) return true;
+    if (value !== "" || (setting !== FOOTER_ARTWORK_FIELD && setting !== "surfaceStyles" && !isReadingLayoutField(setting))) return true;
     const held = current?.styleSettings?.[setting];
     return typeof held === "string" && held !== "";
   });
@@ -565,6 +573,11 @@ async function validatePresentationReferences(style, current, { manifest, worksp
   }
 }
 
+function previousArticleEndSettings(snapshot, { articleEnd, style }, definitions) {
+  const options = articleEnd === undefined ? { definitions, style } : undefined;
+  return resolveArticleEndWorkspace(snapshot?.document, options);
+}
+
 /**
  * What pushing this validated presentation would do, from one fresh read of
  * the site: the JSON paths that differ, whether the pull's baseline is still
@@ -579,7 +592,7 @@ export async function comparePresentation(
   surface,
   { plannedPages, onProgress = () => {}, workspaceDir, artworkProblems } = {},
 ) {
-  requireCodeCopySurface(validated.publishing, surface);
+  requireStandardPublishingSurface(validated.publishing, surface);
   requireStandardAppearanceSurface(validated.scalarOperations, surface);
   const baseline = readPresentationBaseline(manifest);
   let current;
@@ -627,12 +640,10 @@ export async function comparePresentation(
   }
   const definitions = reusableBlocks ?? reusable.blocks;
   const tags = articleEndSnapshot?.tags;
-  if (validated.articleEnd === undefined) {
-    resolveArticleEndWorkspace(articleEndSnapshot?.document, { definitions, style: validated.style });
-  }
+  const previousArticleEnd = previousArticleEndSettings(articleEndSnapshot, validated, definitions);
   const articleEnd = resolveArticleEndWorkspace(validated.articleEnd, { definitions, tags, onProgress });
   const articleChanges = articleEnd === undefined ? undefined : articleEndChanges(
-    resolveArticleEndWorkspace(articleEndSnapshot.document),
+    previousArticleEnd,
     articleEnd, reusable.blocks, definitions, tags,
   );
   const pending = readPendingPresentationSave(manifest);
@@ -687,12 +698,23 @@ export async function comparePresentation(
     pending,
     replayable,
     replaying: stale && replayable,
+    ...presentationAuthoringV3Routing(changeSet.settings, current, {
+      reusableBlocks, previousBlocks: reusable.blocks, articleEnd, previousArticleEnd,
+    }, { replayable, pending }),
     differences,
     reusableChanges,
     reusableTargets,
+    definitions,
+    savedArticleEnd: previousArticleEnd,
     articleChanges,
     changed: differences.some((entry) => entry.paths.length > 0 || entry.truncated === true),
   };
+}
+
+export async function preflightPresentationAuthoringV3(client, siteId, comparison) {
+  if (comparison.authoringV3Field !== undefined) {
+    await requireAuthoringV3Writes(client, siteId, comparison.authoringV3Field);
+  }
 }
 
 function reportPushWarnings(themes, onProgress, paints = statusWarningPaints(themes.warnings)) {
@@ -733,6 +755,11 @@ async function completePushWarnings(appearance, resources, onProgress, chromeDep
   };
 }
 
+function matchesPendingSave(pending, { expectedRevision, changeSetHash, authoringV3 }) {
+  return pending?.expectedRevision === expectedRevision && pending.changeSetHash === changeSetHash
+    && pending.authoringV3 === authoringV3;
+}
+
 async function saveComparedPresentation(session, comparison) {
   const { client, config, siteId, onProgress } = session;
   const { baseline, changeSet, changeSetHash, pending, replaying } = comparison;
@@ -746,10 +773,11 @@ async function saveComparedPresentation(session, comparison) {
   }
   // Recorded before the request so a lost response leaves a record the next
   // run can replay; the manifest write that follows an answer replaces it.
-  if (pending?.expectedRevision !== expectedRevision || pending.changeSetHash !== changeSetHash) {
+  const { authoringV3 } = comparison;
+  const pendingSave = { expectedRevision, changeSetHash, authoringV3 };
+  if (!matchesPendingSave(pending, pendingSave)) {
     await recordPendingPresentationSave(config.workspaceDir, siteId, {
-      expectedRevision,
-      changeSetHash,
+      ...pendingSave,
       startedAt: new Date(session.now()).toISOString(),
     });
   }
@@ -760,7 +788,7 @@ async function saveComparedPresentation(session, comparison) {
       await saveSitePresentation(client, siteId, {
         expectedRevision,
         ...changeSet,
-      }));
+      }, authoringV3));
   } catch (error) {
     if (error instanceof SiteAuthoringError && error.code === "transport.mutation_ambiguous") {
       onProgress(
@@ -903,6 +931,30 @@ function reportPresentationDryRun({ baseline, changed, current, replaying, stale
   }
 }
 
+async function readThemeUsage(validated, comparison, resources, content, onProgress) {
+  // Use one pre-save workspace walk for both placement references and context usage.
+  const surfaces = createSurfaceCheck({ presentation: validated, theme: comparison, manifest: resources.manifest, onProgress });
+  const needsContexts = hasContextScopedStatusWarning(validated.themes.warnings);
+  let usageRead;
+  if (needsContexts || surfaces.needsPages) usageRead = await readWorkspaceContextUsage({
+    surfaces,
+    workspaceDir: resources.workspaceDir,
+    siteId: resources.siteId,
+    // The candidate theme's full shared list, so a page naming a context only the candidate defines still counts.
+    themeContexts: sharedThemeContextNames(validated.style.lightTheme, validated.style.darkTheme),
+    reusableDefinitions: validated.reusableBlocks,
+    manifest: resources.manifest,
+    mediaManifest: resources.mediaManifest,
+    header: validated.header,
+    footerSettings: validated.publishing?.footerSettings,
+    listingCardContext: effectiveContext(validated, comparison.current, "listingCardContext"),
+    ...effectivePlaceContexts(validated, comparison.current),
+    content,
+    contexts: contextScopedNames(validated.themes.warnings),
+  }).catch(() => undefined);
+  return { surfaceWarnings: surfaces.finish(usageRead), usageRead: needsContexts ? usageRead : undefined };
+}
+
 export async function themePush(invocation, chromeDependencies) {
   const resolved = await resolveSiteSession(invocation);
   const { config, siteId } = resolved;
@@ -944,6 +996,7 @@ export async function themePush(invocation, chromeDependencies) {
   let comparison;
   let resources;
   let usageRead;
+  let surfaceWarnings;
   let saved;
   try {
     // Both modes check the complete proposed context state against the site.
@@ -956,29 +1009,13 @@ export async function themePush(invocation, chromeDependencies) {
           workspaceDir: config.workspaceDir,
         }),
     );
+    await preflightPresentationAuthoringV3(client, siteId, comparison);
     if (!dryRun) requireCurrentPresentation(comparison, onProgress);
 
     // Keep the optional snapshot on this side of the save. Report completion
     // never reads settings or manifests after the response has arrived.
     resources = await captureChromeResources({ ...appearanceContext, siteId, workspaceDir: config.workspaceDir });
-    // Read before the save so the evidence is the workspace the author pushed.
-    // Optional evidence: a failed read leaves usage unknown and never blocks the save.
-    // Reading converts every page, so skip it unless a warning names a context the usage could annotate.
-    if (hasContextScopedStatusWarning(validated.themes.warnings)) usageRead = await readWorkspaceContextUsage({
-      workspaceDir: config.workspaceDir,
-      siteId,
-      // The candidate theme's full shared list, so a page naming a context only the candidate defines still counts.
-      themeContexts: sharedThemeContextNames(validated.style.lightTheme, validated.style.darkTheme),
-      reusableDefinitions: validated.reusableBlocks,
-      manifest: appearanceContext.manifest,
-      mediaManifest: resources.mediaManifest,
-      header: validated.header,
-      footerSettings: validated.publishing?.footerSettings,
-      listingCardContext: effectiveContext(validated, comparison.current, "listingCardContext"),
-      ...effectivePlaceContexts(validated, comparison.current),
-      content: invocation.content,
-      contexts: contextScopedNames(validated.themes.warnings),
-    }).catch(() => undefined);
+    ({ surfaceWarnings, usageRead } = await readThemeUsage(validated, comparison, resources, invocation.content, onProgress));
     if (!dryRun) saved = await saveComparedPresentation(session, comparison);
   } catch (error) {
     reportPushWarnings(validated.themes, onProgress);
@@ -996,6 +1033,10 @@ export async function themePush(invocation, chromeDependencies) {
   const reusableBlocks = await reusableWorkspaceReport(validated.reusableBlocks, validated.style, reusableTargets, onProgress);
 
   const { manifest } = appearanceContext;
+  const finish = result => {
+    const withBlocks = appendReusableBlockReport(result, reusableBlocks, onProgress, reusableChanges);
+    return appendSurfaceWarnings(reportArticleEndChanges(withBlocks, articleChanges, onProgress), surfaceWarnings);
+  };
 
   if (dryRun) {
     const proposedPublishing = { ...current.sitePublishingPreferences, ...publishing };
@@ -1046,7 +1087,7 @@ export async function themePush(invocation, chromeDependencies) {
       ...(tagDestinationWarnings === undefined ? {} : { tagDestinationWarnings }),
       ...pushWarnings,
     }));
-    return reportArticleEndChanges(appendReusableBlockReport(result, reusableBlocks, onProgress, reusableChanges), articleChanges, onProgress);
+    return finish(result);
   }
 
   const { presentation, applied } = saved;
@@ -1075,9 +1116,14 @@ export async function themePush(invocation, chromeDependencies) {
       : "The site already held this presentation; nothing was written and the baseline was refreshed.",
   );
 
+  // A retained width travels with the atomic save even when another setting was edited.
+  const widthChanged = formWidthChanged(comparison.changeSet.settings, current);
+  const surfacesChanged = surfaceStylesChanged(comparison.changeSet.settings, current);
   const written = [
     ...APPEARANCE_FOOTER_FIELDS.map(field => `footerSettings.${field.name}`),
-    ...comparison.changeSet.settings.map(({ settingsType, setting }) => `${settingsType}.${setting}`),
+    ...comparison.changeSet.settings.filter(({ setting }) => setting !== "formBoxWidth" || widthChanged)
+      .filter(({ setting }) => setting !== "surfaceStyles" || surfacesChanged)
+      .map(({ settingsType, setting }) => `${settingsType}.${setting}`),
   ];
   const result = fitChromeAdditions(successResult(VERB_THEME_PUSH, siteId, {
     applied,
@@ -1085,5 +1131,5 @@ export async function themePush(invocation, chromeDependencies) {
     written: boundedList(written, 100),
     ...pushWarnings,
   }));
-  return reportArticleEndChanges(appendReusableBlockReport(result, reusableBlocks, onProgress, reusableChanges), articleChanges, onProgress);
+  return finish(result);
 }

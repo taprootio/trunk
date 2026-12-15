@@ -337,6 +337,12 @@ function checkLibraryCapacity(names, namesByScheme, problems) {
         }
     }
 }
+/** Names still required by a draft, including nested verdict artwork. */
+export function usedArtworkNames(uses) {
+    const names = new Set();
+    checkAuthoredUses(uses, (_, use) => names.add(use.art), []);
+    return names;
+}
 function checkAuthoredUses(uses, checkUseReferences, problems) {
     for (const [field, value] of Object.entries(uses)) {
         if (value === undefined || value === null || value === "")

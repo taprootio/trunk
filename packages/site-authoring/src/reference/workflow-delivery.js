@@ -19,7 +19,7 @@ export const DELIVERY_REFERENCE = Object.freeze({
     + "no items and a total of 0 when no saved manifest page was left out for its status. With no manifest the sample holds only '/', "
     + "so a total of 0 does not show that the other deployed pages were covered. The 20-route bound is reported separately as "
     + "routes.truncated. Each sampled route must answer 200 text/html "
-    + "without redirecting. Internal link targets found in those pages are checked too (bounded to 40).",
+    + "without redirecting. Internal link targets found in those pages are checked too (bounded to 40). Published assets use their own content type, including application/pdf for legal versions.",
     "Assets are what the home page declares: favicon links, module preloads, the site bundle, and up to six "
     + "images. A 200 is not enough: the content type must match the kind, so an HTML error page served as an "
     + "image fails.",
@@ -50,7 +50,7 @@ export const DELIVERY_REFERENCE = Object.freeze({
     + "redirect Location that could reflect a credential is withheld, bodies are read up to a fixed bound, "
     + "member-only content is not exercised, and nothing is purged, republished or rolled back. A staging check "
     + "mints its own handoff, which ends an earlier review link minted with the same key (see 'help preview').",
-    "Verdicts: delivered (no findings), degraded (every route served and the runtime is compatible, "
+    "Verdicts: ok (no findings), degraded (every route served and the runtime is compatible, "
     + "but an asset, link or browser load did not match), failed (a route or the runtime did not deliver).",
   ]),
   example: Object.freeze({

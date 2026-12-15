@@ -1,3 +1,4 @@
+import { reviewFragment } from "../review-scheme.js";
 import {
   AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS,
   createAuthoringPreview,
@@ -46,6 +47,7 @@ async function mintPreviewHandoffs(client, ready, now, onProgress, batch) {
  * capability.
  */
 export async function previewPage(invocation) {
+  const fragment = reviewFragment(invocation);
   const selectors = requestedSelectors(invocation);
   const session = await openSession(invocation);
   const { client, config, siteId, now, onProgress } = session;
@@ -95,6 +97,7 @@ export async function previewPage(invocation) {
         draftRevision: preview.draftRevision,
         capturedAt: preview.capturedAt,
         ...handoffs[index],
+        ...(fragment ? { url: handoffs[index].url + fragment, scheme: invocation.themeScheme } : {}),
         expiresAt: preview.expiresAt,
         storedPreviewCap: created[index].storedPreviewCap,
         storedPreviewCount: created[index].storedPreviewCount,

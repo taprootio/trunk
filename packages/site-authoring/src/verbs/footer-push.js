@@ -1,3 +1,4 @@
+import { preflightFooterAuthoringV3 } from "../authoring-v3.js";
 import { getSettingsGroup, PRESENTATION_REVISION, saveSiteFooterSettings, withRefusalGuidance } from "../api.js";
 import { VERB_FOOTER_PUSH } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
@@ -96,6 +97,17 @@ function retainFooterPresentation(saved, footerSettings) {
   }
 }
 
+async function readLiveFooter(client, siteId) {
+  const response = await getSettingsGroup(client, siteId, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES);
+  const current = response.sitePublishingPreferences?.footerSettings;
+  if (!isPlainObject(current)) {
+    throw new SiteAuthoringError("api.footer_settings_contract", "Taproot returned no draft footer document.", {
+      field: "footerSettings",
+    });
+  }
+  return projectFooterSettingsForWorkspace(current);
+}
+
 export async function footerPush(invocation) {
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
@@ -131,16 +143,13 @@ export async function footerPush(invocation) {
     ...(context.manifest.settingsOnly === true ? {} : footerLinkWarnings(context.manifest.pages, footerSettings, onProgress)),
   };
 
+  let current;
+  const readCurrent = () => current ??= withRefusalGuidance(onProgress, VERB_FOOTER_PUSH, () => readLiveFooter(client, siteId));
+  const authoringV3 = await preflightFooterAuthoringV3(client, siteId, {
+    proposed: footerSettings, current: readCurrent, footer: context.footer, field: FOOTER_SETTINGS_FILE,
+  });
   if (dryRun) {
-    const response = await withRefusalGuidance(onProgress, VERB_FOOTER_PUSH, () =>
-      getSettingsGroup(client, siteId, SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES));
-    const current = response.sitePublishingPreferences?.footerSettings;
-    if (!isPlainObject(current)) {
-      throw new SiteAuthoringError("api.footer_settings_contract", "Taproot returned no draft footer document.", {
-        field: "footerSettings",
-      });
-    }
-    const preview = compareFooterContent(context.footer, projectFooterSettingsForWorkspace(current), footerSettings, draftVersion);
+    const preview = compareFooterContent(context.footer, await readCurrent(), footerSettings, draftVersion);
     reportFooterPreview(preview, onProgress);
     onProgress("Dry run: nothing was written.");
     return successResult(VERB_FOOTER_PUSH, siteId, {
@@ -159,6 +168,7 @@ export async function footerPush(invocation) {
         siteId,
         projectFooterContent(footerSettings),
         context.footer.expectedDraftHash,
+        authoringV3,
       ));
   } catch (error) {
     throw translateConcurrency(error);

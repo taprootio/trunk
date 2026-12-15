@@ -3,8 +3,10 @@ import { LIMITS, SURFACE_STANDARD } from "./constants.js";
 import { ctaContrastFindings } from "./cta-artwork-warnings.js";
 import { normalizeCtaDecoration } from "./_shared/cta-decoration-paint.js";
 import { stripImageDescriptionHydration } from "./_shared/image-description-document.js";
-import { formPlacementPresentationIssues, readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
-import { canonicalizeComponentData, getComponentDefinition, mapComponentImages, validateComponentBlock } from "./content/components.js";
+import { formPlacementPresentationIssues, normalizeFormWidth, readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
+import { canonicalizeComponentData, getComponentDefinition, mapComponentImages, reusablePlacementData, validateComponentBlock } from "./content/components.js";
+import { validateDocument } from "./content/validate-document.js";
+import { validateFreeFormSectionContexts } from "./content/free-form-sections.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 import { stableJson } from "./footer-draft-hash.js";
 import { anyUnstorableString, FORM_LIMITS, isFormKey } from "./forms-contract.js";
@@ -42,7 +44,7 @@ function invalidProjection(field) {
 
 const validName = (name) => typeof name === "string" && name.trim() !== "" && name.length <= REUSABLE_BLOCK_LIMITS.nameCharacters;
 const validLayout = (layout) => layout === undefined || layout === "compact";
-const FORM_PRESENTATION_FIELDS = ["heading", "introduction", "finePrint", "context"];
+const FORM_PRESENTATION_FIELDS = ["heading", "introduction", "finePrint", "context", "compact", "width"];
 
 function sectionRows(section, list, field, maximum = Infinity) {
   if (section === undefined) return undefined;
@@ -69,28 +71,48 @@ export function reusableDefinitionRows(section, { preview = false } = {}) {
   return rows?.map((row) => {
     const displayName = row?.[preview ? "label" : "name"];
     if (!isFormKey(row?.key) || keys.has(row.key) || !validName(displayName)
-      || (row.cta === undefined) === (row.form === undefined)) invalidProjection(field);
+      || [row.cta, row.form, row.section].filter(payload => payload !== undefined).length !== 1) invalidProjection(field);
     keys.add(row.key);
     if (preview && row.draftOnly !== undefined && typeof row.draftOnly !== "boolean") invalidProjection(field);
     const identity = preview
       ? { key: row.key, label: displayName, ...(row.draftOnly === undefined ? {} : { draftOnly: row.draftOnly }) }
       : { key: row.key, name: displayName };
     if (row.form !== undefined) return { ...identity, form: readFormPayload(row.form, field) };
-    if (preview) {
-      if (!isRecord(row.cta)) invalidProjection(field);
-      const fields = getComponentDefinition("cta").fields;
-      const cta = Object.fromEntries(Object.entries(row.cta)
-        .filter(([name]) => name !== "buttonUrl" && Object.hasOwn(fields, name)));
-      if (validateComponentBlock("cta", JSON.stringify(cta), "").length > 0) invalidProjection(field);
-      return { ...identity, cta };
-    }
-    const { data, pageResourceId } = row.cta ?? {};
-    if (!isRecord(data) || (pageResourceId !== undefined && !isCanonicalUuid(pageResourceId))) invalidProjection(field);
-    if (pageResourceId === undefined) return { ...identity, cta: { data: authoredCtaImages(data) } };
-    const { buttonUrl, ...trackedPageData } = data;
-    if (buttonUrl !== undefined && buttonUrl !== "") invalidProjection(field);
-    return { ...identity, cta: { data: authoredCtaImages(trackedPageData), pageResourceId } };
+    if (row.section !== undefined) return { ...identity, section: readSectionPayload(row.section, field, preview) };
+    return { ...identity, cta: readCtaPayload(row.cta, field, preview) };
   });
+}
+
+function readSectionPayload(section, field, preview) {
+  const data = preview ? section : section?.data;
+  if (!isRecord(data) || data.type !== "section" || !Array.isArray(data.content)) invalidProjection(field);
+  return preview ? data : { data: canonicalSection(data) };
+}
+
+function previewCtaPayload(source, field) {
+  if (!isRecord(source)) invalidProjection(field);
+  const fields = getComponentDefinition("cta").fields;
+  const cta = Object.fromEntries(Object.entries(source).filter(([name]) => name !== "buttonUrl" && Object.hasOwn(fields, name)));
+  if (validateComponentBlock("cta", JSON.stringify(cta), "").length > 0) invalidProjection(field);
+  return cta;
+}
+
+function readCtaPayload(source, field, preview) {
+  if (preview) return readPreviewCta(source, field);
+  const { data, pageResourceId } = source ?? {};
+  if (!isRecord(data) || (pageResourceId !== undefined && !isCanonicalUuid(pageResourceId))) invalidProjection(field);
+  if (pageResourceId === undefined) return { data: authoredCtaImages(data) };
+  const { buttonUrl, ...trackedPageData } = data;
+  if (buttonUrl !== undefined && buttonUrl !== "") invalidProjection(field);
+  return { data: authoredCtaImages(trackedPageData), pageResourceId };
+}
+
+function readPreviewCta(source, field) {
+  if (!isRecord(source)) invalidProjection(field);
+  const fields = getComponentDefinition("cta").fields;
+  const cta = Object.fromEntries(Object.entries(source).filter(([name]) => name !== "buttonUrl" && Object.hasOwn(fields, name)));
+  if (validateComponentBlock("cta", JSON.stringify(cta), "").length > 0) invalidProjection(field);
+  return cta;
 }
 
 export function reusableFormRows(section, field) {
@@ -152,10 +174,125 @@ function ctaImageIds(data) {
   return ids;
 }
 
+export function reusableBlockType(block) {
+  return ["cta", "form", "section"].find(type => block?.[type] !== undefined);
+}
+
+function componentObject(raw) {
+  if (isRecord(raw)) return raw;
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw); } catch { return raw; }
+  }
+  return raw;
+}
+
+export function mapSection(section, { image = value => value, component = (_type, value) => value,
+  transport = false } = {}) {
+  function visit(node, path) {
+    if (!isRecord(node)) return node;
+    const result = { ...node };
+    if (isRecord(node.attrs)) result.attrs = sectionNodeAttributes(node, path, image, component, transport);
+    if (Array.isArray(node.content)) result.content = node.content.map((child, index) => visit(child, `${path}/content/${index}`));
+    return result;
+  }
+  return visit(section, "");
+}
+
+function sectionNodeAttributes(node, path, image, component, transport) {
+  const attrs = { ...node.attrs };
+  if (node.type === "taprootImage") return image(attrs, `${path}/attrs`);
+  if (node.type === "section") return mapSectionArtwork(attrs, path, image);
+  if (node.type === "componentBlock") {
+    const type = attrs.componentType;
+    const data = mapComponentImages(type, componentObject(attrs.componentData), image);
+    const projected = component(type, data, `${path}/attrs/componentData`);
+    attrs.componentData = !transport && isRecord(projected) ? JSON.stringify(projected) : projected;
+  }
+  return attrs;
+}
+
+function mapSectionArtwork(attrs, path, image) {
+  for (const name of ["background", "decoration"]) {
+    if (!isRecord(attrs[name])) continue;
+    attrs[name] = { ...attrs[name] };
+    for (const key of ["image", "portraitImage"]) {
+      if (attrs[name][key] != null) {
+        attrs[name][key] = image(attrs[name][key], `${path}/attrs/${name}/${key}`);
+      }
+    }
+  }
+  return attrs;
+}
+
+function canonicalSection(data, component) {
+  return mapSection(data, {
+    transport: true,
+    component,
+    image: image => {
+      if (!isRecord(image)) return image;
+      const { src, url, urls, ...authored } = stripImageDescriptionHydration(image);
+      return authored;
+    },
+  });
+}
+
+function sectionFormData(type, data, field, forms, toSite) {
+  if (type !== "form" || !isRecord(data)) return data;
+  return reusablePlacementData(type, data) ?? translateSectionForm(data, field, forms, toSite);
+}
+
+function translateSectionForm(data, field, forms, toSite) {
+  const { formId, formKey, ...presentation } = data;
+  if (Object.hasOwn(presentation, "width")) presentation.width = normalizeFormWidth(presentation.width) ?? presentation.width;
+  const row = forms?.get(toSite ? formKey : formId);
+  if (!row) invalid(field, "Choose a form from this site's form options.");
+  if (!toSite) return { formKey: row.key, ...presentation };
+  return sectionFormForSite(row, presentation, field);
+}
+
+function sectionFormForSite(row, presentation, field) {
+  if (presentation.layout === "compact" && !row.compactEligible && !row.archived) {
+    invalid(field, "Compact layout requires a contact email and one consent checkbox.");
+  }
+  return { formId: row.formId, ...presentation };
+}
+
+function sectionForSave(data, field, knownImageIds, contexts, mediaManifest) {
+  if (data.type !== "section" || anyUnstorableString(data)) invalid(field, "Supply one ordinary free-form section node.");
+  const image = (value, path) => {
+    const source = resolveCtaImageSource(value, mediaManifest, field + path);
+    if (!isCanonicalUuid(source?.imageId) || (knownImageIds !== undefined && !knownImageIds.has(source.imageId))) {
+      invalid(field + path, "Choose an owned image recorded by media upload.");
+    }
+    return { src: "", urls: [], ...source };
+  };
+  const component = (type, value, path) => {
+    if (type === "section") invalid(field + path, "A section may reference calls to action and forms only.");
+    return value;
+  };
+  const hydrated = mapSection(data, { image, component });
+  const doc = { type: "doc", content: [hydrated] };
+  const [issue] = [...validateDocument(doc).errors, ...validateFreeFormSectionContexts(doc, [...contexts]).errors];
+  if (issue) invalid(field + issue.path.replace(/^\/content\/0/u, ""), issue.message);
+  return { data: canonicalSection(hydrated) };
+}
+
+function sectionImageIds(section) {
+  const ids = new Set();
+  mapSection(section, { image: image => {
+    if (isCanonicalUuid(image?.imageId)) ids.add(image.imageId);
+    return image;
+  } });
+  return [...ids];
+}
+
 export function projectReusableBlocks(blocks, forms) {
   if (blocks === undefined) return undefined;
-  const formKey = new Map((forms ?? []).map(({ formId, key }) => [formId, key]));
-  return { blocks: blocks.map(({ key, name, cta, form }) => {
+  const formRows = new Map((forms ?? []).map(row => [row.formId, row]));
+  return { blocks: blocks.map(({ key, name, cta, form, section }) => {
+    if (section !== undefined) return { key, name, type: "section", data: mapSection(section.data, {
+      component: (type, data, field) => sectionFormData(type, data, field, formRows, false),
+    }) };
     if (cta !== undefined) {
       const data = authoredCtaImages(cta.data);
       if (cta.pageResourceId !== undefined) {
@@ -164,7 +301,7 @@ export function projectReusableBlocks(blocks, forms) {
       }
       return { key, name, type: "cta", data };
     }
-    const keyOfForm = formKey.get(form.formId);
+    const keyOfForm = formRows.get(form.formId)?.key;
     if (keyOfForm === undefined) invalidProjection("reusableBlockForms");
     return { key, name, type: "form", data: {
       formKey: keyOfForm, ...(form.layout === undefined ? {} : { layout: form.layout }),
@@ -179,13 +316,17 @@ export function reusableWorkspaceEvidence({ blocks, forms }) {
     ...(forms === undefined ? {} : { forms }),
     formReferences: Object.fromEntries(blocks.filter((block) => block.form !== undefined)
       .map(({ key, form }) => [key, form])),
-    imageIds: [...new Set(blocks.flatMap(({ cta }) => cta === undefined ? [] : ctaImageIds(cta.data)))].sort(),
+    imageIds: [...new Set(blocks.flatMap(({ cta, section }) => cta ? ctaImageIds(cta.data) : section ? sectionImageIds(section.data) : []))].sort(),
   };
 }
 
 export function requireRetainedReusableContexts(blocks, style) {
   const contexts = new Set(sharedDeclaredThemeContextNames(style.lightTheme, style.darkTheme));
   for (const [index, block] of (blocks ?? []).entries()) {
+    if (block.section) {
+      validateSectionContexts(block.section.data, "/blocks/" + index + "/data", contexts);
+      continue;
+    }
     const context = block.cta?.data.context ?? block.form?.context;
     if (context && !contexts.has(context)) {
       const type = block.cta === undefined ? "Form" : "CTA";
@@ -195,6 +336,11 @@ export function requireRetainedReusableContexts(blocks, style) {
         "'. Keep the context in both themes or repoint the block in settings/reusable-blocks.json.");
     }
   }
+}
+
+function validateSectionContexts(section, field, contexts) {
+  const [issue] = validateFreeFormSectionContexts({ type: "doc", content: [section] }, [...contexts]).errors;
+  if (issue) invalid(field + issue.path.replace(/^\/content\/0/u, ""), issue.message);
 }
 
 function ctaForSave(data, field, knownImageIds, contexts, mediaManifest) {
@@ -223,6 +369,17 @@ function ctaForSave(data, field, knownImageIds, contexts, mediaManifest) {
   };
 }
 
+function checkDefinitionSurface(block, field) {
+  if (block?.type !== "form" && block?.type !== "cta") return;
+  const paths = [["", block], ["/data", block.data], ["/data/attrs", block.data?.attrs]];
+  for (const [path, value] of paths) {
+    if (isRecord(value) && Object.hasOwn(value, "surfaceStyle")) {
+      invalid(`${field}${path}/surfaceStyle`,
+        "Assign this block's key in settings.surfaceStyles.reusable in settings/taproot-styles.json. For one placement use attrs.surfaceStyle in .pm.json.");
+    }
+  }
+}
+
 export async function readReusableWorkspace(workspaceDir, { authoringSurface, knownImageIds, mediaManifest, style }) {
   if (!await workspaceFileExists(workspaceDir, REUSABLE_BLOCKS_FILE)) return undefined;
   requireReusableSurface(authoringSurface);
@@ -235,6 +392,7 @@ export async function readReusableWorkspace(workspaceDir, { authoringSurface, kn
   const contexts = new Set(sharedDeclaredThemeContextNames(style.lightTheme, style.darkTheme));
   return document.blocks.map((block, index) => {
     const field = `/blocks/${index}`;
+    checkDefinitionSurface(block, field);
     if (!closedRecord(block, ["key", "name", "type", "data"]) || !isRecord(block.data)) {
       invalid(field, "Write a reusable block with key, name, type and data.");
     }
@@ -245,15 +403,20 @@ export async function readReusableWorkspace(workspaceDir, { authoringSurface, kn
     if (!validName(name)) invalid(`${field}/name`, `Give the block a display name of 1 to ${nameCharacters} characters.`);
     if (anyUnstorableString(name)) invalid(`${field}/name`, "Remove unsupported characters from the block name.");
     if (type === "cta") return { key, name, field, cta: ctaForSave(data, `${field}/data`, knownImageIds, contexts, mediaManifest) };
-    if (type !== "form") invalid(`${field}/type`, "Choose cta or form.");
-    if (!closedRecord(data, ["formKey", "layout", ...FORM_PRESENTATION_FIELDS]) || !isFormKey(data.formKey) || !validLayout(data.layout)) {
-      invalid(`${field}/data`, "Name a same-site form by its formKey and use only supported layout and presentation fields.");
-    }
-    const [issue] = formPlacementPresentationIssues(data, contexts);
-    if (issue !== undefined) invalid(`${field}/data/${issue.field.replaceAll(".", "/")}`, issue.message);
-    const { formKey, layout } = data;
-    return { key, name, field, form: { formKey, ...(layout === undefined ? {} : { layout }), ...readFormPlacementPresentation(data) } };
+    if (type === "section") return { key, name, field, section: sectionForSave(data, `${field}/data`, knownImageIds, contexts, mediaManifest) };
+    if (type !== "form") invalid(`${field}/type`, "Choose cta, form or section.");
+    return { key, name, field, form: readWorkspaceForm(data, field, contexts) };
   });
+}
+
+function readWorkspaceForm(data, field, contexts) {
+  if (!closedRecord(data, ["formKey", "layout", ...FORM_PRESENTATION_FIELDS]) || !isFormKey(data.formKey) || !validLayout(data.layout)) {
+    invalid(`${field}/data`, "Name a same-site form by its formKey and use only supported layout and presentation fields.");
+  }
+  const [issue] = formPlacementPresentationIssues(data, contexts);
+  if (issue !== undefined) invalid(`${field}/data/${issue.field.replaceAll(".", "/")}`, issue.message);
+  const { formKey, layout } = data;
+  return { formKey, ...(layout === undefined ? {} : { layout }), ...readFormPlacementPresentation(data) };
 }
 
 export function requireReusableSurface(surface) {
@@ -263,27 +426,41 @@ export function requireReusableSurface(surface) {
 export function resolveReusableWorkspace(blocks, { forms, formReferences } = {}) {
   if (blocks === undefined) return undefined;
   const byKey = Array.isArray(forms) ? new Map(forms.map((row) => [row.key, row])) : undefined;
-  const resolved = blocks.map(({ key, name, field, cta, form }) => {
+  const definitions = new Map(blocks.map(row => [row.key, row]));
+  const resolved = blocks.map(({ key, name, field, cta, form, section }) => {
     if (cta !== undefined) return { key, name, cta };
+    if (section !== undefined) return { key, name, section: { data: canonicalSection(section.data, (type, data, path) => {
+      const placement = reusablePlacementData(type, data);
+      if (placement !== undefined) {
+        if (type === "section" || !definitions.get(placement.reusableKey)?.[type]) {
+          invalid(`${field}/data${path}/reusableKey`, "Choose a matching reusable call to action or form definition.");
+        }
+        return placement;
+      }
+      return sectionFormData(type, data, field + "/data" + path, byKey, true);
+    }) } };
     if (byKey === undefined) invalid(`${field}/data/formKey`, "Run pull --settings-only to read this site's reusable block forms.");
     const row = byKey.get(form.formKey);
     if (row === undefined) invalid(`${field}/data/formKey`, "Choose a form from this site's form options.");
     const layout = form.layout;
-    const previous = Object.hasOwn(formReferences ?? {}, key) ? formReferences[key] : undefined;
-    const unchanged = previous?.formId === row.formId && previous.layout === layout;
-    if (row.archived && !unchanged) invalid(`${field}/data/formKey`, "Choose an active form for a new or changed reference.");
-    if (layout === "compact" && !row.compactEligible && !unchanged) {
-      invalid(`${field}/data/layout`, "This form cannot use the compact layout. Choose an eligible newsletter form or omit layout.");
-    }
+    validateReusableFormChoice(row, Object.hasOwn(formReferences ?? {}, key) ? formReferences[key] : undefined, layout, field);
     return { key, name, form: { formId: row.formId, ...(layout === undefined ? {} : { layout }), ...readFormPlacementPresentation(form) } };
   });
   for (const [index, block] of resolved.entries()) {
-    if (Buffer.byteLength(JSON.stringify(block.cta ?? block.form)) > REUSABLE_BLOCK_LIMITS.payloadBytes) {
+    if (Buffer.byteLength(JSON.stringify(block.cta ?? block.form ?? block.section)) > REUSABLE_BLOCK_LIMITS.payloadBytes) {
       invalid(`${blocks[index].field}/data`, "A reusable block payload can use at most 16 KiB.");
     }
   }
   if (Buffer.byteLength(JSON.stringify(resolved)) > REUSABLE_BLOCK_LIMITS.listBytes) invalid("/blocks", "The reusable block list can use at most 128 KiB.");
   return resolved.sort((a, b) => a.key < b.key ? -1 : 1);
+}
+
+function validateReusableFormChoice(row, previous, layout, field) {
+  const unchanged = previous?.formId === row.formId && previous.layout === layout;
+  if (row.archived && !unchanged) invalid(`${field}/data/formKey`, "Choose an active form for a new or changed reference.");
+  if (layout === "compact" && !row.compactEligible && !unchanged) {
+    invalid(`${field}/data/layout`, "This form cannot use the compact layout. Choose an eligible newsletter form or omit layout.");
+  }
 }
 
 export function checkReusableWorkspaceTargets(blocks, manifest, plannedPages = []) {
@@ -358,7 +535,7 @@ export function reusableBlockChanges(proposed, current) {
     const { key, name } = block;
     const old = previous.get(key);
     if (old === undefined) added.push({ key, name });
-    else if ((old.cta === undefined) !== (block.cta === undefined))
+    else if (reusableBlockType(old) !== reusableBlockType(block))
       invalid("/blocks", "The block '" + key + "' keeps its type. Create a block with a new key for a different type.");
     else if (stableJson(old) !== stableJson(block)) edited.push({ key, name });
     previous.delete(key);

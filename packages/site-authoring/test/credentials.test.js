@@ -699,7 +699,7 @@ test("login keeps polling through a rate limit instead of failing on it", async 
 
   const result = await login(invocation);
   assert.equal(result.keyId, KEY_ID);
-  assert.ok(progress.some((line) => line.includes("rate limiting the check")));
+  assert.ok(progress.some((line) => line.includes("rate limiting")));
   assert.equal((await storeContents(site)).credentials[0].key, RAW_KEY);
 });
 

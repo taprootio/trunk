@@ -34,10 +34,11 @@ import { computeFooterContentHash, computeFooterDraftHash, footerDraftVersion, s
 import { FOOTER_SETTINGS_FILE, footerLayoutCompatibilityRefusal } from "../footer-workspace.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements } from "../reusable-placements.js";
+import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-reference-warnings.js";
 import { preflightArticleEndWrites } from "../page-article-end.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
 import { liveFormIndexReader } from "../form-references.js";
-import { preflightFolderCardContexts, preflightFormPresentationWrites } from "../page-form-presentation.js";
+import { preflightFolderCardContexts, preflightPagePresentationWrites } from "../page-form-presentation.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { reusableWorkspaceReport } from "../reusable-blocks.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedAreas, omittedProblemDigest, problemTotal, problemsError, problemsOf, problemsWithinBudget, withFullProblems, withinByteBudget } from "../problems.js";
@@ -53,7 +54,9 @@ import {
   readMediaManifest,
   walkWorkspaceFiles,
 } from "../workspace.js";
+import { preflightFooterAuthoringV3 } from "../authoring-v3.js";
 import { footerPush } from "./footer-push.js";
+import { planLegalMap } from "./legal-map.js";
 import { mediaUpload, pendingMediaFiles } from "./media-upload.js";
 import { navigationMovedRefusal, requireNavigationBaseline } from "../navigation-workspace.js";
 import { navPush, validateNavigationWorkspaceDocument } from "./nav-push.js";
@@ -69,7 +72,7 @@ import {
   staleGeneratedSourcesField,
   structuredDataWriteProblems,
 } from "./pages-push.js";
-import { comparePresentation, presentationMovedRefusal, presentationPullRequired, themePush } from "./theme-push.js";
+import { comparePresentation, preflightPresentationAuthoringV3, presentationMovedRefusal, presentationPullRequired, themePush } from "./theme-push.js";
 
 /**
  * `plan` and `apply` — the whole workspace at once (TR00823).
@@ -226,7 +229,7 @@ function planFooterCompatibility(workspaceFooter, footerChanged, theme, reported
   return footerCompatibility;
 }
 
-function checkPlanFooter(presentation, theme, manifest, session, problems) {
+async function checkPlanFooter(presentation, theme, manifest, session, problems) {
   // Compared as written, the way theme push's own guard compares it.
   const workspaceFooter = presentation?.publishing.footerSettings;
   const footerChanged = workspaceFooter !== undefined
@@ -236,7 +239,13 @@ function checkPlanFooter(presentation, theme, manifest, session, problems) {
   const liveFooterDraftHash = theme === undefined
     ? undefined
     : computeFooterDraftHash(theme.current.sitePublishingPreferences?.footerSettings ?? {}, footerDraftVersion(reportedVersion));
-  if (footerChanged) checkPlanFooterConcurrency(liveFooterDraftHash, manifest.footer?.expectedDraftHash, problems);
+  if (footerChanged) {
+    checkPlanFooterConcurrency(liveFooterDraftHash, manifest.footer?.expectedDraftHash, problems);
+    await collectProblems(problems, { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }, () =>
+      preflightFooterAuthoringV3(session.client, session.siteId, {
+        proposed: workspaceFooter, current: theme?.currentFooter, footer: manifest.footer, field: FOOTER_SETTINGS_FILE,
+      }));
+  }
   return { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash };
 }
 
@@ -250,6 +259,8 @@ async function readPlanPresentation({ client, siteId, presentation, manifest, su
       onProgress, plannedPages, workspaceDir, artworkProblems,
     });
     for (const refusal of artworkProblems) appendAll(problems, problemsOf(refusal, { area: CHECK_AREA.presentation }));
+    await collectProblems(problems, { area: CHECK_AREA.presentation }, () =>
+      preflightPresentationAuthoringV3(client, siteId, theme));
     await reusableWorkspaceReport(presentation.reusableBlocks, presentation.style, theme.reusableTargets, onProgress);
     // Only a theme step that would run can be refused.
     if (theme.changed && theme.baseline === undefined) {
@@ -400,7 +411,8 @@ async function preflight(session, invocation) {
     });
     const pageTagCapabilities = await preflightPageTagWrites(client, siteId, pages);
     const pageArticleEndCapabilities = await preflightArticleEndWrites(client, siteId, pages, pageTagCapabilities);
-    const pageFormPresentationCapabilities = await preflightFormPresentationWrites(client, siteId, pages, pageArticleEndCapabilities ?? pageTagCapabilities);
+    const pageFormPresentationCapabilities = await preflightPagePresentationWrites(client, siteId, pages, manifest, readFormIndex,
+      pageArticleEndCapabilities ?? pageTagCapabilities);
     await preflightFolderCardContexts(client, siteId, pages);
     appendAll(problems, pages.problems);
     const reusablePlacements = await checkLiveReusablePlacements(client, siteId, pages.planned, onProgress);
@@ -440,8 +452,9 @@ async function preflight(session, invocation) {
     const theme = await readPlanPresentation({
       client, siteId, presentation: offline.presentation, manifest, surface: session.surface, plannedPages: pages.planned, workspaceDir, onProgress, problems,
     });
+    const surfaceWarnings = plannedSurfaceWarnings({ pages, presentation, theme, manifest, onProgress });
 
-    const { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash } = checkPlanFooter(
+    const { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash } = await checkPlanFooter(
       offline.presentation, theme, manifest, session, problems,
     );
 
@@ -548,6 +561,8 @@ async function preflight(session, invocation) {
       compatibility: pageCompatibility ?? footerCompatibility,
       pendingMedia,
       planHash,
+      theme,
+      surfaceWarnings,
       reusablePlacements: reusablePlacements.report,
       // The live state each step must still find: page revisions and the navigation tree, which the steps check
       // themselves (the theme and footer saves are fenced by the server, and the navigation save is as well).
@@ -570,10 +585,11 @@ async function recordedPlan(session, invocation) {
   return { ...planned, planHash, ledger };
 }
 
-function planReport(planned) {
+function planReport(planned, legal) {
   const { steps, problems, planHash } = planned;
-  const report = appendReusablePlacementReport({
+  const report = appendSurfaceWarnings(appendReusablePlacementReport({
     planHash,
+    ...legal,
     ready: problems.length === 0,
     steps,
     checked: [
@@ -589,7 +605,7 @@ function planReport(planned) {
       "rendering: preview pages before approving them",
       "approval, staging, and production, which stay separate commands",
     ],
-  }, planned.reusablePlacements);
+  }, planned.reusablePlacements), planned.surfaceWarnings);
   // The problems get whatever the rest of the report leaves of the result's
   // bound, so a long plan still serializes.
   const rest = Buffer.byteLength(JSON.stringify(report), "utf8");
@@ -606,7 +622,9 @@ function planReport(planned) {
 export async function plan(invocation) {
   const session = await openSession(invocation);
   const planned = await recordedPlan(session, invocation);
-  const report = planReport(planned);
+  const legal = await withRefusalGuidance(session.onProgress, VERB_PLAN, () =>
+    planLegalMap(session, planned.theme?.current.sitePublishingPreferences));
+  const report = planReport(planned, legal);
   for (const entry of report.steps) onStepProgress(session.onProgress, entry);
   session.onProgress(
     report.ready

@@ -6,13 +6,15 @@ import path from "node:path";
 import test from "node:test";
 
 import { claimCliAuthorization, startCliAuthorization } from "../src/api.js";
-import { CAPABILITY_LEGAL_DRAFTS, SITE_AUTHORING_CAPABILITIES } from "../src/capabilities.js";
+import { legalMap } from "../src/verbs/legal-map.js";
+import { CAPABILITY_LEGAL_DRAFTS, CAPABILITY_LEGAL_MAP, SITE_AUTHORING_CAPABILITIES } from "../src/capabilities.js";
 import { runCli } from "../src/cli.js";
 import { SiteAuthoringError } from "../src/errors.js";
 import { ApiError } from "../src/transport.js";
 import { findCredential, readCredentialStore, saveCredential, updateCredentialMetadata } from "../src/credentials.js";
 import { openSession } from "../src/session.js";
 import { login } from "../src/verbs/login.js";
+import { MANIFEST_FILE_NAME, MANIFEST_VERSION } from "../src/workspace.js";
 import { logout } from "../src/verbs/logout.js";
 
 const SITE = "aaaa1111-bbbb-4111-8111-cccc11111111";
@@ -215,6 +217,33 @@ test("login recovery preserves the requested grant and never reveals secrets", a
   }
 });
 
+test("login slows claims after throttles and respects Retry-After within the wait", async (t) => {
+  const f = await fixture(t);
+  const pending = { status: "CLI_AUTHORIZATION_CLAIM_STATUS_PENDING" };
+  const responses = [pending, new ApiError(429, {}, new Headers({ "retry-after": "25" })), pending,
+    new ApiError(429, {}), pending, issued];
+  const waits = [];
+  const progress = [];
+  let clock = NOW;
+  const client = clientFor();
+  client.replaceablePost = async () => {
+    const response = responses.shift();
+    if (response instanceof ApiError) throw response;
+    return response;
+  };
+  client.sleep = async (milliseconds) => { waits.push(milliseconds); clock += milliseconds; };
+
+  const result = await login({
+    ...f.invocation, client, legalDrafts: true, now: () => clock, awaitEnter: async () => false,
+    onProgress: (line) => progress.push(line),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(waits.length, 5);
+  [5_000, 25_000, 10_000, 15_000, 15_000].forEach((expected, index) => assertTimeCloseTo(waits[index], expected));
+  assert.equal(progress.filter((line) => line.includes("rate limiting")).length, 1);
+});
+
 test("managed structured data consent stores a separate direct credential for the selected site", async (t) => {
   const f = await fixture(t);
   await saveCredential(f.environment, account(), { now: () => NOW });
@@ -245,4 +274,70 @@ test("managed structured data consent stores a separate direct credential for th
   assert.equal((await findCredential(f.environment, ORIGIN, scope)).credential, undefined);
   assert.equal((await findCredential(f.environment, ORIGIN, { siteId: SITE })).credential.key, SECRET);
   assert.equal((await findCredential(f.environment, ORIGIN)).credential.key, account().key);
+});
+
+test("legal map --dry-run previews a pulled legal page without sending an assignment", async (t) => {
+  const f = await fixture(t);
+  await saveCredential(f.environment, { ...legal(), capabilities: [...CAPS, CAPABILITY_LEGAL_MAP] }, { now: () => NOW });
+  const workspaceDir = path.dirname(f.store);
+  await writeFile(path.join(workspaceDir, MANIFEST_FILE_NAME), JSON.stringify({
+    manifestVersion: MANIFEST_VERSION, siteId: SITE,
+    pages: [{ path: "privacy", pageId: KEY_ID, templateType: "TEMPLATE_TYPE_LEGAL" }],
+  }));
+  const client = { request: async (_endpoint, options) => {
+    assert.equal(options, undefined);
+    return { sitePublishingPreferences: {} };
+  } };
+  let output = "";
+  const exit = await runCli({
+    arguments_: ["--legal-drafts", "legal", "map", "privacy", "/privacy", "--dry-run"],
+    environment: f.environment, stdout: { write: (chunk) => { output += chunk; } }, stderr: { write: () => {} },
+    handlers: { "legal map": (invocation) => legalMap({ ...invocation, client, now: () => NOW, resolvedConfig: { ...f.config, workspaceDir } }) },
+  });
+  const result = JSON.parse(output);
+  assert.equal(exit, 0, output);
+  assert.equal(result.dryRun, true);
+  assert.deepEqual(result.legalDocuments, { privacy: KEY_ID });
+  assert.deepEqual(result.undeployedPurposes, ["privacy"]);
+});
+
+test("legal map uses the approved site grant and clears only the named purpose", async (t) => {
+  const f = await fixture(t);
+  await saveCredential(f.environment, legal(), { now: () => NOW });
+  await assert.rejects(legalMap(f.invocation), { code: "auth.legal_grant_missing" });
+  const record = { ...legal(), capabilities: [...CAPS, CAPABILITY_LEGAL_MAP] };
+  await saveCredential(f.environment, record, { now: () => NOW });
+  const calls = [];
+  const progress = [];
+  const client = { request: async (endpoint, options) => {
+    calls.push({ endpoint, options, priorProgress: progress.slice() });
+    if (options) return { legalDocuments: { cookies: KEY_ID, unrelated: SITE } };
+    const published = endpoint.includes("environment=SITE_ENVIRONMENT_PRODUCTION");
+    const legalDocuments = published ? { privacy: KEY_ID, terms: "invalid" } : { privacy: KEY_ID, cookies: KEY_ID };
+    return { sitePublishingPreferences: { legalDocuments } };
+  } };
+  const invocation = { ...f.invocation, client, onProgress: (line) => progress.push(line) };
+  const read = await legalMap(invocation);
+  assert.deepEqual(read.undeployedPurposes, ["cookies"]);
+  assert.deepEqual(read.legalDocuments, { privacy: KEY_ID, cookies: KEY_ID });
+  assert.deepEqual(read.publishedLegalDocuments, { privacy: KEY_ID });
+  assert.match(read.nextStep, /legal map <purpose> clear/u);
+  const preview = await legalMap({ ...invocation, legalMapArguments: ["cookies", "clear"], dryRun: true });
+  assert.equal(preview.dryRun, true);
+  assert.deepEqual(preview.currentLegalDocuments, read.legalDocuments);
+  assert.deepEqual(preview.legalDocuments, read.publishedLegalDocuments);
+  assert.deepEqual(preview.undeployedPurposes, []);
+  assert.equal(preview.nextStep, undefined);
+  assert.ok(calls.every((call) => !call.options));
+  progress.length = 0;
+  const cleared = await legalMap({ ...invocation, legalMapArguments: ["privacy", "clear"] });
+  assert.deepEqual(cleared.legalDocuments, { cookies: KEY_ID });
+  assert.match(cleared.nextStep, /deploy.*in the Taproot app/u);
+  assert.deepEqual(cleared.undeployedPurposes, ["privacy", "cookies"]);
+  const write = calls.at(-1);
+  assert.equal(write.endpoint, "v1/sites/" + SITE + "/legal-map");
+  assert.deepEqual(write.options.body, { siteId: SITE, purpose: "privacy", pageId: "" });
+  assert.match(write.priorProgress.join("\n"), /CLI staging.*blocked.*must deploy.*Taproot app/u);
+  await assert.rejects(legalMap({ ...invocation, legalMapArguments: ["other", "clear"] }), { code: "legal.map_usage" });
+  assert.equal(calls.filter((call) => call.options).length, 1);
 });

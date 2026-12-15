@@ -1,3 +1,4 @@
+import { preflightPageAuthoringV3Writes } from "./authoring-v3.js";
 import { getSiteAuthoringCapabilities } from "./api.js";
 import { SiteAuthoringError } from "./errors.js";
 import { formPlacementContexts, formPresentationHash, withFormKeys } from "./form-references.js";
@@ -9,13 +10,13 @@ import { normalizePageBodyRevision, WORKSPACE_CONTENT_HASH } from "./workspace.j
 
 function formPresentationPullRequired(file) {
   return new SiteAuthoringError("pages.form_presentation_pull_required",
-    `Pull and reconcile '${file}' before changing its Form presentation. The edit must use the body revision you saw.`,
+    `Pull and reconcile '${file}' before changing its form or surface presentation. The edit must use the body revision you saw.`,
     { field: file });
 }
 
 function formPresentationUnavailable(file) {
   return new SiteAuthoringError("pages.form_presentation_writes_unavailable",
-    `This site is not ready to change Form presentation in '${file}'. Retry after its publishing update finishes.`,
+    `This site is not ready to change form or surface presentation in '${file}'. Retry after its publishing update finishes.`,
     { field: file });
 }
 
@@ -91,6 +92,12 @@ export async function preflightFormPresentationWrites(client, siteId, plan, conf
     }
   }
   return capabilities;
+}
+
+export async function preflightPagePresentationWrites(client, siteId, plan, manifest, readFormIndex, confirmedCapabilities) {
+  const formCapabilities = await preflightFormPresentationWrites(client, siteId, plan, confirmedCapabilities);
+  await preflightPageAuthoringV3Writes(client, siteId, plan, manifest, readFormIndex, formCapabilities ?? confirmedCapabilities);
+  return formCapabilities;
 }
 
 /**

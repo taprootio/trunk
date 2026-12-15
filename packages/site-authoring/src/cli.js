@@ -1,3 +1,5 @@
+import { formatLegalFacts } from "./legal-privacy-facts.js";
+import { deploymentOptions } from "./verbs/deployments-show.js";
 import { normalizeStagingReviewPath } from "./api.js";
 import { parseCliVersion } from "./cli-release.js";
 import { CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN } from "./capabilities.js";
@@ -24,10 +26,14 @@ import {
   VERB_APPLY,
   VERB_APPROVE,
   VERB_AUTHORS_ADD,
+  VERB_AUTHORS_DELETE,
   VERB_AUTHORS_LIST,
   VERB_AUTHORS_SET,
   VERB_DELIVERY_CHECK,
   VERB_DEPLOY,
+  LEGAL_MAP_DEPLOYMENT,
+  VERB_LEGAL_MAP,
+  VERB_DEPLOYMENTS_SHOW,
   VERB_STAGING_REVIEW,
   VERB_CHANGELOG,
   VERB_ENV,
@@ -38,6 +44,8 @@ import {
   VERB_HEALTH,
   VERB_HELP,
   VERB_LINK_BUILD,
+  VERB_LEGAL_FACTS,
+  VERB_LEGAL_NEW,
   VERB_LOGIN,
   VERB_LOGOUT,
   VERB_MARKETING_PULL,
@@ -378,7 +386,7 @@ const VERBS = Object.freeze([
     tokens: ["pages", "blocks", "pull"],
     summary: "Refresh the site's page block catalog in the workspace manifest.",
     note: "Use a workspace already bound to this site. The catalog records available forms and reusable block "
-      + "choices. Use a same-type key as the only reusableKey field of a CTA or Form block. Include publishing "
+      + "choices. Set reusableKey to a key of the same type. Form references also accept width. Include publishing "
       + "preferences in a release for a definition only in draft. An empty list means there are no choices; an "
       + "omitted list means this Taproot did not supply it.",
   },
@@ -395,13 +403,14 @@ const VERBS = Object.freeze([
     note: "Names one page by its path ('/' for the homepage) and sets --title, --description, --author, "
       + "--display-author, --structured-data-person, --card-context, or any of "
       + "them, in the workspace's record of that page. A .pm.json page keeps its title, description and author "
-      + "there, so this is the supported way to change them; a Markdown page keeps them in its front matter, which "
-      + "is edited instead. A free-form page shows no byline. --display-author chooses its author in structured data. "
+      + "there, including before the first push of a tracked .pm.json draft. A Markdown page keeps them in its front "
+      + "matter, which is edited instead. A free-form page shows no byline. --display-author chooses its author in structured data. "
       + "An empty value uses the owner's site author when the owner is a current site member. Otherwise it clears the display-author selection. "
       + "Credit from author: <handle> still supplies the author when there is no displayAuthor. "
       + "--structured-data-person false leaves the Person out of that structured data and true restores it; both "
-      + "options are refused on any other page (pages.meta_free_form_only). --author names a site author by handle or a member by email address (see 'authors "
-      + "list'); it only fills a page that has no author, and a page that already has a different one is refused "
+      + "options are stored in the manifest. A new typed .pm.json draft stores --display-author in its source. "
+      + "For existing typed pages, edit displayAuthor and structuredDataPerson in the source (pages.meta_free_form_only). Legal and generated pages "
+      + "take neither option. --author names a site author by handle or a member by email address (see 'authors list'); it only fills a page that has no author, and a page that already has a different one is refused "
       + "(pages.author_conflict). A name missing from authors.json is only warned about (authors.json can be older "
       + "than the site's list); 'pages push' checks it against the site. --author \"\" drops an author that has not "
       + "been sent; it never removes the site's. "
@@ -450,6 +459,7 @@ const VERBS = Object.freeze([
     summary: "List site authors, including those linked to members, and members who can create pages. Refreshes authors.json.",
     note: "Use a site author's handle, such as jane-doe, or an eligible member's email to credit a page. A member "
       + "named by email becomes the page owner and their site author supplies its default byline. "
+      + "Names that match after trimming and ignoring case are reported with their handles. "
       + "The result lists authors { handle, displayName, hasEmail } "
       + "and members { email, displayName }, and rewrites authors.json, which the offline checks ('validate', "
       + "'pages meta set') read to warn about a name it lacks. authors.json holds members' email addresses: keep it "
@@ -483,6 +493,7 @@ const VERBS = Object.freeze([
       + "a command after someone added a link still succeeds; a passed value that differs is refused with "
       + "authors.handle_taken and points at 'authors set'. Against a Taproot whose sign-in exchange reports it has "
       + "not rolled out profile links, --same-as is refused before anything is sent (cli.taproot_outdated). "
+      + "Different handles can share a display name. The result warns when this author shares one. "
       + "authors.json is updated with the author.",
   },
   {
@@ -517,6 +528,17 @@ const VERBS = Object.freeze([
       + "refused with authors.deployment_refused, or while a deployment is running. Against a Taproot whose "
       + "sign-in exchange reports it has not rolled out profile links, --same-as and --no-same-as are refused "
       + "before anything is sent (cli.taproot_outdated). authors.json is refreshed.",
+  },
+  {
+    name: VERB_AUTHORS_DELETE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["authors", "delete"],
+    positionals: "authorHandle",
+    summary: "Delete an unused site author by handle and refresh authors.json.",
+    note: "Use 'authors list' to find the handle. The site refuses a handle it cannot find (authors.handle_unknown), "
+      + "an author linked to a site member (authors.author_linked), or an author credited by any page version or "
+      + "retained release (authors.author_in_use). The command needs the content capability.",
   },
   {
     name: VERB_PAGES_PUSH,
@@ -555,7 +577,12 @@ const VERBS = Object.freeze([
       + "Repeating the author a page already has sends no author update. "
       + "A page is created without an author unless its source names one ('author:' in the front matter, or 'pages "
       + "meta set --author'); the pages created that way are listed in pages.authorless with how to credit them, except one whose "
-      + "source names a displayAuthor (the site author's handle). "
+      + "source names a displayAuthor (the site author's handle). A member email assigns ownership. displayAuthor "
+      + "chooses public credit. On create, an omitted or empty displayAuthor uses the owner's linked byline or a "
+      + "site-author credit from author. On update, omission keeps a saved selection and uses the owner's default "
+      + "when there is no selection. An empty value asks for that default again, or clears the selection when there "
+      + "is no current member owner. The save reports the resolved byline handle and whether it used or created "
+      + "the owner's default. A dry run leaves the site unchanged. "
       + "The homepage is recorded with an empty path, so address it as '/'. "
       + "A selected path resolves to its one authoritative source from metadata alone, and that page is then validated "
       + "exactly as a whole push would validate it — site binding, manifest integrity, live create-or-update "
@@ -712,7 +739,8 @@ const VERBS = Object.freeze([
       + "pages push, footer push (theme push refuses unsaved footer content), theme push, nav push, each marked "
       + "ready, blocked, or nothing to do with the reason for its place. The result's planHash covers what each "
       + "step would send and the live state it would meet; pass it to 'apply'. Redirects and forms are not "
-      + "covered: push them on their own. Approval and deployment stay separate.",
+      + "covered: push them on their own. Approval and deployment stay separate. A legalMap warning names undeployed "
+      + "purposes that block CLI staging of site preferences. It does not block apply.",
   },
   {
     name: VERB_APPLY,
@@ -739,6 +767,7 @@ const VERBS = Object.freeze([
     // gated on site.pages.edit_any (TR00691).
     capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN],
     tokens: ["nav", "push"],
+    dryRun: true,
     summary: "Replace the whole navigation tree from the local workspace.",
     note: "Fenced by the navigation revision that 'pull' recorded in the manifest: a tree edited in the app since is "
       + "refused with nav.concurrent_modification and nothing is written; keep a copy of nav.json, run 'pull', "
@@ -746,7 +775,8 @@ const VERBS = Object.freeze([
       + "The result's navigation.revision is the revision this push saved, and nav.json and the manifest are updated "
       + "to match, so the next push is fenced against it. A push whose answer was lost after it committed is settled by running it again: the site already holds the file's tree, so nothing is sent and the result says navigation.alreadyApplied. A page deleted in the app also drops its navigation items "
       + "and so moves the revision: pull before the next push. Every PAGE target is checked against the site's page "
-      + "list, and the items the replace removes are named in navigation.removed.",
+      + "list. The result shows IDs and titles in navigation.added and navigation.removed. --dry-run validates the proposal "
+      + "on the server and reports whether it would change the tree. It leaves the site, nav.json and the manifest untouched.",
   },
   {
     name: VERB_REDIRECTS_CHECK,
@@ -876,7 +906,7 @@ const VERBS = Object.freeze([
     summary: "Validate and push the workspace's complete theme and appearance settings in one atomic save.",
     note: "Run pull first. Theme JSON stays decoded in the workspace; this command validates the complete light/dark"
       + " pair and encodes it only at the API boundary. Image settings reference site-owned image IDs from media upload. "
-      + "On Standard sites, edit settings/reusable-blocks.json to change the reusable CTA and Form definitions. "
+      + "On Standard sites, edit settings/reusable-blocks.json to change the reusable call to action, form and section definitions. "
       + "An absent file preserves them. A blocks array with no entries requests to clear the list, subject to removal checks. "
       + "The dry run lists removals. Run validate after a complete pull to find workspace placements. The real write also checks "
       + "saved pages and retained releases and can refuse a definition that remains in use. "
@@ -979,11 +1009,13 @@ const VERBS = Object.freeze([
     capabilities: [CAPABILITY_CONTENT],
     surfaceCapabilities: { [SURFACE_DOCS_PRESENTATION]: [CAPABILITY_DESIGN] },
     tokens: ["media", "images", "list"],
-    summary: "Read one page of the site's image defaults, optionally only missing descriptions.",
+    summary: "Read one page of the site's image library, with optional description search or a missing-description filter.",
     imageListOptions: true,
     json: true,
-    note: "Returns images.items and images.nextPageToken. Pass that cursor unchanged for the next page. "
-      + "Filtering happens on the server before pagination; no page bodies or per-image reads are scanned. "
+    note: "Returns images.items and images.nextPageToken. Repeat the same filter with that cursor for the next page. "
+      + "Search uses a case-insensitive literal substring of the default description and includes the entire site library before pagination. "
+      + "If the separate output byte limit is exceeded "
+      + "(media.image_page_too_large), keep the same cursor and filter and retry with a smaller --page-size. "
       + "Description revisions are decimal strings. Preview URLs are for inspection, may expire, and are omitted from GITHUB_OUTPUT.",
   },
   {
@@ -1091,6 +1123,7 @@ const VERBS = Object.freeze([
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_CONTENT],
     tokens: ["preview", "page"],
+    reviewScheme: true,
     summary: "Render up to five pages under the draft theme and mint a short-lived staging handoff for each.",
     positionals: "pageSelectors",
     graphPreview: true,
@@ -1154,10 +1187,41 @@ const VERBS = Object.freeze([
       + "the browser dimension. Nothing is purged, republished or rolled back.",
   },
   {
+    name: VERB_LEGAL_MAP,
+    surface: SURFACE_STANDARD,
+    tokens: ["legal", "map"],
+    capabilities: [CAPABILITY_DESIGN],
+    positionals: "legalMapArguments",
+    dryRun: true,
+    summary: "Read the draft legal links or assign one purpose to a creator legal page.",
+    note: "Run login --legal-drafts and approve legal link assignments. Use legal map to read the draft, "
+      + "legal map privacy /policy to assign a pulled legal page or legal map privacy clear to remove it. "
+      + "Use --dry-run to preview the proposed map without saving. The server checks page eligibility on save. "
+      + "undeployedPurposes lists differences from the published map, including removals. "
+      + "Purposes are privacy, terms, cookies and disclosures. Use taproot-legal:privacy in a form, newsletter "
+      + "or footer link. The label stays visible without a link until the target is available. "
+      + LEGAL_MAP_DEPLOYMENT + " CLI staging that includes an undeployed change fails with legal.map_undeployed.",
+  },
+  {
+    name: VERB_DEPLOYMENTS_SHOW,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS],
+    tokens: ["deployments", "show"],
+    positionals: "deploymentId",
+    summary: "Show the visible pages, frozen revisions, removals, settings groups and navigation selected for one deployment.",
+    note: "Use a staging or production ID from status. Inherited pages are excluded. A selected page's bodyRevision "
+      + "matches baseline.revision in the workspace manifest when recorded. The revision field is the frozen content hash. "
+      + "Settings and navigation require Design access. "
+      + "contents.available is false for older releases without selection evidence. "
+      + "Pass contents.nextPageToken unchanged with --page-token for the next page. "
+      + "--page-size defaults to 25 and accepts 1–25. deploy --production includes the same first page when permitted.",
+  },
+  {
     name: VERB_STAGING_REVIEW,
     surface: SURFACE_DOCS_PRESENTATION,
     capabilities: [CAPABILITY_DEPLOYMENTS],
     tokens: ["staging", "review"],
+    reviewScheme: true,
     summary: "Mint a fresh single-use review handoff for the site's first or later acknowledged staging release.",
     reviewPath: true,
     note: "Run deploy --staging first. staging.deployment_required means no staging release has been acknowledged yet. "
@@ -1170,6 +1234,30 @@ const VERBS = Object.freeze([
       + STAGING_REVIEW_SESSION_NOTE,
   },
   {
+    name: VERB_LEGAL_FACTS,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["legal", "facts"],
+    json: true,
+    summary: "Read site privacy facts and the hash for a reviewed legal document.",
+    note: "Shows what the effective site license includes, which production features apply, and which facts are unknown. "
+      + "Run with --json for the facts, version, and hash. Review these alongside your own site's processing.",
+  },
+  {
+    name: VERB_LEGAL_NEW,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["legal", "new"],
+    offline: true,
+    readsLocalState: true,
+    writesWorkspace: true,
+    positionals: "legalType",
+    legalStarterOption: true,
+    summary: "Create an editable legal draft in a pulled workspace.",
+    note: "Create a draft for privacy, terms, cookies or disclosures. --starter includes site facts and their hash. "
+      + "Review and edit it, then use the site's legal draft grant to push. A person approves and publishes in the app.",
+  },
+  {
     name: VERB_STATUS,
     surface: SURFACE_DOCS_PRESENTATION,
     // Readiness and the deployment log are Deployments; the image list is
@@ -1177,7 +1265,7 @@ const VERBS = Object.freeze([
     capabilities: [CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS],
     tokens: ["status"],
     summary:
-      "Report the platform authoring switch, CLI release, deployments, readiness, image processing, and site health.",
+      "Report the platform authoring switch, CLI release, site license, deployments, readiness, image processing and site health.",
     note: "stagingHosting reports the private staging address and acknowledged release separately from candidate readiness. "
       + "stagingHosting.url uses <siteId>.ontaproot.io in production and <siteId>.ontaproot.test locally. Status needs "
       + "Deployments permission. A Content-only author can read the host from the stagingHost field in preview page. "
@@ -1337,6 +1425,92 @@ Configuration:
 ${COMMON_OPTIONS}
 `;
 
+function helpRequested(options) {
+  return options.includes("--help") && options.every((option) => option === "--help" || option === "--json")
+    && new Set(options).size === options.length;
+}
+
+function groupedHelp(commandArguments) {
+  const [command, group, ...options] = commandArguments;
+  if (command === "places" && helpRequested(commandArguments.slice(1))) return command;
+  if (["places", "pages"].includes(command) && group === "structured-data" && helpRequested(options)) {
+    return `${command} ${group}`;
+  }
+}
+
+function structuredDataPositionals(verb) {
+  return verb.name.endsWith(" set") ? " <target-id> <file>" : " <target-id>";
+}
+
+function verbHelpEntry(verb) {
+  return {
+    command: verb.name,
+    usage: `${CLI_BINARY_NAME} [--config <path>] ${verb.name}${verbPositionalUsage(verb)} [options]`,
+    summary: verb.summary,
+  };
+}
+
+function verbGroupHelp(group, json) {
+  const places = group === "places";
+  const actions = places ? "search|select|category|structured-data" : "get|set|clear";
+  const commands = VERBS.filter((verb) => verb.name.startsWith(`${group} `)).map(verbHelpEntry);
+  const usage = `${CLI_BINARY_NAME} ${group} <${actions}> [options]`;
+  if (json) return `${serializeResult({ command: group, usage, commands })}\n`;
+
+  const leaves = commands.map((leaf) => `  ${leaf.usage}\n    ${leaf.summary}`).join("\n");
+  const more = places ? "" : `\nSee '${CLI_BINARY_NAME} help structured-data' for the patch format and examples.\n`;
+  return `Usage: ${usage}\n\n${leaves}\n${more}`;
+}
+
+function structuredDataHelp(verb) {
+  return [
+    ...(verb.patchRevision ? ["  --expected-revision <revision>  Require the revision from get. An empty value requires no stored patch."] : []),
+    ...(verb.graphPreview ? [
+      "  --structured-data  Return the rendered graph using the site's owned production origin.",
+      "  --legal-drafts    Before the verb, use the selected site's legal draft grant for graph preview.",
+    ] : []),
+    ...(verb.placeAnswers ? [
+      "  --answers <file>   Save answers from a JSON object keyed by question.",
+      "  --interactive      Ask the available questions at the terminal.",
+    ] : []),
+    ...(verb.graphPreview || verb.name === VERB_PREVIEW_REVOKE || verb.name.startsWith("pages structured-data ") || verb.name === VERB_LOGOUT
+      ? ["  --managed-structured-data  Before the verb, use the selected site's managed structured data grant."]
+      : []),
+  ].map((option) => `\n${option}`).join("");
+}
+
+const POSITIONAL_USAGE = Object.freeze({
+  fixturePath: " [<directory>] | --structured-data <file> --target <site-place|page>",
+  pageSelectors: " <page-path-or-id> [<page-path-or-id>...]",
+  previewIds: " <page-id> <snapshot-id>",
+  environmentSelector: " [production | local | <url>]",
+  siteSelector: " <site-name-or-id>",
+  formKeys: " [form-key...]",
+  placeQuery: " <query...>",
+  placeSelection: " <google-place-id> <session-token>",
+  placeCategory: " <place-id> <category>",
+  placeId: " <place-id>",
+  deletePagePath: " <page-path>",
+  metaPagePath: " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>] [--display-author <handle>] [--structured-data-person <true|false>] [--card-context <name>]",
+  legalType: " <privacy|terms|cookies|disclosures>",
+  legalMapArguments: " [<purpose> <page-path|clear>]",
+  deploymentId: " <id> [--page-size <n>] [--page-token <cursor>]",
+  imageId: " <image-id>",
+  paths: " [path...]",
+});
+
+function verbPositionalUsage(verb) {
+  if (verb.positionals === "patchArguments") return structuredDataPositionals(verb);
+  if (verb.positionals === "authorHandle") {
+    if (verb.authorSet) {
+      return " <handle> [--name <display-name>] [--email <address> | --no-email] [--link-page <path> | --link-url <address> | --no-link] [--image <path> | --no-image] [--same-as <url>]... [--no-same-as]";
+    }
+    if (verb.name === "authors delete") return " <handle>";
+    return " <handle> --name <display-name> [--email <address>] [--link-page <path> | --link-url <address>] [--image <path>] [--same-as <url>]...";
+  }
+  return POSITIONAL_USAGE[verb.positionals] ?? (verb.positionals ? " [page-path...]" : "");
+}
+
 function verbHelp(verb) {
   const patchReference = verb.positionals === "patchArguments"
     ? `\nSee '${CLI_BINARY_NAME} help structured-data' for the patch format and examples.\n`
@@ -1344,41 +1518,7 @@ function verbHelp(verb) {
   const targetUsage = verb.name === VERB_DEPLOY
     ? " (--staging | --production | --reset-staging)"
     : verb.target ? " (--staging | --production)" : "";
-  const positionalUsage = verb.positionals === "fixturePath"
-    ? " [<directory>] | --structured-data <file> --target <site-place|page>"
-    : verb.positionals === "pageSelectors"
-    ? " <page-path-or-id> [<page-path-or-id>...]"
-    : verb.positionals === "previewIds"
-    ? " <page-id> <snapshot-id>"
-    : verb.positionals === "environmentSelector"
-    ? " [production | local | <url>]"
-    : verb.positionals === "siteSelector"
-    ? " <site-name-or-id>"
-    : verb.positionals === "formKeys"
-    ? " [form-key...]"
-    : verb.positionals === "placeQuery"
-    ? " <query...>"
-    : verb.positionals === "placeSelection"
-    ? " <google-place-id> <session-token>"
-    : verb.positionals === "placeCategory"
-    ? " <place-id> <category>"
-    : verb.positionals === "patchArguments"
-    ? (verb.name.endsWith(" set") ? " <target-id> <file>" : " <target-id>")
-    : verb.positionals === "placeId"
-    ? " <place-id>"
-    : verb.positionals === "deletePagePath"
-    ? " <page-path>"
-    : verb.positionals === "metaPagePath"
-    ? " <page-path> [--title <text>] [--description <text>] [--author <handle-or-email>] [--display-author <handle>] [--structured-data-person <true|false>] [--card-context <name>]"
-    : verb.positionals === "authorHandle" && verb.authorSet
-    ? " <handle> [--name <display-name>] [--email <address> | --no-email] [--link-page <path> | --link-url <address> | --no-link] [--image <path> | --no-image] [--same-as <url>]... [--no-same-as]"
-    : verb.positionals === "authorHandle"
-    ? " <handle> --name <display-name> [--email <address>] [--link-page <path> | --link-url <address>] [--image <path>] [--same-as <url>]..."
-    : verb.positionals === "imageId"
-    ? " <image-id>"
-    : verb.positionals
-    ? ` [${verb.positionals === "paths" ? "path" : "page-path"}...]`
-    : "";
+  const positionalUsage = verbPositionalUsage(verb);
   const deliveryOptions = verb.deliveryOptions
     ? `\n  --url <origin>   The https origin to check; required for --production, refused for --staging.
   --wait <seconds> Re-check failures once after this pause (0-120) for edge propagation.
@@ -1410,12 +1550,13 @@ function verbHelp(verb) {
     ? `\n  --title <text>       The page's title.
   --description <text> The page's description for search results and link previews; '' clears it.
   --author <ref>       Credit a page that has no author: a site author's handle or a member's email address.
-  --display-author <handle>  Free-form pages only. Choose a site author for structured data. Use '' for the current site member owner's author, or to clear the display-author selection if there is no current member owner.
+  --display-author <handle>  Choose a site author for a free-form .pm.json page or a new typed .pm.json draft. Use '' for the current site member owner's author, or to clear the display-author selection if there is no current member owner.
   --structured-data-person <true|false>  Free-form pages only: false leaves the page's author out of its structured data.
   --card-context <name>  Folder pages only: the theme context whose colors the cards of this folder's pages use; '' inherits.`
     : "";
   const imageOptions = verb.imageListOptions
     ? `\n  --missing-description  Filter to images whose own default is missing.
+  --query <text>         Search default descriptions for literal text, ignoring case. Cannot be combined with --missing-description.
   --page-size <n>        Images in this page, 1–100 (default 25).
   --page-token <cursor>  The preceding result's images.nextPageToken, unchanged.`
     : verb.imageDescriptionOptions
@@ -1438,10 +1579,17 @@ function verbHelp(verb) {
   --no-same-as         Remove all profile links. Not with --same-as.`
       : ""}`
     : "";
-  const jsonOption = verb.json && !verb.resolveOptions
+  const starterOption = verb.legalStarterOption
+    ? "\n  --starter        Include the site's current privacy facts and record their hash."
+    : "";
+  const jsonOption = verb.name === VERB_LEGAL_FACTS
+    ? "\n  --json           Output the stable JSON result instead of plain language."
+    : verb.json && !verb.resolveOptions
     ? "\n  --json           Emit the stable JSON contract (operational output is always JSON)."
     : "";
-  const resolveOptions = verb.resolveOptions
+  const resolveOptions = verb.reviewScheme
+    ? "\n  --scheme <light|dark>  Open this review in one scheme without changing the saved preference."
+    : verb.resolveOptions
     ? `\n  --scheme <light|dark>  Describe one scheme (default: both).
   --context <name>       Describe one declared context only, not the root page.
   --out <file.json>      Also write the complete report, nothing omitted, to a new .json file.
@@ -1452,22 +1600,9 @@ function verbHelp(verb) {
   const dryRunOption = verb.dryRun
     ? verb.patchRevision
       ? "\n  --dry-run          Validate against the server without saving."
-      : "\n  --dry-run          Read the site and report what a push would change, without writing."
+      : "\n  --dry-run          Read the site and report proposed changes without writing."
     : "";
-  const structuredDataOptions = [
-    ...(verb.patchRevision ? ["  --expected-revision <revision>  Require the revision from get. An empty value requires no stored patch."] : []),
-    ...(verb.graphPreview ? [
-      "  --structured-data  Return the rendered graph using the site's owned production origin.",
-      "  --legal-drafts    Before the verb, use the selected site's legal draft grant for graph preview.",
-    ] : []),
-    ...(verb.placeAnswers ? [
-      "  --answers <file>   Save answers from a JSON object keyed by question.",
-      "  --interactive      Ask the available questions at the terminal.",
-    ] : []),
-    ...(verb.graphPreview || verb.name === VERB_PREVIEW_REVOKE || verb.name.startsWith("pages structured-data ") || verb.name === VERB_LOGOUT
-      ? ["  --managed-structured-data  Before the verb, use the selected site's managed structured data grant."]
-      : []),
-  ].map((option) => `\n${option}`).join("");
+  const structuredDataOptions = structuredDataHelp(verb);
   const describeOption = verb.describeMissingImages
     ? "\n  --describe-missing-images  Set each placed image's missing default description from the one alt text its selected\n"
       + "                   placements agree on; never overwrites a description. Works with --dry-run."
@@ -1527,6 +1662,8 @@ function verbHelp(verb) {
     : selfContained
     ? "This offline verb uses no credential and reads no configuration, and performs no network request and no "
       + `write.${upgradeGate}`
+    : verb.legalStarterOption
+    ? "The draft is created in the workspace. Only --starter uses a site credential and reads facts from Taproot."
     : verb.writesWorkspace
     ? "This verb edits only the local workspace: it reads the configuration, uses no credential, and makes no "
       + "network request."
@@ -1577,7 +1714,7 @@ function verbHelp(verb) {
 ${verb.summary}
 ${boundary}
 
-${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}${patchReference}
+${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}${patchReference}
 `;
 }
 
@@ -1665,9 +1802,9 @@ function usageError(code, message, options = {}) {
 
 const REFERENCE_TOPICS_WITHOUT_SUBJECTS = new Set([
   "pages", "sections", "components", "designs", "nav", "media", "preview", "structured-data", "tokens", "appearance",
-  "artwork", "settings", "footer", "fixture", "redirects", "forms", "marketing", "link", "walkthrough", "delivery", "import",
+  "artwork", "footer", "fixture", "redirects", "forms", "marketing", "link", "walkthrough", "delivery", "import",
 ]);
-const REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS = new Map([["theme", "component"], ["fonts", "category"]]);
+const REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS = new Map([["theme", "component"], ["fonts", "category"], ["settings", "subject"]]);
 
 function parseReferenceFind(value) {
   if (typeof value !== "string" || value.trim() === "" || value === "--json" || value === "--find") {
@@ -1774,6 +1911,13 @@ function themeReferenceResult(result, parsed) {
   return { ...result, topic: "presentation", referenceKind: "theme-component", reference };
 }
 
+function settingsReferenceResult(result, subject) {
+  if (subject !== undefined && subject !== "surfaces") {
+    throw usageError("help.usage", "Use 'help settings' or 'help settings surfaces'.");
+  }
+  return { ...result, topic: "presentation", referenceKind: "settings", reference: getSettingsReference(subject) };
+}
+
 function referenceResult(parsed) {
   const result = {
     schemaVersion: RESULT_SCHEMA_VERSION,
@@ -1860,7 +2004,7 @@ function referenceResult(parsed) {
     case "appearance":
       return { ...result, topic: "presentation", referenceKind: "appearance", reference: getAppearanceReference() };
     case "settings":
-      return { ...result, topic: "presentation", referenceKind: "settings", reference: getSettingsReference() };
+      return settingsReferenceResult(result, parsed.subject);
     case "footer":
       return { ...result, topic: "presentation", referenceKind: "footer", reference: getFooterReference() };
     default:
@@ -2066,13 +2210,7 @@ function requirePreviewSelectors(positionals, structuredDataGraph) {
   }
 }
 
-function parseArguments(arguments_) {
-  if (!Array.isArray(arguments_) || arguments_.some((argument) => typeof argument !== "string")) {
-    throw usageError("cli.usage", "The command line must be a list of strings.");
-  }
-  if (arguments_.length === 1 && arguments_[0] === "--help") return { mode: "help" };
-  if (arguments_.length === 1 && arguments_[0] === "--version") return { mode: "version" };
-
+function globalOptions(arguments_) {
   let configPath;
   let legalDrafts = false;
   let managedStructuredData = false;
@@ -2092,10 +2230,39 @@ function parseArguments(arguments_) {
       globalIndex += 1;
     }
   }
+  return { configPath, legalDrafts, managedStructuredData, globalIndex };
+}
+
+function checkSinglePageArgument(verb, positionals) {
+  if (verb.positionals === "deletePagePath" && positionals.length !== 1) {
+    throw usageError("pages.delete_path_invalid", "pages delete names exactly one page path.", {
+      field: "pagePath",
+    });
+  }
+  if (verb.positionals === "metaPagePath" && positionals.length !== 1) {
+    throw usageError("pages.meta_path_invalid", "pages meta set names exactly one page path ('/' for the homepage).", {
+      field: "pagePath",
+    });
+  }
+  if (verb.positionals === "legalType" && positionals.length !== 1) {
+    throw usageError("legal.type_invalid", "Name exactly one legal document type: privacy, terms, cookies, or disclosures.", {
+      field: "type",
+    });
+  }
+}
+
+function parseArguments(arguments_) {
+  if (!Array.isArray(arguments_) || arguments_.some((argument) => typeof argument !== "string")) {
+    throw usageError("cli.usage", "The command line must be a list of strings.");
+  }
+  if (arguments_.length === 1 && arguments_[0] === "--help") return { mode: "help" };
+  if (arguments_.length === 1 && arguments_[0] === "--version") return { mode: "version" };
+
+  let { configPath, legalDrafts, managedStructuredData, globalIndex } = globalOptions(arguments_);
   const commandArguments = arguments_.slice(globalIndex);
-  if (commandArguments.length === 3 && ["places", "pages"].includes(commandArguments[0])
-    && commandArguments[1] === "structured-data" && commandArguments[2] === "--help") {
-    return { mode: "reference", topic: "structured-data", json: false };
+  const helpGroup = groupedHelp(commandArguments);
+  if (helpGroup !== undefined) {
+    return { mode: "verb_group_help", command: helpGroup, json: commandArguments.includes("--json") };
   }
 
   const verb = matchVerb(commandArguments);
@@ -2129,6 +2296,9 @@ function parseArguments(arguments_) {
       field: "configPath",
     });
   }
+  if (verb.positionals === "patchArguments" && helpRequested(rest)) {
+    return { mode: "verb_help", verb, json: rest.includes("--json") };
+  }
   if (rest.length === 1 && rest[0] === "--help") return { mode: "verb_help", verb };
   if (rest.length === 1 && rest[0] === "--version") return { mode: "version" };
 
@@ -2146,6 +2316,7 @@ function parseArguments(arguments_) {
   let dryRun = false;
   let settingsOnly = false;
   let describeMissingImages = false;
+  let legalStarter = false;
   let json = false;
   let themeScheme;
   let themeContext;
@@ -2328,6 +2499,11 @@ function parseArguments(arguments_) {
       dryRun = true;
       continue;
     }
+    if (verb.legalStarterOption && argument === "--starter") {
+      if (legalStarter) throw usageError("cli.duplicate_option", "--starter may be supplied only once.");
+      legalStarter = true;
+      continue;
+    }
     if (verb.describeMissingImages && argument === "--describe-missing-images") {
       if (describeMissingImages) throw usageError("cli.duplicate_option", "--describe-missing-images may be supplied only once.");
       describeMissingImages = true;
@@ -2338,7 +2514,7 @@ function parseArguments(arguments_) {
       json = true;
       continue;
     }
-    if (verb.resolveOptions && argument === "--scheme") {
+    if ((verb.resolveOptions || verb.reviewScheme) && argument === "--scheme") {
       if (themeScheme !== undefined) throw usageError("cli.duplicate_option", "--scheme may be supplied only once.");
       themeScheme = parseThemeScheme(rest, index);
       index += 1;
@@ -2458,9 +2634,10 @@ function parseArguments(arguments_) {
       continue;
     }
     const imageOption = argument.split("=", 1)[0];
-    if ((verb.imageListOptions && ["--page-size", "--page-token"].includes(imageOption))
+    if ((verb.positionals === "deploymentId" && ["--page-size", "--page-token"].includes(imageOption))
+      || (verb.imageListOptions && ["--page-size", "--page-token", "--query"].includes(imageOption))
       || (verb.imageDescriptionOptions && ["--description", "--expected-revision"].includes(imageOption))) {
-      const field = { "--page-size": "pageSize", "--page-token": "pageToken", "--description": "imageDescription", "--expected-revision": "expectedRevision" }[imageOption];
+      const field = { "--page-size": "pageSize", "--page-token": "pageToken", "--query": "descriptionQuery", "--description": "imageDescription", "--expected-revision": "expectedRevision" }[imageOption];
       if (imageValues[field] !== undefined) throw usageError("cli.duplicate_option", `${imageOption} may be supplied only once.`);
       const parsed = parseImageOption(rest, index, argument);
       imageValues[field] = parsed.value;
@@ -2567,16 +2744,7 @@ function parseArguments(arguments_) {
       { field: "environmentSelector" },
     );
   }
-  if (verb.positionals === "deletePagePath" && positionals.length !== 1) {
-    throw usageError("pages.delete_path_invalid", "pages delete names exactly one page path.", {
-      field: "pagePath",
-    });
-  }
-  if (verb.positionals === "metaPagePath" && positionals.length !== 1) {
-    throw usageError("pages.meta_path_invalid", "pages meta set names exactly one page path ('/' for the homepage).", {
-      field: "pagePath",
-    });
-  }
+  checkSinglePageArgument(verb, positionals);
   if (
     verb.metaOptions
     && [metaTitle, metaDescription, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson, metaCardContext]
@@ -2593,6 +2761,7 @@ function parseArguments(arguments_) {
     if (positionals.length !== 1) throw usageError("media.image_id_invalid", "Name exactly one image UUID.", { field: "imageId" });
     requireImageId(positionals[0]);
   }
+  if (verb.positionals === "deploymentId") deploymentOptions(positionals, imageValues);
   if (verb.imageListOptions) imageListOptions(imageValues);
   if (verb.imageDescriptionOptions) imageDescriptionOptions(imageValues);
   if (verb.positionals === "authorHandle" && positionals.length !== 1) {
@@ -2610,9 +2779,9 @@ function parseArguments(arguments_) {
       field: "planHash",
     });
   }
-  if (legalDrafts && !["login", "logout", "whoami", "pull", "pages push", "plan", "apply"].includes(verb.name)
+  if (legalDrafts && !["legal map", "login", "logout", "whoami", "pull", "pages push", "plan", "apply"].includes(verb.name)
     && !(verb.name === VERB_PREVIEW_PAGE && structuredDataGraph)) {
-    throw usageError("cli.legal_option", "--legal-drafts applies to login, logout, whoami, pull, pages push, plan, apply or preview page --structured-data.");
+    throw usageError("cli.legal_option", "--legal-drafts applies to legal map, login, logout, whoami, pull, pages push, plan, apply or preview page --structured-data.");
   }
   if (settingsOnly && legalDrafts) {
     throw usageError("cli.legal_option", "--settings-only cannot be combined with --legal-drafts.");
@@ -2675,6 +2844,7 @@ function parseArguments(arguments_) {
     ...(fromSite ? { fromSite } : {}),
     ...(planHash === undefined ? {} : { planHash }),
     ...(archive ? { archive } : {}),
+    ...(legalStarter ? { legalStarter } : {}),
     ...linkValues,
     ...imageValues,
     ...presentOptions({ metaTitle, metaDescription, metaCardContext, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson }),
@@ -2685,7 +2855,7 @@ function parseArguments(arguments_) {
         values: positionals,
         scalar: verb.positionals === "fixturePath" || verb.positionals === "metaPagePath"
           || verb.positionals === "deletePagePath" || verb.positionals === "siteSelector" || verb.positionals === "environmentSelector"
-          || verb.positionals === "authorHandle" || verb.positionals === "imageId",
+          || ["deploymentId", "authorHandle", "imageId", "legalType"].includes(verb.positionals),
       }
       : undefined,
   };
@@ -2741,7 +2911,14 @@ export async function runCli({
       return 0;
     }
     if (parsed.mode === "verb_help") {
-      stdout.write(verbHelp(parsed.verb));
+      const help = verbHelp(parsed.verb);
+      stdout.write(parsed.json
+        ? `${serializeResult({ ...verbHelpEntry(parsed.verb), help })}\n`
+        : help);
+      return 0;
+    }
+    if (parsed.mode === "verb_group_help") {
+      stdout.write(verbGroupHelp(parsed.command, parsed.json));
       return 0;
     }
     if (parsed.mode === "version") {
@@ -2789,19 +2966,20 @@ export async function runCli({
       dryRun: parsed.dryRun,
       ...(parsed.settingsOnly ? { settingsOnly: true } : {}),
       ...(parsed.describeMissingImages ? { describeMissingImages: true } : {}),
+      ...(parsed.legalStarter ? { legalStarter: true } : {}),
       keyName: parsed.keyName,
-      ...(parsed.themeScheme === undefined ? {} : { themeScheme: parsed.themeScheme }),
-      ...(parsed.themeContext === undefined ? {} : { themeContext: parsed.themeContext }),
-      ...(parsed.outFile === undefined ? {} : { outFile: parsed.outFile }),
-      ...(parsed.fromSite === undefined ? {} : { fromSite: parsed.fromSite }),
-      ...(parsed.planHash === undefined ? {} : { planHash: parsed.planHash }),
       ...(parsed.archive ? { archive: true } : {}),
       ...Object.fromEntries(Object.values(LINK_OPTION_FIELDS).filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       // Only when given, like the other optional fields, so each verb keeps its default (TR00925).
-      ...(parsed.deliveryUrl === undefined ? {} : { deliveryUrl: parsed.deliveryUrl }),
-      ...(parsed.propagationWaitSeconds === undefined ? {} : { propagationWaitSeconds: parsed.propagationWaitSeconds }),
-      ...(parsed.browser === undefined ? {} : { browser: parsed.browser }),
       ...presentOptions({
+        themeScheme: parsed.themeScheme,
+        themeContext: parsed.themeContext,
+        outFile: parsed.outFile,
+        fromSite: parsed.fromSite,
+        planHash: parsed.planHash,
+        deliveryUrl: parsed.deliveryUrl,
+        propagationWaitSeconds: parsed.propagationWaitSeconds,
+        browser: parsed.browser,
         metaTitle: parsed.metaTitle,
         metaDescription: parsed.metaDescription,
         metaCardContext: parsed.metaCardContext,
@@ -2810,7 +2988,7 @@ export async function runCli({
         metaStructuredDataPerson: parsed.metaStructuredDataPerson,
       }),
       ...Object.fromEntries(AUTHOR_INVOCATION_FIELDS.filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
-      ...Object.fromEntries(["pageSize", "pageToken", "missingDescription", "imageDescription", "clearDescription", "expectedRevision", "onlyIfMissing"]
+      ...Object.fromEntries(["pageSize", "pageToken", "missingDescription", "descriptionQuery", "imageDescription", "clearDescription", "expectedRevision", "onlyIfMissing"]
         .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       capabilities: parsed.capabilities,
       surface: parsed.surface,
@@ -2842,7 +3020,9 @@ export async function runCli({
       await writeGithubActionsOutput(environment.GITHUB_OUTPUT, result);
     }
     // The table is this verb's default view; --json asks for the contract. A failure is always the JSON result.
-    stdout.write(parsed.verb === VERB_THEME_RESOLVE && !parsed.json ? formatThemeResolve(result) : `${json}\n`);
+    const formatText = parsed.verb === VERB_THEME_RESOLVE ? formatThemeResolve
+      : parsed.verb === VERB_LEGAL_FACTS ? formatLegalFacts : undefined;
+    stdout.write(formatText !== undefined && !parsed.json ? formatText(result) : `${json}\n`);
     return 0;
   } catch (unknownError) {
     progress?.stop();

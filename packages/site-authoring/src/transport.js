@@ -186,7 +186,7 @@ const REPLACEABLE_POST_PATHS = Object.freeze([
     "u",
   ),
   /^v1\/site-authoring\/cli-authorizations\/claim$/u,
-  new RegExp(`^v1/sites/${UUID_PATH}/(?:structured-)?presentation$`, "u"),
+  new RegExp(`^v1/sites/${UUID_PATH}/(?:structured-|authoring-v3/)?presentation$`, "u"),
 ]);
 
 /**

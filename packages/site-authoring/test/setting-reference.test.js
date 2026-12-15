@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import { APPEARANCE_SCALAR_FIELDS, appearanceScalarInput, checkPlaceTaxonomyTargets } from "../src/appearance-contract.js";
 import { ARTICLE_APPEARANCE_FIELDS } from "../src/_shared/article-appearance.js";
 import { HEADING_SPACING_FIELDS } from "../src/_shared/block-flow.js";
 import { resolveHeaderHeightMultiplier } from "../src/_shared/header-presentation.js";
+import { SURFACE_POSITIONS } from "../src/_shared/surface-styles.js";
+import { validateDocument } from "../src/content/validate-document.js";
+import { readReusableWorkspace, resolveReusableWorkspace } from "../src/reusable-blocks.js";
 import {
   getAppearanceReference,
   getFooterReference,
@@ -14,6 +20,7 @@ import {
   withSharedValues,
 } from "../src/presentation-reference.js";
 import {
+  formatSettingsReference,
   getSettingsReference,
   PAGE_BACKGROUND_IMAGE_RENDERING,
   describeSettingField,
@@ -42,6 +49,52 @@ test("every catalogued setting has an app control and a one-sentence description
       assert.match(field.description, /\S/u, `${field.path} has no description`);
       assert.match(field.write, /\S/u, `${field.path} says nothing about how it is written`);
     }
+  }
+});
+
+test("surface help distinguishes the workspace object from the wire string and lists the closed options", () => {
+  const settings = getSettingsReference();
+  const field = settings.groups.flatMap(group => group.fields).find(field => field.path === "settings.surfaceStyles");
+  assert.equal(field.workspaceType, "object");
+  assert.equal(field.wireType, "string");
+  const summary = formatSettingsReference(settings);
+  assert.match(summary, /settings\.surfaceStyles\s+\(object/u);
+  assert.match(summary, /help settings surfaces/u);
+  const reference = getSettingsReference("surfaces");
+  const { textures, styles } = reference.schema.properties;
+  const light = textures.additionalProperties.properties.light;
+  assert.deepEqual(light.required, ["art"]);
+  assert.deepEqual(light.properties.position.enum, SURFACE_POSITIONS);
+  assert.deepEqual(Object.keys(styles.additionalProperties.properties.bleed.properties).sort(), ["border", "radius", "shadow"]);
+  assert.deepEqual(reference.example, settings.surfaceStyles.example);
+  const details = formatSettingsReference(reference);
+  for (const option of [...SURFACE_POSITIONS, "compact.borderWidth", "bleed.border", "pages.pull_conflict", "surfaceStyleWarnings"]) {
+    assert.ok(details.includes(option), option);
+  }
+});
+
+test("the documented reusable section accepts a style and misplaced CTA or form settings point to the assignment", async t => {
+  const reference = getSettingsReference("surfaces");
+  const workspace = await mkdtemp(join(tmpdir(), "taproot-help-surfaces-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  await mkdir(join(workspace, "settings"));
+  const read = async blocks => {
+    await writeFile(join(workspace, reference.reusableFile), JSON.stringify({ blocks }));
+    return readReusableWorkspace(workspace, { style: { lightTheme: {}, darkTheme: {} } });
+  };
+  const { blocks } = reference.reusableExample;
+  const definitions = resolveReusableWorkspace(await read(blocks), {
+    forms: [{ key: "email-signup", formId: "11111111-1111-4111-8111-111111111111", compactEligible: true }],
+  });
+  const { reusableKey } = JSON.parse(reference.placement.attrs.componentData);
+  const { section } = definitions.find(block => block.key === reusableKey);
+  assert.ok(Object.hasOwn(reference.example.styles, section.data.attrs.surfaceStyle));
+  assert.deepEqual(validateDocument({ type: "doc", content: [reference.placement] }).errors, []);
+  for (const block of blocks.filter(block => block.type !== "section")) {
+    await assert.rejects(read([{ ...block, data: { ...block.data, surfaceStyle: "paper" } }]), {
+      code: "theme.reusable_blocks_invalid", field: reference.reusableFile + ":/blocks/0/data/surfaceStyle",
+      message: /surfaceStyles\.reusable/u,
+    });
   }
 });
 
@@ -241,11 +294,22 @@ function settingsResponseProjections(service) {
   assert.match(header, /return HeaderSettingsMapping\.ToProto\(headerSettings\);/u);
   assert.match(publishing, /SitePreferencesMapping\.AddCardAndRecipeSettings\(response, sitePrefs\);/u);
 
+  assert.match(publishing, /SitePreferencesMapping\.AddBindings\(response, sitePrefs, environment, includeTagDestinationBindings, includePublishedLegalDocuments\);/u);
+  const preferenceMapper = readResponseMapper("SitePreferencesMapping");
+  assert.match(responseMethod(preferenceMapper, "AddBindings"), /AddFormAppearance\(response, sitePrefs\);/u);
+  const formAppearance = responseMethod(preferenceMapper, "AddFormAppearance");
+  const optionalColor = formAppearance.match(/if \(sitePrefs\.(FormBoxBorderColor) is \{ \} borderColor\) response\.FormBoxBorderColor = borderColor;/u);
+  const optionalWidth = formAppearance.match(/if \((FormWidthValues\.Normalize\(sitePrefs\.FormBoxWidth\)) is \{ \} width\) response\.FormBoxWidth = width;/u);
+  assert.ok(optionalColor);
+  assert.ok(optionalWidth);
   const styleMapper = readResponseMapper("StyleSettingsMapping");
+  const surfaces = styleMapper.match(/if \(SurfaceStyles\.Canonicalize\((styleSettings\.SurfaceStyles)\)\.Canonical is \{ Length: > 0 \} surfaceStyles\)\s*response\.SurfaceStyles = surfaceStyles;/u);
+  assert.ok(surfaces);
   return {
     styleSettings: {
       ...mappedResponseFields(styleMapper, "ToProto"),
       ...mappedResponseFields(styleMapper, "AddArtwork"),
+      surfaceStyles: surfaces[1],
     },
     brandSettings: responseAssignments(
       responseMethod(service, readers.brandSettings),
@@ -253,6 +317,8 @@ function settingsResponseProjections(service) {
     ),
     headerSettings: mappedResponseFields(readResponseMapper("HeaderSettingsMapping"), "ToProto"),
     sitePublishingPreferences: {
+      formBoxBorderColor: "sitePrefs." + optionalColor[1],
+      formBoxWidth: optionalWidth[1],
       ...responseAssignments(publishing, "var response = new SitePublishingPreferencesSettings"),
       ...mappedResponseFields(readResponseMapper("SitePreferencesMapping"), "AddCardAndRecipeSettings"),
     },
@@ -365,6 +431,7 @@ const RESPONSE_CONVERSIONS = {
     showBrandText: "headerSettings.ShowBrandText ?? true",
   },
   sitePublishingPreferences: {
+    formBoxWidth: "FormWidthValues.Normalize(sitePrefs.FormBoxWidth)",
     recipeJumpControl: "RecipeJumpControlValues.Resolve(sitePrefs.RecipeJumpControl)",
     recipeTagsIcon: "RecipeTagsIconValues.Resolve(sitePrefs.RecipeTagsIcon)",
     recipeTagsContent: "RecipeTagsContentValues.Resolve(sitePrefs.RecipeTagsContent)",
@@ -474,6 +541,8 @@ test("documented defaults agree with new Standard site settings after the respon
         responseFields[key] = enumWireName(proto, "SiteCommentsMode", mapped[1]);
       } else if (key === "tagDestinations" || key === "recipeMetadataDestinations") {
         responseFields[key] = sourceFields[key] ?? {};
+      } else if (key === "formBoxWidth" || key === "surfaceStyles") {
+        assert.equal(sourceFields[key], null);
       } else if (HEADER_HEIGHT_FIELDS.has(key)) {
         responseFields[key] = resolveHeaderHeightMultiplier(sourceFields[key]).canonical;
       } else {
@@ -484,8 +553,9 @@ test("documented defaults agree with new Standard site settings after the respon
     for (const field of settings.groups[index].fields) {
       if (READ_ONLY_SETTINGS.includes(field.path)) continue;
       const key = field.path.slice("settings.".length);
-      if (!OPTIONAL_EMPTY_SETTINGS.has(key)) assert.ok(Object.hasOwn(workspace, key), field.path);
-      const value = Object.hasOwn(workspace, key) ? workspace[key] : "";
+      if (key === "formBoxWidth" || key === "surfaceStyles") assert.equal(Object.hasOwn(workspace, key), false, field.path);
+      else if (!OPTIONAL_EMPTY_SETTINGS.has(key)) assert.ok(Object.hasOwn(workspace, key), field.path);
+      const value = Object.hasOwn(workspace, key) ? workspace[key] : key === "formBoxWidth" || key === "surfaceStyles" ? null : "";
       expected.set(field.path, value);
       assert.deepEqual(field.default, value, field.path);
     }

@@ -1,3 +1,4 @@
+import { reviewFragment } from "../review-scheme.js";
 import {
   AUTHORING_PREVIEW_HANDOFF_LIFETIME_MILLISECONDS,
   getStagingPreviewStatus,
@@ -26,6 +27,7 @@ export const STAGING_REVIEW_GUIDANCE = "Open the URL once in a browser, then swi
  * final JSON and never in progress or GITHUB_OUTPUT.
  */
 export async function stagingReview(invocation) {
+  const fragment = reviewFragment(invocation);
   const { client, siteId, now, onProgress } = await openSession(invocation);
   return await withRefusalGuidance(onProgress, "staging review", async () => {
     const staging = await getStagingPreviewStatus(client, siteId);
@@ -57,7 +59,13 @@ export async function stagingReview(invocation) {
     const propagation = stagingReviewPropagation(staging, mintedAt);
     if (propagation !== undefined) onProgress(`Warning: ${propagation.message}`);
     return successResult(VERB_STAGING_REVIEW, siteId, {
-      stagingPreview: { ...handoff, review: STAGING_REVIEW_GUIDANCE, ...(propagation === undefined ? {} : { propagation }) },
+      stagingPreview: {
+        ...handoff,
+        url: handoff.url + fragment,
+        ...(fragment ? { scheme: invocation.themeScheme } : {}),
+        review: STAGING_REVIEW_GUIDANCE,
+        ...(propagation === undefined ? {} : { propagation }),
+      },
     });
   });
 }

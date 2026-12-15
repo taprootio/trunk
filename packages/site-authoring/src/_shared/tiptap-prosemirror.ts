@@ -10,6 +10,7 @@ import {
   escapeCssString,
   isSafeDecorationUrl as isSafeSectionImageUrl,
 } from "./cta-decoration-paint.js";
+import { isFormWidth } from "./form-placement-presentation.js";
 import { columnsAttributes, isColumnEligibleBlock } from "./free-form-columns.js";
 import freeFormSectionRegistry from "./free-form-section-registry.json" with { type: "json" };
 import { imageDescriptionIssues } from "./image-description-validation.js";
@@ -81,6 +82,13 @@ export interface SelectedIntegrationPlacement {
   frozen: boolean;
 }
 
+interface RichTextSurfacePaint {
+  attributes: Record<string, string>;
+  styles: string[];
+  texture: string;
+  edgeToEdge?: boolean;
+}
+
 export interface RenderProseMirrorOptions {
   /** Wraps each top-level block or consecutive image run in a layout track. */
   wrapRootBlock?: (nodes: readonly ProseMirrorNode[], html: string) => string;
@@ -89,6 +97,14 @@ export interface RenderProseMirrorOptions {
   /** Normalize free-form root flow into full-bleed Espalier sections. */
   freeFormSections?: boolean;
   readingProse?: boolean;
+  /** The selected release supplies paint for the authored box. Implicit layout wrappers never ask for it. */
+  surfacePaint?: (
+    type: "section" | "raised" | "elevated" | "callout",
+    attrs: ProseMirrorNode["attrs"],
+    articleEnd: boolean,
+  ) => RichTextSurfacePaint | undefined;
+  /** Marks the top-level section of a separately rendered automatic Article end band. */
+  articleEnd?: boolean;
   imageDefaults?: {
     maxImagesPerRow?: number | null;
     placement?: TiptapImagePresentationPlacement | string | null;
@@ -98,6 +114,7 @@ export interface RenderProseMirrorOptions {
   headingSpacing?: { imagePlacement: unknown };
   /** The published shell makes the preformatted region scroll and keeps its action in view. */
   codeScrollRegion?: boolean;
+  keepInlineCodePunctuation?: boolean;
   /** Generator-only render hooks for structured nodes that need page context. */
   nodeRenderers?: {
     componentBlock?: (node: ProseMirrorNode, headingFlow: boolean) => string | undefined;
@@ -362,7 +379,7 @@ function renderNode(
           node.type,
           options,
         ),
-        renderNodes(node.content ?? [], options, "nested"),
+        renderInlineNodes(node.content ?? [], options),
       );
     case "text":
       return renderTextNode(node, options);
@@ -412,14 +429,7 @@ function renderNode(
     case "column":
       return "";
     case "section":
-      return renderSection(
-        node.content ?? [],
-        node.attrs ?? {},
-        "explicit",
-        options,
-        placement === "root" ? "section" : "nested",
-        compactFollowing,
-      );
+      return renderExplicitSection(node, options, placement, compactFollowing);
     case "integrationFragment":
       // Root only: a fragment nested in a section, list or quote is not one
       // adoption wrote, so it renders nothing whatever hook is supplied.
@@ -459,6 +469,39 @@ function renderIntegrationPlacement(node: ProseMirrorNode, options: RenderProseM
     "data-placement-id": selected.placementId,
     "data-component": selected.componentId,
   }, selected.html);
+}
+
+function isInlineCodeText(node: ProseMirrorNode): boolean {
+  return node.type === "text" && Boolean(node.text) && node.marks?.some(mark => mark.type === "code") === true;
+}
+
+function inlineCodePunctuation(left: ProseMirrorNode, right?: ProseMirrorNode): string {
+  if (!isInlineCodeText(left)) return "";
+  if (right?.type !== "text" || right.marks?.some(mark => mark.type === "code" || mark.type === "link")) return "";
+  return right.text?.match(/^[.,:)?!;]+/u)?.[0] ?? "";
+}
+
+function renderInlineNodes(nodes: readonly ProseMirrorNode[], options: RenderOptionsWithLayout): string {
+  if (!options.keepInlineCodePunctuation) return renderNodes(nodes, options, "nested");
+  const html: string[] = [];
+  let consumed = 0;
+  for (const [index, node] of nodes.entries()) {
+    const next = nodes[index + 1];
+    const punctuation = inlineCodePunctuation(node, next);
+    if (punctuation && next) {
+      const code = renderTextNode(node, options);
+      const suffix = renderTextNode({ ...next, text: punctuation }, options);
+      html.push(`<span class="taproot-inline-code-phrase"><span>${code}</span><span>${suffix}</span></span>`);
+      consumed = punctuation.length;
+    } else if (consumed > 0) {
+      const remaining = (node.text ?? "").slice(consumed);
+      if (remaining) html.push(renderTextNode({ ...node, text: remaining }, options));
+      consumed = 0;
+    } else {
+      html.push(renderNode(node, options, "nested"));
+    }
+  }
+  return html.join("");
 }
 
 function renderTextNode(node: ProseMirrorNode, options: RenderProseMirrorOptions): string {
@@ -502,25 +545,24 @@ function renderHeading(node: ProseMirrorNode, options: RenderOptionsWithLayout, 
       node.type,
       options,
     ),
-    renderNodes(node.content ?? [], options, "nested"),
+    renderInlineNodes(node.content ?? [], options),
   );
 }
 
 function renderBlockquote(node: ProseMirrorNode, options: RenderOptionsWithLayout, headingFlow: boolean): string {
   const metadata = readBlockquoteMetadata(node.attrs) ?? {};
+  const parts = blockquoteCaptionParts(metadata);
+  const paint = options.surfacePaint?.("callout", node.attrs, false);
+  const body = renderNodes(node.content ?? [], { ...options, freeFormSections: false }, "nested");
+  const quoteAttributes = withProseMeasure({
+    ...(metadata.cite ? { cite: metadata.cite } : {}),
+    ...headingNeighborAttrs("quote", headingFlow),
+  }, node.type, options);
   const quote = renderElement(
     "blockquote",
-    withProseMeasure(
-      {
-        ...(metadata.cite ? { cite: metadata.cite } : {}),
-        ...headingNeighborAttrs("quote", headingFlow),
-      },
-      node.type,
-      options,
-    ),
-    renderNodes(node.content ?? [], { ...options, freeFormSections: false }, "nested"),
+    paintedRichTextAttrs(quoteAttributes, paint),
+    quoteBody(body, paint),
   );
-  const parts = blockquoteCaptionParts(metadata);
   if (parts.length === 0) return quote;
   const caption = parts.map(part => {
     const text = escapeHtml(part.text);
@@ -532,6 +574,20 @@ function renderBlockquote(node: ProseMirrorNode, options: RenderOptionsWithLayou
     "data-attribution": metadata.attribution,
     "data-source-title": metadata.sourceTitle,
   }, quote + renderElement("figcaption", {}, caption));
+}
+
+function quoteBody(body: string, paint?: RichTextSurfacePaint): string {
+  return sectionTexture(paint) + body;
+}
+
+function paintedRichTextAttrs(attrs: Record<string, string | undefined>, paint?: RichTextSurfacePaint) {
+  if (!paint) return attrs;
+  return {
+    ...attrs,
+    ...paint.attributes,
+    ...(paint.edgeToEdge ? { "data-compact-panel-edge": "" } : {}),
+    style: [attrs.style, ...paint.styles].filter(Boolean).join("; ") || undefined,
+  };
 }
 
 function renderCodeBlock(node: ProseMirrorNode, options: RenderProseMirrorOptions, headingFlow: boolean): string {
@@ -934,6 +990,25 @@ function isReadingProseSection(
   return options.readingProse === true && padding === "standard" && surface === "none" && !context && !hasBackground;
 }
 
+function renderExplicitSection(
+  node: ProseMirrorNode,
+  options: RenderOptionsWithLayout,
+  placement: RenderPlacement,
+  compactFollowing: boolean,
+): string {
+  const section = renderSection(
+    node.content ?? [],
+    node.attrs ?? {},
+    "explicit",
+    { ...options, freeFormSections: true },
+    placement === "root" ? "section" : "nested",
+    compactFollowing,
+    placement === "root" && options.articleEnd,
+  );
+  // Embedded sections keep their own layout without wrapping adjacent article text.
+  return options.freeFormSections ? section : renderElement("div", { class: "taproot-reusable-section" }, section);
+}
+
 function renderSection(
   nodes: readonly ProseMirrorNode[],
   attrs: Record<string, JsonValue | undefined>,
@@ -941,29 +1016,17 @@ function renderSection(
   options: RenderProseMirrorOptions,
   contentPlacement: RenderPlacement,
   compactFollowing = false,
+  articleEnd = false,
 ): string {
   const definitions = freeFormSectionRegistry.section.attrs;
   const contentPadding = attrs.contentPadding === "none" ? "none" : definitions.contentPadding.default;
-  const surface = attrs.surface === "raised" || attrs.surface === "elevated"
-    ? attrs.surface
-    : definitions.surface.default;
-  const entrance = typeof attrs.entrance === "string" && definitions.entrance.values.includes(attrs.entrance as never)
-    ? attrs.entrance
-    : definitions.entrance.default;
-  const entranceStagger = typeof attrs.entranceStagger === "string"
-      && definitions.entranceStagger.values.includes(attrs.entranceStagger as never)
-    ? attrs.entranceStagger
-    : definitions.entranceStagger.default;
-  const contextValue = kind === "explicit" ? stringAttr(attrs.context) : undefined;
-  const context = contextValue
-      && countUnicodeScalars(contextValue) <= definitions.context.maximumLength
-      && SECTION_CONTEXT_PATTERN.test(contextValue)
-    ? contextValue
-    : undefined;
+  const { surface, entrance, entranceStagger, context } = sectionPresentation(kind, attrs);
+  const paint = explicitSurfacePaint(kind, surface, options, attrs, articleEnd);
   const sectionStyleParts: string[] = [];
   const borderWidth = attrs.borderBlockStartWidth;
   if (
     kind === "explicit"
+    && !ownsSurfaceBorder(paint)
     && isBoundedNumber(
       borderWidth,
       definitions.borderBlockStartWidth.minimum,
@@ -1023,16 +1086,8 @@ function renderSection(
     ? content
     : renderElement(
       "esp-box",
-      {
-        "data-surface": surface,
-        style: [
-          contentPadding !== "none" ? `margin-inline: ${inset}` : undefined,
-          surface === "elevated"
-            ? "--esp-color-box-background: var(--esp-color-layer-2); --esp-box-shadow: var(--esp-shadow-2)"
-            : undefined,
-        ].filter(Boolean).join("; ") || undefined,
-      },
-      content,
+      raisedSectionAttrs(surface, contentPadding, inset, paint),
+      sectionTexture(paint) + content,
     );
   const section = renderElement(
     "esp-section",
@@ -1045,9 +1100,9 @@ function renderSection(
       "data-entrance-stagger": entranceStagger,
       context,
       decoration: decorationStyle ? true : undefined,
-      style: sectionStyle,
+      ...paintedRichTextAttrs({ style: sectionStyle }, surface === "none" ? paint : undefined),
     },
-    surfaced,
+    (surface === "none" ? sectionTexture(paint) : "") + surfaced,
   );
   if (!background) return section;
 
@@ -1060,6 +1115,67 @@ function renderSection(
     },
     `${backgroundPicture}${section}`,
   );
+}
+
+function sectionPresentation(kind: "explicit" | "implicit", attrs: NonNullable<ProseMirrorNode["attrs"]>) {
+  const definitions = freeFormSectionRegistry.section.attrs;
+  const surface = attrs.surface === "raised" || attrs.surface === "elevated" ? attrs.surface : definitions.surface.default;
+  return {
+    surface,
+    entrance: sectionEnum(attrs.entrance, definitions.entrance),
+    entranceStagger: sectionEnum(attrs.entranceStagger, definitions.entranceStagger),
+    context: kind === "explicit" ? sectionThemeContext(stringAttr(attrs.context)) : undefined,
+  };
+}
+
+function sectionEnum(value: JsonValue | undefined, definition: { values: string[]; default: string }): string {
+  return typeof value === "string" && definition.values.includes(value) ? value : definition.default;
+}
+
+function sectionThemeContext(value: string | undefined) {
+  return value && countUnicodeScalars(value) <= freeFormSectionRegistry.section.attrs.context.maximumLength
+      && SECTION_CONTEXT_PATTERN.test(value) ? value : undefined;
+}
+
+function sectionTexture(paint?: RichTextSurfacePaint): string {
+  return paint?.texture ?? "";
+}
+
+function raisedSectionAttrs(surface: string, padding: string, inset: string, paint?: RichTextSurfacePaint) {
+  return {
+    "data-surface": surface,
+    transparent: Boolean(paint),
+    "data-surface-box-fill": Boolean(paint),
+    ...paintedRichTextAttrs({ style: raisedSectionStyle(surface, padding, inset, paint) }, paint),
+  };
+}
+
+function explicitSurfacePaint(
+  kind: "explicit" | "implicit",
+  surface: string,
+  options: RenderProseMirrorOptions,
+  attrs: ProseMirrorNode["attrs"],
+  articleEnd: boolean,
+) {
+  if (kind === "explicit") {
+    const type = surface === "raised" || surface === "elevated" ? surface : "section";
+    return options.surfacePaint?.(type, attrs, articleEnd);
+  }
+  return undefined;
+}
+
+function ownsSurfaceBorder(paint: RichTextSurfacePaint | undefined): boolean {
+  return paint?.attributes["data-surface-edges"]?.split(" ").includes("border") === true;
+}
+
+function raisedSectionStyle(surface: string, padding: string, inset: string, paint: RichTextSurfacePaint | undefined) {
+  const margin = paint ? `var(--taproot-surface-raised-margin, ${inset})` : inset;
+  return [
+    padding !== "none" ? `margin-inline: ${margin}` : undefined,
+    surface === "elevated" && !paint
+      ? "--esp-color-box-background: var(--esp-color-layer-2); --esp-box-shadow: var(--esp-shadow-2)"
+      : undefined,
+  ].filter(Boolean).join("; ") || undefined;
 }
 
 type NormalizedSectionImage = {
@@ -1373,9 +1489,14 @@ function isBoundedNumber(value: unknown, minimum: number, maximum: number): valu
   return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum;
 }
 
-/** A reusable reference carries only its key. The type continues to name its renderer. */
+function hasReferenceFields(type: unknown, data: Record<string, unknown>): boolean {
+  const override = type === "form" && isFormWidth(data.width);
+  return hasOnlyKeys(data, override ? ["reusableKey", "width"] : ["reusableKey"]);
+}
+
+/** Only a form reference can override the reusable block's width. */
 export function reusableReferenceKey(type: unknown, source: unknown): string | undefined {
-  if (type !== "cta" && type !== "form") return;
+  if (!["cta", "form", "section"].some(kind => kind === type)) return;
   let data = source;
   if (typeof source === "string") {
     try {
@@ -1384,7 +1505,7 @@ export function reusableReferenceKey(type: unknown, source: unknown): string | u
       return;
     }
   }
-  if (!isRecord(data) || !hasOnlyKeys(data, ["reusableKey"])) return;
+  if (!isRecord(data) || !hasReferenceFields(type, data)) return;
   const key = data.reusableKey;
   return typeof key === "string" && key.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(key) ? key : undefined;
 }

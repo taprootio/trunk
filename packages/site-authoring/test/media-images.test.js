@@ -82,6 +82,9 @@ test("invalid media image invocations fail before any handler or network call", 
     [["media", "images", "list", "--page-size", "0"], "media.image_page_size_invalid"],
     [["media", "images", "list", "--page-size", "101"], "media.image_page_size_invalid"],
     [["media", "images", "list", "--page-size", "--json"], "cli.option_value"],
+    [["media", "images", "list", "--query", "bird", "--missing-description"], "media.image_query_conflict"],
+    [["media", "images", "list", "--query", " "], "media.image_query_invalid"],
+    [["media", "images", "list", "--query", "bird", "--query=owl"], "cli.duplicate_option"],
     [["media", "images", "get", IMAGE_ID.toUpperCase()], "media.image_id_invalid"],
     [["media", "images", "get"], "media.image_id_invalid"],
     [["media", "images", "list", "--clear"], "cli.unknown_option"],
@@ -135,6 +138,14 @@ test("get omits unsafe previews, retains Unicode, and rejects foreign or malform
   }
 });
 
+test("list maps a refused cursor to the page-token option", async () => {
+  const error = new ApiError(400, { code: 3, details: [{ fieldViolations: [{ field: "PageToken" }] }] });
+  const client = { request: async () => { throw error; } };
+  await assert.rejects(mediaImagesList(invocation(client, { pageToken: "bogus" })), {
+    code: "media.image_page_token_invalid", field: "pageToken", exitCode: 2,
+  });
+});
+
 test("describe sends one conditional PATCH without a preliminary read and translates stable refusal fields", async () => {
   const calls = [];
   const client = { request: async (route, options) => { calls.push({ route, options }); return wire({ descriptionRevision: "4" }); } };
@@ -157,6 +168,8 @@ test("a list too large for its output bound refuses explicitly without losing a 
   const long = "😀".repeat(1000);
   const items = Array.from({ length: 25 }, () => wire({ defaultDescription: long }));
   assert.ok(Buffer.byteLength(JSON.stringify(items)) > LIMITS.githubOutputBytes);
-  await assert.rejects(mediaImagesList(invocation({ request: async () => ({ images: items, nextPageToken: "later" }) })),
-    (error) => error instanceof SiteAuthoringError && error.code === "media.image_page_too_large");
+  await assert.rejects(mediaImagesList(invocation({ request: async () => ({ images: items, nextPageToken: "later" }) },
+    { descriptionQuery: "😀", pageToken: "current" })),
+    (error) => error instanceof SiteAuthoringError && error.code === "media.image_page_too_large"
+      && /same cursor and filter.*smaller --page-size/u.test(error.message));
 });

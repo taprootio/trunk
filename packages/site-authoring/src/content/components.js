@@ -11,7 +11,8 @@ import { validateAuthoredTagNames } from "../_shared/authored-tag-names.js";
 import { isSocialLinkUrl, SOCIAL_LINK_URL_MAX_LENGTH, trimSocialLinkInput } from "../_shared/social-link-url.js";
 import socialPlatforms from "../_shared/social-platforms.json" with { type: "json" };
 import { IMAGE_DESCRIPTION_MODES } from "../_shared/image-description-validation.js";
-import { FORM_PLACEMENT_TEXT_LIMITS, formPlacementPresentationIssues, readFormPlacementPresentation } from "../_shared/form-placement-presentation.js";
+import { COMPACT_PANEL_BORDER_MAX } from "../_shared/compact-panel.js";
+import { FORM_PLACEMENT_TEXT_LIMITS, formPlacementPresentationIssues, normalizeFormWidth, readFormPlacementPresentation } from "../_shared/form-placement-presentation.js";
 import { stripImageDescriptionHydration } from "../_shared/image-description-document.js";
 import {
   CONTENT_ERROR_CODES as CODES,
@@ -239,7 +240,13 @@ const CTA_ART_FIELDS = Object.freeze(Object.fromEntries(Object.entries(CTA_DECOR
   return [name, field.default === undefined ? spec : withOmission(spec, { kind: "value", value: field.default })];
 })));
 
+const COMPACT_PANEL = shape({
+  edgeToEdge: bool({ description: "Let the panel reach the available layout edges at the compact breakpoint." }),
+  borderWidth: num({ integer: true, minimum: 0, maximum: COMPACT_PANEL_BORDER_MAX, description: "Compact panel border in pixels. Zero removes the border." }),
+});
+
 const CTA = Object.freeze({
+  compact: COMPACT_PANEL,
   context: str({
     maximumLength: registry.section.attrs.context.maximumLength,
     pattern: new RegExp(registry.section.attrs.context.pattern, "u"),
@@ -265,7 +272,7 @@ const CTA = Object.freeze({
     kind: "cta-decoration",
     fields: CTA_ART_FIELDS,
     description: CTA_ART_GUIDANCE
-      + " Use owned Markdown media paths for image and darkImage. Omit darkImage to use image in both schemes."
+      + " Use owned Markdown media paths for image, darkImage, compactImage and compactDarkImage. Omit darkImage to use image in both schemes at wide widths. On phones, light uses compactImage then image. Dark uses compactDarkImage, compactImage, darkImage, then image."
       + " Original keeps the artwork colors, and mask colors the silhouette with tint. Use repeat without a size for a natural-size tile."
       + ` Otherwise set either inlineSizePercent or blockSizePercent. Set hideAtCompact to true to hide artwork at ${CTA_ART_COMPACT_MAX} or less.`
       + " Set scrimEnabled false to show the artwork at its configured opacity or true to mute the full panel."
@@ -571,13 +578,15 @@ const FORM = Object.freeze({
   // Required: a placement with no form chosen can never publish, so it is refused here, not at deploy.
   formKey: str({ required: true, nonWhitespace: true }),
   layout: enumOf("compact"),
+  width: str({ description: "Use reading to align with prose, content to fill the content well, or a string such as 47.25 for a custom width from 20 to 72 rem in 0.25 rem steps. Omit to inherit." }),
+  compact: COMPACT_PANEL,
   heading: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.headingMaxScalars),
   introduction: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.introductionMaxScalars),
   context: str({ nullable: true, description: "A name declared by both site themes. Omit it to inherit the surrounding context." }),
   finePrint: shape({
     text: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.finePrintTextMaxScalars),
     linkLabel: optionalFormText(FORM_PLACEMENT_TEXT_LIMITS.finePrintLinkLabelMaxScalars),
-    linkUrl: str({ nullable: true, description: "An HTTPS URL or root-relative site path. Supply linkLabel with it." }),
+    linkUrl: str({ nullable: true, description: "Use taproot-legal:<purpose> for a mapped document (for example, taproot-legal:privacy), an HTTPS URL or a root-relative site path. Supply linkLabel with it." }),
   }, { nullable: true }),
 });
 
@@ -1053,9 +1062,12 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       "Use layout: compact inside an article for a required contact email and one consent checkbox, with no other fields. Omit layout for the standard arrangement. If the selected form version no longer fits, it uses the standard layout.",
       "The form's field labels are its accessible names; write each so it makes sense out of context.",
       "Use heading and introduction for text above the form, and finePrint below Submit. Fine print can contain text, linkLabel with linkUrl, or both. Choose context from both site themes.",
-      "To reuse the presentation, edit it in settings/reusable-blocks.json and place only reusableKey on each page. Pull an existing page before adding, editing or removing its inline form presentation.",
+      "Use compact.edgeToEdge for the available panel edges and compact.borderWidth to size only the phone panel outline. Zero removes it. Layout compact is the separate one-row signup control.",
+      "Set width to reading, content, or a custom string such as \"47.25\". A reusable Form reference can set width alongside reusableKey. That value overrides the reusable definition, which overrides the site width under Settings > Features > Form appearance. A direct form inherits the site width when omitted.",
+      "An unset site width keeps the existing 60ch cap. Explicit Content fills the available well. If the published width is still unset, Settings > Restore published settings (above the tabs) restores the cap and replaces all draft settings. Deploy changes to the site default. Compact edge-to-edge takes priority on phones.",
+      "Edit shared presentation in settings/reusable-blocks.json. Pull an existing page before adding, editing or removing its inline form presentation.",
     ],
-    { formKey: "newsletter", layout: "compact" },
+    { formKey: "newsletter", layout: "compact", width: "reading" },
   ),
   "video": component(
     VIDEO,
@@ -1674,15 +1686,58 @@ function validateCardImageFit(parsed, dataPath, errors) {
   }
 }
 
-/** A page reference can carry its key in a JSON string or a structured ProseMirror value. */
-export function reusablePlacementKey(componentType, value) {
-  if (componentType !== "cta" && componentType !== "form") return undefined;
+/** A page reference can be a JSON string or a structured ProseMirror value. */
+export function reusablePlacementData(componentType, value) {
+  if (!["cta", "form", "section"].includes(componentType)) return undefined;
   let data = value;
   if (typeof value === "string") {
     try { data = JSON.parse(value); } catch { return undefined; }
   }
-  return isPlainObject(data) && Object.hasOwn(data, "reusableKey") && Object.keys(data).length === 1 && isFormKey(data.reusableKey)
-    ? data.reusableKey : undefined;
+  if (!isPlainObject(data) || !Object.hasOwn(data, "reusableKey") || !isFormKey(data.reusableKey)) return undefined;
+  const { reusableKey } = data;
+  const width = componentType === "form" ? normalizeFormWidth(data.width) : undefined;
+  if (Object.keys(data).some(key => key !== "reusableKey" && !(key === "width" && width !== undefined))) return undefined;
+  return { reusableKey, ...(width === undefined ? {} : { width }) };
+}
+
+export function reusablePlacementKey(componentType, value) {
+  return reusablePlacementData(componentType, value)?.reusableKey;
+}
+
+function validateFormPresentation(data, path, errors) {
+  // Replace a generic string-type error with the same inheritance guidance as an invalid rem value.
+  const issues = formPlacementPresentationIssues(data);
+  if (errors.length) {
+    const index = errors.findIndex(error => error.path === path + "/width");
+    const width = issues.find(issue => issue.field === "width");
+    if (index >= 0 && width) errors[index] = contentError(errors[index].path, CODES.componentData, width.message);
+    return;
+  }
+  for (const issue of issues) {
+    errors.push(contentError(`${path}/${issue.field.replaceAll(".", "/")}`, CODES.componentData, issue.message));
+  }
+}
+
+function reusablePlacementIssue(componentType, data, path) {
+  if (componentType === "form") {
+    const [widthIssue] = formPlacementPresentationIssues({ width: data.width });
+    if (widthIssue) return contentError(path + "/width", CODES.componentData, widthIssue.message);
+    return contentError(path + "/reusableKey", CODES.componentData, "Use a reusable Form key and an optional width.");
+  }
+  const message = componentType === "cta"
+    ? "Use a reusable CTA key as the only field."
+    : "Use reusableKey on a CTA, Form or Section.";
+  return contentError(path + "/reusableKey", CODES.componentData, message);
+}
+
+function validateReusablePlacement(type, data, path) {
+  if (reusablePlacementData(type, data) !== undefined) return [];
+  if (type === "section") return [contentError(path + "/reusableKey", CODES.componentData,
+    "Use a reusable section key as the only field. Write the actual section in settings/reusable-blocks.json.")];
+  if (type === "form" && isPlainObject(data) && Object.hasOwn(data, "reusableKey")) {
+    return [reusablePlacementIssue(type, data, path)];
+  }
+  return undefined;
 }
 
 /**
@@ -1695,6 +1750,8 @@ export function reusablePlacementKey(componentType, value) {
 export function validateComponentBlock(componentType, componentData, basePath) {
   const errors = [];
   const dataPath = `${basePath}/componentData`;
+  const reusable = validateReusablePlacement(componentType, componentData, dataPath);
+  if (reusable !== undefined) return reusable;
   if (!isComponentType(componentType)) {
     errors.push(contentError(
       `${basePath}/componentType`,
@@ -1703,7 +1760,6 @@ export function validateComponentBlock(componentType, componentData, basePath) {
     ));
   }
   if (typeof componentData !== "string") {
-    if (reusablePlacementKey(componentType, componentData) !== undefined) return errors;
     errors.push(contentError(
       dataPath,
       CODES.componentData,
@@ -1737,18 +1793,11 @@ export function validateComponentBlock(componentType, componentData, basePath) {
   const fields = isComponentType(componentType) ? COMPONENT_SHAPES[componentType] : undefined;
   if (!fields) return errors;
   if (Object.hasOwn(parsed, "reusableKey")) {
-    if (reusablePlacementKey(componentType, parsed) === undefined) {
-      errors.push(contentError(`${dataPath}/reusableKey`, CODES.componentData,
-        "Use a reusable key defined under Footer settings as the only field of a CTA or Form reference."));
-    }
+    errors.push(reusablePlacementIssue(componentType, parsed, dataPath));
     return errors;
   }
   validateFields(fields, parsed, dataPath, errors);
-  if (componentType === "form" && errors.length === 0) {
-    for (const issue of formPlacementPresentationIssues(parsed)) {
-      errors.push(contentError(`${dataPath}/${issue.field.replaceAll(".", "/")}`, CODES.componentData, issue.message));
-    }
-  }
+  if (componentType === "form") validateFormPresentation(parsed, dataPath, errors);
   if (componentType === "card-grid") validateCardImageFit(parsed, dataPath, errors);
   if (componentType === "card-grid" && Array.isArray(parsed.cards)) {
     for (const [index, card] of parsed.cards.entries()) {
@@ -1862,11 +1911,11 @@ export function validateComponentBlock(componentType, componentData, basePath) {
  * nothing — but the caller must validate first, and this throws if it did not.
  */
 export function canonicalizeComponentData(componentType, data) {
+  const placement = reusablePlacementData(componentType, data);
+  if (placement !== undefined) return JSON.stringify(placement);
   const fields = isComponentType(componentType) ? COMPONENT_SHAPES[componentType] : undefined;
   if (!fields) throw new TypeError("canonicalizeComponentData requires a known component type.");
   if (!isPlainObject(data)) throw new TypeError("canonicalizeComponentData requires an object.");
-  const reusableKey = reusablePlacementKey(componentType, data);
-  if (reusableKey !== undefined) return JSON.stringify({ reusableKey });
   const authored = componentType === "form"
     ? { formKey: data.formKey, ...(data.layout === undefined ? {} : { layout: data.layout }), ...readFormPlacementPresentation(data) }
     : stripImageDescriptionHydration(data);

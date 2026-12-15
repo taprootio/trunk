@@ -61,6 +61,7 @@ import {
 } from "../reusable-blocks.js";
 import { normalizeReusablePlacements } from "../reusable-placements.js";
 import { getSitePageBlockCatalog } from "../page-block-catalog.js";
+import { authoringV3PageBaseline } from "../authoring-v3.js";
 import { formPresentationHash, placesFormIds, readFormIndex, withFormKeys } from "../form-references.js";
 import { MARKETING_MANIFEST_KEY } from "../marketing-workspace.js";
 import {
@@ -252,6 +253,7 @@ function pullConflict(conflicts) {
       + `'taproot-site pages push ${selector}' to make the site match '${first.file}', or delete '${first.file}' `
       + `and pull again to adopt the site's version as this page's source`
       + (first.metadataOnly ? ", which also drops those local page settings." : ".")
+      + (pageSourceFormat(first.file) === PAGE_SOURCE_FORMAT_MARKDOWN ? " For site-only settings such as attrs.surfaceStyle, pull into a clean workspace and reapply your edits to the .pm.json copy." : "")
       + (remaining > 0 ? ` ${remaining} other tracked page(s) are in the same state.` : "")
       // Last, so the diagnostic bounds itself: the message is cut at
       // LIMITS.diagnosticScalars, and twenty long paths must never cut off the
@@ -1273,6 +1275,7 @@ export async function pull(invocation) {
             ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
             ...(revision === undefined ? {} : { revision }),
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
+            ...authoringV3PageBaseline(body),
             ...(displayDate === undefined ? {} : { displayDate }),
             ...(displayAuthor === undefined ? {} : { displayAuthor }),
             ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
@@ -1722,6 +1725,7 @@ export async function pull(invocation) {
             ...(revision === undefined ? {} : { revision }),
             // A kept source saw the remote copy only if its previous baseline recorded it.
             ...(formHash === undefined || formHash !== source.baseline?.formPresentationHash ? {} : { formPresentationHash: formHash }),
+            ...authoringV3PageBaseline(body),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
@@ -1736,6 +1740,7 @@ export async function pull(invocation) {
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
+            ...authoringV3PageBaseline(body),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
@@ -1819,6 +1824,7 @@ export async function pull(invocation) {
             changedPersonValues,
             observedArticleEnd: remoteArticleEnd,
             observedFormPresentationHash: revision === undefined ? undefined : formHash ?? null,
+            ...authoringV3PageBaseline(body),
             observedRevisionFile: internalPageObservedRevisionFile(summary.pageId),
           });
         }
@@ -1892,6 +1898,7 @@ export async function pull(invocation) {
             : { structuredDataPerson: conflict.observedStructuredDataPerson }),
           ...(conflict.observedArticleEnd === undefined ? {} : { articleEnd: conflict.observedArticleEnd }),
           ...(conflict.observedFormPresentationHash === undefined ? {} : { formPresentationHash: conflict.observedFormPresentationHash }),
+          hasAuthoringV3Values: conflict.hasAuthoringV3Values,
           ...(conflict.differences === undefined ? {} : { differences: conflict.differences }),
         });
       }

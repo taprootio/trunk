@@ -7,6 +7,7 @@ import { capListedRows, MAXIMUM_LISTED_USES } from "./report-caps.js";
 import { contentDocuments, folderCardContext, GENERATED_PAGE_KIND_FOLDER_INDEX } from "./typed-pages.js";
 import {
   displayPagePath,
+  PAGE_SOURCE_FORMAT_MARKDOWN,
   PAGE_SOURCE_EXTENSIONS,
   PAGES_DIRECTORY,
   readWorkspaceFile,
@@ -270,6 +271,28 @@ function unavailableReason(error) {
   };
 }
 
+function countPageContexts({ counter, document, file, manifest, reusableDefinitions, skipped }) {
+  const evaluated = assessReusablePlacements([{ file, document }], {
+    catalog: manifest?.pageBlockCatalog, workspaceDefinitions: reusableDefinitions,
+  });
+  const code = evaluated.problems[0]?.code
+    ?? (evaluated.unavailableFiles.length > 0 ? REUSABLE_CATALOG_UNAVAILABLE : undefined);
+  if (code === undefined) counter.add(evaluated.checkedPages[0].document, file);
+  else skipped.push({ file, code });
+}
+
+async function inspectPage({ source, mediaManifest, content, surfaces, contexts, themeContexts, ...options }) {
+  // A fresh placement can exist before the first preset. Only ProseMirror can carry one directly.
+  const placementsOnly = contexts.size === 0 && surfaces?.placementsOnly;
+  if (placementsOnly && source.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) return;
+  const document = await convertWorkspacePageSource({ source, mediaManifest, content });
+  if (!placementsOnly) await validateWorkspacePageDocument({
+    ...options, document, content, getSharedThemeContexts: async () => themeContexts,
+  });
+  surfaces?.inspect(document, source.file);
+  if (contexts.size > 0) countPageContexts({ ...options, document });
+}
+
 /**
  * The usage for a pulled workspace read from disk. Pages come from the same bounded walk `validate` uses, with the
  * manifest supplying metadata, so a page added after pull still counts. A page counts only when it reads, converts
@@ -293,6 +316,7 @@ export async function readWorkspaceContextUsage({
   contexts,
   themeContexts,
   reusableDefinitions,
+  surfaces,
   complete,
 }) {
   const counter = createContextUsageCounter({
@@ -324,22 +348,10 @@ export async function readWorkspaceContextUsage({
       );
       // A retired generated kind is no page to count (TR01308), as `validate` treats it; other kinds still refuse.
       if (isRetiredGeneratedSource(source)) continue;
-      const document = await convertWorkspacePageSource({ source, mediaManifest, content });
-      await validateWorkspacePageDocument({
-        workspaceDir,
-        siteId,
-        file,
-        document,
-        content,
-        getSharedThemeContexts: async () => themeContexts,
+      await inspectPage({
+        workspaceDir, siteId, file, source, mediaManifest, content, themeContexts, contexts, surfaces,
+        counter, manifest, reusableDefinitions, skipped,
       });
-      const evaluated = assessReusablePlacements([{ file, document }], {
-        catalog: manifest?.pageBlockCatalog, workspaceDefinitions: reusableDefinitions,
-      });
-      const code = evaluated.problems[0]?.code
-        ?? (evaluated.unavailableFiles.length > 0 ? REUSABLE_CATALOG_UNAVAILABLE : undefined);
-      if (code === undefined) counter.add(evaluated.checkedPages[0].document, file);
-      else skipped.push({ file, code });
     } catch (error) {
       skipped.push({ file, code: firstProblemCode(error) });
     }

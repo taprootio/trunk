@@ -1,12 +1,12 @@
 // Generated from shared/chrome-features.ts by scripts/sync-field-validation.mjs. Do not edit.
 import { isTallHeaderPaint } from "@taprootio/espalier/shared/theme";
-import { resolveFooterTarget } from "./footer-content.js";
+import { footerDestination } from "./footer-content.js";
 import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
 import { resolveHeaderChromePresentation } from "./header-presentation.js";
 import { describeHeaderNavigationItem, MAX_NAVIGATION_DEPTH, prepareHeaderNavigation, SITE_NAVIGATION_KINDS, } from "./site-navigation-groups.js";
 import { isRenderableSocialLink } from "./social-link-url.js";
 /** Flags describe reachable paint across pages, viewport sizes and header scroll positions. */
-export function chromeFeatures({ headerSettings, footerSettings, navItems, footerPagePaths, logoPairs, searchEnabled, hasIconSprite, themes, }) {
+export function chromeFeatures({ headerSettings, footerSettings, navItems, footerPagePaths, legalDocumentPaths, logoPairs, searchEnabled, hasIconSprite, themes, }) {
     const features = {};
     if (headerSettings) {
         const header = resolveHeaderChromePresentation(headerSettings);
@@ -37,7 +37,7 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
         }, themeFlags(themes, headerSettings.context));
     }
     if (footerSettings?.enabled === true) {
-        const flags = footerContentFlags(footerSettings, footerPagePaths);
+        const flags = footerContentFlags(footerSettings, footerPagePaths, legalDocumentPaths);
         if (hasIconSprite && footerSettings.socialLinks?.some(isRenderableSocialLink))
             flags.push("socialLinks");
         const showBrand = footerSettings.showBrand !== false;
@@ -126,22 +126,37 @@ function navigationFacts(items) {
 function hasText(text) {
     return Boolean(text?.trim());
 }
-function footerContentFlags(settings, paths) {
-    const resolves = (target) => Boolean(resolveFooterTarget(target, paths));
-    const hasLinkText = (link) => hasText(link.label) && resolves(link);
+function footerGroups(settings) {
+    return settings.linkColumns?.flatMap(column => column.groups ?? []) ?? [];
+}
+function footerColumnFlags(settings, destination) {
     let headings = false;
-    let body = false;
     let links = false;
-    for (const { groups = [] } of settings.linkColumns ?? []) {
-        for (const group of groups) {
-            for (const link of group.links ?? []) {
-                if (!resolves(link))
-                    continue;
-                headings ||= hasText(group.heading);
+    let body = false;
+    for (const group of footerGroups(settings)) {
+        for (const link of group.links ?? []) {
+            const target = destination(link);
+            if (target?.href)
                 links ||= hasText(link.label);
-            }
+            else if (target?.kind === "purpose")
+                body = true;
+            else
+                continue;
+            headings ||= hasText(group.heading);
         }
     }
+    return { headings, links, body };
+}
+function footerContentFlags(settings, paths, legalPaths) {
+    const destination = (target) => footerDestination(target, paths, legalPaths);
+    const resolves = (target) => Boolean(destination(target)?.href);
+    const labelOnly = (target) => {
+        const link = destination(target);
+        return link?.kind === "purpose" && !link.href;
+    };
+    const hasLinkText = (link) => hasText(link.label) && resolves(link);
+    let { headings, links, body } = footerColumnFlags(settings, destination);
+    body ||= Boolean(settings.bottomLinks?.some(labelOnly) || (settings.asideCta && labelOnly(settings.asideCta)));
     const recordParagraph = (paragraph, heading) => {
         for (const run of paragraph?.runs ?? []) {
             if (!hasText(run.text))

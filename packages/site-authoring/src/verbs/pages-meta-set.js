@@ -17,18 +17,24 @@ import {
 import { openAnonymousSession, successResult } from "../session.js";
 import { requireDeclaredCardContext } from "../theme-validation.js";
 import {
+  documentTemplate,
   GENERATED_PAGE_KIND_FOLDER_INDEX,
   isFreeFormTemplateType,
   isGeneratedTemplateType,
   isLegalTemplateType,
+  PAGE_TEMPLATES,
   requireDisplayAuthor,
+  sentDisplayAuthor,
   TEMPLATE_GENERATED,
   typedDocumentFromJson,
 } from "../typed-pages.js";
 import {
   displayPagePath,
+  isDiscoverablePageSource,
   normalizePagePath,
+  pageSourceFormat,
   PAGE_SOURCE_FORMAT_MARKDOWN,
+  PAGE_SOURCE_FORMAT_PROSEMIRROR,
   PAGE_WORKSPACE_MODE_EDITABLE,
   readManifest,
   readWorkspaceFile,
@@ -46,7 +52,7 @@ import { readSharedThemeContexts } from "./pages-push.js";
  * file (TR01194, TR01196). It edits the workspace only; `pages push` sends the
  * change, since the page's content key covers all three. A free-form page's display author and Person setting
  * (`--display-author`, `--structured-data-person`) live there too, as it has no typed document to hold them
- * (TR01465).
+ * (TR01465). For a new typed page, the display author instead goes in the source that will be pushed.
  *
  * The author is the one field that can only be filled, never changed: pages are
  * authorless by default and an author already on the page is never replaced.
@@ -109,33 +115,17 @@ export async function pagesMetaSet(invocation) {
       { field: shown },
     );
   }
-  if (entry.workspaceMode !== PAGE_WORKSPACE_MODE_EDITABLE) {
-    throw new SiteAuthoringError(
-      "pages.meta_page_readonly",
-      `'${shown}' is not an editable page in this workspace, so its title, description and author cannot be set here.`,
-      { field: shown },
-    );
-  }
-  // Checked before the Markdown and generated-page branches, so each of them gets this code rather than a
-  // refusal about something the caller did not ask for.
-  if ((displayAuthor !== undefined || structuredDataPerson !== undefined) && !isFreeFormTemplateType(entry.templateType)) {
-    const flags = [
-      displayAuthor !== undefined && "--display-author",
-      structuredDataPerson !== undefined && "--structured-data-person",
-    ].filter(Boolean).join(" and ");
-    const takesNone = isGeneratedTemplateType(entry.templateType) || isLegalTemplateType(entry.templateType);
-    throw new SiteAuthoringError(
-      "pages.meta_free_form_only",
-      takesNone
-        ? `'${shown}' is a ${isLegalTemplateType(entry.templateType) ? "legal" : "generated"} page, which takes no `
-          + `display author or Person setting, so ${flags} does not apply.`
-        : `${flags} sets a free-form page's value in the manifest. '${shown}' keeps its display author and Person `
-          + `setting in its source, ${entry.file}; edit them there.`,
-      { field: shown },
-    );
-  }
+  const pending = entry.pageId === undefined && entry.resourceId === undefined && entry.baseline === undefined;
+  requireEditablePage(entry, pending, shown);
+  const sourceFormat = pageSourceFormat(entry.file);
+  const pendingSource = await readPendingSource(config, entry, pending, sourceFormat);
+  const templateType = pendingSource === undefined ? entry.templateType : pendingTemplateType(entry, pendingSource, shown);
+  const freeForm = isFreeFormTemplateType(templateType);
+  const typedDisplayAuthor = supportsPendingDisplayAuthor(pendingSource, templateType);
+
+  requireSupportedPersonSettings({ displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown });
   // Only a folder page carries card colors, and the folder check on its source is in setGeneratedMetadata.
-  if (cardContext !== undefined && !isGeneratedTemplateType(entry.templateType)) {
+  if (cardContext !== undefined && !isGeneratedTemplateType(templateType)) {
     throw new SiteAuthoringError(
       "pages.meta_page_readonly",
       `'${shown}' is not a folder page, so --card-context does not apply. Only a folder names the card colors of `
@@ -143,7 +133,7 @@ export async function pagesMetaSet(invocation) {
       { field: shown },
     );
   }
-  if (entry.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
+  if (entry.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN || sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
     throw new SiteAuthoringError(
       "pages.meta_markdown",
       `'${shown}' is authored in ${entry.file}, whose front matter holds its title, description, author, displayAuthor `
@@ -153,7 +143,8 @@ export async function pagesMetaSet(invocation) {
   }
   // The manifest entry outlives a deleted source, and pull re-creates the file
   // from the site, which would silently drop an edit made here.
-  if (typeof entry.file !== "string" || !await workspaceFileExists(config.workspaceDir, entry.file)) {
+  if (pendingSource === undefined &&
+      (typeof entry.file !== "string" || !await workspaceFileExists(config.workspaceDir, entry.file))) {
     throw new SiteAuthoringError(
       "pages.meta_source_missing",
       `'${shown}' has no source file in this workspace. Run 'taproot-site pull' to restore it first.`,
@@ -161,7 +152,7 @@ export async function pagesMetaSet(invocation) {
     );
   }
   // Taproot stores and renders no description for a legal page, so one would be dropped without a word (TR01433).
-  if (description !== undefined && description !== "" && isLegalTemplateType(entry.templateType)) {
+  if (description !== undefined && description !== "" && isLegalTemplateType(templateType)) {
     throw new SiteAuthoringError(
       "pages.legal_description_unsupported",
       `'${shown}' is a legal page, which carries no description: Taproot drops it on save and renders none, and `
@@ -172,7 +163,14 @@ export async function pagesMetaSet(invocation) {
   if (description !== undefined) requireDescriptionLength(description);
   // A generated page's custom title and description are in its source, where
   // pull already protects an edit like any other.
-  if (isGeneratedTemplateType(entry.templateType)) {
+  if (isGeneratedTemplateType(templateType)) {
+    if (pending) {
+      throw new SiteAuthoringError(
+        "pages.meta_page_readonly",
+        `'${shown}' is generated by Taproot. Run 'taproot-site pull' before editing the generated page.`,
+        { field: shown },
+      );
+    }
     if (author !== undefined || clearAuthor) {
       throw new SiteAuthoringError(
         "pages.meta_author_generated",
@@ -185,11 +183,18 @@ export async function pagesMetaSet(invocation) {
   // pull tells a metadata edit from the site's values by the content key the
   // last pull or push recorded. Without one the edit could not be protected,
   // and the next pull would quietly overwrite it.
-  if (typeof entry.baseline?.sourceHash !== "string" || typeof entry.baseline?.contentKey !== "string") {
+  if (!pending && (typeof entry.baseline?.sourceHash !== "string" || typeof entry.baseline?.contentKey !== "string")) {
     throw new SiteAuthoringError(
       "pages.meta_unreconciled",
       `'${shown}' has not been reconciled with the site yet, so an edit here could be lost to the next pull. Run `
         + "'taproot-site pull' (or push the page) first.",
+      { field: shown },
+    );
+  }
+  if (pending && pendingSource === undefined) {
+    throw new SiteAuthoringError(
+      "pages.meta_page_readonly",
+      `'${shown}' needs a tracked .pm.json source under pages/ before it can be edited here.`,
       { field: shown },
     );
   }
@@ -226,27 +231,16 @@ export async function pagesMetaSet(invocation) {
   }
 
   // `approve` refuses a legal page, so its sequence ends in the app.
-  const nextStep = isLegalTemplateType(entry.templateType) ? legalPageChangeSequence(shown) : pageChangeSequence(shown);
-  const next = {
-    title: title ?? entry.title,
-    description: description ?? entry.description ?? "",
-    author: clearAuthor ? "" : author ?? entry.author ?? "",
-    displayAuthor: displayAuthor ?? entry.displayAuthor,
-    structuredDataPerson: structuredDataPerson ?? entry.structuredDataPerson,
-  };
-  const changed = next.title !== entry.title
-    || next.description !== (entry.description ?? "")
-    || next.author !== (entry.author ?? "")
-    || next.displayAuthor !== entry.displayAuthor
-    || next.structuredDataPerson !== entry.structuredDataPerson;
+  const nextStep = isLegalTemplateType(templateType) ? legalPageChangeSequence(shown) : pageChangeSequence(shown);
+  const { next, priorDisplayAuthor, manifestChanged } = metadataChanges({
+    entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor, structuredDataPerson,
+  });
+  const sourceChanged = typedDisplayAuthor && next.displayAuthor !== priorDisplayAuthor;
+  await writeMetadataChanges({
+    config, entry, manifest, next, sourceChanged, manifestChanged, typedDisplayAuthor, pendingSource,
+  });
+  const changed = sourceChanged || manifestChanged;
   if (changed) {
-    entry.title = next.title;
-    entry.description = next.description;
-    if (next.author === "") delete entry.author;
-    else entry.author = next.author;
-    if (next.displayAuthor !== undefined) entry.displayAuthor = next.displayAuthor;
-    if (next.structuredDataPerson !== undefined) entry.structuredDataPerson = next.structuredDataPerson;
-    await writeManifest(config.workspaceDir, manifest);
     onProgress(`Set the ${describeFields(invocation)} of '${shown}'. Next: ${nextStep}.`);
   } else {
     onProgress(`'${shown}' already has that ${describeFields(invocation)}; nothing changed.`);
@@ -280,6 +274,112 @@ export async function pagesMetaSet(invocation) {
       : {}),
     ...(changed ? { nextStep } : {}),
   });
+}
+
+function requireEditablePage(entry, pending, shown) {
+  if (entry.workspaceMode === PAGE_WORKSPACE_MODE_EDITABLE || (pending && entry.workspaceMode === undefined)) return;
+  const nextStep = entry.workspaceMode === undefined
+    ? "Save a copy of any local edits, then run 'taproot-site pull' to refresh the workspace manifest."
+    : undefined;
+  throw new SiteAuthoringError(
+    "pages.meta_page_readonly",
+    `'${shown}' is not an editable page in this workspace, so its title, description and author cannot be set here.`
+      + (nextStep ? ` ${nextStep}` : ""),
+    { field: shown, nextStep },
+  );
+}
+
+async function readPendingSource(config, entry, pending, sourceFormat) {
+  if (!pending || sourceFormat !== PAGE_SOURCE_FORMAT_PROSEMIRROR ||
+      entry.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN || !isDiscoverablePageSource(entry.file) ||
+      !await workspaceFileExists(config.workspaceDir, entry.file)) return undefined;
+
+  return await readWorkspaceJson(config.workspaceDir, entry.file, WORKSPACE_LIMITS.documentBytes);
+}
+
+function supportsPendingDisplayAuthor(source, templateType) {
+  return source !== undefined && !isFreeFormTemplateType(templateType) && sentDisplayAuthor(templateType);
+}
+
+function requireSupportedPersonSettings({ displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown }) {
+  // Keep the source guidance for existing typed and Markdown pages.
+  if ((displayAuthor !== undefined && !typedDisplayAuthor || structuredDataPerson !== undefined) && !freeForm) {
+    const flags = [
+      displayAuthor !== undefined && "--display-author",
+      structuredDataPerson !== undefined && "--structured-data-person",
+    ].filter(Boolean).join(" and ");
+    const takesNone = isGeneratedTemplateType(templateType) || isLegalTemplateType(templateType);
+    throw new SiteAuthoringError(
+      "pages.meta_free_form_only",
+      takesNone
+        ? `'${shown}' is a ${isLegalTemplateType(templateType) ? "legal" : "generated"} page, which takes no `
+          + `display author or Person setting, so ${flags} does not apply.`
+        : `${flags} sets a free-form page's value in the manifest. '${shown}' keeps its display author and Person `
+          + `setting in its source, ${entry.file}; edit them there.`,
+      { field: shown },
+    );
+  }
+}
+
+function metadataChanges({
+  entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor, structuredDataPerson,
+}) {
+  const priorDisplayAuthor = typedDisplayAuthor ? pendingSource.displayAuthor : entry.displayAuthor;
+  const nextAuthor = clearAuthor ? "" : author;
+  const next = {
+    title: title ?? entry.title,
+    description: description ?? entry.description ?? "",
+    author: nextAuthor ?? entry.author ?? "",
+    displayAuthor: displayAuthor ?? priorDisplayAuthor,
+    structuredDataPerson: structuredDataPerson ?? entry.structuredDataPerson,
+  };
+  const manifestChanged = manifestMetadataChanged(entry, next, typedDisplayAuthor);
+  return { next, priorDisplayAuthor, manifestChanged };
+}
+
+function manifestMetadataChanged(entry, next, typedDisplayAuthor) {
+  return next.title !== entry.title
+    || next.description !== (entry.description ?? "")
+    || next.author !== (entry.author ?? "")
+    || (!typedDisplayAuthor && next.displayAuthor !== entry.displayAuthor)
+    || next.structuredDataPerson !== entry.structuredDataPerson;
+}
+
+async function writeMetadataChanges({ config, entry, manifest, next, sourceChanged, manifestChanged, typedDisplayAuthor, pendingSource }) {
+  if (sourceChanged) {
+    const nextSource = typedDocumentFromJson({ ...pendingSource, displayAuthor: next.displayAuthor }, entry.file);
+    await writeWorkspaceJson(config.workspaceDir, entry.file, nextSource);
+  }
+  if (!manifestChanged) return;
+  applyManifestMetadata(entry, next, typedDisplayAuthor);
+  try {
+    await writeManifest(config.workspaceDir, manifest);
+  } catch (error) {
+    if (sourceChanged && error instanceof SiteAuthoringError) throw error.withCompletedWrites([entry.file]);
+    throw error;
+  }
+}
+
+function applyManifestMetadata(entry, next, typedDisplayAuthor) {
+  entry.title = next.title;
+  entry.description = next.description;
+  if (next.author === "") delete entry.author;
+  else entry.author = next.author;
+  if (!typedDisplayAuthor && next.displayAuthor !== undefined) entry.displayAuthor = next.displayAuthor;
+  if (next.structuredDataPerson !== undefined) entry.structuredDataPerson = next.structuredDataPerson;
+}
+
+function pendingTemplateType(entry, source, shown) {
+  const template = documentTemplate(source);
+  if (!Object.hasOwn(PAGE_TEMPLATES, template) ||
+      (entry.templateType !== undefined && entry.templateType !== PAGE_TEMPLATES[template].wireType)) {
+    throw new SiteAuthoringError(
+      "pages.meta_page_readonly",
+      `'${shown}' does not have a supported workspace source for its recorded template.`,
+      { field: shown },
+    );
+  }
+  return PAGE_TEMPLATES[template].wireType;
 }
 
 function describeFields(invocation) {

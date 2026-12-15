@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { atomicWriteFile } from "./atomic-file.js";
 import { readBoundedFile } from "./bounded-file.js";
-import { CAPABILITY_LEGAL_DRAFTS, CAPABILITY_MANAGED_STRUCTURED_DATA, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
+import { CAPABILITY_LEGAL_MAP, CAPABILITY_MANAGED_STRUCTURED_DATA, legalGrantCapabilities, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
 import { parseCliVersion } from "./cli-release.js";
 
 import {
@@ -177,7 +177,7 @@ function normalizeEntry(entry) {
   const managed = entry.purpose === "managed-structured-data";
   const scoped = legal || managed;
   const expiry = scoped && typeof entry.keyExpiresAt === "string" ? Date.parse(entry.keyExpiresAt) : Number.NaN;
-  const capabilities = legal ? [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS] : [CAPABILITY_MANAGED_STRUCTURED_DATA];
+  const capabilities = legal ? legalGrantCapabilities(entry.capabilities) : [CAPABILITY_MANAGED_STRUCTURED_DATA];
   requireStoreShape(entry.purpose === undefined || scoped, "A stored credential record has an invalid purpose.");
   requireStoreShape(scoped
     ? isCanonicalUuid(entry.siteId)
@@ -546,7 +546,7 @@ export async function assertCredentialCapacity(environment, apiOrigin, { siteId,
       purpose, siteId,
       ...(purpose === "legal-drafts" ? { legalDraftPlatformSite: false } : {}),
       capabilities: purpose === "legal-drafts"
-        ? [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS] : [CAPABILITY_MANAGED_STRUCTURED_DATA],
+        ? legalGrantCapabilities([CAPABILITY_LEGAL_MAP]) : [CAPABILITY_MANAGED_STRUCTURED_DATA],
       lastExchange: undefined,
     }),
     createdAt: PROJECTION_TIMESTAMP,

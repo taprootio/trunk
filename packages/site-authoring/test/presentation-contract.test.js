@@ -647,7 +647,7 @@ test("appearance help is derived from the same ordered registries theme push exe
           maximumLength: APPEARANCE_COLOR_CONSTRAINT.maximumLength,
         }
         : {}),
-      ...(field.type === "footer-artwork" ? {} : { default: field.default }),
+      ...(field.type === "footer-artwork" ? {} : { default: field.default ?? null }),
     })),
     ...APPEARANCE_FOOTER_FIELDS.map(field => ({
       file: field.file,

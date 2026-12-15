@@ -10,19 +10,41 @@ export function projectFooterContent(settings) {
         delete content[field];
     return content;
 }
+const legalReference = /^taproot-legal:(cookies|disclosures|privacy|terms)$/u;
+export function legalPurposeOf(value) {
+    return legalReference.exec(value)?.[1];
+}
+export function isLegalPurposeReference(value) {
+    return legalReference.test(value);
+}
+/** Interpret purpose markers only where the authoring contract permits them. */
+export function legalDestination(link, publishedPaths) {
+    const purpose = legalPurposeOf(link);
+    if (purpose === undefined)
+        return { kind: "literal", href: link };
+    const path = publishedPaths?.[purpose];
+    return { kind: "purpose", purpose, href: path?.startsWith("/") && isSafeUrl(path) ? path : null };
+}
 /** Live settings without a path inventory can only assume an authored page target exists. */
-export function resolveFooterTarget(target, pathsByResourceId) {
+export function footerDestination(target, pathsByResourceId, publishedLegalPaths) {
     const pageResourceId = target.pageResourceId?.trim() ?? "";
     const externalUrl = target.externalUrl?.trim() ?? "";
     if (Boolean(pageResourceId) === Boolean(externalUrl))
         return null;
     if (pageResourceId) {
-        if (pathsByResourceId === undefined)
-            return "/";
-        const path = pathsByResourceId.get(pageResourceId);
-        return path && isSafeUrl(path) ? path : null;
+        return { kind: "resource", resourceId: pageResourceId, href: footerResourceUrl(pageResourceId, pathsByResourceId) };
     }
-    return normalizeExternalTargetUrl(externalUrl);
+    const destination = legalDestination(externalUrl, publishedLegalPaths);
+    if (destination.kind === "purpose")
+        return destination;
+    const href = normalizeExternalTargetUrl(externalUrl);
+    return href ? { kind: "literal", href } : null;
+}
+function footerResourceUrl(resource, paths) {
+    if (paths === undefined)
+        return "/";
+    const path = paths.get(resource);
+    return path && isSafeUrl(path) ? path : null;
 }
 /** Preserve authored contact URLs. URL.toString() can re-encode phone or address punctuation. */
 function normalizeExternalTargetUrl(candidate) {

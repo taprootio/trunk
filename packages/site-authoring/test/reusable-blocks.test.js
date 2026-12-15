@@ -92,7 +92,7 @@ test("reusable Forms preserve newsletter copy through settings and use its fine 
   t.after(() => rm(workspace, { recursive: true, force: true }));
   await mkdir(join(workspace, "settings"));
   const copy = { heading: "News for the garden 🌱", introduction: "Once a month.",
-    finePrint: { text: "Change your mind any time.", linkLabel: "Privacy", linkUrl: "/privacy" }, context: "newsletter" };
+    finePrint: { text: "Change your mind any time.", linkLabel: "Privacy", linkUrl: "/privacy" }, context: "newsletter", width: "reading" };
   const style = { lightTheme: { contexts: { newsletter: {} } }, darkTheme: { contexts: { newsletter: {} } } };
   const stored = [{ key: "signup", name: "News signup", form: { formId: ACTIVE_ID, layout: "compact", ...copy } }];
   const presentation = readReusablePresentation({ reusableBlockDefinitions: { blocks: stored } });
@@ -107,11 +107,13 @@ test("reusable Forms preserve newsletter copy through settings and use its fine 
   assert.deepEqual(checkReusableWorkspaceTargets(workspaceBlocks, manifest).workspace.unresolvedLinks.items,
     [{ key: "signup", path: "/privacy", type: "form" }]);
   assert.equal(checkReusableWorkspaceTargets(workspaceBlocks, manifest, [{ pagePath: "privacy" }]).workspace.links, "checked");
-  const placement = { type: "componentBlock", attrs: { componentType: "form", componentData: JSON.stringify({ reusableKey: "signup" }) } };
+  const placement = { type: "componentBlock", attrs: {
+    componentType: "form", componentData: JSON.stringify({ reusableKey: "signup", width: "content" }),
+  } };
   const page = { file: "pages/news.md", pagePath: "news", document: { type: "doc", content: [placement] } };
   const checked = assessReusablePlacements([page], { workspaceDefinitions: workspaceBlocks, manifest });
-  assert.deepEqual(JSON.parse(checked.checkedPages[0].document.content[0].attrs.componentData), { layout: "compact", ...copy });
-  assert.deepEqual(JSON.parse(placement.attrs.componentData), { reusableKey: "signup" });
+  assert.deepEqual(JSON.parse(checked.checkedPages[0].document.content[0].attrs.componentData), { layout: "compact", ...copy, width: "content" });
+  assert.deepEqual(JSON.parse(placement.attrs.componentData), { reusableKey: "signup", width: "content" });
 
   const previous = { signup: stored[0].form };
   const layoutOnly = [{ ...stored[0], form: { ...stored[0].form, layout: undefined } }];
@@ -244,4 +246,39 @@ test("a reusable block save uses the structured route even when clearing, with n
     return { applied: false, presentation: { siteId: ACTIVE_ID, revision: "b".repeat(64) } };
   } };
   assert.equal((await saveSitePresentation(client, ACTIVE_ID, {})).applied, false);
+});
+
+
+test("reusable sections round trip one ordinary section and only accept matching child references", async t => {
+  const workspace = await mkdtemp(join(tmpdir(), "taproot-reusable-section-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  await mkdir(join(workspace, "settings"));
+  const child = { type: "componentBlock", attrs: {
+    componentType: "form", componentData: JSON.stringify({ reusableKey: "signup", width: "47.50" }),
+  } };
+  const direct = { type: "componentBlock", attrs: {
+    componentType: "form", componentData: JSON.stringify({ formKey: "active", width: "47.25" }),
+  } };
+  const section = { key: "signup-band", name: "Signup band", type: "section", data: {
+    type: "section", attrs: { borderBlockStartWidth: 6 }, content: [child, direct],
+  } };
+  const form = { key: "signup", name: "Signup", type: "form", data: { formKey: "active" } };
+  const path = join(workspace, REUSABLE_BLOCKS_FILE);
+  const style = { lightTheme: {}, darkTheme: {} };
+  await writeFile(path, JSON.stringify({ blocks: [section, form] }));
+  const authored = await readReusableWorkspace(workspace, { style });
+  const resolved = resolveReusableWorkspace(authored, evidence);
+  const canonicalChild = { ...child, attrs: { ...child.attrs, componentData: JSON.stringify({ reusableKey: "signup", width: "47.5" }) } };
+  assert.deepEqual(projectReusableBlocks(resolved, evidence.forms), {
+    blocks: [form, { ...section, data: { ...section.data, content: [canonicalChild, direct] } }],
+  });
+  assert.throws(() => resolveReusableWorkspace(authored.slice(0, 1), evidence), {
+    code: "theme.reusable_blocks_invalid",
+  });
+  await writeFile(path, JSON.stringify({ blocks: [
+    { ...section, data: { ...section.data, content: [{ ...child, attrs: {
+      componentType: "section", componentData: JSON.stringify({ reusableKey: section.key }),
+    } }] } }, form,
+  ] }));
+  await assert.rejects(readReusableWorkspace(workspace, { style }), { code: "theme.reusable_blocks_invalid" });
 });

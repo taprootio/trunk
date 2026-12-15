@@ -76,7 +76,7 @@ const noSleep = async () => undefined;
 test("a delivered deployment verifies routes, assets, links and the declared runtime", async () => {
   const { fetch, calls } = server(healthy());
   const report = await checkDelivery({ fetch, timeoutSignal, baseUrl: `${ORIGIN}/`, routes: ["/about/"], sleep: noSleep });
-  assert.equal(report.verdict, "delivered");
+  assert.equal(report.verdict, "ok");
   assert.deepEqual(report.failures, []);
   assert.equal(report.routes.checked, 2);
   assert.equal(report.routes.failed, 0);
@@ -92,6 +92,55 @@ test("a delivered deployment verifies routes, assets, links and the declared run
   assert.deepEqual(report.localOnlyReferences, []);
   // Read-only: only GETs, and nothing is fetched off the site's own origin.
   assert.ok(calls.every((call) => call.url.startsWith(ORIGIN)));
+});
+
+test("an unsampled authored route and a directory with an asset suffix still require HTML", async () => {
+  const routes = Array.from({ length: DELIVERY_LIMITS.routes }, (_, i) => "/post-" + i + "/");
+  const entries = healthy({
+    ...Object.fromEntries(routes.map(path => [ORIGIN + path, { body: html({ links: [] }) }])),
+    [ORIGIN + "/"]: { body: html({ links: ["/release.json", "/chapter.pdf/"] }) },
+    [ORIGIN + "/release.json"]: { body: html() },
+    [ORIGIN + "/chapter.pdf/"]: { body: html() },
+  });
+  const check = () => checkDelivery({ fetch: server(entries).fetch, timeoutSignal, baseUrl: ORIGIN,
+    routes: [...routes, "/release.json/"], sleep: noSleep });
+  const report = await check();
+  assert.equal(report.verdict, "ok", JSON.stringify(report.failures));
+  assert.equal(report.links.checked, 2);
+  entries[ORIGIN + "/release.json"].type = "application/json";
+  const failed = await check();
+  assert.equal(failed.links.items.find(item => item.path === "/release.json").failure, "wrong_content_type");
+});
+
+test("published assets use the generator MIME type while unknown links still require HTML", async () => {
+  const targets = {
+    "/privacy/2.pdf": "application/pdf",
+    "/legal/3%2Epdf": "application/pdf",
+    "/sitemap.xml": "application/xml; charset=utf-8",
+    "/robots.txt": "text/plain",
+    "/site.webmanifest": "application/manifest+json",
+    "/assets/a.woff2": "font/woff2",
+    "/styles.css": "text/css",
+    "/asset.js": "text/javascript",
+    "/photo.avif": "image/avif",
+    "/photo.jpg": "image/jpeg",
+    "/v1.2": "text/html",
+  };
+  const links = Object.keys(targets).map((path) => path.endsWith("2.pdf") ? path + "?x=1#page=2" : path);
+  const entries = healthy({
+    [ORIGIN + "/"]: { body: html({ links }) },
+    ...Object.fromEntries(Object.entries(targets).map(([path, type]) => [ORIGIN + path, { type }])),
+  });
+  const check = () => checkDelivery({ fetch: server(entries).fetch, timeoutSignal, baseUrl: ORIGIN, sleep: noSleep });
+  const report = await check();
+  assert.equal(report.verdict, "ok", JSON.stringify(report.failures));
+  assert.equal(report.links.checked, links.length);
+  assert.equal(report.links.items.find((item) => item.path === "/privacy/2.pdf").expectedContentType, "application/pdf");
+  entries[ORIGIN + "/privacy/2.pdf"].type = "text/html";
+  entries[ORIGIN + "/v1.2"].type = "application/pdf";
+  const failed = await check();
+  assert.equal(failed.verdict, "degraded");
+  assert.equal(failed.links.failed, 2);
 });
 
 test("a missing asset and a wrong content type are reported with observed and expected values", async () => {
@@ -182,9 +231,37 @@ test("a bounded propagation wait observes once more and records the wait", async
   const late = report.routes.items.find((item) => item.path === "/late/");
   assert.equal(late.ok, true);
   assert.equal(late.failure, undefined);
-  assert.equal(report.verdict, "delivered");
+  assert.equal(report.verdict, "ok");
   // Exactly two observations, never a loop.
   assert.equal(calls.filter((call) => call.url === `${ORIGIN}/late/`).length, 2);
+});
+
+test("only Tilt admits its static origin and it never receives the site cookie", async () => {
+  const image = "https://static.taproot.test/images/icon.webp";
+  const { fetch, calls } = server(healthy({
+    [`${ORIGIN}/`]: { body: html({ images: [image] }) },
+    [image]: { type: "image/webp", body: "image" },
+  }));
+  const options = { fetch, timeoutSignal, baseUrl: ORIGIN, cookie: "preview=test", sleep: noSleep };
+  const regular = await checkDelivery(options);
+  assert.deepEqual(regular.localOnlyReferences, [image]);
+  assert.equal(calls.some(call => call.url === image), false);
+  const local = await checkDelivery({ ...options, apiBaseUrl: "https://app.taproot.test/api" });
+  assert.equal(local.verdict, "ok");
+  assert.deepEqual(calls.filter(call => call.url === image), [{ url: image, cookie: undefined }]);
+});
+
+test("a Tilt static PDF keeps its MIME type beside a dotted page with the same path", async () => {
+  const pdf = "https://static.taproot.test/guide.pdf";
+  const { fetch, calls } = server(healthy({
+    [ORIGIN + "/"]: { body: html({ links: [pdf + "?v=1"] }) },
+    [ORIGIN + "/guide.pdf/"]: { body: html({ links: [] }) },
+    [pdf]: { type: "application/pdf" },
+  }));
+  const report = await checkDelivery({ fetch, timeoutSignal, baseUrl: ORIGIN, routes: ["/guide.pdf/"],
+    apiBaseUrl: "https://app.taproot.test/api", sleep: noSleep });
+  assert.equal(report.verdict, "ok", JSON.stringify(report.failures));
+  assert.ok(calls.some(call => call.url === pdf));
 });
 
 test("local-only references and the staging cookie boundary are enforced", async () => {
@@ -304,7 +381,7 @@ test("a propagation wait re-observes everything so recovered rows and a recovere
       entries[`${ORIGIN}/public/hero.webp`] = { type: "image/webp", body: "webp" };
     },
   });
-  assert.equal(report.verdict, "delivered", JSON.stringify(report.failures));
+  assert.equal(report.verdict, "ok", JSON.stringify(report.failures));
   assert.equal(report.assets.failed, 0);
   assert.ok(report.assets.items.every((item) => item.failure === undefined));
   assert.equal(report.runtime.declared, true);

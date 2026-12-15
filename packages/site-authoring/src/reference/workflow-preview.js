@@ -6,6 +6,7 @@ export const PREVIEW_REFERENCE = Object.freeze({
   usage: `${CLI_BINARY_NAME} preview page <page-path-or-id> [<page-path-or-id>...]`,
   details: Object.freeze([
     `${PREVIEW_DESIGN_LOOP_NOTE} Each preview opens in a browser through a staging handoff.`,
+    "Use --scheme light or --scheme dark on preview page or staging review to override the saved scheme on the landing page. Reload keeps it. Following an unmarked link resumes the saved choice. Omit --scheme for a structured-data preview.",
     "Access: theme push needs Design access, and preview page needs Content access with edit permission for each "
     + "selected page, so a credential with Design access alone can save a theme and then be refused by preview page.",
     "Which revision: a page previews its draft if it has one, otherwise its approved revision, otherwise its "

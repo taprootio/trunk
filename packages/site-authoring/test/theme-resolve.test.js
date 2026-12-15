@@ -1938,7 +1938,13 @@ for (const scenario of liveCases) {
         element === "nav-button" && state === "hover" && scheme === "light"));
     }
     if (draftPage) {
-      const item = result.json.skippedNavigationLinks.items.find(({ resourceId }) => resourceId === draftPage.resourceId);
+      // Both schemes can fill the report with paints. Check the count there and the detailed path in one scheme.
+      assert.ok(result.json.skippedNavigationLinks.count >= 1);
+      const firstReads = reads.splice(0);
+      const narrowed = await resolveJson(site, ["--site", "--scheme", "light"], { handlers });
+      assert.equal(narrowed.exitCode, 0, narrowed.stderr);
+      assert.deepEqual(reads, firstReads);
+      const item = narrowed.json.skippedNavigationLinks.items.find(({ resourceId }) => resourceId === draftPage.resourceId);
       assert.deepEqual([item.reason, item.location, item.path], ["draft_page", "header", `/${draftPage.path}`]);
     }
     if (!scenario.nav && !scenario.empty) assert.match(formatThemeResolve(result.json), /Navigation contrast was not checked/u);

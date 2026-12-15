@@ -270,6 +270,7 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     ...(parsed.formPresentationHash === null ||
       (typeof parsed.formPresentationHash === "string" && WORKSPACE_CONTENT_HASH.test(parsed.formPresentationHash))
       ? { formPresentationHash: parsed.formPresentationHash } : {}),
+    hasAuthoringV3Values: parsed.hasAuthoringV3Values,
     differences: normalizeObservedDifferences(parsed.differences),
   };
 }
@@ -1122,7 +1123,7 @@ async function regularFileExists(workspaceDir, relativePath) {
 }
 
 /** Atomically writes one workspace file, creating its parent chain and refusing links. */
-export async function writeWorkspaceFile(workspaceDir, relativePath, contents, { openDirectory = open } = {}) {
+export async function writeWorkspaceFile(workspaceDir, relativePath, contents, { openDirectory = open, exclusive = false } = {}) {
   const filePath = resolveWorkspacePath(workspaceDir, relativePath);
   const segments = relativePath.split("/");
   await ensureWorkspaceDirectory(workspaceDir, segments.slice(0, -1).join("/"));
@@ -1132,7 +1133,9 @@ export async function writeWorkspaceFile(workspaceDir, relativePath, contents, {
   // the vocabulary a workspace refusal speaks in.
   await atomicWriteFile(filePath, contents, {
     openDirectory,
+    exclusive,
     failures: {
+      exists: () => new SiteAuthoringError("workspace.file_exists", `Workspace file '${relativePath}' already exists.`, { field: relativePath }),
       inspect: () =>
         new SiteAuthoringError(
           "workspace.unwritable",
@@ -1157,8 +1160,8 @@ export async function writeWorkspaceFile(workspaceDir, relativePath, contents, {
   return relativePath;
 }
 
-export async function writeWorkspaceJson(workspaceDir, relativePath, value) {
-  return await writeWorkspaceFile(workspaceDir, relativePath, `${JSON.stringify(value, undefined, 2)}\n`);
+export async function writeWorkspaceJson(workspaceDir, relativePath, value, options) {
+  return await writeWorkspaceFile(workspaceDir, relativePath, `${JSON.stringify(value, undefined, 2)}\n`, options);
 }
 
 /**

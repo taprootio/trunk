@@ -706,6 +706,24 @@
   ],
   "pageLinks": [
     {
+      "name": "only a form purpose marker is resolved outside literal path checks",
+      "currentPath": "join",
+      "templateData": {
+        "form": {
+          "componentType": "form",
+          "componentData": { "finePrint": { "linkLabel": "Policy", "linkUrl": "taproot-legal:privacy" } }
+        },
+        "archived": {
+          "componentType": "form",
+          "componentData": { "finePrint": { "linkLabel": "Privacy", "linkUrl": "/.taproot/legal/privacy" } }
+        },
+        "cta": { "buttonUrl": "/.taproot/legal/terms" },
+        "prose": { "href": "/%2Etaproot/legal/cookies" }
+      },
+      "sitePagePaths": [],
+      "expected": ["/.taproot/legal/cookies", "/.taproot/legal/privacy", "/.taproot/legal/terms"]
+    },
+    {
       "name": "a link to a page the site has is not reported, case and slashes aside",
       "currentPath": "guides/start",
       "templateData": {
@@ -773,6 +791,13 @@
         "/gone"
       ]
     }
+  ],
+  "legalLinks": [
+    { "name": "a frozen draft legal target is unpublished", "link": "/Review/privacy", "published": ["/home"], "unpublished": ["/review/privacy"], "purposes": {}, "expectedRule": "link.legal_unpublished", "subject": "/Review/privacy" },
+    { "name": "a target already published at that path takes precedence", "link": "/review/privacy", "published": ["/review/privacy"], "unpublished": ["/review/privacy"], "purposes": {}, "expectedRule": null, "subject": null },
+    { "name": "an unrelated missing path is broken", "link": "/missing", "published": [], "unpublished": ["/review/privacy"], "purposes": {}, "expectedRule": "link.page_missing", "subject": "/missing" },
+    { "name": "an unmapped purpose remains unresolved", "link": "taproot-legal:privacy", "published": ["/our-data"], "unpublished": [], "purposes": {}, "expectedRule": "legal.purpose_unresolved", "subject": "privacy" },
+    { "name": "a mapped purpose uses its nonstandard published destination", "link": "taproot-legal:privacy", "published": ["/our-data"], "unpublished": [], "purposes": { "privacy": "/our-data" }, "expectedRule": null, "subject": null }
   ],
   "pageStructure": [
     {

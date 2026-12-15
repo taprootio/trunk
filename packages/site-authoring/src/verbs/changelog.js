@@ -9,7 +9,8 @@ import { successResult } from "../session.js";
 
 // The whole record outgrew the 64 KiB result bound in 0.57.0, so --since keeps
 // the newest releases that fit this share of it and says which were left out.
-const ENTRIES_BYTE_BUDGET = 56 * 1024;
+// Leave 4 KiB for the version list, recovery notes and envelope.
+const ENTRIES_BYTE_BUDGET = 60 * 1024;
 
 function newestThatFit(entries) {
   let bytes = 0;

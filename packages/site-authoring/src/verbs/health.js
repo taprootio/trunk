@@ -19,6 +19,7 @@ import {
   reportHealthProgress,
   resolveAffectedPages,
 } from "../site-health-findings.js";
+import { remedyForRule } from "../site-check-findings.js";
 import { readManifest, readMediaManifest } from "../workspace.js";
 import { convertWorkspacePageSource, readWorkspacePageSource, requireCompletePageMetadata } from "./pages-push.js";
 
@@ -29,10 +30,11 @@ import { convertWorkspacePageSource, readWorkspacePageSource, requireCompletePag
  * recomputes it. It marks the findings that are new since production, and gives each an exact fix. Read-only.
  */
 
-/** About the findings a `health` result carries; a full 200 and 200 report still fits the 64 KiB result bound. */
-export const HEALTH_BUDGETS = Object.freeze({ findings: 32 * 1024, imageFindings: 16 * 1024 });
+/** Leave room for the report identity, comparison and CLI envelope under the 64 KiB result bound. */
+export const HEALTH_BUDGETS = Object.freeze({ findings: 32 * 1024, imageFindings: 16 * 1024, legalLinks: 10 * 1024 });
 /** `deploy --staging` also carries readiness, redirects and the staging preview, so its share is smaller. */
-export const DEPLOY_HEALTH_BUDGETS = Object.freeze({ findings: 12 * 1024, imageFindings: 8 * 1024 });
+export const DEPLOY_HEALTH_BUDGETS = Object.freeze({ findings: 12 * 1024, imageFindings: 8 * 1024, legalLinks: 4 * 1024 });
+const LEGAL_AFFECTED_PAGES_BYTES = 4 * 1024;
 
 export const DOCS_SITE_HEALTH_NOT_COVERED =
   "This is a managed Docs site: its pages come from the Docs artifact, so Site Health does not apply and no "
@@ -123,14 +125,15 @@ export async function readSiteHealthReport({
 }) {
   const staging = environment === DEPLOY_TARGET_STAGING;
   const production = await getSiteHealth(client, siteId, { includeImagePageResourceIds: staging });
+  const live = privacySummary(production, onProgress);
   let report = production;
   if (staging) {
     const releaseId = stagedDeploymentId ?? production.stagedDeploymentId;
-    if (releaseId === undefined) return unavailable("not_checked", environment);
+    if (releaseId === undefined) return { ...unavailable("not_checked", environment), ...live };
     report = await getSiteHealth(client, siteId, { deploymentId: releaseId, includeImagePageResourceIds: true });
   }
   const available = ["complete", "incomplete"].includes(report.status) && Boolean(report.deploymentId);
-  if (!available) return unavailable(report.status, environment);
+  if (!available) return { ...unavailable(report.status, environment), ...live };
 
   const manifest = await readManifest(config.workspaceDir, siteId, { required: false });
   const fileByPageId = filesByPageId(manifest);
@@ -185,11 +188,12 @@ export async function readSiteHealthReport({
 
   const compared = keys !== undefined;
   const imageIdentityComplete = !compared || imageFindings.every((item) => item.newSinceProduction !== undefined);
+  const legal = legalLinkResults(report.legalLinks, production, compared, budgets.legalLinks);
   reportHealthProgress(onProgress, {
     environment,
     checkedAt: report.checkedAt,
     status: report.status,
-    findings,
+    findings: [...findings, ...legal.rows],
     imageFindings,
     compared: staging ? compared : undefined,
     imageIdentityComplete,
@@ -198,6 +202,8 @@ export async function readSiteHealthReport({
   const keptImages = boundedByBytes(imageFindings, budgets.imageFindings);
   return {
     available: true,
+    ...live,
+    ...legal.result,
     status: report.status,
     environment,
     deploymentId: report.deploymentId,
@@ -218,6 +224,7 @@ export async function readSiteHealthReport({
           ? {
             comparedTo: "production",
             compared: true,
+            ...legal.comparison,
             newFindings: findings.filter((item) => item.newSinceProduction).length,
             newImageFindings: imageFindings.filter((item) => item.newSinceProduction === true).length,
             ...(imageIdentityComplete ? {} : { imageIdentityComplete: false }),
@@ -235,6 +242,52 @@ export async function readSiteHealthReport({
     imageFindings: keptImages.items,
     ...(keptFindings.truncated ? { findingsTruncated: true } : {}),
     ...(keptImages.truncated ? { imageFindingsTruncated: true } : {}),
+  };
+}
+
+const privacyMessages = {
+  stale: "The published privacy policy was reviewed against different facts. Run 'taproot-site legal facts' and review the policy in the app.",
+  unknown: "The published privacy policy has no reviewed facts stamp. Check it against 'taproot-site legal facts'.",
+  unmapped: "A newsletter signup is published. Map the site's privacy policy with 'taproot-site legal map'.",
+  unavailable: "A newsletter signup is published without an effective mapped policy. Review publication in the app.",
+  current: "The published policy matches the current facts.",
+};
+
+function privacySummary(report, onProgress) {
+  if (!report.currentPrivacy) return {};
+  onProgress(`Production privacy: ${privacyMessages[report.currentPrivacy] ?? "Status unknown."}`);
+  return { currentPrivacy: report.currentPrivacy };
+}
+
+function fitLegalLinkRows(rows, budget) {
+  const full = boundedByBytes(rows, budget);
+  if (!full.truncated) return full;
+
+  // Reserve space for each finding before adding examples of its affected pages.
+  const kept = boundedByBytes(rows.map((row) => ({ ...row, affectedPages: [] })), budget);
+  let remainingBytes = Math.max(0, budget - Buffer.byteLength(JSON.stringify(kept.items), "utf8"));
+  for (const [index, summary] of kept.items.entries()) {
+    const share = Math.floor(remainingBytes / (kept.items.length - index));
+    summary.affectedPages = boundedByBytes(rows[index].affectedPages, share).items;
+    remainingBytes -= Buffer.byteLength(JSON.stringify(summary.affectedPages), "utf8") - 2;
+  }
+  return kept;
+}
+
+function legalLinkResults(groups, production, compared, budget) {
+  if (!groups.length) return { rows: [] };
+  const known = new Set(production.legalLinks.map(group => JSON.stringify([group.ruleId, group.subject])));
+  const rows = groups.map(({ affectedPages, ruleId, subject, severity }) => ({
+    rule: ruleId, subject, severity,
+    fix: ruleId === "link.page_missing" ? "Correct the footer destination, then run taproot-site footer push and taproot-site deploy --staging." : remedyForRule(ruleId),
+    ...(compared ? { newSinceProduction: !known.has(JSON.stringify([ruleId, subject])) } : {}),
+    affectedPages: boundedByBytes(affectedPages, LEGAL_AFFECTED_PAGES_BYTES).items, totalPages: affectedPages.length,
+  }));
+  const kept = fitLegalLinkRows(rows, budget);
+  return {
+    rows,
+    result: { legalLinks: kept.items, legalLinksTotal: rows.length, ...(kept.truncated ? { legalLinksTruncated: true } : {}) },
+    comparison: { newLegalLinks: rows.filter(row => row.newSinceProduction).length },
   };
 }
 

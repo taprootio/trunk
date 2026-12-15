@@ -2,6 +2,7 @@ import {
   VERB_APPLY,
   VERB_APPROVE,
   VERB_AUTHORS_ADD,
+  VERB_AUTHORS_DELETE,
   VERB_AUTHORS_LIST,
   VERB_AUTHORS_SET,
   VERB_DELIVERY_CHECK,
@@ -14,6 +15,8 @@ import {
   VERB_FORMS_VALIDATE,
   VERB_HEALTH,
   VERB_LINK_BUILD,
+  VERB_LEGAL_FACTS,
+  VERB_LEGAL_NEW,
   VERB_LOGIN,
   VERB_LOGOUT,
   VERB_MARKETING_PULL,
@@ -46,6 +49,8 @@ import {
   VERB_REDIRECTS_PULL,
   VERB_REDIRECTS_PUSH,
   VERB_SITES,
+  VERB_LEGAL_MAP,
+  VERB_DEPLOYMENTS_SHOW,
   VERB_STAGING_REVIEW,
   VERB_STATUS,
   VERB_THEME_PUSH,
@@ -55,7 +60,7 @@ import {
   VERB_WHOAMI,
 } from "../constants.js";
 import { approve } from "./approve.js";
-import { authorsAdd, authorsList, authorsSet } from "./authors.js";
+import { authorsAdd, authorsDelete, authorsList, authorsSet } from "./authors.js";
 import { changelog } from "./changelog.js";
 import { deliveryCheck } from "./delivery-check.js";
 import { deploy } from "./deploy.js";
@@ -86,8 +91,11 @@ import { redirectsCheck } from "./redirects-check.js";
 import { redirectsPull } from "./redirects-pull.js";
 import { redirectsPush } from "./redirects-push.js";
 import { sites } from "./sites.js";
+import { legalMap } from "./legal-map.js";
+import { deploymentsShow } from "./deployments-show.js";
 import { stagingReview } from "./staging-review.js";
 import { status } from "./status.js";
+import { legalFacts, legalNew } from "./legal.js";
 import { structuredDataCommand } from "./structured-data.js";
 import { themePush } from "./theme-push.js";
 import { themeResolve } from "./theme-resolve.js";
@@ -135,7 +143,7 @@ import { whoami } from "./whoami.js";
  * {
  *   fixturePath,   // validate: one offline authoring-fixture directory
  *   imageId,       // media images get/describe: site-owned library image UUID
- *   pageSize, pageToken, missingDescription, // media images list
+ *   pageSize, pageToken, missingDescription, descriptionQuery, // media images list
  *   imageDescription, clearDescription, expectedRevision, onlyIfMissing, // media images describe
  *   paths,         // media upload: files and/or directories to upload;
  *                  //   with none, the workspace's media/ directory is walked
@@ -147,7 +155,7 @@ import { whoami } from "./whoami.js";
  *   placeId,       // places category clear: [placeId]
  *   pagePaths,     // approve: narrow to these page paths; with none, every
  *                  //   draft the workspace manifest tracks is staged
- *   authorHandle,  // authors add / set: the handle of the site author to create or change
+ *   authorHandle,  // authors add / set / delete: the handle of the site author
  *   deletePagePath, // pages delete: the one tracked page to delete
  *   pageId,        // preview page: the one persisted draft UUID to render
  *   previewIds,    // preview revoke: [page UUID, snapshot UUID]
@@ -182,10 +190,13 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_PULL]: pull,
   [VERB_PAGES_PUSH]: pagesPush,
   [VERB_PAGES_META_SET]: pagesMetaSet,
+  [VERB_LEGAL_FACTS]: legalFacts,
+  [VERB_LEGAL_NEW]: legalNew,
   [VERB_PAGES_BLOCKS_PULL]: pagesBlocksPull,
   [VERB_PAGES_DELETE]: pagesDelete,
   [VERB_AUTHORS_LIST]: authorsList,
   [VERB_AUTHORS_ADD]: authorsAdd,
+  [VERB_AUTHORS_DELETE]: authorsDelete,
   [VERB_AUTHORS_SET]: authorsSet,
   [VERB_NAV_PUSH]: navPush,
   [VERB_PLAN]: plan,
@@ -228,6 +239,8 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_CHANGELOG]: changelog,
   [VERB_STATUS]: status,
   [VERB_DELIVERY_CHECK]: deliveryCheck,
+  [VERB_LEGAL_MAP]: legalMap,
+  [VERB_DEPLOYMENTS_SHOW]: deploymentsShow,
   [VERB_STAGING_REVIEW]: stagingReview,
   [VERB_HEALTH]: health,
 });

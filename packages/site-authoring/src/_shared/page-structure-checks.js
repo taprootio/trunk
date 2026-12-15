@@ -320,6 +320,9 @@ export function pageStructureFindings(page, rules) {
         .filter((finding) => rules === undefined || rules.has(finding.ruleId))
         .sort((left, right) => RULE_ORDER.indexOf(left.ruleId) - RULE_ORDER.indexOf(right.ruleId));
 }
+function minimumTitleLength(page) {
+    return page.legalDocument ? 0 : TITLE_MINIMUM_LENGTH;
+}
 function collectFindings(page) {
     const findings = [];
     let imageCount = 0;
@@ -336,7 +339,7 @@ function collectFindings(page) {
         if (ruleId)
             findings.push({ ruleId, severity: "warning", subject: "", detail: count === 0 ? "" : String(count) });
     };
-    checkText(page.title, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH, RULE_TITLE_MISSING, RULE_TITLE_SHORT, RULE_TITLE_LONG);
+    checkText(page.title, minimumTitleLength(page), TITLE_WARN_LENGTH, RULE_TITLE_MISSING, RULE_TITLE_SHORT, RULE_TITLE_LONG);
     checkText(page.description, DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, RULE_DESCRIPTION_MISSING, RULE_DESCRIPTION_SHORT, RULE_DESCRIPTION_LONG);
     const normalize = (value) => typeof value === "string" ? value.trim().replace(/\s+/gu, " ").toLowerCase() : undefined;
     const title = normalize(page.title);

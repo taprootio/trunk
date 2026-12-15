@@ -72,7 +72,7 @@ function parseDepths(value) {
     }
     const depths = {};
     for (const name of PAGE_ARTWORK_DEPTHS) {
-        if (!Object.hasOwn(levels, name))
+        if (!Object.prototype.hasOwnProperty.call(levels, name))
             continue;
         const level = parseDepth(levels[name], `pageArtwork.depths.${name}`);
         if ("ok" in level)
@@ -278,13 +278,13 @@ function parseVariation(value, repeats) {
     if (input === undefined)
         return undefined;
     const keys = Object.keys(input);
-    if (keys.length === 0 || keys.some(key => !Object.hasOwn(PAGE_ARTWORK_VARIATION_MAX, key)))
+    if (keys.length === 0 || keys.some(key => !Object.prototype.hasOwnProperty.call(PAGE_ARTWORK_VARIATION_MAX, key)))
         return undefined;
-    if (!repeats && Object.hasOwn(input, "period"))
+    if (!repeats && Object.prototype.hasOwnProperty.call(input, "period"))
         return undefined;
     const variation = {};
     for (const key of VARIATION_KEYS) {
-        if (!Object.hasOwn(input, key))
+        if (!Object.prototype.hasOwnProperty.call(input, key))
             continue;
         const amount = decimal(input[key], 0, PAGE_ARTWORK_VARIATION_MAX[key]);
         if (amount === undefined)

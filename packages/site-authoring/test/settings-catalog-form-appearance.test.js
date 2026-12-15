@@ -17,6 +17,13 @@ test("sparse settings preserve default-on form background and shadow", () => {
   }
 });
 
+test("publishing settings preserve an omitted form width and explicit content as different values", () => {
+  assert.equal(Object.hasOwn(project({}), "formBoxWidth"), false);
+  for (const [authored, canonical] of [["reading", "reading"], ["content", "content"], ["47.50", "47.5"]]) {
+    assert.equal(project({ formBoxWidth: authored }).formBoxWidth, canonical);
+  }
+});
+
 test("projects Code copy as an off-by-default boolean", () => {
   assert.equal(project({}).codeCopyEnabled, false);
   assert.equal(project({ codeCopyEnabled: false }).codeCopyEnabled, false);

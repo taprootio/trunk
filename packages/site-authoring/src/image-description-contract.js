@@ -1,4 +1,4 @@
-import { normalizeImageDescriptionRevision } from "./_shared/image-description-validation.js";
+import { isImageDefaultDescription, normalizeImageDescriptionRevision } from "./_shared/image-description-validation.js";
 import { LIMITS } from "./constants.js";
 import { hasControlCharacter, SiteAuthoringError } from "./errors.js";
 
@@ -37,7 +37,25 @@ export function imageListOptions(invocation = {}) {
       field: "pageToken", exitCode: 2,
     });
   }
-  return { pageSize, pageToken, missingDescription: invocation.missingDescription === true };
+  const missingDescription = invocation.missingDescription === true;
+  return { pageSize, pageToken, missingDescription, ...imageDescriptionQuery(invocation, missingDescription) };
+}
+
+function imageDescriptionQuery(invocation, missingDescription) {
+  const { descriptionQuery } = invocation;
+  if (descriptionQuery === undefined) return {};
+  if (missingDescription) {
+    throw new SiteAuthoringError("media.image_query_conflict", "--query cannot be combined with --missing-description.", {
+      field: "query", exitCode: 2,
+    });
+  }
+  if (typeof descriptionQuery !== "string" || descriptionQuery.trim() === "" ||
+    descriptionQuery.includes("\0") || !isImageDefaultDescription(descriptionQuery)) {
+    throw new SiteAuthoringError("media.image_query_invalid", "--query needs nonempty text within the description length limit.", {
+      field: "query", exitCode: 2,
+    });
+  }
+  return { descriptionQuery };
 }
 
 export function imageDescriptionOptions(invocation = {}) {

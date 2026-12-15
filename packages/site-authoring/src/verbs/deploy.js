@@ -1,3 +1,4 @@
+import { promotedContents } from "./deployments-show.js";
 import { describeNavigationReadiness, isNavigationReady, reportNavigationReadiness } from "../navigation-readiness.js";
 import {
   DEPLOYMENT_ENVIRONMENT_PRODUCTION,
@@ -30,7 +31,7 @@ import {
   VERB_DEPLOY,
 } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
-import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { boundedByBytes, boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { stagingCertificateWarnings } from "../local-certificate.js";
 import { HANDOFF_NOT_REQUESTED_PROGRESS, handoffNotRequested, inspectStagingPreview } from "../staging-check.js";
 import { confirmStagingServed, readStagingReleaseBefore, unverifiedStagingServed } from "../staging-served.js";
@@ -402,6 +403,7 @@ export async function deploy(invocation) {
         environment: DEPLOYMENT_ENVIRONMENT_PRODUCTION,
         ...(presentationOnly ? { authoringSurface: SURFACE_DOCS_PRESENTATION } : {}),
         promotedStagingDeploymentId: stagingDeploymentId,
+        ...await promotedContents(client, siteId, completed.id, presentationOnly),
         deployment: completed,
         outcome: created.outcome,
         readiness: reportReadiness(readiness),
@@ -589,7 +591,7 @@ export async function deploy(invocation) {
       returnPath: invocation.reviewPath,
     });
     onProgress(REDIRECT_ACTIVATION_NOTE);
-    return successResult(VERB_DEPLOY, siteId, {
+    return fitStagingReport(successResult(VERB_DEPLOY, siteId, {
       target,
       environment: DEPLOYMENT_ENVIRONMENT_STAGING,
       selection: {
@@ -608,6 +610,17 @@ export async function deploy(invocation) {
       stagingPreview,
       ...certificateField,
       nextStep: standardStagingNextStep(redirects, readiness.productionDomainVerified),
-    });
+    }));
   });
+}
+
+// Phase history and an optional review URL share the result budget with redirect examples.
+// Keep totals, failures first, and every legal group that fits its own allowance.
+export function fitStagingReport(result) {
+  const size = value => Buffer.byteLength(JSON.stringify(value), "utf8");
+  if (size(result) <= LIMITS.githubOutputBytes || !result.redirects?.items?.length) return result;
+  const { items, ...summary } = result.redirects;
+  const trimmed = { ...result, redirects: { ...summary, items: [], itemsTruncated: true } };
+  trimmed.redirects.items = boundedByBytes(items, LIMITS.githubOutputBytes - size(trimmed)).items;
+  return trimmed;
 }

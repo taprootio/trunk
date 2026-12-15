@@ -1095,8 +1095,19 @@ function stripIndent(text, columns) {
   return text.slice(index);
 }
 
+function markdownQuoteIssues(parsed) {
+  if (isPlainObject(parsed) && Object.hasOwn(parsed, "surfaceStyle")) {
+    return [{ code: "blockquote.unknown_attribute", field: "surfaceStyle", message: "Use attrs.surfaceStyle in a .pm.json page to style a quote." }];
+  }
+  return validateBlockquoteMetadata(parsed);
+}
+
+function componentField(type, path) {
+  return type === "form" && path === "/componentData/width" ? "width" : "component block";
+}
+
 async function componentNode(componentType, body, line, context) {
-  if (!isComponentType(componentType)) {
+  if (!isComponentType(componentType) && componentType !== "section") {
     throw fail(
       CODES.componentUnknown,
       "component block",
@@ -1127,7 +1138,8 @@ async function componentNode(componentType, body, line, context) {
   }
   const errors = validateComponentBlock(componentType, source, "");
   if (errors.length > 0) {
-    throw fail(errors[0].code, "component block", errors[0].message, line.number);
+    const { code, path, message } = errors[0];
+    throw fail(code, componentField(componentType, path), message, line.number);
   }
   return {
     type: "componentBlock",
@@ -1158,7 +1170,7 @@ async function consumeBlockquoteEnvelope(lines, start, context, depth) {
   try { parsed = JSON.parse(match[1]); } catch (error) {
     throw fail(CODES.markdownBlockquote, "blockquote", "A blockquote header needs a valid JSON object.", line.number, error);
   }
-  const [issue] = validateBlockquoteMetadata(parsed);
+  const [issue] = markdownQuoteIssues(parsed);
   if (issue) {
     throw fail(issue.code, issue.code === "blockquote.attrs" ? "/attrs" : `/attrs/${pointerSegment(issue.field)}`, issue.message, line.number);
   }

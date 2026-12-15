@@ -37,12 +37,23 @@ test("every rule the stored report can raise has a remedy, and an unknown rule g
     assert.ok(Object.hasOwn(SITE_CHECK_REMEDIES, ruleId), `${ruleId} has no remedy`);
     assert.ok(SITE_CHECK_REMEDIES[ruleId].length > 0);
   }
+  const legalRules = [
+    "link.legal_unpublished",
+    "legal.purpose_unresolved",
+    "legal.newsletter_privacy_unmapped",
+    "legal.newsletter_privacy_unavailable",
+  ];
   // A page fix reaches the release's report only through a push, an approval and another staging.
-  for (const ruleId of healthRules.filter((id) => !["a11y.image_default_missing", "footer.word_breaks"].includes(id))) {
+  const siteLevelRules = new Set(["a11y.image_default_missing", "footer.word_breaks", ...legalRules]);
+  for (const ruleId of healthRules.filter((id) => !siteLevelRules.has(id))) {
     assert.match(SITE_CHECK_REMEDIES[ruleId], /taproot-site pages push.*taproot-site approve.*taproot-site deploy --staging/u, ruleId);
   }
   assert.match(SITE_CHECK_REMEDIES["footer.word_breaks"], /taproot-site footer push.*taproot-site deploy --staging/u);
   assert.doesNotMatch(SITE_CHECK_REMEDIES["footer.word_breaks"], /taproot-site pages push|taproot-site approve/u);
+  for (const ruleId of legalRules) {
+    assert.match(SITE_CHECK_REMEDIES[ruleId], /through the app.*taproot-site deploy --staging|taproot-site legal map (?:<purpose>|privacy) <page-path>.*manager.*deploy.*in Taproot/u);
+    assert.doesNotMatch(SITE_CHECK_REMEDIES[ruleId], /taproot-site approve/u);
+  }
   const unknown = remedyForRule("future.rule_id");
   assert.match(unknown, /future\.rule_id/u);
   assert.match(unknown, /Site Health page/u);
@@ -633,6 +644,27 @@ test("what a progress line prints as the fix is exactly the fix in the JSON", as
   // A rule id this release does not know is printed cleaned, and its remedy carries the cleaned id.
   assert.match(result.findings[1].fix, /rule 'x\[2J'/u);
   assert.match(stderr, /flagged by the site check 'x\[2J'/u);
+});
+
+test("one frozen legal warning lists 29 sources and stays separate from current production privacy", async (context) => {
+  const affectedPages = pages(29).map(({ path, title }, index) => ({ path, title, pageId: uuid(index + 1) }));
+  const { run } = await fixture(context, {
+    production: report({ currentPrivacy: "stale", stagedDeploymentId: STAGED_DEPLOYMENT }),
+    staged: report({
+      environment: "staging", warningCount: 1, ruleVersion: "3",
+      legalLinks: { groups: [{ ruleId: "link.legal_unpublished", subject: "/your-data", affectedPages }] },
+    }),
+  });
+  const { exit, result, stderr } = await run(["health", "--staging"]);
+  assert.equal(exit, 0, stderr);
+  assert.equal(result.currentPrivacy, "stale");
+  assert.equal(result.warningCount, 1);
+  assert.equal(result.comparison.newLegalLinks, 1);
+  assert.equal(result.legalLinksTotal, 1);
+  assert.deepEqual(result.legalLinks[0].affectedPages, affectedPages);
+  assert.equal(result.legalLinks[0].fix, remedyForRule("link.legal_unpublished"));
+  assert.match(stderr, /legal facts/u);
+  assert.match(stderr, /your-data/u);
 });
 
 test("health --staging reads production first, then the staged release, and marks what is new", async (context) => {

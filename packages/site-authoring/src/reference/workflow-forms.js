@@ -69,7 +69,7 @@ export const FORMS_REFERENCE = Object.freeze({
     + "A staging test also shows that message, beside the staging notice.",
     "For a reusable newsletter signup, put heading, introduction, context and finePrint beside formKey in the reusable Form definition in settings/reusable-blocks.json. "
     + "Place the block with just reusableKey. Edit the definition once, then include publishing preferences in the next stage. "
-    + "The privacy link uses finePrint.linkLabel and finePrint.linkUrl together. See help component form for the inline fields.",
+    + "Pair finePrint.linkLabel with finePrint.linkUrl. Use taproot-legal:privacy for the mapped policy or a path such as /privacy for a literal link. See help component form for the inline fields.",
     "In Newsletter → Templates, publish an email template version. In Campaigns, create a draft, choose that "
     + "version and a saved audience or all eligible subscribers, write the issue, preview it and send a test. "
     + "Then send or schedule the campaign. Every campaign includes unsubscribe links for that site's newsletter.",
@@ -119,7 +119,11 @@ export const FORMS_REFERENCE = Object.freeze({
     + "each release is the one the page has in that release, so the published form never asks the site where "
     + "to go. The page must be one you created, the home page included: a generated page (a folder index or "
     + "the published archive), the 404 page, a legal page (help page legal) and an integration-managed page are refused as forms.page_not_allowed. The button text and the confirmation belong to the form, not to the page that places it: "
-    + "the form block takes formKey and optional layout: compact. Compact needs a required contact email and one consent checkbox, with no other fields.",
+    + "a direct form block takes formKey and optional placement presentation. Compact layout needs a required contact email and one consent checkbox, with no other fields.",
+    'For an embedded form, use width "reading", "content" or a custom rem value as a string, such as "47.25". '
+    + "A page reference can override a reusable Form width, and an omitted placement width inherits. "
+    + "Set the site default under Settings > Features > Form appearance or in site-publishing-preferences.json. "
+    + "A change applies after deployment. See help component form and help settings for width and precedence.",
     "A form's contact address is the value of one email field, stored with each submission. That is what lets the "
     + "owner find and delete every row for a visitor who asks. With exactly one email field, that field is the "
     + "contact address and the file leaves contact_field out (a file that names it anyway is accepted, and a pull "
@@ -127,7 +131,8 @@ export const FORMS_REFERENCE = Object.freeze({
     + "refused as contact_field_required. A form with no email field has no contact address, and contact_field "
     + "there is refused as invalid_contact_field.",
     `A consent field's label is the exact words the visitor agrees to, up to ${MAX_CONSENT_LABEL_LENGTH} characters `
-    + `(every other field's label is at most ${MAX_LABEL_LENGTH}); a form has no separate consent text. `
+    + `(every other field's label is at most ${MAX_LABEL_LENGTH}). Consent checkboxes are always required, and `
+    + "a consent field rejects the required key, including required: true. A form has no separate consent text. "
     + "Each version freezes the labels, and every submission records the hash of each consent field's label as "
     + "the visitor saw it, so a response shows what each box agreed to.",
     "Editing a definition appends a version on the site; versions are never changed. A page keeps the form "
@@ -135,7 +140,9 @@ export const FORMS_REFERENCE = Object.freeze({
     "definition.presentation optionally overrides the site's form appearance: background, border and shadow are "
     + "optional booleans. Omit a property to inherit the corresponding site preference (formBoxBackground, "
     + "formBoxBorder, formBoxShadow). False turns that surface choice off. Site defaults are background on, "
-    + "border off and shadow on. Set presentation.hideRequiredLegend to true to hide the '* Required' legend. "
+    + "border off and shadow on. Use formBoxBorderColor in site publishing preferences for the panel outline. "
+    + "Use a placement's compact.edgeToEdge or compact.borderWidth at the phone breakpoint, including zero for no border. "
+    + "Set presentation.hideRequiredLegend to true to hide the '* Required' legend. "
     + "Omission or false shows the legend when the form has required fields. Required indicators and validation stay in place. "
     + "Omit presentation when it has no choices. The release freezes the form choices and the site defaults. "
     + "If forms push reports forms.appearance_unavailable, retry after the rollout finishes.",

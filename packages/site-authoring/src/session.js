@@ -14,6 +14,7 @@ import {
   VERB_USE,
   SURFACE_STANDARD,
 } from "./constants.js";
+import { CAPABILITY_LEGAL_MAP } from "./capabilities.js";
 import { loadSiteConfig } from "./config.js";
 import { cliOutdatedError, compareCliVersions, isBehindLatest } from "./cli-release.js";
 import {
@@ -242,6 +243,12 @@ export async function openSession(invocation = {}) {
   return await resolved.open();
 }
 
+function requireLegalGrant(credential, map) {
+  if (credential === undefined || (map && !credential.capabilities.includes(CAPABILITY_LEGAL_MAP))) {
+    throw new SiteAuthoringError("auth.legal_grant_missing", `Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again to approve this site's legal draft access.`);
+  }
+}
+
 /** Resolves the credential and bound site locally before a verb needs to use either on the wire. */
 export async function resolveSiteSession(invocation = {}) {
   if (invocation.resolvedSession !== undefined) {
@@ -284,9 +291,7 @@ export async function resolveSiteSession(invocation = {}) {
     requireRecordedSurface(invocation, config);
     const store = await readCredentialStore(environment);
     const credential = selectCredential(store.credentials, credentialApiOrigin(apiBaseUrl), { siteId: config.siteId });
-    if (credential === undefined) {
-      throw new SiteAuthoringError("auth.legal_grant_missing", `Legal draft access is missing. Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.`);
-    }
+    requireLegalGrant(credential, invocation.legalMap === true);
     if (Date.parse(credential.keyExpiresAt) <= now()) {
       onProgress(
         `The stored legal draft grant expired at ${credential.keyExpiresAt}. `

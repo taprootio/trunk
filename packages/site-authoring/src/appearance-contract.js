@@ -1,3 +1,4 @@
+import { parseSurfaceStyles, surfaceArtworkUses } from "./_shared/surface-styles.js";
 import {
   ARTICLE_APPEARANCE_CONTRACT,
   ARTICLE_APPEARANCE_FIELDS,
@@ -96,6 +97,7 @@ import {
   SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
   SETTINGS_TYPE_TAPROOT_STYLES,
 } from "./settings-catalog.js";
+import { normalizeFormWidth } from "./_shared/form-placement-presentation.js";
 import { contentHash } from "./image-metadata.js";
 import { sharedDeclaredThemeContextNames } from "./_shared/theme-contexts.js";
 import { HEADER_BRAND_COLOR_TOKENS, requireAppearanceColor } from "./theme-validation.js";
@@ -109,7 +111,7 @@ export const APPEARANCE_FILES = Object.freeze({
   [SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]: "settings/site-publishing-preferences.json",
 });
 
-export const ARTWORK_SETTINGS = new Set([ARTWORK_LIBRARY_FIELD, ...ARTWORK_USE_FIELDS, PAGE_ARTWORK_FIELD, FOOTER_ARTWORK_FIELD]);
+export const ARTWORK_SETTINGS = new Set([ARTWORK_LIBRARY_FIELD, ...ARTWORK_USE_FIELDS, PAGE_ARTWORK_FIELD, FOOTER_ARTWORK_FIELD, "surfaceStyles"]);
 
 export function duplicateArtworkProperty(setting) {
   const field = setting === undefined ? "taproot-styles" : `taproot-styles.${setting}`;
@@ -231,6 +233,14 @@ export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
     optional: true,
     onlyIfPresent: true,
     default: "",
+  }),
+  Object.freeze({
+    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
+    name: "surfaceStyles",
+    path: "taproot-styles.surfaceStyles",
+    type: "surface-styles",
+    optional: true,
+    onlyIfPresent: true,
   }),
   // The footer's layers: an array in the workspace, canonical JSON text on the wire. Like the slots above, a workspace
   // that leaves the key out never clears or sends it (TR01481).
@@ -441,7 +451,7 @@ export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
     optional: true,
     onlyIfPresent: true,
   }),
-  ...["recipeTagsBarBackground", "recipeTagsBarBorderColor", "recipeTagsBarColor"].map(name =>
+  ...["recipeTagsBarBackground", "recipeTagsBarBorderColor", "recipeTagsBarColor", "formBoxBorderColor"].map(name =>
     Object.freeze({
       settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
       name,
@@ -453,6 +463,14 @@ export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
       onlyIfPresent: true,
     })
   ),
+  Object.freeze({
+    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
+    name: "formBoxWidth",
+    path: "site-publishing-preferences.formBoxWidth",
+    type: "form-width",
+    optional: true,
+    onlyIfPresent: true,
+  }),
   Object.freeze({
     settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
     name: "listingCardInteraction",
@@ -899,6 +917,12 @@ const SCALAR_VALIDATORS = Object.freeze({
     }
     return parsed.canonical;
   },
+  "surface-styles"(definition, value, _knownImageIds, settings) {
+    if (!isPlainObject(value)) fail("theme.setting_invalid", definition.path + " must be an object. Use {} to clear.", definition.path);
+    // When both fields are local, a dry run can reject an SVG before opening a session.
+    // An omitted library still needs the saved value at presentation comparison.
+    return checkedSurfaces(value, settings[ARTWORK_LIBRARY_FIELD]).canonical;
+  },
   "footer-artwork"(definition, value) {
     const parsed = parseFooterArtwork(value);
     if (!parsed.ok) {
@@ -932,6 +956,15 @@ const SCALAR_VALIDATORS = Object.freeze({
       fail("theme.setting_invalid", articleAppearanceMessage(definition, value), definition.path);
     }
     return value;
+  },
+  "form-width"(definition, value) {
+    const width = normalizeFormWidth(value);
+    if (width === undefined) {
+      fail("theme.setting_invalid",
+        definition.path + ' must be "reading", "content" or a string from 20 to 72 rem in 0.25 rem steps, such as "47.25".',
+        definition.path);
+    }
+    return width;
   },
   "heading-spacing"(definition, value) {
     if (value !== "" && !isHeadingSpacing(value)) {
@@ -1028,11 +1061,11 @@ const SCALAR_VALIDATORS = Object.freeze({
   },
 });
 
-function validateScalar(definition, value, knownImageIds) {
+function validateScalar(definition, value, knownImageIds, settings) {
   if (!Object.hasOwn(SCALAR_VALIDATORS, definition.type)) {
     throw new TypeError(`Unknown appearance field type '${definition.type}'.`);
   }
-  return SCALAR_VALIDATORS[definition.type](definition, value, knownImageIds);
+  return SCALAR_VALIDATORS[definition.type](definition, value, knownImageIds, settings);
 }
 
 const CANONICAL_ARTWORK_INPUTS = Object.freeze({
@@ -1055,6 +1088,15 @@ const CANONICAL_ARTWORK_INPUTS = Object.freeze({
   "verdict-artwork"(input) {
     const parsed = parseVerdictArtwork(input);
     return parsed.ok ? parsed.verdict : input;
+  },
+  "surface-styles"(input, definition) {
+    if (input === undefined) return {};
+    if (!isPlainObject(input)) return input;
+    const parsed = parseSurfaceStyles(input);
+    if (parsed.ok && parsed.canonical === "" && Object.keys(input).length > 0) {
+      fail("theme.setting_invalid", definition.path + " contains only empty maps. Use {} to clear all surface styles or omit the setting to keep them.", definition.path);
+    }
+    return parsed.ok ? parsed.value : input;
   },
   // The canonical layers, so key order and `[]` against an unset field never read as a change.
   "footer-artwork"(input) {
@@ -1092,15 +1134,17 @@ function checkedArtworkInput(definition, input) {
   return canonical;
 }
 
-function canonicalHeaderHeight(input) {
-  return parseHeaderHeightMultiplier(input)?.canonical ?? input;
-}
+const CANONICAL_SCALAR_INPUTS = Object.freeze({
+  "header-height-multiplier": input => parseHeaderHeightMultiplier(input)?.canonical ?? input,
+  "form-width": input => normalizeFormWidth(input) ?? input,
+});
 
 /** Compare authored aliases and omitted optional fields with the same values sent to Taproot. */
 export function appearanceScalarInput(definition, value) {
   if (value === "" && definition.emptyIsDefault) return definition.default;
   const input = value === undefined && definition.optional ? definition.default : value;
-  if (definition.type === "header-height-multiplier") return canonicalHeaderHeight(input);
+  const canonicalize = CANONICAL_SCALAR_INPUTS[definition.type];
+  if (canonicalize !== undefined) return canonicalize(input);
   if (isReadingLayoutField(definition.name) && isArticleAppearanceValue(definition.name, input)) {
     return normalizeReadingLayoutValue(definition.name, input);
   }
@@ -1265,6 +1309,12 @@ function dividerRotationMessage(arrangement, rule) {
     + "because the whole divider turns with it. Remove rotate, or use the art arrangement.";
 }
 
+function checkedSurfaces(input, library) {
+  const parsed = parseSurfaceStyles(input, library);
+  if (!parsed.ok) fail("theme.setting_invalid", parsed.message, "taproot-styles." + parsed.field);
+  return parsed;
+}
+
 /**
  * Checks references and capacity against the final style. Omitted fields retain the site's value (`current`) and
  * empty strings clear it. Offline callers pass no `current`, so they check the workspace's own uses and library.
@@ -1277,7 +1327,9 @@ export function requireArtworkReferences(style, current) {
   // Invalid layers are reported by the shape check. Valid layers must all contribute to the same capacity check.
   const layers = parsePageArtwork(effective(PAGE_ARTWORK_FIELD) ?? "");
   const footer = parseFooterArtwork(effective(FOOTER_ARTWORK_FIELD));
+  const surfaces = checkedSurfaces(effective("surfaceStyles"), library ?? "");
   const uses = Object.fromEntries([
+    ...surfaceArtworkUses(surfaces.value),
     ...ARTWORK_USE_FIELDS.map(field => [field, effective(field)]),
     ...(layers.ok ? pageArtworkItemUses(layers.layers) : []),
     ...(footer.ok ? footerArtworkUses(footer.layers).map(({ field, use }) => [field, use]) : []),
@@ -1302,16 +1354,22 @@ export function requireArtworkReferences(style, current) {
 }
 
 function checkedScalar(definition, settings, knownImageIds) {
-  return validateScalar(definition, appearanceScalarInput(definition, settings?.[definition.name]), knownImageIds);
+  return validateScalar(definition, appearanceScalarInput(definition, settings?.[definition.name]), knownImageIds, settings);
 }
 
 /** Optional report evidence can be checked independently of other settings groups. */
 export function validateAppearanceScalarGroup(settingsType, settings, knownImageIds) {
   if (settingsType === SETTINGS_TYPE_TAPROOT_STYLES) refuseRetiredScalarFonts(settings);
   for (const definition of APPEARANCE_SCALAR_FIELDS) {
-    if (definition.settingsType === settingsType) checkedScalar(definition, settings, knownImageIds);
+    if (definition.settingsType === settingsType && shouldWriteScalar(definition, settings)) {
+      checkedScalar(definition, settings, knownImageIds);
+    }
   }
   return settings;
+}
+
+function shouldWriteScalar(definition, settings) {
+  return !definition.onlyIfPresent || (Object.hasOwn(settings, definition.name) && settings[definition.name] !== undefined);
 }
 
 export function buildAppearanceScalarOperations(documents, knownImageIds) {
@@ -1320,7 +1378,7 @@ export function buildAppearanceScalarOperations(documents, knownImageIds) {
   }
   refuseRetiredScalarFonts(documents[SETTINGS_TYPE_TAPROOT_STYLES]);
   return APPEARANCE_SCALAR_FIELDS.filter((definition) =>
-    !definition.onlyIfPresent || Object.hasOwn(documents[definition.settingsType], definition.name)
+    shouldWriteScalar(definition, documents[definition.settingsType])
   ).map((definition) => ({
     settingsType: definition.settingsType,
     setting: definition.name,

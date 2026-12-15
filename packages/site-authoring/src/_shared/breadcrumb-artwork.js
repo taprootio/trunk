@@ -141,7 +141,7 @@ function parseAttributes(input, allowed) {
         const key = match[1];
         if (!allowed.has(key))
             return "has an unsupported '" + key + "' attribute";
-        if (Object.hasOwn(attributes, key))
+        if (Object.prototype.hasOwnProperty.call(attributes, key))
             return "repeats the '" + key + "' attribute";
         attributes[key] = match[2] ?? match[3];
     }

@@ -1,4 +1,5 @@
 import { validateColumnsBody } from "../_shared/free-form-columns.js";
+import { isSurfaceChoice, supportsSurfaceStyle } from "../_shared/surface-styles.js";
 import { validateBlockquoteMetadata } from "../_shared/blockquote-metadata.js";
 import { IMAGE_DESCRIPTION_MODES } from "../_shared/image-description-validation.js";
 import { validateComponentBlock } from "./components.js";
@@ -208,7 +209,11 @@ const IMAGE_ATTRS = Object.freeze({
 /** The four the editor strips on save — never valid on the wire. */
 const IMAGE_TRANSIENT_ATTRS = Object.freeze(["uploading", "localImage", "tempId", "resolvedMaxHeightVh"]);
 
+const surfaceStyle = spec(value => value == null || isSurfaceChoice(value)
+  ? null : "Choose a named surface style, none or omit surfaceStyle to inherit.");
+
 const COMPONENT_ATTRS = Object.freeze({
+  surfaceStyle,
   // Both values are checked by `validateComponentBlock`, which owns the
   // registry lookup and the data-shape tables; these specs only establish that
   // the attributes are present at all.
@@ -227,6 +232,7 @@ const COMPONENT_ATTRS = Object.freeze({
 const SECTION_CONTEXT = FREE_FORM_SECTION_REGISTRY.section.attrs.context;
 const SECTION_CONTEXT_PATTERN = new RegExp(SECTION_CONTEXT.pattern, "u");
 const SECTION_ATTRS = Object.freeze({
+  surfaceStyle,
   context: spec((value) => {
     if (isAbsent(value)) return null;
     return typeof value === "string"
@@ -605,9 +611,17 @@ function checkMarkKeys(mark, markPath, state) {
   }
 }
 
+function checkSurfaceChoice(node, attrsPath, state) {
+  const attrs = node.attrs;
+  if (node.type === "componentBlock" && attrs?.surfaceStyle != null && !supportsSurfaceStyle(node.type, attrs.componentType)) {
+    report(state, attrsPath + "/surfaceStyle", CODES.attrInvalid, "This block does not support a surface style.");
+  }
+}
+
 function checkAttrs(node, path, nodeRule, state) {
   const attrsPath = `${path}/attrs`;
   const attrs = node.attrs;
+  checkSurfaceChoice(node, attrsPath, state);
   if (nodeRule.blockquote) {
     for (const issue of validateBlockquoteMetadata(attrs)) {
       report(state, issue.code === "blockquote.attrs" ? attrsPath : `${attrsPath}/${pointerSegment(issue.field)}`, issue.code, issue.message);
@@ -1096,6 +1110,13 @@ function validateNode(node, path, parentRule, index, state, depth) {
   checkChildren(node, path, nodeRule, state, depth);
 }
 
+export function columnProblem({ path, code }) {
+  if (path.endsWith(".attrs.surfaceStyle")) {
+    return contentError(path, code, "Column layouts do not support surfaceStyle. Move it to the enclosing section or a supported block inside a column.");
+  }
+  return contentError(path, code, "Use two or three non-empty columns directly inside a section on a free-form page.");
+}
+
 /**
  * Validates a ProseMirror page body against the vocabulary the published-site
  * renderer actually understands.
@@ -1124,7 +1145,8 @@ export function validateDocument(document, { checkLinkValues = true } = {}) {
 
   const structural = validateColumnsBody(document);
   for (const issue of structural.errors) {
-    report(state, issue.path, issue.code, "This columns layout has invalid structure, placement or size. Use two or three non-empty regions directly inside a section.");
+    const { path, code, message } = columnProblem(issue);
+    report(state, path, code, message);
   }
   if (structural.errors.length > 0) return finish(state);
 

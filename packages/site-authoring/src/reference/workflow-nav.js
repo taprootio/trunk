@@ -5,6 +5,7 @@ export const NAV_REFERENCE = Object.freeze({
   summary: "nav push replaces the complete tree in nav.json, fenced by the revision pull recorded; item IDs are author-minted canonical lowercase UUIDs.",
   usage: `${CLI_BINARY_NAME} nav push`,
   details: Object.freeze([
+    "nav push --dry-run validates the replacement without writing. The result lists item IDs and titles in navigation.added and navigation.removed. If diffTruncated is true, addedTotal and removedTotal still count all changes.",
     "nav.json is { siteId, navItems }, not a bare array. Defaults are left out: an item has no resourceId or "
     + "externalUrl unless its kind uses one, and no children when it has none. pull and nav push both write that "
     + "form (nav push rewrites the file after it saves), and either form is accepted on the way in, so a pull after "

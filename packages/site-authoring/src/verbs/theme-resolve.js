@@ -85,7 +85,7 @@ async function readThemes(invocation) {
   const style = { ...settings };
   // Artwork does not affect the colors or chrome this report measures. The raw file reads here skip file import, so a
   // library entry that points at a file would otherwise reach the scalar check unresolved.
-  for (const field of [...ARTWORK_FIELDS, ARTWORK_LIBRARY_FIELD, FOOTER_ARTWORK_FIELD]) delete style[field];
+  for (const field of [...ARTWORK_FIELDS, ARTWORK_LIBRARY_FIELD, FOOTER_ARTWORK_FIELD, "surfaceStyles"]) delete style[field];
   // The same preflight push and validate run, so a stale workspace gets the same code and the full path list.
   requireNoMissingSettings(missingThemeSettings(style));
   return { siteId: config.siteId, source: "workspace", style, config };

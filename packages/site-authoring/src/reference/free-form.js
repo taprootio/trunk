@@ -10,10 +10,11 @@ import {
 import {
   LEGAL_PLATFORM_LINK_GUIDANCE,
   MARKDOWN_PAGE_TYPES,
+  NEW_PAGE_MANIFEST,
   STRUCTURED_DATA_FIELD_HELP,
 } from "../typed-page-reference.js";
 import { INTERNAL_PAGE_BASELINE_DIRECTORY, SYSTEM_PAGE_NOT_FOUND_PATH } from "../workspace.js";
-import { INLINE_FACTS_REFERENCE, SECTIONS_REFERENCE, TABLE_REFERENCE } from "./free-form-sections.js";
+import { INLINE_FACTS_REFERENCE, SECTIONS_REFERENCE, SURFACE_STYLE_ATTRIBUTE, TABLE_REFERENCE } from "./free-form-sections.js";
 
 export const FREE_FORM_REFERENCE = Object.freeze({
   type: "free-form",
@@ -22,6 +23,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
     "A page whose body is authored as validated ProseMirror, directly or through the supported Markdown subset. It renders no automatic heading: open the body with a '# ' title line.",
   workspace: Object.freeze({
     directory: "pages/",
+    newPageManifest: NEW_PAGE_MANIFEST,
     sourceRule: Object.freeze({
       rule: "Each page path has exactly one authoritative editable source. The manifest records its file and sourceFormat.",
       manifestFields: Object.freeze(["file", "sourceFormat", "baseline"]),
@@ -50,7 +52,9 @@ export const FREE_FORM_REFERENCE = Object.freeze({
         "The CLI creates pages without an author unless you credit them. pages push lists those pages in pages.authorless. "
         + "Set author: in front matter or use pages meta set <path> --author for .pm.json. Use a site author's handle or "
         + "an eligible member's email. A member becomes the page owner and their site author supplies its default byline. "
-        + "authors list includes member-linked site authors and refreshes authors.json. "
+        + "authors list includes member-linked site authors, warns when multiple handles share a display name, and refreshes authors.json. "
+        + "authors delete <handle> removes an unlinked, unused author and refreshes authors.json. "
+        + "In People → Authors, the signed-in site owner can use an added author as their default for future page saves. "
         + "authors add <handle> --name <name> [--email <address>] creates an added author. The email stays private. "
         + "A site author's byline can link to a page on the site (--link-page <path or resourceId>) or a web address "
         + "(--link-url <address>), never both (authors.link_conflict), and show an image from the media library "
@@ -72,7 +76,10 @@ export const FREE_FORM_REFERENCE = Object.freeze({
         + "and plan check the live list once on a miss. Unknown or ineligible authors trigger pages.author_unknown. "
         + "Text that is neither a handle nor an address triggers pages.author_invalid. "
         // Every page type's help carries this line. Each type's field help holds the details.
-        + "displayAuthor chooses the site author shown, and pull records the saved handle.",
+        + "displayAuthor chooses the site author shown, and pull records the saved handle. On create, omission or an empty "
+        + "value selects the current member owner's default. On update, omission preserves a saved selection and an empty "
+        + "value asks for the current default again. pages push reports the resolved handle and whether it used or created "
+        + "the member's default author.",
       authorshipErrors: Object.freeze([
         "pages.author_invalid",
         "pages.author_unknown",
@@ -216,14 +223,17 @@ export const FREE_FORM_REFERENCE = Object.freeze({
       attribution: "Keep an attribution as a separate final quoted paragraph. Existing emphasis or a leading dash is optional. Attribution is ordinary quote content; the renderer does not infer it from the last paragraph or the following paragraph, and a person's name does not belong in cite.",
       example: "> Only the outside portion of the double-pane glass was broken, so that's what he fixed!\n>\n> Jeana Baca, Google review",
       metadata: "For a caption outside the quote panel, use optional attribution (a name or organization without introductory punctuation), sourceTitle (the work title) and cite (the source URL). Ordinary > Markdown is unchanged. Existing final quoted paragraphs stay body content; no attribution is inferred or moved.",
-      attrs: Object.freeze(Object.entries(FREE_FORM_SECTION_REGISTRY.blockquote.attrs).map(([name, definition]) => Object.freeze({ name, ...definition }))),
+      attrs: Object.freeze([
+        ...Object.entries(FREE_FORM_SECTION_REGISTRY.blockquote.attrs).map(([name, definition]) => Object.freeze({ name, ...definition })),
+        SURFACE_STYLE_ATTRIBUTE,
+      ]),
       valuePolicy: "All fields are optional; absent or null means omitted. Supplied values must be nonblank single-line plain text, with no control characters. Values are retained exactly, never truncated or rewritten. Unknown settings are refused at their attribute path.",
       urlPolicy: "cite accepts only an explicit HTTP or HTTPS address or a root-relative path beginning with one slash. Protocol-relative, mailto, tel, script/data URLs and backslashes are refused. The URL is never fetched. Root-relative and same-site sources stay in the same tab; off-site HTTP(S) sources open in a new tab with the usual accessible cue.",
       markdownSyntax: `${FREE_FORM_SECTION_REGISTRY.blockquote.markdown.open} {JSON attrs}\nordinary Markdown without an extra > prefix\n${FREE_FORM_SECTION_REGISTRY.blockquote.markdown.close}`,
       metadataExample: `${FREE_FORM_SECTION_REGISTRY.blockquote.markdown.open} {"attribution":"Aldous Huxley","sourceTitle":"Brave New World","cite":"https://www.huxley.net/bnw/four.html"}\nWords can be like X-rays.\n${FREE_FORM_SECTION_REGISTRY.blockquote.markdown.close}`,
       pmJsonExample: Object.freeze({
         type: FREE_FORM_SECTION_REGISTRY.blockquote.nodeType,
-        attrs: Object.freeze({ attribution: "Aldous Huxley", sourceTitle: "Brave New World", cite: "https://www.huxley.net/bnw/four.html" }),
+        attrs: Object.freeze({ surfaceStyle: "paper", attribution: "Aldous Huxley", sourceTitle: "Brave New World", cite: "https://www.huxley.net/bnw/four.html" }),
         content: Object.freeze([{ type: "paragraph", content: [{ type: "text", text: "Words can be like X-rays." }] }]),
       }),
       placement: "The envelope has the same nesting and placement limits as ordinary quotes. Sections and tables cannot be placed inside it. Fenced-code markers stay code; malformed, orphan and unclosed quote markers are refused with the source line.",

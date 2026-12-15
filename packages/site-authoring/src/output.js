@@ -27,6 +27,11 @@ import { problemsWithinBudget } from "./problems.js";
 const SAFE_SCALAR = /^[a-z][a-z0-9]*(?: [a-z][a-z0-9]*)?$/u;
 const MAXIMUM_OUTPUT_PATH_LENGTH = 4_096;
 
+function projectFieldFailure(error, fields) {
+  if (error.field) fields.field = error.field;
+  if (error.code === "theme.setting_invalid" || error.code === "forms.file_invalid") fields.message = sanitizeDiagnostic(error.message);
+}
+
 function projectPreviewFailure(error, fields) {
   const previewDiagnostic = normalizePreviewDiagnostic(error.previewDiagnostic);
   if (previewDiagnostic) fields.diagnostic = previewDiagnostic;
@@ -48,7 +53,7 @@ export function failureResult(error) {
     cli: { name: CLI_NAME, version: CLI_VERSION },
     error: { code: error.code },
   };
-  if (error.field) result.error.field = error.field;
+  projectFieldFailure(error, result.error);
   // The site's reason for a refused field, so an agent reading only JSON learns what to change (TR01433).
   if (typeof error.reason === "string" && error.reason !== "") result.error.reason = error.reason;
   if (error.nextStep) result.error.nextStep = error.nextStep;

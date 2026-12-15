@@ -18,6 +18,8 @@ import {
   normalizeBreadcrumbWidth,
 } from "./_shared/breadcrumb-separators.js";
 import { normalizeContentInset } from "./_shared/content-inset.js";
+import { normalizeFormWidth } from "./_shared/form-placement-presentation.js";
+import { parseSurfaceStyles } from "./_shared/surface-styles.js";
 import { FOOTER_ARTWORK_FIELD, parseFooterArtwork } from "./_shared/footer-artwork.js";
 import { SiteAuthoringError } from "./errors.js";
 import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
@@ -191,6 +193,10 @@ export const SETTINGS_GROUPS = Object.freeze([
       // The layers come back as the stored text and are written as an object, the way the workspace holds them. A server
       // older than the setting omits it (TR01480).
       { name: PAGE_ARTWORK_FIELD, wireType: "string", optional: true, normalize: normalizePageArtwork },
+      { name: "surfaceStyles", wireType: "string", optional: true, normalize(value) {
+        const parsed = parseSurfaceStyles(value);
+        return parsed.ok ? parsed.value : storedJson(value);
+      } },
       { name: FOOTER_ARTWORK_FIELD, wireType: "string", normalize: normalizeFooterArtwork },
       { name: "lightCanvasImageOpacity", wireType: "double" },
       { name: "darkCanvasImageOpacity", wireType: "double" },
@@ -261,7 +267,9 @@ export const SETTINGS_GROUPS = Object.freeze([
       { name: "analyticsConsentPrompt", wireType: "boolean" },
       { name: "formBoxBackground", wireType: "boolean", zero: true },
       { name: "formBoxBorder", wireType: "boolean" },
+      { name: "formBoxBorderColor", wireType: "string", optional: true },
       { name: "formBoxShadow", wireType: "boolean", zero: true },
+      { name: "formBoxWidth", wireType: "string", normalize: value => normalizeFormWidth(value) ?? value, optional: true },
       { name: "tiptapImageMaxHeightVh", wireType: "int" },
       { name: "tiptapImageMaxImagesPerRow", wireType: "int" },
       { name: "tiptapImageBorderWidth", wireType: "int" },
@@ -311,6 +319,10 @@ function zeroValue(field) {
   if (field.wireType === "int" || field.wireType === "double") return 0;
   if (field.wireType === "theme" || field.wireType === "document") return field.zero ?? {};
   return field.zero ?? "";
+}
+
+function omitOptional(field, value) {
+  return field.optional && (value === undefined || (field.name === "surfaceStyles" && value === ""));
 }
 
 function normalizeField(field, value) {
@@ -382,7 +394,7 @@ export function projectSettingsGroup(group, response) {
       if (value !== "") projected[field.name] = value;
       continue;
     }
-    if (field.optional && source[field.name] === undefined) continue;
+    if (omitOptional(field, source[field.name])) continue;
     projected[field.name] = normalizeField(field, source[field.name]);
     if (field.wireType === "theme") {
       // A stored theme is what was written, possibly before a required key

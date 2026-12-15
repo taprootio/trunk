@@ -1,9 +1,13 @@
 {
-  "version": 2,
+  "version": 3,
   "about": "The catalogue of site checks (TR01085, TR00947). Severity: 'error' blocks a deploy, 'warning' informs. Scope: 'page' rules read one page body plus cheap site lookups, 'site' rules read the site's own records, 'document' rules read only one document and its metadata, so the editor and the CLI evaluate them from shared/page-structure-checks.ts and the generator compiles deployment advice from the same pure evaluator. runsAt names the run points that evaluate the rule: save, validate (the CLI, offline unless --site), deploy, health, edit (the page or Footer editor, over the open design in the browser). appliesTo, when present, limits a rule to those page types. subject and detail say what a finding's two values hold. The footer.word_breaks deploy check covers Standard sites; managed Docs sites are checked in the Footer editor and CLI. The typed registry in Taproot.Domain/SiteChecks/SiteCheckRules.cs must list the same rules; SiteCheckTests fails on a difference.",
   "runPoints": ["save", "validate", "deploy", "health", "edit"],
   "rules": [
     { "id": "link.page_missing", "severity": "warning", "scope": "page", "runsAt": ["save", "validate", "health"], "subject": "page_path", "detail": "none" },
+    { "id": "link.legal_unpublished", "severity": "warning", "scope": "site", "runsAt": ["health"], "subject": "page_path", "detail": "none" },
+    { "id": "legal.purpose_unresolved", "severity": "warning", "scope": "site", "runsAt": ["health"], "subject": "legal_purpose", "detail": "none" },
+    { "id": "legal.newsletter_privacy_unmapped", "severity": "warning", "scope": "site", "runsAt": ["health"], "subject": "legal_purpose", "detail": "none" },
+    { "id": "legal.newsletter_privacy_unavailable", "severity": "warning", "scope": "site", "runsAt": ["health"], "subject": "legal_purpose", "detail": "none" },
     { "id": "image.missing", "severity": "warning", "scope": "page", "runsAt": ["save", "health"], "subject": "image_id", "detail": "none" },
     { "id": "a11y.image_default_missing", "severity": "warning", "scope": "site", "runsAt": ["validate", "deploy", "health"], "subject": "image_id", "detail": "none" },
     { "id": "form.none_chosen", "severity": "error", "scope": "page", "runsAt": ["save", "deploy", "health"], "subject": "none", "detail": "none" },

@@ -3,6 +3,7 @@ import {
   CONTACT_OR_WEB_URL_REQUIREMENT,
   isContactOrWebUrl,
 } from "./contact-url.js";
+import { isLegalPurposeReference } from "./_shared/footer-content.js";
 import { hasControlCharacter, isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { LOGO_VARIANTS, resolveLogoVariant } from "./_shared/header-presentation.js";
 import { parseFooterLogoScale, resolveFooterLogoScale } from "./_shared/footer-branding.js";
@@ -302,7 +303,7 @@ function safeExternalUrl(value, path, tolerateStoredValues) {
   }
   const normalized = trimLikeServer(value);
   if (tolerateStoredValues) return normalized;
-  if (!isContactOrWebUrl(normalized, FOOTER_LIMITS.externalUrlLength)) {
+  if (!isLegalPurposeReference(normalized) && !isContactOrWebUrl(normalized, FOOTER_LIMITS.externalUrlLength)) {
     fail("footer.url_invalid", `${path} ${CONTACT_OR_WEB_URL_REQUIREMENT}.`, path);
   }
   return normalized;

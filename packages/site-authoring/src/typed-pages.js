@@ -1,3 +1,4 @@
+import { isPrivacyFactsHash } from "./legal-privacy-facts.js";
 import { FREE_FORM_TEMPLATE_VERSION, TEMPLATE_TYPE_FREE_FORM } from "./api.js";
 import { normalizeAuthorHandle } from "./authors-contract.js";
 import { authoredTagSlug, validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
@@ -504,6 +505,7 @@ const DATA_BUILDERS = Object.freeze({
     documentRole: raw.documentRole ?? "",
     summaryOfChanges: raw.summaryOfChanges ?? "",
     material: raw.material === true,
+    ...(raw.factsHash === undefined ? {} : { factsHash: raw.factsHash }),
     body: raw.body,
   }),
   [TEMPLATE_ARTICLE]: (raw) => definedEntries([["body", raw.body], ["place", raw.place]]),
@@ -591,17 +593,25 @@ function canonicalFolderContext(data, file, path) {
   return cardContext;
 }
 
+function canonicalLegalSource(data, file, path) {
+  requireKeys(data, ["documentKey", "documentRole", "summaryOfChanges", "material", "factsHash", "body"], file, path);
+  for (const key of ["documentKey", "documentRole", "summaryOfChanges"]) {
+    if (data[key] !== undefined) requireString(data[key], file, `${path}.${key}`);
+  }
+  if (data.material !== undefined && typeof data.material !== "boolean") {
+    throw fail("pages.document_shape", `'${file}' ${path}.material must be true or false.`, file);
+  }
+  if (data.factsHash !== undefined && !isPrivacyFactsHash(data.factsHash)) {
+    throw fail("pages.legal_facts_hash_invalid", `'${file}' ${path}.factsHash must be the SHA-256 hash reported by legal facts.`,
+      `${file}:${path}.factsHash`);
+  }
+  return DATA_BUILDERS[TEMPLATE_LEGAL]({ ...data, body: requireDocument(data.body, file, `${path}.body`, { nonEmpty: true }) });
+}
+
 function canonicalSourceData(template, data, file) {
   const path = "data";
   if (template === TEMPLATE_LEGAL) {
-    requireKeys(data, ["documentKey", "documentRole", "summaryOfChanges", "material", "body"], file, path);
-    for (const key of ["documentKey", "documentRole", "summaryOfChanges"]) {
-      if (data[key] !== undefined) requireString(data[key], file, `${path}.${key}`);
-    }
-    if (data.material !== undefined && typeof data.material !== "boolean") {
-      throw fail("pages.document_shape", `'${file}' ${path}.material must be true or false.`, file);
-    }
-    return DATA_BUILDERS[template]({ ...data, body: requireDocument(data.body, file, `${path}.body`, { nonEmpty: true }) });
+    return canonicalLegalSource(data, file, path);
   }
   if (template === TEMPLATE_ARTICLE) {
     requireKeys(data, ["body", "place"], file, path);
@@ -823,6 +833,7 @@ const PAGE_PROJECTIONS = Object.freeze({
       documentRole: typeof raw.documentRole === "string" ? raw.documentRole : "",
       summaryOfChanges: typeof raw.summaryOfChanges === "string" ? raw.summaryOfChanges : "",
       material: raw.material === true,
+      factsHash: isPrivacyFactsHash(raw.factsHash) ? raw.factsHash : undefined,
       body,
     });
   },

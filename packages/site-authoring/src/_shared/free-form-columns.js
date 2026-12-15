@@ -85,6 +85,11 @@ function closed(node, definition) {
     return Object.keys(node).every(key => definition.nodeKeys.includes(key))
         && definition.requiredNodeKeys.every(key => Object.prototype.hasOwnProperty.call(node, key));
 }
+function attributeErrorPath(node, path) {
+    return object(node.attrs) && Object.prototype.hasOwnProperty.call(node.attrs, "surfaceStyle")
+        ? path + ".attrs.surfaceStyle"
+        : path;
+}
 /** Cursor frames keep memory proportional to depth, including very wide old documents. */
 function* semanticNodes(body) {
     const stack = [{
@@ -179,7 +184,7 @@ export function validateColumnsBody(body, options = {}) {
                 return refuse("columns.shape", path);
             const attrs = readAttributes(node);
             if (!attrs)
-                return refuse("columns.attributes", path);
+                return refuse("columns.attributes", attributeErrorPath(node, path));
             if (node.content.length !== attrs.count || node.content.some(child => !object(child) || child.type !== regionType)) {
                 return refuse("columns.regions", path);
             }
@@ -188,7 +193,7 @@ export function validateColumnsBody(body, options = {}) {
             if (parentType !== rowType)
                 return refuse("columns.region_placement", path);
             if (!closed(node, registry.column) || !Array.isArray(node.content))
-                return refuse("columns.region_shape", path);
+                return refuse("columns.region_shape", attributeErrorPath(node, path));
             if (node.content.length < registry.column.minimumChildren || node.content.length > COLUMNS_LIMITS.blocksPerRegion) {
                 return refuse("columns.region_blocks", path);
             }

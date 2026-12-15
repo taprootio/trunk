@@ -186,6 +186,7 @@ export async function deliveryCheck(invocation) {
     }
     onProgress(`Checking ${resolved.baseUrl} (${selectDeliveryRoutes(routes).sampled.length} route(s), assets, runtime).`);
     const report = await checkDelivery({
+      apiBaseUrl: session.apiBaseUrl,
       fetch: client.fetch,
       timeoutSignal: client.timeoutSignal,
       baseUrl: resolved.baseUrl,
@@ -213,10 +214,10 @@ export async function deliveryCheck(invocation) {
     else if (browser.status === "checked" && !browser.ok) onProgress("Browser dimension: a load did not match the declared runtime or left the site origin; see browser.fresh and browser.returning.");
     if (browser.status === "checked" && browser.returningCache?.status !== "checked") onProgress("Browser dimension: cache reuse on the returning load could not be observed; it is unchecked.");
 
-    const verdict = report.verdict === "delivered" && browser.status === "checked" && !browser.ok ? "degraded" : report.verdict;
+    const verdict = report.verdict === "ok" && browser.status === "checked" && !browser.ok ? "degraded" : report.verdict;
     if (unchecked.total > 0) onProgress("The verdict covers the sampled routes and the checks made from them; a page left out of the sample for its manifest status can still be fetched as a link and affect it.");
     onProgress(
-      verdict === "delivered"
+      verdict === "ok"
         ? "Delivery verified over HTTP" + (browser.status === "checked" ? " and in a browser." : "; browser behaviour unchecked.")
         : `Delivery ${verdict}: ${report.failures.length} HTTP finding(s)` + (browser.status === "checked" && !browser.ok ? " and a browser mismatch." : "."),
     );

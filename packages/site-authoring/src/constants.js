@@ -24,6 +24,7 @@ export const PRODUCTION_API_ORIGIN = new URL(DEFAULT_API_BASE_URL).origin;
 // the third component of a hostname is the kind of mistake that silently
 // authors against the wrong place.
 export const LOCAL_API_BASE_URL = "https://app.taproot.test/api";
+export const LOCAL_STATIC_ORIGIN = "https://static.taproot.test";
 export const ENVIRONMENT_PRODUCTION = "production";
 export const ENVIRONMENT_LOCAL = "local";
 
@@ -91,6 +92,7 @@ export const VERB_PAGES_META_SET = "pages meta set";
 export const VERB_PAGES_DELETE = "pages delete";
 export const VERB_AUTHORS_LIST = "authors list";
 export const VERB_AUTHORS_ADD = "authors add";
+export const VERB_AUTHORS_DELETE = "authors delete";
 export const VERB_AUTHORS_SET = "authors set";
 export const VERB_NAV_PUSH = "nav push";
 export const VERB_REDIRECTS_CHECK = "redirects check";
@@ -115,6 +117,13 @@ export const VERB_PREVIEW_PAGE = "preview page";
 export const VERB_PREVIEW_REVOKE = "preview revoke";
 export const VERB_STATUS = "status";
 export const VERB_DELIVERY_CHECK = "delivery check";
+export const VERB_LEGAL_MAP = "legal map";
+export const LEGAL_MAP_DEPLOYMENT = "A legal document manager must deploy the assignment in the Taproot app. "
+  + "In Deployments, open Stage changes, select Site preferences, then choose Stage. Review the staged release and choose Deploy to production. "
+  + "Wait for production to confirm the release before you retry CLI staging. "
+  + "To discard a new assignment, run 'taproot-site legal map <purpose> clear'. "
+  + "If the purpose was already published, restore its published page instead.";
+export const VERB_DEPLOYMENTS_SHOW = "deployments show";
 export const VERB_STAGING_REVIEW = "staging review";
 export const VERB_HEALTH = "health";
 export const VERB_SITES = "sites";
@@ -200,6 +209,9 @@ export function legalApprovalStep(pageCount = 1) {
 export function legalPageChangeSequence(pagePath) {
   return `${CLI_BINARY_NAME} --legal-drafts pages push ${pagePath}, then ${legalApprovalStep()}`;
 }
+
+export const VERB_LEGAL_FACTS = "legal facts";
+export const VERB_LEGAL_NEW = "legal new";
 
 export const VERB_PLAN = "plan";
 export const VERB_APPLY = "apply";

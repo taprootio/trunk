@@ -409,6 +409,12 @@ export const TABLE_REFERENCE = tableReference();
 export const INLINE_FACTS_REFERENCE = inlineFactsReference();
 const BACKGROUND_REFERENCE = backgroundReference();
 
+export const SURFACE_STYLE_ATTRIBUTE = Object.freeze({
+  name: "surfaceStyle", label: "Surface style", type: "string", default: null, optional: true,
+  maxScalars: 40, availableIn: ".pm.json",
+  help: "Only in .pm.json. Set attrs.surfaceStyle to a preset name or none. Omit it to inherit. Markdown inherits automatically. See help settings.",
+});
+
 export const SECTIONS_REFERENCE = Object.freeze({
   summary: "The :::section container for free-form pages: its fields, photo backgrounds, decorations, and where each block may sit.",
   node: Object.freeze({
@@ -417,8 +423,13 @@ export const SECTIONS_REFERENCE = Object.freeze({
     help: FREE_FORM_SECTION_REGISTRY.section.help,
     minimumChildren: FREE_FORM_SECTION_REGISTRY.section.minimumChildren,
     additionalProperties: false,
-    attrs: Object.freeze(sectionAttributeReference()),
+    attrs: Object.freeze([...sectionAttributeReference(), SURFACE_STYLE_ATTRIBUTE]),
     content: "ordinary flow blocks or columns layouts; sections may not nest",
+  }),
+  pmJsonExample: Object.freeze({
+    type: FREE_FORM_SECTION_REGISTRY.section.nodeType,
+    attrs: Object.freeze({ surfaceStyle: "paper" }),
+    content: Object.freeze([{ type: "paragraph", content: [{ type: "text", text: "Welcome." }] }]),
   }),
   markdownSyntax: ":::section {JSON object}\nordinary structured Markdown\n:::",
   example:

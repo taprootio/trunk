@@ -113,6 +113,21 @@ test("forms validate accepts a well-formed form file and reports it", async (t) 
   });
 });
 
+test("forms validate rejects any explicit required value on a consent checkbox", async (t) => {
+  for (const required of [true, false]) {
+    await t.test(String(required), async (context) => {
+      const form = structuredClone(CONTACT_FORM);
+      form.definition.fields.find((field) => field.type === "consent").required = required;
+      const site = await workspace(context, { [formFileName("contact")]: form });
+      const { exit, result, stderr } = await run(site, ["forms", "validate"]);
+      assert.equal(exit, 1);
+      assert.equal(result.error.code, "forms.file_invalid");
+      assert.match(result.error.message, /fields\[3\]\.required: unknown_constraint.*consent fields are always required/u);
+      assert.ok(stderr.includes(result.error.message));
+    });
+  }
+});
+
 test("forms validate still refuses a legacy newsletter definition offline", async (t) => {
   const site = await workspace(t, { [formFileName("contact")]: LEGACY_NEWSLETTER_FORM });
   const { exit, result } = await run(site, ["forms", "validate"]);
@@ -1429,11 +1444,18 @@ function otherResourceId() {
 test("the form component accepts compact layout and signup copy and refuses retired properties", () => {
   const reference = getComponentReference("form");
   assert.deepEqual(reference.properties.map((property) => property.name), [
-    "formKey", "layout", "heading", "introduction", "context", "finePrint",
+    "formKey", "layout", "width", "compact", "heading", "introduction", "context", "finePrint",
   ]);
   assert.equal(reference.additionalProperties, false);
   assert.deepEqual(validateComponentBlock("form", JSON.stringify({ formKey: "contact" }), "/body"), []);
   assert.deepEqual(validateComponentBlock("form", JSON.stringify({ formKey: "contact", layout: "compact" }), "/body"), []);
+  assert.deepEqual(validateComponentBlock("form", JSON.stringify({
+    formKey: "contact", compact: { edgeToEdge: true, borderWidth: 0 },
+  }), "/body"), []);
+  for (const borderWidth of [-1, 2.5, 21, "6"]) {
+    const errors = validateComponentBlock("form", JSON.stringify({ formKey: "contact", compact: { borderWidth } }), "/body");
+    assert.ok(errors[0].path.endsWith("/compact/borderWidth"));
+  }
   for (const layout of ["ordinary", true]) {
     assert.equal(validateComponentBlock("form", JSON.stringify({ formKey: "contact", layout }), "/body").length, 1);
   }

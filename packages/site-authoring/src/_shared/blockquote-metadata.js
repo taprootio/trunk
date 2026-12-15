@@ -1,7 +1,13 @@
 // Generated from shared/blockquote-metadata.ts by scripts/sync-field-validation.mjs. Do not edit.
+import { isSurfaceChoice } from "./surface-styles.js";
 import { sanitizeUrl } from "./component-urls.js";
 import registry from "./free-form-section-registry.json" with { type: "json" };
 export const BLOCKQUOTE_METADATA_FIELDS = registry.blockquote.attrs;
+function surfaceIssues(value) {
+    if (value == null || isSurfaceChoice(value))
+        return [];
+    return [{ field: "surfaceStyle", code: "blockquote.value", message: "Choose a named surface style, none or omit surfaceStyle to inherit." }];
+}
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]/u;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Citation URLs are addresses, never markup, executable schemes or fetch requests. */
@@ -27,8 +33,9 @@ export function validateBlockquoteMetadata(attrs) {
     if (!object(attrs)) {
         return [{ field: "attrs", code: "blockquote.attrs", message: "Blockquote settings must be an object." }];
     }
-    const issues = [];
-    for (const [field, value] of Object.entries(attrs)) {
+    const { surfaceStyle, ...metadata } = attrs;
+    const issues = surfaceIssues(surfaceStyle);
+    for (const [field, value] of Object.entries(metadata)) {
         if (!Object.prototype.hasOwnProperty.call(BLOCKQUOTE_METADATA_FIELDS, field)) {
             issues.push({
                 field,
@@ -63,7 +70,7 @@ export function readBlockquoteMetadata(attrs) {
         return null;
     if (!object(attrs))
         return {};
-    return Object.fromEntries(Object.entries(attrs).filter(([, value]) => value != null));
+    return Object.fromEntries(Object.entries(attrs).filter(([field, value]) => field !== "surfaceStyle" && value != null));
 }
 /** Real caption text is shared by published HTML, clipboard HTML and editing chrome. */
 export function blockquoteCaptionParts(attrs) {

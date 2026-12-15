@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
 
 import { ARTICLE_APPEARANCE_CONTRACT } from "./_shared/article-appearance.js";
+import {
+  ARTWORK_LIBRARY_MAX_BYTES, ARTWORK_LIBRARY_MAX_ENTRIES, ARTWORK_LIBRARY_MAX_ENTRIES_PER_SCHEME, ARTWORK_NAME,
+} from "./_shared/artwork.js";
+import {
+  SURFACE_BLENDS, SURFACE_BORDERS, SURFACE_COMPONENTS, SURFACE_MAP_LIMIT, SURFACE_POSITIONS, SURFACE_SHADOWS,
+  SURFACE_SIDES, SURFACE_STYLES_MAX_BYTES, SURFACE_TYPES,
+} from "./_shared/surface-styles.js";
+import { CLI_BINARY_NAME, LIMITS } from "./constants.js";
+import { FORM_KEY_MAXIMUM_LENGTH, FORM_KEY_PATTERN } from "./forms-contract.js";
 import { APPEARANCE_SCALAR_FIELDS } from "./appearance-contract.js";
 import { BLOCK_SPACINGS, HEADING_SPACING_FIELDS } from "./_shared/block-flow.js";
 import { CONTENT_INSET_OPTIONS, CONTENT_WELL_MAX_REM, contentInsetPixels } from "./_shared/content-inset.js";
@@ -325,7 +334,7 @@ const TAPROOT_STYLES_ENTRIES = {
   ),
   artworkLibrary: entry(
     "Artwork library (CLI)",
-    "Up to 16 named images (SVG geometry, PNG or WebP) that the corner, divider and verdict artwork draw. Empty removes it. See help artwork.",
+    `Up to ${ARTWORK_LIBRARY_MAX_ENTRIES_PER_SCHEME} images per scheme, ${ARTWORK_LIBRARY_MAX_ENTRIES} total. SVG, PNG or WebP. Tiles require PNG or WebP. Empty clears. See help artwork.`,
     "Nowhere on its own: each slot that uses an entry draws it. Applies after deployment.",
   ),
   placeVerdictArtwork: entry(
@@ -333,6 +342,11 @@ const TAPROOT_STYLES_ENTRIES = {
     "{ items: [use, use?], size } sets a default height. Each item can override it with its own size. Both take 1–6rem. "
     + "Empty hides it. See help artwork.",
     "Mirrored on both sides of the place verdict after deployment.",
+  ),
+  surfaceStyles: entry(
+    `${BRAND_STYLE} > Surfaces`,
+    "Standard sites. An object replaces the whole setting. Omit to keep, {} to clear. See help settings surfaces.",
+    "Design manages presets. Page editors set .pm.json attrs.surfaceStyle over reusable keys and site defaults field by field. Use none to opt out.",
   ),
   footerArtwork: entry(
     "Footer artwork (CLI)",
@@ -571,11 +585,21 @@ const PREFERENCES_ENTRIES = {
     "Embedded forms. Independent of background and shadow; applies after deployment.",
     false,
   ),
+  formBoxBorderColor: entry(
+    "Form panel border color",
+    RECIPE_TAG_BAR_COLOR_USAGE + " Omit it or use an empty string to inherit the surrounding theme's border color.",
+    "The outline around an embedded form panel. Input outlines use the theme's input colors.",
+  ),
   formBoxShadow: entry(
     `${FEATURES} > Form appearance > Shadow`,
     "Whether embedded forms have a shadow by default. A form's presentation.shadow overrides this choice.",
     "Embedded forms. Independent of background and border; applies after deployment.",
     true,
+  ),
+  formBoxWidth: entry(
+    "Settings > Features > Form appearance > Width",
+    'Use "reading" or a string like "47.25" (20–72 rem by 0.25). Omit to keep the saved value. "content" fills the well and does not restore the 60ch cap.',
+    "Applies on deploy. If the live width is unset, Settings > Restore published settings above the tabs restores the cap and replaces all draft settings.",
   ),
   tiptapImageMaxHeightVh: entry(
     `${FEATURES} > Image height`,
@@ -772,14 +796,8 @@ const SCALARS_BY_KEY = new Map(
 const THEME_SCHEMES = new Map([["lightTheme", "light"], ["darkTheme", "dark"]]);
 let seededThemeArtifact;
 
-/** The description, app control and rendering note for one catalog field, for the references that list it. */
-export function describeSettingField(settingsType, name) {
-  const known = SETTING_FIELD_REFERENCE[settingsType]?.[name];
-  if (known === undefined) throw new TypeError(`No setting reference for ${settingsType} ${name}.`);
-  // The workspace holds the layers as an array, so the documented default is the empty one (TR01481).
-  if (name === "footerArtwork") return { ...known, default: [] };
-  const scalar = SCALARS_BY_KEY.get(`${settingsType}:${name}`);
-  if (scalar?.name === "contentInset") {
+function describeScalar(known, scalar) {
+  if (scalar.name === "contentInset") {
     const viewportWidths = [375, 1280];
     return {
       ...known,
@@ -792,7 +810,17 @@ export function describeSettingField(settingsType, name) {
       })),
     };
   }
-  if (scalar) return { ...known, default: scalar.default };
+  return { ...known, default: scalar.default ?? null };
+}
+
+/** The description, app control and rendering note for one catalog field, for the references that list it. */
+export function describeSettingField(settingsType, name) {
+  const known = SETTING_FIELD_REFERENCE[settingsType]?.[name];
+  if (known === undefined) throw new TypeError(`No setting reference for ${settingsType} ${name}.`);
+  // The workspace holds the layers as an array, so the documented default is the empty one (TR01481).
+  if (name === "footerArtwork") return { ...known, default: [] };
+  const scalar = SCALARS_BY_KEY.get(`${settingsType}:${name}`);
+  if (scalar) return describeScalar(known, scalar);
   const scheme = THEME_SCHEMES.get(name);
   if (scheme) {
     seededThemeArtifact ??= JSON.parse(readFileSync(new URL("../test/fixtures/default-site-theme.json", import.meta.url), "utf8"));
@@ -860,8 +888,119 @@ export const THEME_CONTROLS = Object.freeze([
   }),
 ]);
 
+function surfaceExample() {
+  return {
+    textures: { contours: {
+      light: { art: "map", opacity: 0.14, sizeRem: 20, blendMode: "multiply" },
+      dark: { art: "map", opacity: 0.1, sizeRem: 20, blendMode: "screen" },
+    } },
+    styles: { paper: {
+      texture: "contours", edgeToEdge: true,
+      bleed: { radius: 0, shadow: "none", border: { style: "dashed", width: 2, color: "theme", sides: ["top", "bottom"] } },
+    } },
+    defaults: { articleEnd: "paper" },
+    reusable: { newsletter: "paper" },
+  };
+}
+
+function reusableExample() {
+  return {
+    blocks: [
+      { key: "read-the-guide", name: "Read the guide", type: "cta", data: { heading: "Read the guide", buttonText: "Read it", buttonUrl: "/guide/" } },
+      { key: "newsletter", name: "Newsletter", type: "form", data: { formKey: "email-signup", layout: "compact", width: "reading" } },
+      { key: "signup-section", name: "Signup section", type: "section", data: {
+        type: "section",
+        attrs: { surface: "raised", surfaceStyle: "paper", borderBlockStartWidth: 6 },
+        content: [{ type: "componentBlock", attrs: {
+          componentType: "form",
+          componentData: JSON.stringify({ reusableKey: "newsletter", width: "47.25" }),
+        } }],
+      } },
+    ],
+  };
+}
+
+const closedObject = properties => ({ type: "object", additionalProperties: false, properties });
+const surfaceMap = (propertyNames, additionalProperties) =>
+  ({ type: "object", maxProperties: SURFACE_MAP_LIMIT, propertyNames, additionalProperties });
+
+function surfaceSchema() {
+  const choice = { type: "string", pattern: ARTWORK_NAME.source };
+  const name = { ...choice, not: { const: "none" } };
+  const tile = {
+    ...closedObject({
+      art: choice,
+      opacity: { type: "number", minimum: 0, maximum: 1, multipleOf: 0.0001, default: 0.1 },
+      sizeRem: { type: "number", minimum: 1, maximum: 128, multipleOf: 0.0001, default: 16 },
+      position: { enum: SURFACE_POSITIONS, default: "center" },
+      blendMode: { enum: SURFACE_BLENDS, default: "normal" },
+    }),
+    required: ["art"],
+  };
+  const edges = {
+    border: closedObject({
+      style: { enum: SURFACE_BORDERS, default: "solid" },
+      width: { type: "integer", minimum: 0, maximum: 20, default: 1 },
+      color: { type: "string", pattern: "^(theme|#[a-fA-F0-9]{6})$", default: "theme" },
+      sides: { type: "array", minItems: 1, uniqueItems: true, items: { enum: SURFACE_SIDES }, default: SURFACE_SIDES },
+    }),
+    radius: { type: "integer", minimum: 0, maximum: 128 },
+    shadow: { enum: SURFACE_SHADOWS },
+  };
+  const maps = {
+    textures: surfaceMap(name, { ...closedObject({ light: tile, dark: tile }), minProperties: 1 }),
+    styles: surfaceMap(name, closedObject({ ...edges, texture: choice, edgeToEdge: { type: "boolean" }, bleed: closedObject(edges) })),
+    defaults: surfaceMap({ enum: SURFACE_TYPES }, choice),
+    reusable: surfaceMap({ pattern: FORM_KEY_PATTERN.source, maxLength: FORM_KEY_MAXIMUM_LENGTH }, choice),
+  };
+  return {
+    ...closedObject(maps),
+    anyOf: [{ maxProperties: 0 }, ...Object.keys(maps).map(key => ({
+      required: [key], properties: { [key]: { minProperties: 1 } },
+    }))],
+  };
+}
+
+function getSurfaceSettingsReference() {
+  return {
+    title: "Surface styles for Standard sites",
+    referenceKind: "settings",
+    subject: "surfaces",
+    file: "settings/taproot-styles.json",
+    path: "settings.surfaceStyles",
+    schema: surfaceSchema(),
+    rules: [
+      "Edit settings.surfaceStyles in the pulled file with Design access. Supply an object to replace the whole setting. Omit it to keep saved styles. Use {} to clear. A set of empty maps alone is refused. Pull omits an unset value.",
+      `Each optional map allows ${SURFACE_MAP_LIMIT} entries. Canonical UTF-8 must fit in ${SURFACE_STYLES_MAX_BYTES / 1024} KiB. Texture and style names start with a lowercase letter and allow up to 40 lowercase letters, digits or hyphens in all. The name none is reserved.`,
+      "A texture needs light or dark or both. Each tile needs art naming a PNG or WebP image in settings.artworkLibrary. The tile repeats both ways at sizeRem width with proportional height. Use up to four decimal places for sizeRem and opacity. An omitted scheme stays clear.",
+      `The library shares ${ARTWORK_LIBRARY_MAX_ENTRIES_PER_SCHEME} names per scheme with decorative art, ${ARTWORK_LIBRARY_MAX_ENTRIES} total and ${ARTWORK_LIBRARY_MAX_BYTES / 1024} KiB. See help artwork. Each tile counts in its scheme. Use the same art name in both to share an image.`,
+      "A style can set texture to a texture name or none to remove just the tile. All edge fields are optional. Radius and border width use whole CSS pixels. A selected border defaults to solid, 1, theme and all sides after merging. Zero width or style none hides it. Choose theme or one #rrggbb for both schemes. Tokens and separate scheme colors are unsupported.",
+      `Defaults and reusable entries name a style or none. Defaults keys are ${SURFACE_TYPES.join(", ")}. Section covers authored plain sections. Card covers post and collection listings and all items in latest-posts, card-grid, product-grid and feature-grid. Callout covers blockquotes and place verdicts. Generated surfaces without a placement use defaults.`,
+      `Use the reusable block key, up to ${FORM_KEY_MAXIMUM_LENGTH} lowercase letters and digits separated by single hyphens. Assign forms and CTAs in surfaceStyles.reusable. Their definitions cannot carry surfaceStyle. A reusable section can set data.attrs.surfaceStyle.`,
+      `In a .pm.json body set attrs.surfaceStyle on section, blockquote or componentBlock (${SURFACE_COMPONENTS.join(", ")}). Keep it beside componentData. A single choice applies to every card in a block. Remove the attribute to inherit.`,
+      "Markdown inherits. For a saved Markdown page, keep the original and run pull in a clean workspace bound to the same site. Reapply local edits to the .pm.json copy there, add the choice, validate and run pages push <path> --dry-run before pushing. Keep one source per path. A pages.pull_conflict leaves your local edits intact.",
+      "Start with the type default. For sections layer section, then raised or elevated, then articleEnd on an automatic band. An unbanded form or CTA keeps its own type. Apply the reusable key next, then the reusable section definition, then the page placement. Children resolve separately.",
+      "Styles merge field by field, including border and bleed.border. A sides array replaces all sides. Missing fields inherit. There is no complete preset switch. Select none to clear inherited presets at that layer and restore the original appearance. A missing external style leaves lower layers in effect.",
+      "At 768 CSS pixels and below, explicit compact.edgeToEdge overrides the style. Merge normal border fields first, then compact.borderWidth, then explicit bleed.border fields. A bleed color alone keeps the compact width. A bleed width wins. Omitted bleed radius and shadow inherit.",
+      "Bleed applies only when a panel reaches both viewport edges. Cards, columns and panels inset in a section keep normal edges. In each scheme the outermost resolved tile with positive opacity hides nested tiles, fills and edges. Cards keep border, radius and shadow. Padding stays. Text gets a contrast halo and filled controls keep their own background.",
+      "Use validate and pages push <path> --dry-run to check available workspace styles. Use plan and theme push --dry-run to compare proposed settings with saved values where available. These warnings are advisory. Review affected files before removing a preset.",
+      "Check progress and surfaceStyleWarnings in JSON. A large result can shorten or omit the list. surface.style_unknown means a placement names an unavailable style. surface.reusable_unknown means an unmatched key that may match later. surface.coverage_limited means the available data was incomplete.",
+      "Missing or unreadable pages or settings limit coverage. Page edits still work with Content access. Pull a complete workspace with Design access to check again. Fix invalid internal names, missing art or SVG tiles before saving. Retarget dependent textures in the same theme push. The server checks the save.",
+      `Run theme push --dry-run, then theme push to save a draft. Use preview page with up to ${LIMITS.previewPages} paths per command. Open each link once within two minutes. Run preview page again for a new link. See help preview. Include theme changes when staging.`,
+    ],
+    exampleSetup: "Add a PNG or WebP named map to settings.artworkLibrary. Replace email-signup with an eligible newsletter form key. Merge the example blocks into your list, since a present file replaces all definitions. The placement turns off paper for the section and keeps the form's own assignment.",
+    example: surfaceExample(),
+    reusableFile: REUSABLE_BLOCKS_FILE,
+    reusableExample: reusableExample(),
+    placement: { type: "componentBlock", attrs: {
+      componentType: "section", componentData: JSON.stringify({ reusableKey: "signup-section" }), surfaceStyle: "none",
+    } },
+  };
+}
+
 /** The reference `help settings` prints: every catalog field with its meaning, app control and write path. */
-export function getSettingsReference() {
+export function getSettingsReference(subject) {
+  if (subject === "surfaces") return getSurfaceSettingsReference();
   return {
     title: "Site settings: what each field is, which app control it is, and where it renders",
     referenceKind: "settings",
@@ -871,6 +1010,7 @@ export function getSettingsReference() {
       fields: group.fields.map((field) => ({
         path: `settings.${field.name}`,
         wireType: field.wireType,
+        ...(field.name === "surfaceStyles" ? { workspaceType: "object" } : {}),
         ...describeSettingField(group.settingsType, field.name),
         write: writeVerb(group, field),
       })),
@@ -883,20 +1023,23 @@ export function getSettingsReference() {
     pageBackgroundVersusCanvas: PAGE_BACKGROUND_VERSUS_CANVAS,
     pageDecorationContract: PAGE_DECORATION_CONTRACT,
     listingCardContract: LISTING_CARD_CONTRACT,
+    surfaceStyles: {
+      schemaCommand: `${CLI_BINARY_NAME} help settings surfaces --json`,
+      example: surfaceExample(),
+      tiles: "Add a PNG or WebP named map in artworkLibrary. Run help settings surfaces for the schema, reusable section and .pm.json examples, Markdown conversion and warnings.",
+      edges: "At 768px and below compact.edgeToEdge overrides the style. Bleed border fields override compact.borderWidth only on panels that reach both viewport edges.",
+    },
     reusableBlocks: {
       file: REUSABLE_BLOCKS_FILE,
       surface: "standard",
       pull: "pull --settings-only",
       push: "theme push",
       limits: REUSABLE_BLOCK_LIMITS,
-      document: {
-        blocks: [
-          { key: "read-the-guide", name: "Read the guide", type: "cta", data: { heading: "Read the guide", buttonText: "Read it", buttonUrl: "/guide/" } },
-          { key: "newsletter", name: "Newsletter", type: "form", data: { formKey: "email-signup", layout: "compact" } },
-        ],
-      },
+      document: reusableExample(),
       cta: "Use the inline CTA fields from help component cta. Use pageResourceId in place of buttonUrl for an existing page by resource ID.",
-      form: "Use formKey from the Design form options. layout is optional; compact requires an eligible newsletter form.",
+      form: 'Use formKey from the Design form options. Optional layout "compact" requires an eligible newsletter form. Use width "reading", "content" or a custom string such as "47.25". A page or section child can override that width by adding width alongside reusableKey.',
+      section: "Use one free-form section node with ordinary content in data. It can reference reusable CTAs and forms. Place it at the top level of a page body as a componentBlock with componentType section and componentData containing only reusableKey. Edit the source in the CLI workspace.",
+      articleEnd: "Article end accepts any of the three kinds through the existing defaultCtaKey and ctaKey settings. A section supplies its own band. Taproot omits the automatic placement when its key, a shared child key, or a form it uses is already in the page.",
       presence: "An absent file preserves definitions. A present file replaces the entire list. An empty blocks array requests to clear the list, subject to removal checks.",
       evidence: "theme push --dry-run previews removals. After a complete pull, validate checks workspace placements. The real write also checks saved pages and retained releases. For current page references it reports ReusableBlockDefinitions.<key>.pages. A selected-release check needs the theme and page inventory for that release.",
     },
@@ -905,7 +1048,8 @@ export function getSettingsReference() {
 
 export function formatReferenceDefault(field) {
   if (field.noDefault) return "no default";
-  if (!Object.hasOwn(field, "default")) return "";
+  if (field.default === undefined) return "";
+  if ((field.path === "settings.formBoxWidth" || field.path === "settings.surfaceStyles") && field.default === null) return "default omitted (existing layout)";
   const scheme = THEME_SCHEMES.get(field.path?.slice("settings.".length));
   return scheme
     ? `default seeded ${scheme} theme (see --json for the complete value)`
@@ -928,11 +1072,47 @@ export function formatSettingSizes(field) {
   return `\n    Default theme at ${widths} (with a ${field.referenceRootPixels}px root): ${options}.`;
 }
 
+function surfaceFieldSummary(field) {
+  if (field.enum) return field.enum.join(" | ");
+  if (field.items) return "array of distinct sides, at least one of " + field.items.enum.join(", ");
+  if (field.minimum !== undefined) return `${field.type} ${field.minimum}–${field.maximum}`;
+  if (field.pattern) return "string " + field.pattern;
+  return field.type;
+}
+
+function surfaceFieldLines(schema, indent = "  ") {
+  return Object.entries(schema.properties).flatMap(([key, field]) => {
+    const required = schema.required?.includes(key) ? " (required)" : "";
+    const fallback = field.default === undefined ? "" : " (default " + JSON.stringify(field.default) + ")";
+    return [
+      `${indent}${key}${required}  ${surfaceFieldSummary(field)}${fallback}`,
+      ...(field.properties ? surfaceFieldLines(field, indent + "  ") : []),
+    ];
+  });
+}
+
+function formatSurfaceSettings(reference) {
+  const schema = Object.entries(reference.schema.properties).map(([name, map]) => {
+    const fields = map.additionalProperties;
+    return [name + "  " + (fields.properties ? "map of objects" : "map of style names or none"),
+      ...(fields.properties ? surfaceFieldLines(fields) : [])].join("\n");
+  });
+  return [
+    `${reference.title}\n${reference.file} · ${reference.path}`,
+    "Schema (optional unless marked required, unlisted fields refused)",
+    ...schema, ...reference.rules, reference.exampleSetup,
+    reference.path + "\n" + JSON.stringify(reference.example, null, 2),
+    reference.reusableFile + "\n" + JSON.stringify(reference.reusableExample, null, 2),
+    "Top-level .pm.json placement\n" + JSON.stringify(reference.placement, null, 2),
+  ].join("\n\n") + "\n";
+}
+
 export function formatSettingsReference(reference) {
+  if (reference.subject === "surfaces") return formatSurfaceSettings(reference);
   const groups = reference.groups.map((group) =>
     `${group.file}\n${
       group.fields.map((field) =>
-        `  ${field.path}  (${field.wireType}; ${field.write}; ${formatReferenceDefault(field)})\n`
+        `  ${field.path}  (${field.workspaceType ?? field.wireType}; ${field.write}; ${formatReferenceDefault(field)})\n`
         + `    app: ${field.appLabel}\n    ${field.description}\n    renders: ${field.renders}`
         + (field.defaultRendering === undefined ? "" : `\n    ${formatDefaultRendering(field)}`)
         + formatSettingSizes(field)
@@ -946,5 +1126,5 @@ export function formatSettingsReference(reference) {
   ).join("\n");
   const contrast = reference.pageBackgroundVersusCanvas;
   const blocks = reference.reusableBlocks;
-  return `${reference.title}\nUsage: ${reference.usage}\n\n${blocks.file} (Standard sites)\n  Pull with '${blocks.pull}' and send changes with '${blocks.push}'.\n  ${blocks.cta}\n  ${blocks.form}\n  ${blocks.presence}\n  ${blocks.evidence}\n\nPage background image versus canvas image:\n  - ${contrast.pageBackground}\n  - ${contrast.canvas}\n  - ${contrast.shared}\n\nPage sheet and artwork: ${reference.pageDecorationContract}\n\nListing cards: ${reference.listingCardContract}\n\nApp controls stored inside the theme (help theme describes each field):\n${controls}\n\n${groups}\n`;
+  return `${reference.title}\nUsage: ${reference.usage}\n\n${blocks.file} (Standard sites)\n  Pull with '${blocks.pull}' and send changes with '${blocks.push}'.\n  ${blocks.cta}\n  ${blocks.form}\n  ${blocks.section}\n  ${blocks.articleEnd}\n  ${blocks.presence}\n  ${blocks.evidence}\n\nsettings.surfaceStyles in settings/taproot-styles.json\n  ${reference.surfaceStyles.tiles}\n  ${reference.surfaceStyles.edges}\n  ${JSON.stringify(reference.surfaceStyles.example)}\n\nPage background image versus canvas image:\n  - ${contrast.pageBackground}\n  - ${contrast.canvas}\n  - ${contrast.shared}\n\nPage sheet and artwork: ${reference.pageDecorationContract}\n\nListing cards: ${reference.listingCardContract}\n\nApp controls stored inside the theme (help theme describes each field):\n${controls}\n\n${groups}\n`;
 }

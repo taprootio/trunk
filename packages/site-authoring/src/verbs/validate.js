@@ -46,6 +46,7 @@ import { FORMS_DIRECTORY } from "../forms-contract.js";
 import { authorWarnings, descriptionWarnings } from "../page-metadata.js";
 import { appendReusablePlacementReport, REUSABLE_CATALOG_UNAVAILABLE } from "../reusable-placements.js";
 import { appendReusableBlockReport } from "../reusable-blocks.js";
+import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-reference-warnings.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedFileCodes, refuseProblems } from "../problems.js";
 import { isRedirectMapRevision, REDIRECT_KIND_GONE, REDIRECTS_FILE_NAME } from "../redirects-contract.js";
 import { boundedList, openSession, storedPlatformLegalSite, successResult } from "../session.js";
@@ -755,6 +756,9 @@ async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, i
 }
 
 async function completeValidationWarnings(checked, resources, options, onProgress, problems) {
+  checked.surfaceWarnings = plannedSurfaceWarnings({
+    pages: checked.pages, presentation: checked.presentation, manifest: resources.manifest, onProgress,
+  });
   if (options.reportChrome && resources.valid) {
     const appearance = checked.presentation;
     const { warnings, skippedNavigationLinks } = await completeChromeReport({
@@ -831,7 +835,7 @@ export function pageContextUsage(checked, problems) {
 }
 
 async function finishValidationResult(result, checked, onProgress, { loadLogoEngines }) {
-  const withUsage = appendReusableBlockReport(
+  const withBlocks = appendReusableBlockReport(
     appendReusablePlacementReport(
       addUsageFields(result, { usedIn: usedInOf(checked.statusWarningPaints), skipped: checked.contextUsage?.skipped }),
       checked.reusablePlacements?.report,
@@ -840,6 +844,7 @@ async function finishValidationResult(result, checked, onProgress, { loadLogoEng
     checked.reusableBlocks,
     onProgress,
   );
+  const withUsage = appendSurfaceWarnings(withBlocks, checked.surfaceWarnings);
   const warnings = await ctaArtworkWarnings(
     checked.reusablePlacements?.checkedPages ?? checked.pages?.planned, checked.presentation?.style, onProgress, loadLogoEngines,
   );

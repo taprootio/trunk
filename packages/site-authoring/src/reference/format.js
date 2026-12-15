@@ -4,7 +4,7 @@ import { formatFontCatalog } from "../font-catalog.js";
 import { formatPresentationReference } from "./presentation/format.js";
 import { formatFixedValues } from "../styling-fixed-values.js";
 import { formatTokenPaints } from "../token-reach.js";
-import { formatTypedPageReference } from "../typed-page-reference.js";
+import { formatNewPageManifest, formatTypedPageReference } from "../typed-page-reference.js";
 import { REUSABLE_BLOCK_CATALOG_COMMAND, REUSABLE_BLOCK_RELEASE_GUIDANCE } from "./components.js";
 
 function formatTokenReference({ tokens, paintCatalog, pinning }) {
@@ -86,6 +86,10 @@ function nestedSchemaLines(schema, path, indent = "    ") {
     lines.push(...nestedSchemaLines(property.schema, propertyPath, `${indent}  `));
   }
   return lines;
+}
+
+function formatSurfaceChoice(component) {
+  return component.surfaceStyle ? "\n\n" + component.surfaceStyle : "";
 }
 
 function formatComponentProperty(property) {
@@ -177,7 +181,7 @@ function formatDesignRecipe(recipe) {
 function formatSectionsReference(sections) {
   return `Top-level section container:\n${sections.example}\n\nSection attributes:\n${
         sections.node.attrs.map(formatSectionAttr).join("\n")
-      }\n\nSection photo background (closed object):\n${
+      }\n\nDirect ProseMirror section:\n${JSON.stringify(sections.pmJsonExample, null, 2)}\n\nSection photo background (closed object):\n${
         sections.background.fields.map((field) => formatRegistryField(field)).join("\n")
       }\n  delivery URLs         ${sections.background.deliveryUrlPolicy}\n  compact behavior      ${sections.background.compactBehavior}\n\nScrim opacity mapping:\n${
         Object.entries(sections.background.scrimOpacityByValue).map(([name, opacity]) =>
@@ -245,14 +249,14 @@ export function formatReferenceResult(result) {
             + [badges.renders, badges.visibility, badges.preview, badges.destinations, badges.recipeMetadata, badges.focusRing].filter(Boolean).join(" ")
             + "\n  Theme properties: " + badges.componentProperties.join(", ")
           : "";
-        const reusable = page.reusableBlocks === undefined ? "" : `\n\nReusable CTA and Form blocks:\nRun '${REUSABLE_BLOCK_CATALOG_COMMAND}' to read the site's draft keys. Use reusableKey as the only field.\n${REUSABLE_BLOCK_RELEASE_GUIDANCE}\n\n${page.reusableBlocks.map(({ markdown }) => markdown).join("\n\n")}`;
+        const reusable = page.reusableBlocks === undefined ? "" : `\n\nReusable CTA and Form blocks:\nRun '${REUSABLE_BLOCK_CATALOG_COMMAND}' to read the site's draft keys. Use reusableKey for the reference. A Form can also override width.\n${REUSABLE_BLOCK_RELEASE_GUIDANCE}\n\n${page.reusableBlocks.map(({ markdown }) => markdown).join("\n\n")}`;
         return `${formatTypedPageReference(page).trimEnd()}${badgeText}${reusable}${styling}`;
       }
       const markdownFormat = page.workspace.formats.find((format) => format.extension === ".md");
       const sourceRule = page.workspace.sourceRule;
       return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace:\n${
         page.workspace.formats.map((format) => `  ${format.extension.padEnd(9)} ${format.purpose}`).join("\n")
-      }\n\nOne source per page:\n  rule                  ${sourceRule.rule}\n  manifest fields       ${
+      }\n${formatNewPageManifest(page.workspace.newPageManifest)}\nOne source per page:\n  rule                  ${sourceRule.rule}\n  manifest fields       ${
         sourceRule.manifestFields.join(", ")
       }\n  pull                  ${sourceRule.pull}\n  internal state        ${sourceRule.internalState}\n  format change         ${sourceRule.formatChange} (${sourceRule.formatChangeError})\n  renamed source        ${sourceRule.renamedSource} (${sourceRule.renamedSourceError})\n  conflicts             ${sourceRule.conflict} (${sourceRule.conflictError})\n  conflict detail       ${sourceRule.conflictDetail}\n  push conflicts        ${sourceRule.pushConflict} (${sourceRule.pushConflictError})\n  revision              ${sourceRule.revisionSource}\n  recovery              ${sourceRule.conflictRecovery}\n  push selection        ${sourceRule.pushSelection}\n  authors               ${sourceRule.authorship} (${sourceRule.authorshipErrors.join(", ")})\n\nSystem pages: ${page.workspace.systemPages}\n\nMarkdown front matter:\n${
         markdownFormat.metadata.map(formatMetadata).join("\n")
@@ -286,7 +290,7 @@ export function formatReferenceResult(result) {
     }
     case "component": {
       const component = result.component;
-      const reusable = component.reusablePlacement === undefined ? "" : `\n\nReusable placement:\nRun '${component.reusablePlacement.catalog}' for the site's draft keys. Use reusableKey as the only field.\n${component.reusablePlacement.release}\n\n${component.reusablePlacement.markdown}`;
+      const reusable = component.reusablePlacement === undefined ? "" : `\n\nReusable placement:\nRun '${component.reusablePlacement.catalog}' for the site's draft keys. ${component.reusablePlacement.fields}\n${component.reusablePlacement.release}\n\n${component.reusablePlacement.markdown}`;
       return `${component.displayName} (${component.type})\n${component.summary}\n\nProperties:\n${
         component.properties.map(formatComponentProperty).join("\n")
       }\n\nUnlisted properties are rejected at every object level.\ncomponentData maximum: ${component.componentDataMaxUtf8Bytes} UTF-8 bytes.\n\nAccessibility:\n${
@@ -297,7 +301,7 @@ export function formatReferenceResult(result) {
         component.authoringNotes === undefined
           ? ""
           : `\n\nAuthoring by link:\n${component.authoringNotes.map((note) => `  - ${note}`).join("\n")}\n${component.authoringMarkdownExample}`
-      }${reusable}\n\nRemember: componentData stores the JSON string. Use --json for the exact nested schema and a complete componentBlock example.\n`;
+      }${reusable}${formatSurfaceChoice(component)}\n\nRemember: componentData stores the JSON string. Use --json for the exact nested schema and a complete componentBlock example.\n`;
     }
     case "workflow": {
       const reference = result.reference;

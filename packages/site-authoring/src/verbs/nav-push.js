@@ -1,5 +1,6 @@
 import {
   getNavigation,
+  validateNavigation,
   listSitePages,
   NAV_ITEM_KIND_EXTERNAL_URL,
   NAV_ITEM_KIND_GROUP_HEADER,
@@ -31,7 +32,7 @@ import {
   requireNavigationBaseline,
 } from "../navigation-workspace.js";
 import { planStale } from "../problems.js";
-import { boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { ApiError } from "../transport.js";
 import {
   NAVIGATION_FILE_NAME,
@@ -49,6 +50,7 @@ import {
  */
 
 const MAXIMUM_REPORTED = 100;
+const DIFF_BYTES_PER_LIST = 12 * 1024;
 const MAXIMUM_TITLE_LENGTH = 200;
 const MAXIMUM_URL_LENGTH = CONTACT_OR_WEB_URL_MAX_LENGTH;
 // The item keys in the order the workspace file spells them; validation and projection share this list.
@@ -259,13 +261,20 @@ export function projectNavigationForWorkspace(items) {
   });
 }
 
-function collectIds(items, into = new Set()) {
+function collectTitles(items, into = new Map()) {
   for (const item of items) {
     if (item === null || typeof item !== "object") continue;
-    if (typeof item.id === "string") into.add(item.id);
-    if (Array.isArray(item.children)) collectIds(item.children, into);
+    if (typeof item.id === "string") into.set(item.id, item.title ?? "");
+    if (Array.isArray(item.children)) collectTitles(item.children, into);
   }
   return into;
+}
+
+function navigationDifference(titles, otherTitles) {
+  const changedIds = [...titles.keys()].filter((id) => !otherTitles.has(id)).sort();
+  const changed = changedIds.slice(0, MAXIMUM_REPORTED).map((id) => ({ id, title: titles.get(id) }));
+  const { items } = boundedByBytes(changed, DIFF_BYTES_PER_LIST);
+  return { items, count: changedIds.length, truncated: items.length < changedIds.length };
 }
 
 function requireKnownPageTargets(pageReferences, knownResourceIds, knownPageIds) {
@@ -360,7 +369,8 @@ export async function navPush(invocation) {
   // One advisory line before this verb does any work, and only when the
   // exchange said the platform is paused. It changes nothing else: the write
   // still runs and its refusal still classifies as platform_paused (TR00692).
-  warnIfExternalWritesPaused(session, VERB_NAV_PUSH);
+  const dryRun = invocation.dryRun === true;
+  if (!dryRun) warnIfExternalWritesPaused(session, VERB_NAV_PUSH);
   if (!await workspaceFileExists(config.workspaceDir, NAVIGATION_FILE_NAME)) {
     throw new SiteAuthoringError(
       "nav.file_missing",
@@ -383,7 +393,8 @@ export async function navPush(invocation) {
     // is sent, and it is the only way to say what the replace removes. It happens *after* the target check so
     // the window between reading the tree and replacing it stays as small as possible; the site's own fence
     // closes what is left.
-    onProgress("Re-reading the live navigation tree immediately before replacing it.");
+    onProgress(dryRun ? "Reading the current draft navigation for comparison."
+      : "Re-reading the live navigation tree immediately before replacing it.");
     const live = await getNavigation(client, siteId);
     const liveItems = live.navItems;
     // Under apply, the tree replaced must be the one its plan read: a change
@@ -397,16 +408,36 @@ export async function navPush(invocation) {
     const alreadyApplied = live.revision !== expectedRevision
       && stableJson(projectNavigationForWorkspace(liveItems)) === stableJson(projectNavigationForWorkspace(navItems));
     if (live.revision !== expectedRevision && !alreadyApplied) throw navigationMovedRefusal();
-    const liveIds = collectIds(liveItems);
-    const pushedIds = collectIds(navItems);
-    const removed = [...liveIds].filter((id) => !pushedIds.has(id)).sort();
-    const added = [...pushedIds].filter((id) => !liveIds.has(id)).sort();
-    if (removed.length > 0) {
+    const liveTitles = collectTitles(liveItems);
+    const pushedTitles = collectTitles(navItems);
+    const removed = navigationDifference(liveTitles, pushedTitles);
+    const added = navigationDifference(pushedTitles, liveTitles);
+    if (removed.count > 0) {
       onProgress(
-        `This whole-tree replace removes ${removed.length} navigation item(s) that are live now: ${
-          removed.slice(0, 10).join(", ")
-        }${removed.length > 10 ? ", ..." : ""}.`,
+        `This whole-tree replace removes ${removed.count} navigation item(s) that are live now: ${
+          removed.items.slice(0, 10).map(({ id }) => id).join(", ")
+        }${removed.count > 10 ? ", ..." : ""}.`,
       );
+    }
+
+    const navigation = {
+      file: NAVIGATION_FILE_NAME,
+      items: validated.items,
+      rootItems: navItems.length,
+      added: added.items,
+      removed: removed.items,
+      addedTotal: added.count,
+      removedTotal: removed.count,
+      ...(added.truncated || removed.truncated ? { diffTruncated: true } : {}),
+      ...(alreadyApplied ? { alreadyApplied: true } : {}),
+    };
+    if (dryRun) {
+      const preview = await withNavigationRevisionRefusal(() =>
+        validateNavigation(client, siteId, navItems, live.revision));
+      onProgress(preview.changed
+        ? "Dry run: navigation would change. No writes were made."
+        : "Dry run: navigation already matches. No writes were made.");
+      return successResult(VERB_NAV_PUSH, siteId, { dryRun, navigation: { ...navigation, ...preview } });
     }
 
     let saved;
@@ -414,13 +445,7 @@ export async function navPush(invocation) {
       onProgress("The site already holds this navigation tree (an earlier push whose answer was lost); nothing is sent.");
       saved = { navItems: liveItems, revision: live.revision };
     } else {
-      try {
-        saved = await saveNavigation(client, siteId, navItems, expectedRevision);
-      } catch (error) {
-        // The tree moved between the read above and this write.
-        if (error instanceof ApiError && error.hasField("ExpectedRevision")) throw navigationMovedRefusal();
-        throw error;
-      }
+      saved = await withNavigationRevisionRefusal(() => saveNavigation(client, siteId, navItems, expectedRevision));
       onProgress(`Replaced the navigation tree with ${validated.items} items.`);
     }
     try {
@@ -444,20 +469,17 @@ export async function navPush(invocation) {
       throw error;
     }
 
-    const removedReport = boundedList(removed, MAXIMUM_REPORTED);
-    const addedReport = boundedList(added, MAXIMUM_REPORTED);
     return successResult(VERB_NAV_PUSH, siteId, {
-      navigation: {
-        file: NAVIGATION_FILE_NAME,
-        items: validated.items,
-        rootItems: navItems.length,
-        savedRootItems: saved.navItems.length,
-        added: addedReport.items,
-        removed: removedReport.items,
-        ...(addedReport.truncated || removedReport.truncated ? { diffTruncated: true } : {}),
-        revision: saved.revision,
-        ...(alreadyApplied ? { alreadyApplied: true } : {}),
-      },
+      navigation: { ...navigation, savedRootItems: saved.navItems.length, revision: saved.revision },
     });
   });
+}
+
+async function withNavigationRevisionRefusal(action) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof ApiError && error.hasField("ExpectedRevision")) throw navigationMovedRefusal();
+    throw error;
+  }
 }

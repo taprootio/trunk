@@ -870,6 +870,7 @@ test("offline failures retain the push validators' stable code and field", async
       },
       code: "theme.setting_invalid",
       field: "taproot-styles.defaultScheme",
+      guidance: /defaultScheme.*system.*light.*dark/u,
     },
     {
       // TR00728: a fixture (or a workspace) authored before the change can
@@ -961,7 +962,11 @@ test("offline failures retain the push validators' stable code and field", async
       // A refusal may also list every problem it found (TR01002); its code and
       // field stay the first problem's.
       const { problems: _problems, problemCount: _problemCount, ...error } = JSON.parse(result.stdout).error;
-      assert.deepEqual(error, { code: scenario.code, field });
+      if (scenario.guidance) {
+        assert.match(error.message, scenario.guidance);
+        assert.ok(result.stderr.includes(error.message));
+      }
+      assert.deepEqual(error, { code: scenario.code, field, ...(scenario.guidance ? { message: error.message } : {}) });
       assert.match(result.stderr, new RegExp(`^taproot-site failed \\[${scenario.code.replaceAll(".", "\\.")}\\]`, "u"));
       for (const text of scenario.humanIncludes ?? []) assert.ok(result.stderr.includes(text), `missing '${text}'`);
       for (const text of scenario.humanExcludes ?? []) assert.ok(!result.stderr.includes(text), `unexpected '${text}'`);

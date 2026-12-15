@@ -42,13 +42,13 @@ import { FOOTER_EXAMPLE, projectFooterSettingsForWorkspace } from "../src/footer
 import { HEADER_CONTROLS_EXAMPLE } from "../src/presentation-reference.js";
 import { computeFooterContentHash, computeFooterDraftHash } from "../src/footer-draft-hash.js";
 import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry } from "../src/footer-workspace.js";
-import { failureResult, writeGithubActionsOutput } from "../src/output.js";
+import { failureResult, serializeResult, writeGithubActionsOutput } from "../src/output.js";
 import { REDIRECT_LIMITS } from "../src/redirects-contract.js";
 import { SETTINGS_GROUPS } from "../src/settings-catalog.js";
 import structuredDataCorpus from "../src/_shared/structured-data-corpus.json" with { type: "json" };
 import { approve } from "../src/verbs/approve.js";
 import { deliveryCheck } from "../src/verbs/delivery-check.js";
-import { deploy } from "../src/verbs/deploy.js";
+import { deploy, fitStagingReport } from "../src/verbs/deploy.js";
 import { isLocalStackApi, localCertificateWarning } from "../src/local-certificate.js";
 import { parseServedStagingRelease, readServedStagingRelease } from "../src/staging-served.js";
 import { footerPush } from "../src/verbs/footer-push.js";
@@ -68,6 +68,7 @@ import { pull } from "../src/verbs/pull.js";
 import { pagesBlocksPull } from "../src/verbs/pages-blocks-pull.js";
 import { redirectsPull } from "../src/verbs/redirects-pull.js";
 import { redirectsPush } from "../src/verbs/redirects-push.js";
+import { deploymentsShow } from "../src/verbs/deployments-show.js";
 import { stagingReview } from "../src/verbs/staging-review.js";
 import { status } from "../src/verbs/status.js";
 import { themePush, validateThemeWorkspace } from "../src/verbs/theme-push.js";
@@ -255,6 +256,7 @@ function violation(field, description = "rejected") {
  * have caught those two; a contract the double applies by pathname catches the
  * next one too.
  */
+const PUBLISHING_PREFERENCES = /^\/api\/v1\/settings\/SETTING_TYPE_SITE_PUBLISHING_PREFERENCES$/u;
 const REQUIRED_QUERY = [
   { method: "GET", pattern: /\/navigation$/u, required: { environment: "SITE_ENVIRONMENT_DRAFT" } },
   {
@@ -307,6 +309,7 @@ function api(routes) {
   if (!routes.some((route) => route.method === "GET" && route.pattern === STRUCTURED_DATA)) {
     effectiveRoutes.push({ method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: "{}", effectivePlaceCategory: "Other" } });
   }
+  effectiveRoutes.push({ method: "GET", pattern: PUBLISHING_PREFERENCES, reply: { sitePublishingPreferences: {} } });
   // Likewise the presentation snapshot `pull` projects the four settings
   // groups from, with the revision it records as the baseline (TR00807): a
   // test about something else gets a stable baseline, and the snapshot is
@@ -392,6 +395,7 @@ function api(routes) {
       };
       for (const [name, expected] of Object.entries(contract.required ?? {})) {
         const actual = target.searchParams.get(name);
+        if (name === "environment" && actual === "SITE_ENVIRONMENT_PRODUCTION" && PUBLISHING_PREFERENCES.test(target.pathname)) continue;
         if (actual !== expected) return violate(name, `=${expected}`, actual);
       }
       for (const name of contract.present ?? []) {
@@ -539,11 +543,30 @@ const PAGE_BY_ID = /^\/api\/v1\/pages\/[^/]+$/u;
 const TAG_CAPABILITIES_PATH = /^\/api\/v1\/sites\/[^/]+\/authoring-capabilities$/u;
 const PUBLISH_DRAFTS = /^\/api\/v1\/pages\/publish_drafts$/u;
 const PAGES_COLLECTION = /^\/api\/v1\/pages$/u;
+const AUTHORING_V3_PAGES = /^\/api\/v1\/pages\/authoring-v3$/u;
+const AUTHORING_V3_PAGE_UPDATE = /^\/api\/v1\/pages\/[^/]+\/authoring-v3$/u;
+const AUTHORING_V3_EXPLICIT_PAGE_CREATE = /^\/api\/v1\/pages\/authoring-v3\/with-article-end-preference$/u;
+const AUTHORING_V3_EXPLICIT_PAGE_UPDATE = /^\/api\/v1\/pages\/[^/]+\/authoring-v3\/with-article-end-preference$/u;
+const AUTHORING_V3_PRESENTATION = /\/authoring-v3\/presentation$/u;
+const AUTHORING_V3_FOOTER = /\/authoring-v3\/footer-settings$/u;
+
+function authoringV3Capabilities(enabled) {
+  return {
+    authoredTagWritesEnabled: false,
+    authoredTagWritesPermitted: false,
+    articleEndOptOutWritesEnabled: true,
+    formPlacementPresentationWritesEnabled: true,
+    authoringV3WritesEnabled: enabled,
+  };
+}
+
 const ARTICLE_END_CREATE = /^\/api\/v1\/pages\/with-article-end-preference$/u;
 const ARTICLE_END_UPDATE = /^\/api\/v1\/pages\/[^/]+\/with-article-end-preference$/u;
 const NAVIGATION = /\/navigation$/u;
+const NAVIGATION_VALIDATION = /\/navigation:validate$/u;
 const REDIRECT_MAP = /\/redirects$/u;
 const AUTHORS = /\/authors$/u;
+const PRIVACY_FACTS = /\/privacy-facts$/u;
 const AUTHOR_BY_HANDLE = /\/authors\/[^/]+$/u;
 // A deterministic stand-in for the server's map hash. It is 64 lowercase hex
 // characters because that is what the CLI accepts as a revision; its value
@@ -644,16 +667,21 @@ const PERMISSION_CAPABILITIES = Object.freeze({
 const ROUTE_PERMISSIONS = Object.freeze([
   { method: "GET", pattern: PAGES_LIST, permission: "site.pages.edit_any" },
   { method: "GET", pattern: PAGE_BLOCK_CATALOG, permission: "site.pages.edit_any" },
-  { method: "GET", pattern: TAG_CAPABILITIES_PATH, permission: "site.pages.edit_any" },
+  { method: "GET", pattern: TAG_CAPABILITIES_PATH, permission: "site.pages.edit_any", alternate: "site.theme.manage" },
   { method: "POST", pattern: PUBLISH_DRAFTS, permission: "site.pages.publish_any" },
   { method: "POST", pattern: PAGES_COLLECTION, permission: "site.pages.create" },
   { method: "POST", pattern: ARTICLE_END_CREATE, permission: "site.pages.create" },
+  { method: "POST", pattern: AUTHORING_V3_PAGES, permission: "site.pages.create" },
+  { method: "POST", pattern: AUTHORING_V3_EXPLICIT_PAGE_CREATE, permission: "site.pages.create" },
   { method: "GET", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
   { method: "PATCH", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
   { method: "PATCH", pattern: ARTICLE_END_UPDATE, permission: "site.pages.edit_any" },
+  { method: "PATCH", pattern: AUTHORING_V3_PAGE_UPDATE, permission: "site.pages.edit_any" },
+  { method: "PATCH", pattern: AUTHORING_V3_EXPLICIT_PAGE_UPDATE, permission: "site.pages.edit_any" },
   { method: "DELETE", pattern: PAGE_BY_ID, permission: "site.pages.delete_any" },
   { method: "GET", pattern: NAVIGATION, permission: "site.theme.manage" },
   { method: "PUT", pattern: NAVIGATION, permission: "site.theme.manage" },
+  { method: "POST", pattern: NAVIGATION_VALIDATION, permission: "site.theme.manage" },
   // Staging reads the frozen release. Editing the authored map uses page-path permission.
   { method: "GET", pattern: REDIRECT_MAP, when: url => url.searchParams.get("staging") === "true", permission: "site.staging.view" },
   { method: "GET", pattern: REDIRECT_MAP, permission: "site.pages.edit_any" },
@@ -661,6 +689,7 @@ const ROUTE_PERMISSIONS = Object.freeze([
   // Naming an author is part of creating a page, so both halves resolve the
   // permission that creates pages (TR01196).
   { method: "GET", pattern: AUTHORS, permission: "site.pages.create" },
+  { method: "GET", pattern: PRIVACY_FACTS, permission: "site.pages.edit_any" },
   { method: "POST", pattern: AUTHORS, permission: "site.pages.create" },
   { method: "PATCH", pattern: AUTHOR_BY_HANDLE, permission: "site.pages.create" },
   { method: "GET", pattern: SETTINGS, permission: "site.theme.manage" },
@@ -675,6 +704,7 @@ const ROUTE_PERMISSIONS = Object.freeze([
   { method: "POST", pattern: DEPLOY, permission: "site.deploy" },
   { method: "POST", pattern: RESET_STAGING, permission: "site.deploy", alsoRequires: ["site.theme.manage"] },
   { method: "GET", pattern: DEPLOYMENTS, permission: "site.deployments.view_any" },
+  { method: "GET", pattern: /\/deployments\/[^/]+\/contents$/u, permission: "site.deployments.view_any", alsoRequires: ["site.pages.edit_any"] },
   { method: "GET", pattern: STAGING_PREVIEW_STATUS, permission: "site.staging.view" },
   { method: "GET", pattern: SITE_IMAGES, permission: "site.media.manage" },
   { method: "PATCH", pattern: IMAGE_DESCRIPTION, permission: "site.media.manage" },
@@ -819,6 +849,8 @@ function capabilityGatedFetch(verbName, fetchImpl) {
     for (const permission of [route.permission, ...(route.alsoRequires ?? []), ...promotionPermissions(method, target.pathname, init)]) {
       const required = PERMISSION_CAPABILITIES[permission];
       assert.ok(required !== undefined, `PERMISSION_CAPABILITIES is missing '${permission}'`);
+      const alternate = permission === route.permission ? PERMISSION_CAPABILITIES[route.alternate] ?? [] : [];
+      if (alternate.some(capability => granted.includes(capability))) continue;
       if (!required.some((capability) => granted.includes(capability))) {
         return capabilityDenied(permission, granted, required);
       }
@@ -5376,6 +5408,84 @@ test("a metadata-only conflict says the title, path or description moved, not th
   );
 });
 
+test("new tracked .pm.json pages preserve metadata through validate, push and pull", async (t) => {
+  for (const typed of [false, true]) {
+    await t.test(typed ? "article" : "free-form", async (site) => {
+      const file = "pages/new.pm.json";
+      const document = paragraphDocument("My new draft.");
+      const templateType = typed ? "TEMPLATE_TYPE_ARTICLE" : "TEMPLATE_TYPE_FREE_FORM";
+      const files = wholeWorkspace({ uploaded: true, files: {
+        [file]: typed ? { template: "article", data: { body: document } } : document,
+      } });
+      files[".taproot-site-manifest.json"].pages.push({ file, path: "new", title: "Draft" });
+      const workspace = await fixture(site, files);
+      let stored;
+      const summary = () => draftSummary(NEW_PAGE_ID, "new", {
+        title: stored.title, templateType, authorRef: stored.author, authorDisplayName: "Jane Doe",
+        displayAuthor: stored.displayAuthor,
+      });
+      const wire = api([
+        authorsRoute(DISPLAY_AUTHORS),
+        { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: stored === undefined ? [] : [summary()] }) },
+        { method: "POST", pattern: PAGES_COLLECTION, reply: ({ body }) => {
+          stored = body;
+          return summary();
+        } },
+        { method: "GET", pattern: PAGE_BY_ID, reply: () => ({
+          ...summary(), shortDescription: stored.shortDescription, template: stored.template,
+        }) },
+        { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+        { method: "GET", pattern: SETTINGS, reply: {} },
+      ]);
+      const entry = async () => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages
+        .find((page) => page.path === "new");
+      const set = await cliRun(workspace, ["pages", "meta", "set", "new", "--title", "First title",
+        "--description", "First description", "--author", "jane-doe", "--display-author", "jane-doe"]);
+      assert.equal(set.exitCode, 0, set.stderr);
+      assert.equal((await entry()).baseline, undefined);
+      assert.equal((await entry()).displayAuthor, typed ? undefined : "jane-doe");
+      assert.equal((await readWorkspaceJson(workspace, file)).displayAuthor, typed ? "jane-doe" : undefined);
+
+      const valid = await cliRun(workspace, ["validate"]);
+      assert.equal(valid.exitCode, 0, valid.stderr);
+      const pushed = await cliRun(workspace, ["pages", "push", "new"], wire);
+      assert.equal(pushed.exitCode, 0, pushed.stderr);
+      assert.deepEqual([stored.title, stored.shortDescription, stored.author, stored.displayAuthor],
+        ["First title", "First description", "jane-doe", "jane-doe"]);
+      const pulled = await cliRun(workspace, ["pull"], wire);
+      assert.equal(pulled.exitCode, 0, pulled.stderr);
+      const tracked = await entry();
+      assert.deepEqual([tracked.pageId, tracked.title, tracked.description, tracked.author],
+        [NEW_PAGE_ID, "First title", "First description", "jane-doe"]);
+      assert.equal(tracked.displayAuthor, typed ? undefined : "jane-doe");
+      assert.equal((await readWorkspaceJson(workspace, file)).displayAuthor, typed ? "jane-doe" : undefined);
+    });
+  }
+});
+
+test("pages meta set recommends a backup and pull for a tracked page missing its workspace mode", async (site) => {
+  const file = "pages/about.pm.json";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file, path: "about", pageId: ABOUT_PAGE_ID, workspaceMode: undefined }]),
+    [file]: paragraphDocument("Local edit"),
+  });
+  const { result, stderr } = await cliRun(workspace, ["pages", "meta", "set", "about", "--description", "New"]);
+  assert.equal(result.error.code, "pages.meta_page_readonly");
+  assert.match(result.error.nextStep, /copy.*local edits.*taproot-site pull/u);
+  assert.ok(stderr.includes(result.error.nextStep));
+});
+
+test("pages meta set keeps an explicitly read-only pending page unchanged", async (site) => {
+  const file = "pages/new.pm.json";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file, path: "new", title: "Draft", workspaceMode: "read-only" }]),
+    [file]: paragraphDocument("My new draft."),
+  });
+  const result = await cliRun(workspace, ["pages", "meta", "set", "new", "--title", "Blocked"]);
+  assert.equal(result.result.error.code, "pages.meta_page_readonly");
+  assert.equal((await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].title, "Draft");
+});
+
 test("pages meta set refuses a page this workspace has not reconciled (TR01194)", async (site) => {
   const workspace = await fixture(site);
   const wire = api(trackedRoutes({ body: paragraphDocument(BODY_MARKER) }));
@@ -9834,7 +9944,7 @@ function articleEndSite(state) {
       template: { templateType: details.templateType, articleData: { body: paragraphDocument("Once.") } },
     }) },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
-    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "GET", pattern: SETTINGS, reply: { sitePublishingPreferences: {} } },
     { method: "POST", pattern: ARTICLE_END_CREATE, reply: (call) => state.createRefusal ?? write(call) },
     { method: "POST", pattern: PAGES_COLLECTION, reply: write },
     { method: "PATCH", pattern: ARTICLE_END_UPDATE, reply: (call) => state.updateRefusal ?? (state.staleWrite
@@ -11054,8 +11164,9 @@ test("nav push re-reads the live tree immediately before replacing it whole", as
   });
   assert.equal(saved.body.navItems[0].children[1].resourceId, "");
   assert.equal(result.navigation.items, 3);
-  assert.deepEqual(result.navigation.removed, [NAV_BROWSER_ONLY]);
-  assert.deepEqual(result.navigation.added, [NAV_PAGE_CHILD, NAV_LINK_CHILD].sort());
+  assert.deepEqual(result.navigation.removed, [{ id: NAV_BROWSER_ONLY, title: "Added in the browser" }]);
+  assert.deepEqual(result.navigation.added, NAV_TREE[0].children.map(({ id, title }) => ({ id, title }))
+    .sort((left, right) => left.id.localeCompare(right.id)));
   // The write carries the revision the pull recorded, and the result no longer calls itself last-write-wins.
   assert.equal(saved.body.expectedRevision, NAVIGATION_REVISION);
   assert.equal(result.lastWriteWins, undefined);
@@ -11064,6 +11175,62 @@ test("nav push re-reads the live tree immediately before replacing it whole", as
 });
 
 const NAVIGATION_REVISION_AFTER_SAVE = "f".repeat(64);
+
+test("nav push --dry-run validates the same request as save without changing the workspace", async (t) => {
+  for (const scenario of ["clean", "changed", "invalid", "stale", "server-stale"]) {
+    await t.test(scenario, async (site) => {
+      const workspace = await fixture(site, {
+        ".taproot-site-manifest.json": manifestFixture([]),
+        "nav.json": { siteId: SITE_ID, navItems: NAV_TREE },
+      });
+      const before = await Promise.all(["nav.json", ".taproot-site-manifest.json"].map((file) =>
+        readFile(workspacePath(workspace, file), "utf8")));
+      const live = {
+        navItems: scenario === "clean" ? NAV_TREE : [],
+        revision: scenario === "stale" ? NAVIGATION_REVISION_AFTER_SAVE : NAVIGATION_REVISION,
+      };
+      const reply = (call) => scenario === "invalid"
+        ? jsonResponse(violation("ResourceId"), 400)
+        : scenario === "server-stale" ? jsonResponse(violation("ExpectedRevision"), 400)
+        : call.method === "POST"
+        ? { revision: live.revision, ...(scenario === "changed" ? { changed: true } : {}) }
+        : { navItems: call.body.navItems, revision: NAVIGATION_REVISION_AFTER_SAVE };
+      const wire = api([
+        NAV_PAGES_ROUTE,
+        { method: "GET", pattern: NAVIGATION, reply: live },
+        { method: "POST", pattern: NAVIGATION_VALIDATION, reply },
+        { method: "PUT", pattern: NAVIGATION, reply },
+      ]);
+
+      const preview = await cliRun(workspace, ["nav", "push", "--dry-run"], wire);
+      assert.equal(wire.matching("PUT", NAVIGATION).length, 0);
+      assert.deepEqual(await Promise.all(["nav.json", ".taproot-site-manifest.json"].map((file) =>
+        readFile(workspacePath(workspace, file), "utf8"))), before);
+
+      const saved = await cliRun(workspace, ["nav", "push"], wire);
+      if (scenario === "stale") {
+        assert.equal(wire.matching("POST", NAVIGATION_VALIDATION).length, 0);
+        assert.equal(wire.matching("PUT", NAVIGATION).length, 0);
+        assert.equal(preview.result.error.code, "nav.concurrent_modification");
+        assert.equal(saved.result.error.code, preview.result.error.code);
+        return;
+      }
+      assert.deepEqual(wire.matching("POST", NAVIGATION_VALIDATION)[0].body, wire.matching("PUT", NAVIGATION)[0].body);
+      if (scenario === "invalid" || scenario === "server-stale") {
+        assert.notEqual(preview.exitCode, 0);
+        assert.equal(saved.result.error.code, preview.result.error.code);
+        assert.deepEqual(saved.result.error.field, preview.result.error.field);
+        return;
+      }
+      assert.equal(preview.exitCode, 0, preview.stderr);
+      assert.equal(saved.exitCode, 0, saved.stderr);
+      assert.equal(preview.result.dryRun, true);
+      assert.equal(preview.result.navigation.changed, scenario === "changed");
+      assert.deepEqual(preview.result.navigation.added, saved.result.navigation.added);
+      assert.deepEqual(preview.result.navigation.removed, saved.result.navigation.removed);
+    });
+  }
+});
 
 test("nav push refuses a tree that changed on the site since the pull, before sending anything (TR01231)", async (site) => {
   const workspace = await fixture(site, {
@@ -15051,7 +15218,9 @@ test("deploy --production neither asks for nor shows a page estimate, because a 
     stagingDeploymentId: DEPLOYMENT_ID,
   });
 
-  await deploy(invocation);
+  const result = await deploy(invocation);
+  assert.equal(result.contents.available, false);
+  assert.equal(result.contents.retry, "taproot-site deployments show " + result.deployment.id);
 
   assert.equal(wire.matching("POST", READINESS)[0].body.includePageEstimate, undefined);
   assert.ok(progress.every((line) => !line.includes("This will generate")));
@@ -15377,16 +15546,75 @@ test("deploy --staging explains a Hosting refusal even when the candidate is rea
   assert.equal(wire.matching("POST", DEPLOY).length, 1);
 });
 
+test("deploy --staging names the undeployed legal map and gives the app deployment as the next step", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api(deployRoutes({
+    deployReply: jsonResponse({
+      code: 3,
+      details: [{ field: "LegalMapUndeployed" }],
+    }, 400),
+  }));
+  const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" });
+  await assert.rejects(deploy(invocation), (error) =>
+    error.code === "legal.map_undeployed" && error.field === "legalDocuments"
+    && error.nextStep.includes("legal map <purpose> clear")
+    && /legal document manager.*Taproot app.*Stage changes.*Site preferences.*choose Stage.*Deploy to production.*retry CLI staging/u.test(error.nextStep));
+  assert.equal(wire.matching("POST", DEPLOY).length, 1);
+});
+
+const contentsRoute = {
+  method: "GET", pattern: /\/deployments\/[^/]+\/contents$/u,
+  reply: {
+    deploymentId: DEPLOYMENT_ID, stagingDeploymentId: STAGING_DEPLOYMENT_ID, available: true,
+    pages: [
+      { path: "about", revision: "frozen", bodyRevision: `v2:${"a".repeat(64)}`, publishedVersion: 3 },
+      { path: "old", removed: true },
+    ],
+    totalPages: 3, includeNavigation: true,
+    selectedSettingsTypes: ["SETTING_TYPE_SITE_PUBLISHING_PREFERENCES"], nextPageToken: "cursor",
+  },
+};
+
+test("deployments show exchanges for settings access and returns frozen revisions and removals", async (site) => {
+  const workspace = await fixture(site, {});
+  const { environment } = await signIn(workspace);
+  const home = { revision: "home-revision", publishedVersion: 2 };
+  const wire = api([exchangeReporting(), {
+    ...contentsRoute, reply: { ...contentsRoute.reply, pages: [home, contentsRoute.reply.pages[1]] },
+  }]);
+  let stdout = "";
+  let stderr = "";
+  const exitCode = await runCli({
+    arguments_: ["--config", workspace.configPath, "deployments", "show", DEPLOYMENT_ID,
+      "--page-size", "2", "--page-token", "previous"],
+    environment,
+    cwd: workspace.project,
+    stdout: { write: chunk => { stdout += chunk; } },
+    stderr: { write: chunk => { stderr += chunk; } },
+    fetch: wire.fetch,
+    handlers: { "deployments show": invocation => deploymentsShow({ ...invocation, now: clock().now }) },
+  });
+  assert.equal(exitCode, 0, stderr);
+  assert.deepEqual(wire.matching("POST", TOKEN_EXCHANGE)[0].body.capabilities,
+    [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS]);
+  assert.deepEqual(JSON.parse(stdout).contents, {
+    ...contentsRoute.reply,
+    pages: [{ ...home, path: "", bodyRevision: null }, contentsRoute.reply.pages[1]],
+  });
+  assert.equal(wire.matching("GET", contentsRoute.pattern)[0].query.get("pageToken"), "previous");
+});
+
 test("deploy --production promotes a staging deployment and never carries a selection", async (site) => {
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([], {
       deployments: { staging: { id: STAGING_DEPLOYMENT_ID, status: "DEPLOYMENT_STATUS_COMPLETED" } },
     }),
   });
-  const wire = api(deployRoutes());
+  const wire = api([...deployRoutes(), contentsRoute]);
   const { invocation } = invoke(workspace, wire, { verb: "deploy", deployTarget: "production" });
   const result = await deploy(invocation);
 
+  assert.deepEqual(result.contents, contentsRoute.reply);
   const sent = wire.matching("POST", DEPLOY)[0];
   assert.deepEqual(sent.body, {
     siteId: SITE_ID,
@@ -15900,6 +16128,20 @@ test("preview page creates once, polls status, then mints and returns the stable
   assert.doesNotMatch(progress.join("\n"), /handoff=/u);
   assert.doesNotMatch(progress.join("\n"), new RegExp(HANDOFF_TOKEN, "u"));
   assert.equal(await readFile(workspacePath(workspace, ".taproot-site-manifest.json"), "utf8"), before);
+});
+
+test("both review links carry the choice outside the private request", async (site) => {
+  const workspace = await fixture(site);
+  const wire = api([...previewRoutes(), stagingReviewStatus(), stagingMintRoute()]);
+  const preview = invoke(workspace, wire, { verb: "preview page", pageId: ABOUT_PAGE_ID, themeScheme: "light" });
+  const stage = invoke(workspace, wire, { verb: "staging review", themeScheme: "dark" });
+  const draft = await previewPage(preview.invocation);
+  const { stagingPreview } = await stagingReview(stage.invocation);
+  assert.equal(draft.url, HANDOFF_URL + "#taproot-scheme=light");
+  assert.equal(draft.scheme, "light");
+  assert.equal(stagingPreview.url, STAGING_HANDOFF_URL + "#taproot-scheme=dark");
+  assert.equal(stagingPreview.scheme, "dark");
+  assert.doesNotMatch([...preview.progress, ...stage.progress].join("\n"), /handoff=|#taproot-scheme=/u);
 });
 
 test("preview page returns the actual graph without staging or a handoff", async (site) => {
@@ -17015,6 +17257,15 @@ test("status reports deployments, readiness, image processing and site health", 
   const workspace = await fixture(site);
   const wire = api([
     {
+      method: "GET",
+      pattern: TAG_CAPABILITIES_PATH,
+      reply: {
+        authoredTagWritesEnabled: false,
+        authoredTagWritesPermitted: false,
+        siteLicense: { tier: "grow", basicAnalytics: true, newsletter: true },
+      },
+    },
+    {
       method: "POST",
       pattern: READINESS,
       reply: {
@@ -17096,6 +17347,8 @@ test("status reports deployments, readiness, image processing and site health", 
   const { invocation, progress } = invoke(workspace, wire, { verb: "status" });
   const result = await status(invocation);
 
+  assert.deepEqual(result.siteLicense, { tier: "grow", basicAnalytics: true, advancedAnalytics: false, newsletter: true, unlimitedEntitlementOverride: false });
+  assert.ok(progress.some((line) => /Grow.*advanced analytics unavailable/u.test(line)));
   assert.equal(result.readiness.state, "PAGE_PUBLISHING_READINESS_STATE_WAITING");
   assert.equal(result.readiness.blockers.length, 1);
   assert.equal(result.readiness.navigationReadiness.state, "NAVIGATION_PUBLISHING_READINESS_STATE_BLOCKED");
@@ -17398,6 +17651,59 @@ test("deploy --staging and health --staging return the same siteHealth for an em
     comparison: { comparedTo: "production", compared: true, newFindings: 0, newImageFindings: 0 },
     findingsTotal: 0, imageFindingsTotal: 0, findings: [], imageFindings: [],
   });
+});
+
+test("deploy and health keep all three staged legal link findings when their affected-page lists exceed the budget", async (site) => {
+  const workspace = await fixture(site, healthWorkspaceFiles());
+  const affectedPages = Array.from({ length: 29 }, (_, index) => ({
+    pageId: `77777777-7777-4777-8777-${String(index).padStart(12, "0")}`,
+    path: `pages/article-${index}`,
+    title: `Example article ${index} ${"long title ".repeat(14).trim()}`,
+  }));
+  const groups = [
+    { ruleId: "link.legal_unpublished", subject: "/legal/privacy" },
+    { ruleId: "legal.purpose_unresolved", subject: "privacy" },
+    { ruleId: "legal.newsletter_privacy_unmapped", subject: "newsletter" },
+  ].map((group) => ({ ...group, affectedPages }));
+  const wire = api([
+    ...healthRoutes({
+      production: storedHealthReport({ deploymentId: SNAPSHOT_ID, stagedDeploymentId: DEPLOYMENT_ID }),
+      staged: storedHealthReport({
+        environment: "staging", deploymentId: DEPLOYMENT_ID, warningCount: groups.length,
+        legalLinks: { groups },
+      }),
+    }),
+    ...deployRoutes(),
+  ]);
+  const deployed = await deploy(invoke(workspace, wire, { verb: "deploy", deployTarget: "staging" }).invocation);
+  const read = await runVerb(health, workspace, wire, { deployTarget: "staging" });
+  assert.deepEqual(deployed.siteHealth.legalLinks.map(row => row.rule), groups.map(group => group.ruleId));
+  assert.equal(deployed.siteHealth.legalLinksTruncated, undefined);
+  // Leave room for the other bounded lists even when all are full on the same successful stage.
+  const payload = (bytes) => ["x".repeat(bytes - 4)];
+  const full = {
+    ...deployed,
+    stagingPreview: { ...deployed.stagingPreview, url: STAGING_HANDOFF_URL + "p".repeat(2048) },
+    deployment: { ...deployed.deployment, phases: Array.from({ length: 32 }, () => ({
+      status: "DEPLOYMENT_STATUS_GENERATING", enteredAt: "2026-12-13T12:00:00.000Z", durationMilliseconds: 100,
+    })) },
+    redirects: { ...deployed.redirects, total: 28, items: Array(28).fill("r".repeat(996)) },
+    tagDestinationWarnings: { items: payload(8 * 1024), truncated: true },
+    siteHealth: { ...deployed.siteHealth, findings: payload(12 * 1024), imageFindings: payload(8 * 1024) },
+  };
+  const fitted = JSON.parse(serializeResult(fitStagingReport(full)));
+  assert.equal(fitted.redirects.itemsTruncated, true);
+  assert.ok(fitted.redirects.items.length < fitted.redirects.total);
+  assert.deepEqual(fitted.siteHealth.legalLinks, deployed.siteHealth.legalLinks);
+  assert.equal(fitted.stagingPreview.url, full.stagingPreview.url);
+  assert.equal(read.legalLinksTotal, groups.length);
+  assert.equal(read.legalLinksTruncated, undefined);
+  assert.deepEqual(read.legalLinks.map(({ rule }) => rule), groups.map(({ ruleId }) => ruleId));
+  for (const row of read.legalLinks) {
+    assert.equal(row.totalPages, affectedPages.length);
+    assert.deepEqual(row.affectedPages[0], affectedPages[0]);
+    assert.ok(row.affectedPages.length < row.totalPages);
+  }
 });
 
 async function runVerb(handler, workspace, wire, extra) {
@@ -19369,16 +19675,14 @@ test("the verb table declares every capability the verb's own routes need", asyn
 
   // Design is on `deploy` for the promotion, not for a write: --production
   // re-authorizes the promoted candidate's stored settings and navigation.
-  await testContext.test("deploy declares Design for the promotion it re-authorizes", () => {
+  await testContext.test("deploy and deployments show declare Design for frozen settings and navigation", () => {
     assert.ok(VERB_CAPABILITIES["deploy"].includes(CAPABILITY_DESIGN));
-    // And `deploy` is still the only verb that needs all three: a verb table
-    // where everything asks for everything would pass the gate and mint the
-    // widest credential every time.
+    // Only these two verbs need all three capabilities.
     assert.deepEqual(
       Object.entries(VERB_CAPABILITIES)
         .filter(([, capabilities]) => capabilities.length === SITE_AUTHORING_CAPABILITIES.length)
         .map(([verb]) => verb),
-      ["deploy"],
+      ["deploy", "deployments show"],
     );
   });
 
@@ -20206,7 +20510,7 @@ test("delivery check --production verifies the public origin it is given and rep
   const result = await deliveryCheck(invocation);
   assert.equal(result.verb, "delivery check");
   assert.equal(result.environment, "DEPLOYMENT_ENVIRONMENT_PRODUCTION");
-  assert.equal(result.verdict, "delivered");
+  assert.equal(result.verdict, "ok");
   const actualWithTimingFields218 = result.deployment;
   assert.deepEqual(actualWithTimingFields218, { id: DEPLOYMENT_ID, completedAt: actualWithTimingFields218["completedAt"], recordedInWorkspace: true });
   assertTimeCloseTo(Date.parse(actualWithTimingFields218["completedAt"]), Date.parse("2026-08-20T00:01:00Z"));
@@ -20277,7 +20581,7 @@ test("delivery check does not fetch a never-saved page that pull kept (TR01420)"
   const result = await deliveryCheck(invocation);
   assert.deepEqual(result.routes.items.map((item) => item.path), ["/", "/about/"]);
   assert.equal(wire.calls.some((call) => /unsaved/u.test(call.pathname)), false);
-  assert.equal(result.verdict, "delivered");
+  assert.equal(result.verdict, "ok");
 });
 
 test("delivery check reports a saved unapproved page as unchecked instead of fetching it", async (site) => {
@@ -20341,7 +20645,7 @@ test("every delivery report carries verdictCovers and uncheckedRoutes, a failed 
     return await deliveryCheck(invocation);
   };
   const clean = await run([linkedPage({ pageId: ABOUT_PAGE_ID, path: "about", title: "About" })], deliveryRoutes());
-  assert.equal(clean.verdict, "delivered");
+  assert.equal(clean.verdict, "ok");
   assert.equal(clean.verdictCovers, COVERS);
   assert.deepEqual([clean.uncheckedRoutes.items, clean.uncheckedRoutes.total], [[], 0]);
 
@@ -20878,7 +21182,7 @@ test("delivery check --staging resolves the acknowledged host, authorizes one pr
   ]);
   const { invocation } = invoke(workspace, wire, { verb: "delivery check", deployTarget: "staging", browser: false });
   const result = await deliveryCheck(invocation);
-  assert.equal(result.verdict, "delivered", JSON.stringify(result.failures));
+  assert.equal(result.verdict, "ok", JSON.stringify(result.failures));
   assert.equal(result.target.url, `https://${STAGING_HOST}/`);
   assert.equal(result.target.resolvedFrom, "staging-status");
   assert.equal(result.target.stagingAuthorized, true);
@@ -21825,6 +22129,29 @@ test("plan checks reusable CTA links against new and renamed pages in the same p
     { key: "story", path: "/story" },
   ]);
   assert.match(standalone.stderr, /missing from the workspace page inventory/u);
+  assert.deepEqual(writes(wire), []);
+});
+
+test("plan warns about new, replaced and cleared assignments without blocking draft writes", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace());
+  const wire = api([
+    {
+      method: "GET", pattern: PRESENTATION,
+      reply: presentationReply({ publishing: { legalDocuments: { privacy: ABOUT_PAGE_ID, terms: HOME_PAGE_ID, cookies: STORY_PAGE_ID } },
+        footerSettings: themeWorkspace()["settings/site-publishing-preferences.json"].settings.footerSettings }),
+    },
+    {
+      method: "GET", pattern: SETTINGS, reply: (call) => {
+        assert.equal(call.query.get("environment"), "SITE_ENVIRONMENT_PRODUCTION");
+        return { sitePublishingPreferences: { legalDocuments: { terms: STORY_PAGE_ID, cookies: STORY_PAGE_ID, disclosures: HOME_PAGE_ID } } };
+      },
+    },
+    ...siteRoutes(),
+  ]);
+  const { result, stderr } = await cliRun(workspace, ["plan"], wire);
+  assert.equal(result.ready, true, stderr);
+  assert.deepEqual(result.legalMap.undeployedPurposes, ["privacy", "terms", "disclosures"]);
+  assert.match(stderr, /CLI staging.*blocked/u);
   assert.deepEqual(writes(wire), []);
 });
 
@@ -23656,7 +23983,7 @@ test("delivery check's --production --url, --wait and --no-browser reach the che
   assert.equal(checked.result.target.resolvedFrom, "option");
   assert.equal(checked.result.browser.reason, "disabled");
   assertTimeCloseTo(checked.result.propagation.waitedSeconds, 1, "seconds");
-  assert.equal(checked.result.verdict, "delivered");
+  assert.equal(checked.result.verdict, "ok");
 });
 
 test("places search and select find the Taproot place a review names, in one billed session", async (site) => {
@@ -25072,6 +25399,138 @@ test("validate, plan and push refuse reusable placements in a legal body before 
   }
 });
 
+const PRIVATE_FACTS = {
+  factsVersion: 1, factsHash: `sha256:${"a".repeat(64)}`, productionAvailable: true,
+  siteLicense: { tier: "grow", basicAnalytics: true, advancedAnalytics: true, newsletter: false, unlimitedEntitlementOverride: true },
+  newsletterSignupEnabled: false,
+  facts: [
+    { key: "features.index-now", value: "disabled", detail: "IndexNow is off." },
+    { key: "delivery.operational-logs", value: "retention-unknown", detail: "Log retention is unknown." },
+    { key: "delivery.hosting", value: "provider", detail: "Test hosting practice." },
+  ],
+};
+
+test("legal new scaffolds each supported document without a site request", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true }));
+  for (const type of ["privacy", "terms", "cookies", "disclosures"]) {
+    const result = await cliRun(workspace, ["legal", "new", type]);
+    assert.equal(result.exitCode, 0, result.stderr);
+    const { page } = result.result;
+    const source = await readWorkspaceJson(workspace, page.file);
+    assert.equal(source.template, "legal");
+    assert.equal(source.data.documentKey, type);
+    assert.equal(source.data.documentRole, "other_notice");
+    assert.equal(source.data.material, false);
+    assert.equal(page.path, `/${type}`);
+    assert.equal(source.data.factsHash, undefined);
+  }
+  const validated = await cliRun(workspace, ["validate"]);
+  assert.equal(validated.exitCode, 0, validated.stderr);
+  const duplicate = await cliRun(workspace, ["legal", "new", "privacy"]);
+  assert.equal(duplicate.result.error.code, "legal.source_exists");
+  const invalid = await cliRun(workspace, ["legal", "new", "unknown"]);
+  assert.equal(invalid.result.error.code, "legal.type_invalid");
+});
+
+test("legal new leaves an in-progress scaffold and its manifest alone", async (site) => {
+  const lock = ".taproot-site-legal-new.lock";
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: { [lock]: "{}" } }));
+  const before = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  const result = await cliRun(workspace, ["legal", "new", "terms"]);
+  assert.equal(result.result.error.code, "legal.new_busy");
+  assert.equal(await workspaceHas(workspace, lock), true);
+  assert.equal(await workspaceHas(workspace, "pages/terms.pm.json"), false);
+  assert.deepEqual(await readWorkspaceJson(workspace, ".taproot-site-manifest.json"), before);
+});
+
+test("legal new respects a path claimed by another Markdown file", async (site) => {
+  const source = `---
+path: privacy
+title: Existing policy
+---
+
+My policy.
+`;
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: { "pages/policy.md": source } }));
+  const result = await cliRun(workspace, ["legal", "new", "privacy"]);
+  assert.equal(result.result.error.code, "legal.source_exists");
+  assert.equal(await readWorkspaceText(workspace, "pages/policy.md"), source);
+  assert.equal(await workspaceHas(workspace, "pages/privacy.pm.json"), false);
+});
+
+test("privacy starters only group newsletter practices as active when sending is enabled", async (site) => {
+  for (const value of ["enabled", "disabled", "unknown"]) {
+    const workspace = await fixture(site, wholeWorkspace({ uploaded: true }));
+    const facts = [
+      { key: "newsletter.enabled", value, detail: "Newsletter status." },
+      { key: "newsletter.confirmation", value: "email-confirmation", detail: "Confirm by email." },
+      { key: "newsletter.engagement", value: "recipient-open-and-click", detail: "Opens and clicks." },
+    ];
+    const wire = api([{ method: "GET", pattern: PRIVACY_FACTS, reply: { ...PRIVATE_FACTS, facts } }]);
+    const result = await cliRun(workspace, ["legal", "new", "privacy", "--starter"], wire);
+    assert.equal(result.exitCode, 0, result.stderr);
+    const source = await readWorkspaceJson(workspace, result.result.page.file);
+    const nodes = source.data.body.content;
+    const title = nodes.findLast(node => node.type === "heading").content[0].text;
+    assert.equal(title, value === "enabled" ? "Enabled or established" : "Unknown or conditional");
+    assert.ok(nodes.at(-2).content[0].text.endsWith("Confirm by email."));
+    assert.ok(nodes.at(-1).content[0].text.endsWith("Opens and clicks."));
+  }
+});
+
+test("a legal starter records the site facts and preserves the reviewed stamp through the granted draft round trip", async (site) => {
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true }));
+  const state = { exists: false, path: "terms", document: legalDocument(), revision: "v1:1111111111111111" };
+  let enabled;
+  const create = legalRoutes(state).find(route => route.method === "POST" && route.pattern === PAGES_COLLECTION);
+  const wire = api([
+    authorsRoute(),
+    { method: "GET", pattern: PRIVACY_FACTS, reply: PRIVATE_FACTS },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(enabled) },
+    { ...create, pattern: AUTHORING_V3_PAGES },
+    ...legalRoutes(state),
+  ]);
+  const facts = await cliRun(workspace, ["legal", "facts", "--json"], wire);
+  assert.equal(facts.exitCode, 0, facts.stderr);
+  assert.deepEqual(facts.result.privacy, PRIVATE_FACTS);
+  const result = await cliRun(workspace, ["legal", "new", "terms", "--starter"], wire);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.result.page.factsHash, PRIVATE_FACTS.factsHash);
+  const ownership = await cliRun(workspace, ["pages", "meta", "set", "terms", "--author", "jane-doe"]);
+  assert.equal(ownership.exitCode, 0, ownership.stderr);
+  const source = await readWorkspaceJson(workspace, LEGAL_SOURCE);
+  const starter = source.data.body.content.map(({ type, content }) => [type, content[0].text]);
+  const sections = starter.filter(([type]) => type === "heading").map(([, text]) => text);
+  assert.deepEqual(sections, ["Taproot processing to review", "Enabled or established", "Disabled or absent", "Unknown or conditional"]);
+  for (const [heading, detail] of [
+    ["Enabled or established", "Test hosting practice."],
+    ["Disabled or absent", "IndexNow is off."],
+    ["Unknown or conditional", "Log retention is unknown."],
+  ]) {
+    const headingIndex = starter.findIndex(([, text]) => text === heading);
+    assert.ok(starter[headingIndex + 1][1].endsWith(detail));
+  }
+
+  await assert.rejects(legalPush(workspace, wire, false, { pagePaths: ["terms"] }),
+    (error) => failureCodes(error).includes("pages.legal_grant_required"));
+  for (enabled of [undefined, false]) {
+    await assert.rejects(legalPush(workspace, wire, true, { pagePaths: ["terms"] }),
+      { code: "authoring.v3_writes_unavailable" });
+  }
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+  assert.equal(wire.matching("POST", AUTHORING_V3_PAGES).length, 0);
+  enabled = true;
+  const saved = await legalPush(workspace, wire, true, { pagePaths: ["terms"] });
+  assert.equal(saved.pages.created, 1);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
+  const sent = wire.matching("POST", AUTHORING_V3_PAGES)[0].body;
+  assert.equal(sent.author, "jane-doe");
+  assert.equal(sent.displayAuthor, undefined);
+  assert.equal(sent.template.legalDocumentData.factsHash, PRIVATE_FACTS.factsHash);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  assert.equal((await readWorkspaceJson(workspace, LEGAL_SOURCE)).data.factsHash, PRIVATE_FACTS.factsHash);
+});
+
 function legalRoutes(state) {
   const summary = () => pageSummary({ pageId: LEGAL_PAGE_ID, path: state.path ?? "terms", title: "Terms",
     templateType: "TEMPLATE_TYPE_LEGAL", hasDraft: true, status: "PAGE_STATUS_DRAFT", bodyRevision: state.revision });
@@ -25538,6 +25997,8 @@ test("a creator site's legal source with a Taproot-owned role is refused before 
   const session = await openSession(invocation);
   const created = await pagesPush({ ...invocation, resolvedSession: { ...session, legalDrafts: true, legalDraftPlatformSite: true } });
   assert.equal(created.pages.created, 1);
+  assert.equal(created.pages.authorless, undefined);
+  assert.equal(created.nextStep, "approve and publish it in the app");
   await saveCredential({ XDG_CONFIG_HOME: workspace.configHome }, {
     apiOrigin: "https://app.taproot.test",
     accountId: "eeee5555-ffff-4555-8555-aaaa55555555",
@@ -27974,6 +28435,47 @@ test("theme push --dry-run catches a library replacement that breaks a use the w
   assert.deepEqual(writes(wire), []);
 });
 
+test("validate and theme push reject SVG texture art and accidental surface style resets before a request", async (site) => {
+  const texture = { textures: { tile: { dark: { art: "ornament" } } } };
+  for (const [surfaceStyles, field, hint] of [
+    [texture, "taproot-styles.surfaceStyles.textures.tile.dark.art", /SVG.*ornament/u],
+    [{ textures: {} }, "taproot-styles.surfaceStyles", /\{\}/u],
+    [{ defaults: {}, styles: {}, reusable: {} }, "taproot-styles.surfaceStyles", /\{\}/u],
+  ]) {
+    const workspace = await fixture(site, wholeWorkspace({
+      files: artworkFiles({ artworkLibrary: ARTWORK_FILES_LIBRARY, surfaceStyles }),
+    }));
+    const wire = api(artworkSiteRoutes());
+    for (const args of [["validate"], ["theme", "push", "--dry-run"], ["theme", "push"]]) {
+      const result = await cliRun(workspace, args, wire);
+      assert.equal(result.exitCode, 1, result.stderr);
+      assert.equal(result.result.error.code, "theme.setting_invalid");
+      assert.equal(result.result.error.field, field);
+      assert.match(result.result.error.message, hint);
+      assert.match(result.stderr, hint);
+    }
+    assert.deepEqual(wire.calls, []);
+  }
+});
+
+test("theme push dry run checks a texture when only its artwork library or its surface styles change", async (site) => {
+  const surfaceStyles = { textures: { tile: { light: { art: "ornament" } } } };
+  const artworkLibrary = { ornament: ARTWORK_FILES_LIBRARY.ornament };
+  for (const [local, saved] of [
+    [{ surfaceStyles }, { artworkLibrary: JSON.stringify(ARTWORK_STORED_LIBRARY) }],
+    [{ artworkLibrary }, { surfaceStyles: JSON.stringify(surfaceStyles) }],
+  ]) {
+    const workspace = await fixture(site, artworkWorkspace(local));
+    const wire = api(artworkSiteRoutes(saved));
+    const result = await cliRun(workspace, ["theme", "push", "--dry-run"], wire);
+    assert.equal(result.exitCode, 1, result.stderr);
+    assert.equal(result.result.error.code, "theme.setting_invalid");
+    assert.equal(result.result.error.field, "taproot-styles.surfaceStyles.textures.tile.light.art");
+    assert.match(result.stderr, /SVG.*ornament/u);
+    assert.deepEqual(writes(wire), []);
+  }
+});
+
 test("theme push saves page layers as canonical text, warns about an overlap and still saves", async (site) => {
   const workspace = await fixture(site, artworkWorkspace({
     artworkLibrary: ARTWORK_FILES_LIBRARY,
@@ -28651,4 +29153,596 @@ test("theme push carries all six footer border properties at scheme and footer-c
     assert.deepEqual(theme.componentProperties, schemeBorders(scheme));
     assert.deepEqual(theme.contexts.feature.componentProperties, contextBorders);
   }
+});
+
+
+test("a mixed-release Article end update uses the v3 binding and never retries the older route", async (site) => {
+  const input = "pages/story.md";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([]),
+    [input]: displayAuthorSource(""),
+  });
+  const state = { created: false, suppressed: false, mark: "a" };
+  const routes = articleEndSite(state);
+  const explicit = routes.find(route => route.method === "PATCH" && route.pattern === ARTICLE_END_UPDATE);
+  let bindingAvailable = false;
+  const wire = api([
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(true) },
+    { ...explicit, pattern: AUTHORING_V3_EXPLICIT_PAGE_UPDATE,
+      reply: call => bindingAvailable ? explicit.reply(call) : jsonResponse({}, 404) },
+    ...routes,
+  ]);
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  await push();
+  await writeWorkspaceFile(workspace.workspaceDir, input, Buffer.from(displayAuthorSource("articleEnd: false\n")
+    + '\n```component:cta\n{"heading":"Read more","compact":{"borderWidth":0}}\n```\n'));
+
+  await assert.rejects(push);
+  assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE).length, 0);
+  bindingAvailable = true;
+  assert.equal((await push()).pages.updated, 1);
+  const [first, second] = wire.matching("PATCH", AUTHORING_V3_EXPLICIT_PAGE_UPDATE);
+  assert.deepEqual(first.body, second.body);
+  assert.equal(second.body.suppressArticleEnd, true);
+  assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE).length, 0);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("footer push preflights new purpose links and uses the versioned write after activation", async (site) => {
+  const footer = authorableFooter();
+  const files = footerWorkspace(footer);
+  const proposed = structuredClone(footer);
+  proposed.bottomLinks[0].externalUrl = "taproot-legal:privacy";
+  files["settings/site-publishing-preferences.json"].settings.footerSettings = proposed;
+  const workspace = await fixture(site, files);
+  let enabled;
+  let current = footer;
+  const wire = api([
+    { method: "GET", pattern: SETTINGS, reply: () => ({ sitePublishingPreferences: { footerSettings: current } }) },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => enabled === undefined
+      ? capabilityDenied("site.pages.edit_any", [CAPABILITY_DESIGN], [CAPABILITY_CONTENT])
+      : authoringV3Capabilities(enabled) },
+    { method: "POST", pattern: AUTHORING_V3_FOOTER, reply: ({ body }) => ({ footerSettings: current = body.footerSettings }) },
+    { method: "POST", pattern: FOOTER_SETTINGS, reply: ({ body }) => ({ footerSettings: current = body.footerSettings }) },
+  ]);
+  const push = () => footerPush(invoke(workspace, wire, { verb: "footer push", capabilities: [CAPABILITY_DESIGN] }).invocation);
+  for (enabled of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 0);
+  enabled = true;
+  assert.equal((await push()).ok, true);
+  assert.equal(wire.matching("POST", AUTHORING_V3_FOOTER).length, 1);
+  enabled = false;
+  const document = await readWorkspaceJson(workspace, "settings/site-publishing-preferences.json");
+  document.settings.footerSettings.bottomLinks[0].label = "Privacy statement";
+  await writeWorkspaceJson(workspace.workspaceDir, "settings/site-publishing-preferences.json", document);
+  assert.equal((await push()).ok, true);
+  assert.equal(wire.matching("POST", AUTHORING_V3_FOOTER).length, 1);
+  assert.equal(wire.matching("POST", FOOTER_SETTINGS).at(-1).body.footerSettings.bottomLinks[0].label, "Privacy statement");
+});
+
+test("theme push fences the form border color and can save it through the v3 presentation binding", async (site) => {
+  const files = themeWorkspace();
+  const publishing = files["settings/site-publishing-preferences.json"].settings;
+  const current = presentationReply({ publishing, footerSettings: publishing.footerSettings });
+  publishing.formBoxBorderColor = "#112233";
+  const workspace = await fixture(site, files);
+  let enabled;
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: current },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(enabled) },
+    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: presentationSaveReply },
+  ]);
+  const push = () => themePush(invoke(workspace, wire, { verb: "theme push", capabilities: [CAPABILITY_DESIGN] }).invocation);
+  for (enabled of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  assert.equal(wire.matching("POST", PRESENTATION).length, 0);
+  enabled = true;
+  assert.equal((await push()).ok, true);
+  const [save] = wire.matching("POST", AUTHORING_V3_PRESENTATION);
+  assert.equal(save.body.settings.find(({ setting }) => setting === "formBoxBorderColor").value, "#112233");
+});
+
+const WIDTH_PREFERENCES_FILE = "settings/site-publishing-preferences.json";
+
+function formWidthPresentation() {
+  const files = themeWorkspace();
+  const publishing = files[WIDTH_PREFERENCES_FILE].settings;
+  const styles = files["settings/taproot-styles.json"].settings;
+  return presentationReply({
+    publishing,
+    footerSettings: publishing.footerSettings,
+    styleSettings: { ...styles, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
+    brandSettings: files["settings/brand.json"].settings,
+    headerSettings: files["settings/site-header.json"].settings,
+  });
+}
+
+test("theme push preserves width omission, round-trips a custom width and sends explicit Content", async (site) => {
+  const files = themeWorkspace();
+  let current = formWidthPresentation();
+  let activation;
+  let saves = 0;
+  const widthOperation = (call) => call.body.settings.find(({ setting }) => setting === "formBoxWidth");
+  const save = (call) => {
+    const operation = widthOperation(call);
+    if (operation !== undefined) current.sitePublishingPreferences.formBoxWidth = operation.value;
+    current = { ...current, revision: (++saves).toString(16).padStart(64, "0") };
+    return { applied: true, presentation: current };
+  };
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "POST", pattern: PRESENTATION, reply: save },
+    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: save },
+  ]);
+  const options = { verb: "theme push", capabilities: [CAPABILITY_DESIGN] };
+  const workspace = await fixture(site, files);
+  const read = () => readWorkspaceJson(workspace, WIDTH_PREFERENCES_FILE);
+  const pullSettings = () => pull(invoke(workspace, wire, {
+    verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN],
+  }).invocation);
+  const push = (dryRun = false) => themePush(invoke(workspace, wire, { ...options, dryRun }).invocation);
+  const writeWidth = async (value) => {
+    const document = await read();
+    if (value === undefined) delete document.settings.formBoxWidth;
+    else document.settings.formBoxWidth = value;
+    await writeWorkspaceJson(workspace.workspaceDir, WIDTH_PREFERENCES_FILE, document);
+  };
+
+  await pullSettings();
+  assert.equal(Object.hasOwn((await read()).settings, "formBoxWidth"), false);
+  assert.equal((await push()).ok, true);
+  assert.equal(widthOperation(wire.matching("POST", PRESENTATION)[0]), undefined);
+
+  await writeWidth("wide");
+  await assert.rejects(push(), error => {
+    const failure = failureResult(error).error;
+    assert.equal(failure.code, "theme.setting_invalid");
+    assert.match(failure.message, /formBoxWidth.*reading.*content.*0\.25/u);
+    return true;
+  });
+  await writeWidth("47.50");
+  const docs = await fixture(site, { ...files, [WIDTH_PREFERENCES_FILE]: await read() }, {
+    config: { authoringSurface: "docs-presentation" },
+  });
+  const docsWire = api([]);
+  await assert.rejects(themePush(invoke(docs, docsWire, { ...options, dryRun: true }).invocation), {
+    code: "theme.form_width_unsupported", field: "site-publishing-preferences.formBoxWidth",
+  });
+  assert.deepEqual(docsWire.calls, []);
+
+  for (activation of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 0);
+  activation = true;
+  assert.equal((await push(true)).ok, true);
+  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 0);
+  const widthField = "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES.formBoxWidth";
+  assert.ok((await push()).written.items.includes(widthField));
+  assert.equal(widthOperation(wire.matching("POST", AUTHORING_V3_PRESENTATION)[0]).value, "47.5");
+  await pullSettings();
+  assert.equal((await read()).settings.formBoxWidth, "47.5");
+
+  activation = false;
+  const brandFile = "settings/site-header.json";
+  const brand = await readWorkspaceJson(workspace, brandFile);
+  brand.settings.brandText = "New brand name";
+  await writeWorkspaceJson(workspace.workspaceDir, brandFile, brand);
+  assert.equal((await push()).written.items.includes(widthField), false);
+  const retained = wire.matching("POST", AUTHORING_V3_PRESENTATION).at(-1);
+  assert.equal(widthOperation(retained).value, "47.5");
+  assert.ok(retained.body.settings.some(({ setting, value }) => setting === "brandText" && value === "New brand name"));
+
+  await writeWidth(undefined);
+  assert.equal((await push()).ok, true);
+  assert.equal(widthOperation(wire.matching("POST", PRESENTATION).at(-1)), undefined);
+  assert.equal(current.sitePublishingPreferences.formBoxWidth, "47.5");
+
+  await writeWidth("content");
+  await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  activation = true;
+  assert.equal((await push()).ok, true);
+  await pullSettings();
+  assert.equal((await read()).settings.formBoxWidth, "content");
+});
+
+test("an Article end newsletter retains its width during an unrelated paused theme edit", async (site) => {
+  const block = { key: "newsletter", name: "Newsletter", form: { formId: CONTACT_FORM_ID, width: "reading" } };
+  const current = {
+    ...formWidthPresentation(),
+    reusableBlockDefinitions: { blocks: [block] },
+    reusableBlockForms: { rows: [{ key: "signup", name: "Signup", formId: CONTACT_FORM_ID, version: 3 }] },
+    articleEnd: { defaultCtaKey: block.key, rules: [] },
+  };
+  const workspace = await fixture(site);
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: authoringV3Capabilities(false) },
+    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: ({ body }) => {
+      assert.deepEqual(body.reusableBlockDefinitions.blocks, [block]);
+      assert.equal(body.articleEnd.defaultCtaKey, block.key);
+      current.headerSettings.brandText = "Garden notes";
+      current.revision = "b".repeat(64);
+      return { applied: true, presentation: current };
+    } },
+  ]);
+  const request = (verb) => invoke(workspace, wire, { verb, settingsOnly: true, capabilities: [CAPABILITY_DESIGN] }).invocation;
+  await pull(request("pull"));
+  const header = await readWorkspaceJson(workspace, "settings/site-header.json");
+  header.settings.brandText = "Garden notes";
+  await writeWorkspaceJson(workspace.workspaceDir, "settings/site-header.json", header);
+  assert.equal((await themePush(request("theme push"))).ok, true);
+  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 1);
+  await pull(request("pull"));
+  const { blocks } = await readWorkspaceJson(workspace, "settings/reusable-blocks.json");
+  assert.deepEqual(blocks[0].data, { formKey: "signup", width: "reading" });
+});
+
+function formWidthFence(type, data) {
+  return "\n~~~component:" + type + "\n" + JSON.stringify(data) + "\n~~~\n";
+}
+
+test("pages validate and push refuse invalid form widths and excess reference fields before edits", async (site) => {
+  const file = "pages/about.md";
+  const workspace = await fixture(site, wholeWorkspace({ uploaded: true }));
+  const wire = api(siteRoutes());
+  const bad = ["", 47.25, "wide", "19.75", "47.2", "73", "47.25rem"];
+  const rejected = [
+    ...bad.map(width => ["form", { formKey: "contact", width }, /width.*inherit/u]),
+    ["form", { reusableKey: "signup", width: null }, /width/u],
+    ["form", { reusableKey: "signup", width: "reading", heading: "Hello" }, /reusable/u],
+    ["cta", { reusableKey: "welcome", width: "content" }, /reusable/u],
+    ["section", { reusableKey: "welcome", width: "content" }, /reusable/u],
+  ];
+
+  for (const [type, data, guidance] of rejected) {
+    await writeFile(workspacePath(workspace, file), ABOUT_MARKDOWN + formWidthFence(type, data));
+    for (const args of [["validate"], ["pages", "push", "about"]]) {
+      const result = await cliRun(workspace, args, wire);
+      assert.equal(result.exitCode, 1, JSON.stringify(data));
+      assert.ok(failureCodes(result.result.error).includes("content.component_data"), JSON.stringify(result.result));
+      assert.match(result.stderr, guidance);
+    }
+  }
+  assert.deepEqual(writes(wire), []);
+});
+
+test("page writes round-trip direct and reusable widths and keep the compatible binding on pause", async (site) => {
+  const placements = [
+    { formKey: "contact", width: "47.50" },
+    { reusableKey: "signup", width: "reading" },
+    { reusableKey: "weekly", width: "content" },
+  ];
+  const initial = await fixture(site, wholeWorkspace({ uploaded: true, files: {
+    "pages/about.md": ABOUT_MARKDOWN + placements.map(data => formWidthFence("form", data)).join("\n"),
+  } }));
+  const weekly = { key: "weekly", label: "Weekly signup", form: { formId: CONTACT_FORM_ID } };
+  const catalog = structuredClone(REUSABLE_CATALOG);
+  catalog.definitions.rows.push(weekly);
+  let activation;
+  let current;
+  const revisions = ["a", "b", "c"];
+  const save = ({ body }) => {
+    const summary = draftSummary(ABOUT_PAGE_ID, "about", {
+      title: body.title, bodyRevision: articleEndRevision(revisions.shift()),
+    });
+    current = { ...summary, template: body.template };
+    return summary;
+  };
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: catalog },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: current === undefined
+      ? [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" })] : [current], nextPageToken: "" }) },
+    { method: "GET", pattern: PAGE_BY_ID, reply: () => current },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    formsRoute(),
+    { method: "POST", pattern: AUTHORING_V3_PAGES, reply: save },
+    { method: "PATCH", pattern: AUTHORING_V3_PAGE_UPDATE, reply: save },
+  ]);
+  const push = (workspace) => pagesPush(invoke(workspace, wire, {
+    verb: "pages push", content: REAL_CONTENT, pagePaths: ["about"],
+  }).invocation);
+  const formNodes = (doc) => doc.content.filter(node => node.attrs?.componentType === "form");
+  const formData = (doc) => formNodes(doc).map(node => JSON.parse(node.attrs.componentData));
+  assert.equal((await cliRun(initial, ["validate"])).exitCode, 0);
+  for (activation of [undefined, false]) {
+    await assert.rejects(() => push(initial), { code: "authoring.v3_writes_unavailable" });
+  }
+  assert.deepEqual(writes(wire), []);
+  activation = true;
+  assert.equal((await push(initial)).pages.created, 1);
+  const [created] = wire.matching("POST", AUTHORING_V3_PAGES);
+  assert.equal(created.body.formPlacementPresentationEdit, true);
+  assert.deepEqual(formData(current.template.freeFormData.body), [
+    { formId: CONTACT_FORM_ID, width: "47.5" }, ...placements.slice(1),
+  ]);
+
+  const workspace = await fixture(site);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const [entry] = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages;
+  const document = await readWorkspaceJson(workspace, entry.file);
+  assert.deepEqual(formData(document), [{ formKey: "contact", width: "47.5" }, ...placements.slice(1)]);
+  document.content.push(paragraphDocument("More about the site.").content[0]);
+  const write = () => writeWorkspaceJson(workspace.workspaceDir, entry.file, document);
+  await write();
+
+  activation = false;
+  assert.equal((await push(workspace)).pages.updated, 1);
+  const [retained] = wire.matching("PATCH", AUTHORING_V3_PAGE_UPDATE);
+  assert.equal(retained.body.formPlacementPresentationEdit, undefined);
+  assert.deepEqual(formData(retained.body.template.freeFormData.body), [
+    { formId: CONTACT_FORM_ID, width: "47.5" }, ...placements.slice(1),
+  ]);
+
+  const [, signup, weeklySignup] = formNodes(document);
+  signup.attrs.componentData = JSON.stringify({ reusableKey: "signup", width: "content" });
+  weeklySignup.attrs.componentData = JSON.stringify({ reusableKey: "weekly", width: "reading" });
+  await write();
+  await assert.rejects(() => push(workspace), { code: "authoring.v3_writes_unavailable" });
+  assert.equal(wire.matching("PATCH", AUTHORING_V3_PAGE_UPDATE).length, 1);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+});
+
+test("surface styles round-trip, preserve omission and gate changes and resets", async (site) => {
+  const file = "settings/taproot-styles.json";
+  const workspace = await fixture(site, themeWorkspace());
+  const current = formWidthPresentation();
+  let activation;
+  let saves = 0;
+  const save = ({ body }) => {
+    const operation = body.settings.find(item => item.setting === "surfaceStyles");
+    if (operation) current.styleSettings.surfaceStyles = operation.value;
+    current.revision = (++saves).toString(16).padStart(64, "0");
+    return { applied: true, presentation: current };
+  };
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "POST", pattern: PRESENTATION, reply: save },
+    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: save },
+  ]);
+  const capabilities = [CAPABILITY_DESIGN];
+  const refresh = async () => {
+    await pull(invoke(workspace, wire, { verb: "pull", settingsOnly: true, capabilities }).invocation);
+    return (await readWorkspaceJson(workspace, file)).settings.surfaceStyles;
+  };
+  const push = (dryRun = false) => themePush(invoke(workspace, wire, { verb: "theme push", capabilities, dryRun }).invocation);
+  const write = async value => {
+    const document = await readWorkspaceJson(workspace, file);
+    document.settings.surfaceStyles = value;
+    await writeWorkspaceJson(workspace.workspaceDir, file, document);
+  };
+  const value = { styles: { map: { edgeToEdge: true } }, defaults: { form: "map" }, reusable: { signup: "map" } };
+  assert.equal(await refresh(), undefined);
+  await write({ defaults: { form: "bad" } });
+  await assert.rejects(push(), { code: "theme.setting_invalid" });
+  await write(value);
+  for (activation of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  activation = true;
+  const preview = await push(true);
+  assert.equal(preview.ok, true);
+  assert.deepEqual(preview.surfaceStyleWarnings.items.map(({ code, field }) => [code, field]), [
+    ["surface.coverage_limited", "surfaceStyles.reusable.signup"], ["surface.coverage_limited", "surfaceStyle"],
+  ]);
+  assert.equal(saves, 0);
+  assert.equal((await push()).ok, true);
+  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 1);
+  assert.deepEqual(await refresh(), value);
+  activation = false;
+  await write(undefined);
+  await push();
+  assert.deepEqual(await refresh(), value);
+  await write({});
+  await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  activation = true;
+  await push();
+  assert.equal(await refresh(), undefined);
+});
+
+test("surface choices on page placements pull, require revision-fenced edits and gate final removal", async (site) => {
+  const revision = articleEndRevision("a");
+  const body = { type: "doc", content: [
+    { type: "section", attrs: { surfaceStyle: "paper" }, content: [
+      { type: "blockquote", attrs: { surfaceStyle: "none" }, content: paragraphDocument("A quote").content },
+      { type: "componentBlock", attrs: { componentType: "form", componentData: '{"reusableKey":"signup"}', surfaceStyle: "card" } },
+    ] },
+  ] };
+  let activation = false;
+  const current = { ...draftSummary(ABOUT_PAGE_ID, "about", { bodyRevision: revision }), template: { freeFormData: { body } } };
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: REUSABLE_CATALOG },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: [current], nextPageToken: "" }) },
+    { method: "GET", pattern: PAGE_BY_ID, reply: () => current },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "PATCH", pattern: AUTHORING_V3_PAGE_UPDATE, reply: ({ body: request }) => {
+      current.bodyRevision = articleEndRevision(current.bodyRevision === revision ? "b" : "c");
+      current.template = request.template;
+      return current;
+    } },
+  ]);
+  const workspace = await fixture(site);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const [entry] = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages;
+  const document = await readWorkspaceJson(workspace, entry.file);
+  const [section] = document.content;
+  const nodes = [section, ...section.content];
+  assert.deepEqual(nodes.map(node => node.attrs.surfaceStyle), ["paper", "none", "card"]);
+  const push = async (dryRun = false) => {
+    await writeWorkspaceJson(workspace.workspaceDir, entry.file, document);
+    return pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, pagePaths: ["about"], dryRun }).invocation);
+  };
+  document.content.push(...paragraphDocument("Edited").content);
+  const styles = themeWorkspace({ style: { surfaceStyles: { styles: { paper: {} } } } })[ARTWORK_STYLES_FILE];
+  for (const input of [undefined, { ...styles, settings: { surfaceStyles: {} } }, { settings: { surfaceStyles: {} } }]) {
+    if (input) await writeWorkspaceJson(workspace.workspaceDir, ARTWORK_STYLES_FILE, input);
+    assert.deepEqual((await push(true)).surfaceStyleWarnings.items.map(({ code, name }) => [code, name]), [
+      ["surface.coverage_limited", "paper"], ["surface.coverage_limited", "card"],
+    ]);
+  }
+  await writeWorkspaceJson(workspace.workspaceDir, ARTWORK_STYLES_FILE, styles);
+  for (const dryRun of [true, false]) {
+    const pushed = await push(dryRun);
+    if (!dryRun) assert.equal(pushed.pages.updated, 1);
+    assert.deepEqual(pushed.surfaceStyleWarnings.items.map(({ code, name, file, field }) => [code, name, file, field]), [
+      ["surface.style_unknown", "card", entry.file, "/content/0/content/1/attrs/surfaceStyle"],
+    ]);
+  }
+  assert.equal(wire.matching("GET", PRESENTATION).length, 1);
+  for (const node of nodes) delete node.attrs.surfaceStyle;
+  await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  activation = true;
+  assert.equal((await push()).pages.updated, 1);
+  const [retained, removal] = wire.matching("PATCH", AUTHORING_V3_PAGE_UPDATE);
+  assert.equal(retained.body.template.freeFormData.body.content[0].attrs.surfaceStyle, "paper");
+  assert.equal(removal.body.formPlacementPresentationEdit, true);
+  assert.equal(removal.body.expectedBodyRevision, articleEndRevision("b"));
+});
+
+test("surface references use effective draft settings and name affected pages before a preset removal", async (site) => {
+  const section = { type: "section", attrs: { surfaceStyle: "paper" }, content: paragraphDocument("News").content };
+  const body = { type: "doc", content: [
+    { type: "componentBlock", attrs: { componentType: "section", componentData: '{"reusableKey":"news"}', surfaceStyle: "ghost" } },
+  ] };
+  const page = {
+    ...draftSummary(ABOUT_PAGE_ID, "about", { bodyRevision: articleEndRevision("a") }), template: { freeFormData: { body } },
+  };
+  const current = formWidthPresentation();
+  current.reusableBlockDefinitions = { blocks: [{ key: "news", name: "News", section: { data: section } }] };
+  const wire = api([
+    { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: {
+      placementWritesEnabled: true, definitions: { rows: [{ key: "news", label: "News", section }] },
+    } },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: authoringV3Capabilities(true) },
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [page], nextPageToken: "" } },
+    { method: "GET", pattern: PAGE_BY_ID, reply: page },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: presentationSaveReply },
+  ]);
+  const workspace = await fixture(site);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const [entry] = (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages;
+  const run = async (...args) => {
+    const { exitCode, result, stderr } = await cliRun(workspace, args, wire);
+    assert.equal(exitCode, 0, stderr);
+    if (args[0] === "plan") assert.equal(result.ready, true, JSON.stringify(result.problems));
+    return result.surfaceStyleWarnings.items;
+  };
+  for (const args of [["validate"], ["plan"], ["theme", "push", "--dry-run"]]) {
+    const warnings = await run(...args);
+    assert.ok(warnings.every(({ code }) => code === "surface.coverage_limited"));
+    assert.ok(warnings.some(({ file, name }) => file === entry.file && name === "ghost"));
+  }
+  current.styleSettings.surfaceStyles = JSON.stringify({ styles: { paper: {} } });
+  for (const args of [["plan"], ["theme", "push", "--dry-run"]]) {
+    const retained = await run(...args);
+    assert.deepEqual(retained.map(({ name, removed }) => [name, removed]), [["ghost", false]]);
+  }
+  const style = await readWorkspaceJson(workspace, ARTWORK_STYLES_FILE);
+  style.settings.surfaceStyles = {};
+  await writeWorkspaceJson(workspace.workspaceDir, ARTWORK_STYLES_FILE, style);
+  await writeFile(workspacePath(workspace, entry.file), "{");
+  const partial = await run("theme", "push", "--dry-run");
+  assert.ok(partial.some(item => item.code === "surface.coverage_limited" && item.file === entry.file));
+  assert.ok(partial.some(item => item.removed && item.name === "paper"));
+  await writeWorkspaceJson(workspace.workspaceDir, entry.file, body);
+  const blocks = await readWorkspaceJson(workspace, "settings/reusable-blocks.json");
+  blocks.blocks.unshift({ type: "section", key: "zzz", name: "Last", data: { type: "section", content: paragraphDocument("Last").content } });
+  await writeWorkspaceJson(workspace.workspaceDir, "settings/reusable-blocks.json", blocks);
+  style.settings.surfaceStyles = { reusable: { missing: "none", news: "none" } };
+  await writeWorkspaceJson(workspace.workspaceDir, ARTWORK_STYLES_FILE, style);
+  for (const args of [["validate"], ["plan"], ["theme", "push", "--dry-run"], ["theme", "push"]]) {
+    const warnings = await run(...args);
+    assert.deepEqual(warnings.filter(item => item.code === "surface.reusable_unknown").map(item => item.field),
+      ["surfaceStyles.reusable.missing"]);
+    const affected = warnings.filter(item => item.name === "paper");
+    assert.deepEqual(affected.map(item => item.file), ["settings/reusable-blocks.json", entry.file]);
+    assert.equal(affected[0].field, "/blocks/1/data/attrs/surfaceStyle");
+    assert.ok(affected.every(item => item.via === "news" && item.removed === (args[0] !== "validate")));
+    assert.ok(warnings.some(item => item.file === entry.file && item.name === "ghost" && !item.removed));
+  }
+  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 1);
+});
+
+test("theme push checks a new surface placement even when the pull recorded no styles or placements", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  files[HOME_ENTRY.file] = { type: "doc", content: [
+    { type: "blockquote", attrs: { surfaceStyle: "ghost" }, content: paragraphDocument("New").content },
+  ] };
+  const workspace = await fixture(site, files);
+  const wire = api(siteRoutes());
+  for (const dryRun of [true, false]) {
+    const result = await themePush(invoke(workspace, wire, { verb: "theme push", dryRun }).invocation);
+    assert.deepEqual(result.surfaceStyleWarnings.items.map(({ code, file, name }) => [code, file, name]),
+      [["surface.coverage_limited", HOME_ENTRY.file, "ghost"]]);
+  }
+});
+
+test("surface removal follows automatic Article end defaults, first matching rules and opt-outs", async (site) => {
+  const files = themeWorkspace({ style: { surfaceStyles: {} } });
+  const current = formWidthPresentation();
+  current.styleSettings.surfaceStyles = JSON.stringify({ styles: { paper: {} } });
+  current.reusableBlockDefinitions = { blocks: [
+    { key: "news", name: "News", section: { data: {
+      type: "section", attrs: { surfaceStyle: "paper" }, content: paragraphDocument("News").content,
+    } } },
+    { key: "other", name: "Other", cta: { data: { heading: "Other" } } },
+  ] };
+  current.articleEnd = { defaultCtaKey: "news", rules: [] };
+  const workspace = await fixture(site, {
+    ...files,
+    "pages/first.md": displayAuthorSource('tags: ["Garden"]\n'),
+    "pages/other.md": displayAuthorSource('tags: ["Travel"]\n').replace("blog/story", "blog/other"),
+    "pages/off.md": displayAuthorSource("articleEnd: false\n").replace("blog/story", "blog/off"),
+    "pages/unknown.md": displayAuthorSource("").replace("blog/story", "blog/unknown"),
+  });
+  const wire = api([
+    { method: "GET", pattern: PRESENTATION, reply: () => current },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: authoringV3Capabilities(true) },
+  ]);
+  const run = async () => (await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation))
+    .surfaceStyleWarnings.items.filter(item => item.field === "articleEnd");
+  assert.deepEqual((await run()).filter(item => item.removed).map(item => item.file).sort(),
+    ["pages/first.md", "pages/other.md", "pages/unknown.md"]);
+  current.tagDestinationCatalog = { authoredTags: [
+    { id: "09ce5a21-b91e-4b15-afc4-f0c9ebe2a599", name: "Garden", slug: "garden" },
+  ] };
+  await writeWorkspaceJson(workspace.workspaceDir, "settings/article-end.json", { rules: [
+    { template: "article", ctaKey: "news", tag: "garden" },
+    { template: "article", ctaKey: "other" },
+  ] });
+  const selected = await run();
+  assert.deepEqual(selected.filter(item => item.removed).map(item => [item.file, item.via]), [["pages/first.md", "news"]]);
+  assert.deepEqual(selected.filter(item => item.code === "surface.coverage_limited").map(item => item.file), ["pages/unknown.md"]);
+  assert.deepEqual(writes(wire), []);
+});
+
+test("pages push checks automatic surface choices from a local pull without Design access", async site => {
+  const section = { type: "section", attrs: { surfaceStyle: "ghost" }, content: paragraphDocument("News").content };
+  const workspace = await fixture(site, {
+    ...themeWorkspace(),
+    "nav.json": { siteId: SITE_ID, navItems: [] },
+    ".taproot-site-manifest.json": {
+      ...manifestFixture([]), pageBlockCatalog: { definitions: [{ key: "news", label: "News", section }] },
+    },
+    [ARTWORK_STYLES_FILE]: themeWorkspace({ style: { surfaceStyles: { styles: { paper: {} } } } })[ARTWORK_STYLES_FILE],
+    "pages/story.md": displayAuthorSource(""),
+  });
+  const wire = api(displayAuthorSite({ created: false, displayAuthor: "" }));
+  const check = async dryRun => (await pagesPush(invoke(workspace, wire, {
+    verb: "pages push", content: REAL_CONTENT, dryRun,
+  }).invocation)).surfaceStyleWarnings.items;
+  const { result, exitCode, stderr } = await cliRun(workspace, ["validate"], wire);
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(result.surfaceStyleWarnings.items.some(item => item.file === "pages/story.md"
+    && item.field === "articleEnd" && item.code === "surface.coverage_limited"));
+  assert.equal((await check(true))[0].code, "surface.coverage_limited");
+  await writeWorkspaceJson(workspace.workspaceDir, "settings/article-end.json", { defaultCtaKey: "news", rules: [] });
+  for (const dryRun of [true, false]) {
+    const rows = await check(dryRun);
+    assert.deepEqual(rows.map(item => [item.code, item.name, item.field]), [["surface.style_unknown", "ghost", "articleEnd"]]);
+  }
+  assert.equal(wire.matching("GET", PRESENTATION).length, 0);
 });

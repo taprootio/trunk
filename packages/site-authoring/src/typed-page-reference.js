@@ -12,7 +12,7 @@ import {
   TEMPLATE_PLACE_REVIEW,
   TEMPLATE_RECIPE,
 } from "./typed-pages.js";
-import { PAGES_DIRECTORY } from "./workspace.js";
+import { MANIFEST_FILE_NAME, PAGE_SOURCE_FORMAT_PROSEMIRROR, PAGE_WORKSPACE_MODE_EDITABLE, PAGES_DIRECTORY } from "./workspace.js";
 
 /**
  * `help page <type>` for the four templates beyond free-form (TR00893).
@@ -26,6 +26,23 @@ export const STRUCTURED_DATA_FIELD_HELP = Object.freeze({
   type: "inline JSON object",
   description: `Use one line, for example ${STRUCTURED_DATA_FRONT_MATTER_EXAMPLE}. Omit the field to keep the saved patch or use {} to clear it. See '${CLI_BINARY_NAME} help structured-data'.`,
 });
+
+export const NEW_PAGE_MANIFEST = Object.freeze({
+  guidance: `After writing the .pm.json source, add an entry to pages in ${MANIFEST_FILE_NAME}. `
+    + "Use the site's page path and the file path relative to the workspace. Choose a title and optionally add a description. "
+    + "The first successful pages push records the page IDs, the editable workspace mode and the baseline.",
+  example: Object.freeze({
+    path: "example",
+    file: `${PAGES_DIRECTORY}/example.pm.json`,
+    sourceFormat: PAGE_SOURCE_FORMAT_PROSEMIRROR,
+    workspaceMode: PAGE_WORKSPACE_MODE_EDITABLE,
+    title: "Example page",
+  }),
+});
+
+export function formatNewPageManifest({ guidance, example }) {
+  return `\nNew .pm.json page\n  ${guidance}\n  ${JSON.stringify(example)}\n`;
+}
 
 const FIELD_HELP = Object.freeze({
   title: { type: "string", required: true, description: "The page title." },
@@ -260,7 +277,9 @@ const TYPE_DETAILS = Object.freeze({
       + "Use component:cta the same way for a call to action. Either component renders as a block at that position. "
       + "See 'help component form', 'help component cta' and 'help forms'.",
     note: "In .pm.json, put a componentBlock node in data.body.content between paragraphs. Set attrs.componentType "
-      + "to form or cta and attrs.componentData to the JSON string for its component fields. A compact Form block needs a required email and one consent field.",
+      + "to the component type and attrs.componentData to the JSON string for its fields. See 'help components' for types such as form and cta. "
+      + "For a reusable section, place the block directly in data.body.content with componentType section and only a reusableKey in componentData. "
+      + "See 'help sections' and 'help settings'. A compact Form block needs a required email and one consent field.",
     markdownExample: ARTICLE_EXAMPLE,
     documentExample: documentExample(
       TEMPLATE_ARTICLE,
@@ -492,9 +511,23 @@ function legalReference() {
     workspace: Object.freeze({
       directory: `${PAGES_DIRECTORY}/`,
       templateType: "TEMPLATE_TYPE_LEGAL",
+      newPageManifest: NEW_PAGE_MANIFEST,
       sourceRule:
-        "Pull writes a .pm.json source containing template legal and data with documentKey, documentRole, summaryOfChanges, material and body. "
-        + "Edit that source to change the draft; Markdown is not supported. To create one, add a .pm.json source and a manifest pages entry with file, title and path, without a pageId. A pull keeps that never-saved entry and its file (keptPendingPages in the result) unless a page on the site already holds its path, then it refuses; save it with 'login --legal-drafts' and '--legal-drafts pages push'. Version, effectiveDate and supersedesVersion are assigned by Taproot and must not be authored.",
+        "A legal page uses a .pm.json source with template legal and data containing documentKey, documentRole, summaryOfChanges, material, body and optional factsHash. "
+        + "Start with 'legal new <privacy|terms|cookies|disclosures>' or write the source and manifest entry by hand. A pull keeps that never-saved entry and its file (keptPendingPages in the result) unless a page on the site already holds its path, then it refuses; save it with 'login --legal-drafts' and '--legal-drafts pages push'. Version, effectiveDate and supersedesVersion are assigned by Taproot and must not be authored.",
+    }),
+    example: Object.freeze({
+      template: "legal",
+      data: Object.freeze({
+        documentKey: "privacy",
+        documentRole: LEGAL_ROLE_OTHER_NOTICE,
+        summaryOfChanges: "Initial privacy policy.",
+        material: false,
+        body: Object.freeze({
+          type: "doc",
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Review the processing described in this draft before approval." }] }],
+        }),
+      }),
     }),
     fields: Object.freeze([
       Object.freeze({ name: "title", description: "The page title. It prints as the page's h1, so the body should not open with its own title." }),
@@ -524,6 +557,15 @@ function legalReference() {
           + "pages push say so before anything is sent.",
       }),
       Object.freeze({ name: "summaryOfChanges", description: "A short note on what this version changed, written by the owner." }),
+      Object.freeze({
+        name: "factsHash",
+        description: "Optional. After reviewing the site's current privacy facts, copy the hash from 'legal facts' into this version. "
+          + "'legal new --starter' includes the hash. A missing hash means the version's reviewed facts are unknown.",
+      }),
+      Object.freeze({
+        name: "author",
+        description: "Use 'pages meta set <path> --author <ref>' to assign ownership while the draft has no author. Legal pages do not show a public byline.",
+      }),
       Object.freeze({
         name: "material",
         description: "Set by a person: this version's changes need readers to accept again when the site's policy asks for that.",
@@ -568,6 +610,10 @@ function legalReference() {
         result: "Writes the legal draft as a .pm.json source and records its identity in the manifest.",
       }),
       Object.freeze({
+        command: `${CLI_BINARY_NAME} legal new privacy --starter`,
+        result: "Create a draft with site facts. Review the policy and revise it before requesting approval.",
+      }),
+      Object.freeze({
         command: `${CLI_BINARY_NAME} login --legal-drafts`,
         result: "Request a site-specific grant; a person approves it in the app.",
       }),
@@ -588,14 +634,19 @@ function typedReference(type) {
     summary: details.summary,
     workspace: Object.freeze({
       directory: `${PAGES_DIRECTORY}/`,
-      sourceRule: generated
-        ? `One source file per page, exactly as for a free-form page: see '${CLI_BINARY_NAME} help page free-form'. `
-          + "A generated page exists only because the site's content produces it, so its source exists only after "
-          + "'pull' and is never created by hand."
-        : `One source file per page, exactly as for a free-form page: see '${CLI_BINARY_NAME} help page free-form'. `
-          + "The template is declared in the source (front matter 'template', or the .pm.json 'template' field) and is "
-          + "immutable after creation: pages push refuses a source whose template differs from the live page's "
-          + "(pages.template_immutable).",
+      ...(generated
+        ? {
+          sourceRule: `One source file per page, exactly as for a free-form page: see '${CLI_BINARY_NAME} help page free-form'. `
+            + "A generated page exists only because the site's content produces it, so its source exists only after "
+            + "'pull' and is never created by hand.",
+        }
+        : {
+          newPageManifest: NEW_PAGE_MANIFEST,
+          sourceRule: `One source file per page, exactly as for a free-form page: see '${CLI_BINARY_NAME} help page free-form'. `
+            + "The template is declared in the source (front matter 'template', or the .pm.json 'template' field) and is "
+            + "immutable after creation: pages push refuses a source whose template differs from the live page's "
+            + "(pages.template_immutable).",
+        }),
       pull: generated
         ? "pull writes each generated page as a .pm.json document, byte-stable across pulls, and keeps your edits to it "
           + "when the site's copy has not changed. A change made on the site since the last pull is reported as a conflict."
@@ -664,7 +715,7 @@ function formatField(field) {
 }
 
 function formatLegalReference(page) {
-  return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace (${page.workspace.directory}):\n  source rule           ${page.workspace.sourceRule}\n\nFields:\n${
+  return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace (${page.workspace.directory}):\n  source rule           ${page.workspace.sourceRule}\n${formatNewPageManifest(page.workspace.newPageManifest)}\nFields:\n${
     page.fields.map((field) => `  ${field.name}: ${field.description}`).join("\n")
   }\n\nHow it renders:\n${page.rendering.map((line) => `  - ${line}`).join("\n")}\n\nWho can author it:\n  CLI                   ${page.authoring.cli}\n  site-authoring key    ${page.authoring.key}\n  app                   ${page.authoring.app}\n\nLegal page or free-form page:\n  legal                 ${page.choosing.legal}\n  free-form             ${page.choosing.freeForm}\n\nLinking Taproot: ${page.platformLink.rule}\n  example               ${page.platformLink.example}\n\nWorkflow:\n${
     page.workflow.map((step) => `  ${step.command}: ${step.result}`).join("\n")
@@ -684,7 +735,8 @@ export function formatTypedPageReference(page) {
   const markdownSection = markdown === undefined
     ? ""
     : `Markdown front matter:\n${markdown.metadata.map(formatField).join("\n")}\n\nMarkdown body: ${page.markdown.body}\n\nMarkdown example:\n${page.markdown.example}\n`;
-  return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace (${page.workspace.directory}):\n  source rule           ${page.workspace.sourceRule}\n  pull                  ${page.workspace.pull}\n\n${markdownSection}.pm.json (${json.purpose})\n  data:\n${
+  const manifestHelp = page.workspace.newPageManifest === undefined ? "" : formatNewPageManifest(page.workspace.newPageManifest);
+  return `${page.displayName} (${page.type})\n${page.summary}\n\nWorkspace (${page.workspace.directory}):\n  source rule           ${page.workspace.sourceRule}\n  pull                  ${page.workspace.pull}\n${manifestHelp}\n${markdownSection}.pm.json (${json.purpose})\n  data:\n${
     json.dataFields.map((field) => `    ${field}`).join("\n")
   }\n${page.document.note === undefined ? "" : `  ${page.document.note}\n`}${stepHelp}\n.pm.json example:\n${
     JSON.stringify(page.document.example, null, 2)

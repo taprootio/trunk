@@ -1,4 +1,5 @@
 // Generated from shared/site-checks.ts by scripts/sync-field-validation.mjs. Do not edit.
+import { legalDestination } from "./footer-content.js";
 /**
  * The site checks the CLI can evaluate offline (TR01085).
  *
@@ -124,8 +125,8 @@ function isNonPageAsset(path) {
     const extensionIndex = fileName.lastIndexOf(".");
     return extensionIndex >= 0 && NON_PAGE_EXTENSIONS.has(fileName.slice(extensionIndex).toLowerCase());
 }
-function addCandidate(links, rawValue, currentPagePath) {
-    let value = htmlDecode(rawValue).trim();
+function addCandidate(links, rawValue, currentPagePath, canonicalHost) {
+    let value = localSiteLink(htmlDecode(rawValue).trim(), canonicalHost);
     if (value.length === 0 || value.startsWith("#") || value.startsWith("?") || value.startsWith("//")
         || value.includes("\\"))
         return;
@@ -150,12 +151,12 @@ function addCandidate(links, rawValue, currentPagePath) {
     const link = target.length === 0 ? "/" : `/${target}`;
     const key = link.toUpperCase();
     if (!links.has(key))
-        links.set(key, link);
+        links.set(key, { kind: "literal", href: link });
 }
 const HREF_PATTERN = /\bhref\s*=\s*(?:["']([^"']*)["']|([^\s"'=<>`]+))/giu;
-function addHtmlLinks(links, html, currentPagePath) {
+function addHtmlLinks(links, html, currentPagePath, canonicalHost) {
     for (const match of htmlDecodeRepeatedly(html).matchAll(HREF_PATTERN)) {
-        addCandidate(links, match[1] ?? match[2] ?? "", currentPagePath);
+        addCandidate(links, match[1] ?? match[2] ?? "", currentPagePath, canonicalHost);
     }
 }
 function isUrlProperty(name) {
@@ -164,7 +165,7 @@ function isUrlProperty(name) {
     return lower === "href" || lower === "url" || lower === "link" || lower === "pagepath"
         || lower === "buttonurl" || lower === "linkurl";
 }
-function addEncodedComponentLinks(links, value, currentPagePath) {
+function addEncodedComponentLinks(links, value, currentPagePath, canonicalHost) {
     const decoded = htmlDecodeRepeatedly(value);
     let parsed;
     try {
@@ -172,12 +173,25 @@ function addEncodedComponentLinks(links, value, currentPagePath) {
     }
     catch {
         if (/<a/iu.test(decoded))
-            addHtmlLinks(links, decoded, currentPagePath);
+            addHtmlLinks(links, decoded, currentPagePath, canonicalHost);
         return;
     }
-    addLinks(links, parsed, currentPagePath);
+    addLinks(links, parsed, currentPagePath, canonicalHost);
 }
-function addFormLink(links, value, currentPagePath) {
+/** A published link to this site's own host is equivalent to its path. */
+function localSiteLink(raw, canonicalHost) {
+    if (!canonicalHost || !/^https?:\/\//iu.test(raw))
+        return raw;
+    try {
+        const url = new URL(raw);
+        return (url.protocol === "http:" || url.protocol === "https:") && url.host.toLowerCase() === canonicalHost.toLowerCase()
+            ? url.pathname : raw;
+    }
+    catch {
+        return raw;
+    }
+}
+function addFormLink(links, value, currentPagePath, canonicalHost) {
     let data = value;
     if (typeof value === "string") {
         try {
@@ -193,32 +207,37 @@ function addFormLink(links, value, currentPagePath) {
         }
     }
     const link = readFormPlacementPresentation(data).finePrint?.linkUrl;
-    if (link !== undefined)
-        addCandidate(links, link, currentPagePath);
+    if (link === undefined)
+        return;
+    const target = legalDestination(link);
+    if (target.kind === "purpose")
+        links.set("purpose:" + target.purpose, target);
+    else
+        addCandidate(links, link, currentPagePath, canonicalHost);
 }
-function addLinks(links, element, currentPagePath) {
+function addLinks(links, element, currentPagePath, canonicalHost) {
     if (Array.isArray(element)) {
         for (const item of element)
-            addLinks(links, item, currentPagePath);
+            addLinks(links, item, currentPagePath, canonicalHost);
         return;
     }
     if (element === null || typeof element !== "object")
         return;
     for (const [name, value] of Object.entries(element)) {
         if (name === "componentData" && "componentType" in element && element.componentType === "form") {
-            addFormLink(links, value, currentPagePath);
+            addFormLink(links, value, currentPagePath, canonicalHost);
             continue;
         }
         if (typeof value === "string") {
             if (isUrlProperty(name))
-                addCandidate(links, value, currentPagePath);
+                addCandidate(links, value, currentPagePath, canonicalHost);
             if (/<a/iu.test(value))
-                addHtmlLinks(links, value, currentPagePath);
+                addHtmlLinks(links, value, currentPagePath, canonicalHost);
             if (name.toLowerCase() === "componentdata")
-                addEncodedComponentLinks(links, value, currentPagePath);
+                addEncodedComponentLinks(links, value, currentPagePath, canonicalHost);
         }
         else {
-            addLinks(links, value, currentPagePath);
+            addLinks(links, value, currentPagePath, canonicalHost);
         }
     }
 }
@@ -228,12 +247,15 @@ function addLinks(links, element, currentPagePath) {
  * component properties, and skips external URLs, fragments, queries and asset
  * extensions. `templateData` is the parsed body.
  */
-export function extractPageLinks(templateData, currentPagePath) {
+export function extractPageDestinations(templateData, currentPagePath, canonicalHost) {
     const links = new Map();
-    addLinks(links, templateData, currentPagePath);
+    addLinks(links, templateData, currentPagePath, canonicalHost);
     return [...links.entries()]
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([, link]) => link);
+}
+export function extractPageLinks(templateData, currentPagePath) {
+    return extractPageDestinations(templateData, currentPagePath).flatMap(target => target.kind === "literal" ? [target.href] : []);
 }
 /** The set `missingPageLinkFindings` looks links up in: page paths in the stored spelling, lower-cased. Build it once per site. */
 export function normalizedPathSet(pagePaths) {
@@ -243,6 +265,25 @@ export function normalizedPathSet(pagePaths) {
  * The `link.page_missing` findings for one page: every internal link whose
  * target is not in `knownPaths` (see `normalizedPathSet`).
  */
+export const RULE_LEGAL_LINK_UNPUBLISHED = "link.legal_unpublished";
+export const RULE_LEGAL_PURPOSE_UNRESOLVED = "legal.purpose_unresolved";
+export const RULE_NEWSLETTER_PRIVACY_UNMAPPED = "legal.newsletter_privacy_unmapped";
+export const RULE_NEWSLETTER_PRIVACY_UNAVAILABLE = "legal.newsletter_privacy_unavailable";
+export function classifyFrozenLegalLink(target, knownPaths, unpublishedPaths, publishedPurposes) {
+    if (target.kind === "purpose") {
+        return publishedPurposes[target.purpose] ? undefined
+            : { ruleId: RULE_LEGAL_PURPOSE_UNRESOLVED, severity: "warning", subject: target.purpose, detail: "" };
+    }
+    const link = target.href;
+    if (!link)
+        return undefined;
+    const path = normalizeStoredPath(link).toLowerCase();
+    if (knownPaths.has(path))
+        return undefined;
+    if (unpublishedPaths.has(path))
+        return { ruleId: RULE_LEGAL_LINK_UNPUBLISHED, severity: "warning", subject: link, detail: "" };
+    return { ruleId: RULE_LINK_PAGE_MISSING, severity: "warning", subject: link, detail: "" };
+}
 export function missingPageLinkFindings(templateData, currentPagePath, knownPaths) {
     return extractPageLinks(templateData, currentPagePath)
         .filter((link) => !knownPaths.has(normalizeStoredPath(link).toLowerCase()))

@@ -58,8 +58,8 @@ import { ApiError } from "../transport.js";
  * with a human watching.
  */
 
-const CLAIM_THROTTLED = Symbol("cli authorization claim throttled");
 const CLAIM_LOST = Symbol("cli authorization claim response lost");
+const CLAIM_BACKOFF_STEP_MILLISECONDS = 5_000;
 
 /**
  * The claim failures that mean "the answer never usefully made it back", not
@@ -391,6 +391,7 @@ export async function login(invocation) {
   );
 
   let claimResponseLost = false;
+  let reportedThrottle = false;
   let claimed;
   try {
     claimed = await poll({
@@ -413,7 +414,7 @@ export async function login(invocation) {
           // A throttle is the endpoint doing its job, not a verdict on this
           // authorization. Back off within the same deadline instead of
           // abandoning an approval the owner may already be looking at.
-          if (error instanceof ApiError && error.refusalKind() === REFUSAL_THROTTLED) return CLAIM_THROTTLED;
+          if (error instanceof ApiError && error.refusalKind() === REFUSAL_THROTTLED) return error;
           // A 5xx — even one that survived the transport's own retries — is the
           // server or a proxy failing to answer, not refusing. The handler may
           // have committed the mint before its response pipeline fell over, so
@@ -462,9 +463,19 @@ export async function login(invocation) {
           throw translateClaimApiError(error, loginCommand);
         }
       },
-      evaluate: (value) => {
-        if (value === CLAIM_THROTTLED) {
-          return { done: false, progress: "Taproot is rate limiting the check; waiting before the next one." };
+      evaluate: (value, currentInterval) => {
+        if (value instanceof ApiError) {
+          const progress = reportedThrottle ? undefined : "Taproot is rate limiting approval checks. Checking less often.";
+          reportedThrottle = true;
+          return {
+            done: false,
+            progress,
+            intervalMilliseconds: Math.min(
+              currentInterval + CLAIM_BACKOFF_STEP_MILLISECONDS,
+              LIMITS.loginPollIntervalMaximumMilliseconds,
+            ),
+            minimumDelayMilliseconds: (value.retryAfterSeconds ?? 0) * 1_000,
+          };
         }
         if (value === CLAIM_LOST) {
           return { done: false, progress: "A check's answer was lost; retrying." };

@@ -96,8 +96,8 @@ export const REFERENCE_TOPICS = Object.freeze([
   }),
   Object.freeze({
     name: "settings",
-    usage: `${CLI_BINARY_NAME} help settings`,
-    summary: "Map every pulled site setting to its app control, say what it does and where it renders, and which verb writes it.",
+    usage: `${CLI_BINARY_NAME} help settings [surfaces]`,
+    summary: "Find a pulled setting, app control, rendering and write command. Add surfaces for the panel style schema and examples.",
   }),
   Object.freeze({
     name: "footer",

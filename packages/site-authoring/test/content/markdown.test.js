@@ -14,7 +14,7 @@ import { CONTENT_LIMITS } from "../../src/content/vocabulary.js";
 // an <h5> clamped to an <h4> — is the failure this package exists to prevent.
 
 test("Form fences keep newsletter copy and refuse copy on reusable references", async () => {
-  const data = { formKey: "newsletter", layout: "compact", heading: "Gardens 🌿", introduction: "One note a month.",
+  const data = { formKey: "newsletter", layout: "compact", compact: { edgeToEdge: false, borderWidth: 0 }, heading: "Gardens 🌿", introduction: "One note a month.",
     context: "newsletter", finePrint: { text: "Unsubscribe any time.", linkLabel: "Privacy", linkUrl: "/privacy" } };
   const fence = (value) => "```component:form\n" + JSON.stringify(value) + "\n```\n";
   const projected = await markdownToProseMirror(fence(data), { resolveImage });
@@ -24,7 +24,7 @@ test("Form fences keep newsletter copy and refuse copy on reusable references", 
   direct.content[0].attrs.componentData = JSON.stringify({ ...data, finePrint: { linkLabel: "Private", linkUrl: "http://example.test/" } });
   assert.ok(validateDocument(direct).errors.some(({ path }) => path.endsWith("/finePrint/linkUrl")));
   await assert.rejects(() => markdownToProseMirror(fence({ reusableKey: "signup", heading: "Competing copy" }), { resolveImage }),
-    /only field of a CTA or Form reference/u);
+    { code: "content.component_data", field: "component block" });
   const reference = await markdownToProseMirror(fence({ reusableKey: "signup" }), { resolveImage });
   assert.deepEqual(JSON.parse(reference.doc.content[0].attrs.componentData), { reusableKey: "signup" });
 });
@@ -117,13 +117,15 @@ const DECORATION_IMAGE = storedImage("media/starburst.webp");
 const BACKGROUND_IMAGE = storedImage("media/class.webp");
 const PORTRAIT_BACKGROUND_IMAGE = storedImage("media/class-portrait.webp");
 
-test("CTA artwork resolves light and dark media paths and refuses a missing asset", async () => {
-  const fence = (darkImage) => '~~~component:cta\n' + JSON.stringify({
+test("CTA artwork resolves wide and compact media paths and refuses a missing asset", async () => {
+  const fence = (compactDarkImage) => '~~~component:cta\n' + JSON.stringify({
     heading: "Launch",
     mediaImage: "media/hero-media.webp",
     decoration: {
       image: "media/starburst.webp",
-      darkImage,
+      darkImage: "media/class-portrait.webp",
+      compactImage: "media/starburst.webp",
+      compactDarkImage,
       paint: "original",
       anchor: "top-end",
       artScrim: 0.8,
@@ -135,6 +137,8 @@ test("CTA artwork resolves light and dark media paths and refuses a missing asse
   assert.deepEqual(data.decoration, {
     image: DECORATION_IMAGE,
     darkImage: PORTRAIT_BACKGROUND_IMAGE,
+    compactImage: DECORATION_IMAGE,
+    compactDarkImage: PORTRAIT_BACKGROUND_IMAGE,
     anchor: "top-end",
     paint: "original",
     artScrim: 0.8,
@@ -1546,6 +1550,8 @@ test("blockquote envelopes refuse malformed markers and invalid attributes at th
     [':::blockquote {"cite":}\nWords.\n:::endblockquote', "content.markdown_blockquote", "blockquote"],
     [':::blockquote {"cite":"//example.test"}\nWords.\n:::endblockquote', "blockquote.url", "/attrs/cite"],
     [':::blockquote {"attribution":" "}\nWords.\n:::endblockquote', "blockquote.value", "/attrs/attribution"],
+    [':::blockquote {"surfaceStyle":"paper"}\nWords.\n:::endblockquote', "blockquote.unknown_attribute", "/attrs/surfaceStyle"],
+    [':::blockquote {"surfaceStyle":null}\nWords.\n:::endblockquote', "blockquote.unknown_attribute", "/attrs/surfaceStyle"],
     [':::blockquote {"a/b~c":true}\nWords.\n:::endblockquote', "blockquote.unknown_attribute", "/attrs/a~1b~0c"],
     [" :::blockquote {}\nWords.\n:::endblockquote", "content.markdown_blockquote", "blockquote"],
     [":::endblockquote trailing", "content.markdown_blockquote", "blockquote"],

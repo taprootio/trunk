@@ -11,9 +11,10 @@ import {
   installedWhatsNew,
   UNRELEASED,
 } from "../src/changelog.js";
+import { COMPONENT_TYPES } from "../src/content/components.js";
 import { cliOutdatedError, compareCliVersions, parseCliVersion } from "../src/cli-release.js";
 import { changelogCommandSince, CLI_VERSION } from "../src/constants.js";
-import { REFERENCE_TOPICS, REFERENCE_VERSION } from "../src/reference-help.js";
+import { PAGE_TYPES, REFERENCE_TOPICS, REFERENCE_VERSION } from "../src/reference-help.js";
 import { runCli } from "../src/cli.js";
 import { failureResult } from "../src/output.js";
 import { ApiError } from "../src/transport.js";
@@ -39,6 +40,9 @@ async function run(arguments_) {
 test("the changelog record is well formed and covers the installed release", () => {
   assert.ok(CHANGELOG.length > 0);
   const topics = new Set(REFERENCE_TOPICS.map((topic) => topic.name));
+  topics.add("settings surfaces");
+  for (const type of PAGE_TYPES) topics.add(`page ${type}`);
+  for (const type of COMPONENT_TYPES) topics.add(`component ${type}`);
   const released = CHANGELOG.filter((entry) => entry.version !== UNRELEASED);
   // At most one entry is being prepared, and it is the newest.
   assert.ok(CHANGELOG.filter((entry) => entry.version === UNRELEASED).length <= 1);
@@ -59,6 +63,29 @@ test("the changelog record is well formed and covers the installed release", () 
   // A release that was bumped without a note fails here: the unreleased entry is stamped with the new version.
   assert.ok(changelogEntryFor(CLI_VERSION), `changelog.json has no entry for ${CLI_VERSION}`);
   assert.ok(changelogEntryFor(CLI_VERSION).behavior.includes(`The help reference version is ${REFERENCE_VERSION}.`));
+});
+
+test("the surface releases point to runnable page and settings references", async () => {
+  const { result } = await run(["changelog", "--since", "0.80.0"]);
+  const topics = result.entries.flatMap(entry => entry.help);
+  assert.ok(topics.includes("page free-form"));
+  assert.ok(topics.includes("settings surfaces"));
+  assert.ok(!topics.includes("page"));
+  for (const topic of ["page free-form", "settings", "settings surfaces"]) {
+    const { exitCode, result } = await run(["help", ...topic.split(" "), "--json"]);
+    assert.equal(exitCode, 0, topic);
+    if (topic === "settings surfaces") assert.equal(result.reference.schema.type, "object");
+  }
+});
+
+test("the acceptance release links to executable form help and the reusable section topics", async () => {
+  const { result, stderr } = await run(["changelog", "--since", "0.78.0"]);
+  const acceptance = result.entries.find((entry) => entry.version === "0.79.0");
+  assert.match(stderr, /help component form/u);
+  for (const topic of ["component form", "components", "sections"]) {
+    assert.ok(acceptance.help.includes(topic));
+    assert.equal((await run(["help", ...topic.split(" "), "--json"])).exitCode, 0);
+  }
 });
 
 test("entries since a version are the released ones after it, up to the installed release", () => {
@@ -174,7 +201,7 @@ test("changelog --since 0.58.0 holds the whole record of the 0.58.0 trial's foll
   const { exitCode, result } = await run(["changelog", "--since", "0.58.0"]);
   assert.equal(exitCode, 0);
   assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0", "0.59.0"]);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.82.0", "0.81.0", "0.80.0", "0.79.0", "0.78.0", "0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0", "0.59.0"]);
   const entry = result.entries.find((candidate) => candidate.version === "0.59.0");
   // Every topic a change touched is listed, so a bare changelog is enough to find the help.
   assert.deepEqual(new Set(entry.help), new Set(["theme", "footer", "delivery", "page", "component", "import"]));
@@ -196,7 +223,7 @@ test("changelog --since 0.59.0 is enough to find the emptied folder index fix (T
   const { exitCode, result } = await run(["changelog", "--since", "0.59.0"]);
   assert.equal(exitCode, 0);
   assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.82.0", "0.81.0", "0.80.0", "0.79.0", "0.78.0", "0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
   const entry = result.entries.find((candidate) => candidate.version === "0.60.0");
   assert.deepEqual(new Set(entry.help), new Set(["pages", "page"]));
   const text = entry.behavior.join("\n");

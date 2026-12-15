@@ -1,6 +1,7 @@
+import { surfacePlacementChoices } from "./_shared/surface-styles.js";
 import { isCompactFormEligible } from "./_shared/field-validation.js";
 import { stableJson } from "./footer-draft-hash.js";
-import { readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
+import { isFormWidth, readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
 import { recordedForm } from "./forms-workspace.js";
 import { listSiteForms } from "./forms-api.js";
 import { contentDocuments, parseComponentData } from "./typed-pages.js";
@@ -41,14 +42,25 @@ function formBlocks(document_) {
   return found;
 }
 
-/** A sorted multiset of direct Form copy, independent of block order and layout. */
+export function hasPlacedFormWidth(document_) {
+  return formBlocks(document_).some(({ data }) => isFormWidth(data.width));
+}
+
+export function surfacePlacementRows(document_) {
+  return surfacePlacementChoices(contentDocuments(document_).map(({ doc }) => doc));
+}
+
+/** Form and surface choices share the same revision fence, independent of block order. */
 export function formPresentationHash(document_) {
-  const rows = [];
+  const rows = surfacePlacementRows(document_);
   for (const { data } of formBlocks(document_)) {
-    const identity = data.formKey ?? data.formId;
-    if (typeof identity !== "string" || Object.hasOwn(data, "reusableKey")) continue;
     const presentation = readFormPlacementPresentation(data);
-    if (Object.keys(presentation).length > 0) rows.push(stableJson([identity, presentation]));
+    if (typeof data.reusableKey === "string") {
+      if (presentation.width !== undefined) rows.push(stableJson([["reusableKey", data.reusableKey], { width: presentation.width }]));
+      continue;
+    }
+    const identity = data.formKey ?? data.formId;
+    if (typeof identity === "string" && Object.keys(presentation).length > 0) rows.push(stableJson([identity, presentation]));
   }
   return rows.length === 0 ? undefined : workspaceContentHash(JSON.stringify(rows.sort()));
 }

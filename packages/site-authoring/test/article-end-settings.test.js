@@ -153,3 +153,23 @@ test("the candidate selector keeps a publishing-preferences group that contains 
   const result = await getDeploySelection(client, SITE_ID);
   assert.deepEqual(result.selectedSettingsTypes, ["SETTING_TYPE_SITE_PUBLISHING_PREFERENCES"]);
 });
+
+
+test("article end selects a form or a section and refuses an extra band around a section", () => {
+  const blocks = [
+    ...definitions,
+    { key: "signup", name: "Signup form", form: { formId: SITE_ID } },
+    { key: "offer", name: "Offer section", section: { data: { type: "section" } } },
+  ];
+  const data = {
+    defaultCtaKey: "signup",
+    defaultBand: { borderBlockStartWidth: 6 },
+    rules: [{ template: "article", ctaKey: "offer" }],
+  };
+  assert.deepEqual(resolveArticleEndWorkspace(data, { definitions: blocks }), data);
+  assert.throws(() => resolveArticleEndWorkspace({ ...data, defaultCtaKey: "offer" }, { definitions: blocks }),
+    error => error.code === "theme.article_end_invalid" && error.field.endsWith("/defaultBand"));
+  assert.throws(() => resolveArticleEndWorkspace({
+    ...data, rules: [{ ...data.rules[0], band: {} }],
+  }, { definitions: blocks }), error => error.code === "theme.article_end_invalid" && error.field.endsWith("/rules/0/band"));
+});

@@ -55,10 +55,10 @@ function checkBand(band, path) {
 function checkShape(data) {
   if (!closed(data, ["defaultCtaKey", "defaultBand", "rules"])) invalid("", "Write an article-end settings object.");
   if (data.defaultCtaKey !== undefined && !isFormKey(data.defaultCtaKey)) {
-    invalid("/defaultCtaKey", "Choose a reusable CTA key.");
+    invalid("/defaultCtaKey", "Choose a reusable block key.");
   }
   if (data.defaultBand !== undefined) {
-    if (data.defaultCtaKey === undefined) invalid("/defaultCtaKey", "Choose a default reusable CTA for this band.");
+    if (data.defaultCtaKey === undefined) invalid("/defaultCtaKey", "Choose a default reusable block for this band.");
     checkBand(data.defaultBand, "/defaultBand");
   }
   const rules = data.rules === undefined ? [] : data.rules;
@@ -69,7 +69,7 @@ function checkShape(data) {
     const field = "/rules/" + index;
     if (!closed(rule, ["template", "ctaKey", "tag", "tagId", "band"])) invalid(field, "Write template, ctaKey and an optional tag or section band.");
     if (typeof rule.template !== "string" || !Object.hasOwn(TEMPLATE_LABELS, rule.template)) invalid(field + "/template", "Choose article, recipe, album or place-review.");
-    if (!isFormKey(rule.ctaKey)) invalid(field + "/ctaKey", "Choose a reusable CTA key.");
+    if (!isFormKey(rule.ctaKey)) invalid(field + "/ctaKey", "Choose a reusable block key.");
     if ((rule.tag !== undefined && !validSlug(rule.tag)) ||
         (rule.tagId !== undefined && (rule.tag === undefined || !isCanonicalUuid(rule.tagId)))) {
       invalid(field + "/tag", "Use a tag slug and its optional stable tagId.");
@@ -181,19 +181,21 @@ export function resolveArticleEndWorkspace(document, { definitions, tags, style,
     if (!isCanonicalUuid(image?.imageId)) invalid(`${path}/decoration/image`, "Record this image with media upload before using it in a band.");
     return { ...band, decoration: { ...decoration, imageId: image.imageId } };
   });
-  const ctas = definitions?.filter((row) => row.cta !== undefined);
-  const byCta = ctas === undefined ? undefined : new Map(ctas.map((row) => [row.key, row.name ?? row.label]));
-  function confirmCta(key, field) {
-    if (byCta !== undefined && !byCta.has(key)) invalid(field, "Choose a reusable CTA from settings/reusable-blocks.json.");
+  const byKey = definitions === undefined ? undefined : new Map(definitions.map(row => [row.key, row]));
+  function confirmBlock(key, band, field, bandField) {
+    if (byKey === undefined) return;
+    const block = byKey.get(key);
+    if (block === undefined) invalid(field, "Choose a reusable block from settings/reusable-blocks.json.");
+    if (block.section !== undefined && band !== undefined) invalid(bandField, "A reusable section supplies its own band.");
   }
-  if (document.defaultCtaKey !== undefined) confirmCta(document.defaultCtaKey, "/defaultCtaKey");
+  if (document.defaultCtaKey !== undefined) confirmBlock(document.defaultCtaKey, document.defaultBand, "/defaultCtaKey", "/defaultBand");
   const bySlug = tags === undefined ? undefined : new Map(tags.map((tag) => [tag.slug, tag]));
   const wholeTemplate = new Set();
   const rules = authored.rules.map((rule, index) => {
     const field = "/rules/" + index;
     const { template, ctaKey, tag, tagId, band } = rule;
     const choice = { template, ctaKey, ...(band === undefined ? {} : { band }) };
-    confirmCta(ctaKey, field + "/ctaKey");
+    confirmBlock(ctaKey, band, field + "/ctaKey", field + "/band");
     if (wholeTemplate.has(template)) onProgress("Warning: Article-end rule " + (index + 1) +
       " is shadowed by an earlier rule for every " + TEMPLATE_LABELS[template] + ".");
     if (tag === undefined) {
@@ -206,8 +208,8 @@ export function resolveArticleEndWorkspace(document, { definitions, tags, style,
     }
     return { ...choice, tagSlug: tag, tagId: known?.id ?? tagId };
   });
-  if (byCta === undefined && (document.defaultCtaKey !== undefined || rules.length > 0)) {
-    onProgress("Article-end CTA checks are unavailable. Pull settings/reusable-blocks.json with a Design key.");
+  if (byKey === undefined && (document.defaultCtaKey !== undefined || rules.length > 0)) {
+    onProgress("Article-end block checks are unavailable. Pull settings/reusable-blocks.json with a Design key.");
   }
   if (bySlug === undefined && rules.some((rule) => rule.tagSlug !== undefined)) {
     onProgress("Article-end tag checks are unavailable. Run 'taproot-site pull --settings-only' with a Design key.");
@@ -273,8 +275,8 @@ export function reportArticleEndChanges(result, changes, onProgress) {
     onProgress("Article-end default changes from " + changes.current.defaultCta + " to " + changes.proposed.defaultCta + ".");
   }
   if (changes.proposed.defaultBandChanged) {
-    const before = changes.current.defaultBand ?? "Inline CTA";
-    const after = changes.proposed.defaultBand ?? "Inline CTA";
+    const before = changes.current.defaultBand ?? "Inline block";
+    const after = changes.proposed.defaultBand ?? "Inline block";
     onProgress(before === after
       ? `Article-end default section band changes. ${after}.`
       : `Article-end default band changes from ${before} to ${after}.`);

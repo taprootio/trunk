@@ -61,6 +61,8 @@ const ROUTES = [
   { arguments_: ["deploy", "--staging"], verb: "deploy", deployTarget: "staging" },
   { arguments_: ["deploy", "--reset-staging"], verb: "deploy", deployTarget: "reset-staging" },
   { arguments_: ["deploy", "--production"], verb: "deploy", deployTarget: "production" },
+  { arguments_: ["deployments", "show", PAGE_ID, "--page-size", "2", "--page-token", "cursor"],
+    verb: "deployments show", deploymentId: PAGE_ID, pageSize: "2", pageToken: "cursor" },
   {
     arguments_: ["deploy", "--staging-deployment-id", PAGE_ID, "--production"],
     verb: "deploy",
@@ -70,6 +72,8 @@ const ROUTES = [
   { arguments_: ["deploy", "--staging", "--handoff"], verb: "deploy", deployTarget: "staging", handoff: true },
   { arguments_: ["deploy", "--no-handoff", "--staging"], verb: "deploy", deployTarget: "staging", handoff: false },
   { arguments_: ["redirects", "check", "--handoff"], verb: "redirects check", handoff: true },
+  { arguments_: ["staging", "review", "--scheme", "dark"], verb: "staging review", themeScheme: "dark" },
+  { arguments_: ["preview", "page", "/", "--scheme", "light"], verb: "preview page", pageSelectors: ["/"], themeScheme: "light" },
   { arguments_: ["staging", "review", "--path", "about"], verb: "staging review", reviewPath: "/about" },
   {
     arguments_: ["deploy", "--staging", "--handoff", "--review-path", "/posts/one"],
@@ -125,6 +129,7 @@ test("routes every verb to its own handler with the parsed invocation", async (t
       assert.equal(invocations[0].deployTarget, route.deployTarget);
       assert.equal(invocations[0].stagingDeploymentId, route.stagingDeploymentId);
       assert.equal(invocations[0].handoff, route.handoff);
+      assert.equal(invocations[0].themeScheme, route.themeScheme);
       assert.equal(invocations[0].reviewPath, route.reviewPath);
       assert.deepEqual(invocations[0].pageSelectors, route.pageSelectors);
       assert.equal(invocations[0].keyName, route.keyName);
@@ -132,6 +137,14 @@ test("routes every verb to its own handler with the parsed invocation", async (t
       assert.deepEqual(invocations[0].previewIds, route.previewIds);
       assert.deepEqual(JSON.parse(stdout.read()), successResult(route.verb));
     });
+  }
+});
+
+test("invalid review schemes fail before minting", async () => {
+  for (const args of [["staging", "review"], ["preview", "page", "/"]]) {
+    const stderr = sink();
+    assert.equal(await runCli({ arguments_: [...args, "--scheme", "sepia"], environment: {}, stdout: sink(), stderr }), 2);
+    assert.match(stderr.read(), /scheme/u);
   }
 });
 
@@ -1185,18 +1198,84 @@ test("CLI help explains JSON-LD override authoring and connects the relevant com
   }
   assert.match(await output("help"), /taproot-site help structured-data/u);
   for (const group of ["places", "pages"]) {
-    assert.equal(await output(group, "structured-data", "--help"), topic);
-    for (const action of ["get", "set", "clear"]) {
-      assert.match(await output(group, "structured-data", action, "--help"), /taproot-site help structured-data/u);
+    const groupHelp = await output(group, "structured-data", "--help");
+    const jsonHelp = JSON.parse(await output(group, "structured-data", "--help", "--json"));
+    const actions = ["get", "set", "clear"];
+    assert.equal(jsonHelp.command, `${group} structured-data`);
+    assert.ok(groupHelp.includes(jsonHelp.usage));
+    assert.deepEqual(jsonHelp.commands.map(({ command }) => command), actions.map((action) => `${group} structured-data ${action}`));
+    for (const [index, action] of actions.entries()) {
+      const leaf = await output(group, "structured-data", action, "--help");
+      const leafJson = JSON.parse(await output(group, "structured-data", action, "--json", "--help"));
+      assert.ok(groupHelp.includes(jsonHelp.commands[index].usage));
+      assert.equal(leafJson.usage, jsonHelp.commands[index].usage);
+      assert.equal(leafJson.help, leaf);
+      assert.match(leaf, /taproot-site help structured-data/u);
     }
   }
   for (const type of ["article", "album", "recipe", "place-review", "free-form", "legal"]) {
     const page = await output("help", "page", type);
     assert.match(page, /structuredData\b/u);
     assert.match(page, /taproot-site help structured-data/u);
+    assert.match(page, /New \.pm\.json page/u);
+    assert.match(page, /"workspaceMode":"editable"/u);
   }
   assert.match(await output("help", "page", "generated"), /Use pages structured-data for overrides/u);
   assert.doesNotMatch(await output("help", "page", "free-form"), /default for a new page undefined/u);
+});
+
+test("media help shows description search and its incompatible filter", async () => {
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["help", "media"], environment: {}, stdout, stderr: sink() }), 0);
+  assert.match(stdout.read(), /--query <text>.*literal text, ignoring case.*--query and --missing-description cannot be combined/u);
+});
+
+test("places help lists its subcommands in text and JSON", async () => {
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["places", "--help"], environment: {}, stdout, stderr: sink() }), 0);
+  const text = stdout.read();
+  const json = sink();
+  assert.equal(await runCli({ arguments_: ["places", "--json", "--help"], environment: {}, stdout: json, stderr: sink() }), 0);
+  const help = JSON.parse(json.read());
+  assert.equal(help.command, "places");
+  assert.ok(text.includes(help.usage));
+  assert.deepEqual(help.commands.map(({ command }) => command), [
+    "places search", "places select", "places structured-data get", "places structured-data set", "places structured-data clear",
+    "places category set", "places category clear", "places category list",
+  ]);
+  assert.ok(help.commands.every(({ usage }) => text.includes(usage)));
+});
+
+test("legal facts exposes the same site observations in text and JSON", async () => {
+  const privacy = {
+    factsVersion: 1, factsHash: `sha256:${"c".repeat(64)}`,
+    siteLicense: { tier: "grow", basicAnalytics: true, advancedAnalytics: false, newsletter: true },
+    productionAvailable: true, newsletterSignupEnabled: false,
+    facts: [{ key: "analytics.page-views", value: "enabled", detail: "First-party page-view records." }],
+  };
+  const run = async (flags) => {
+    const stdout = sink();
+    assert.equal(await runCli({ arguments_: ["legal", "facts", ...flags], environment: {}, stdout, stderr: sink(),
+      handlers: { "legal facts": () => ({ ok: true, privacy }) } }), 0);
+    return stdout.read();
+  };
+  const json = JSON.parse(await run(["--json"]));
+  assert.deepEqual(json.privacy, privacy);
+  const text = await run([]);
+  assert.ok(text.includes(json.privacy.factsHash));
+  assert.ok(text.includes(json.privacy.facts[0].detail));
+  assert.match(text, /Grow.*basic analytics included.*advanced analytics unavailable.*newsletter included/iu);
+});
+
+test("legal page JSON help includes a complete editable draft example", async () => {
+  const stdout = sink();
+  assert.equal(await runCli({ arguments_: ["help", "page", "legal", "--json"], environment: {}, stdout, stderr: sink() }), 0);
+  const { page } = JSON.parse(stdout.read());
+  assert.equal(page.example.template, "legal");
+  assert.equal(page.example.data.documentKey, "privacy");
+  assert.equal(page.example.data.material, false);
+  assert.equal(typeof page.example.data.summaryOfChanges, "string");
+  assert.equal(page.example.data.body.type, "doc");
 });
 
 test("preview reference documents the homepage spelling in human and JSON forms", async () => {

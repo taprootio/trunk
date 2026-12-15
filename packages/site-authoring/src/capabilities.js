@@ -16,6 +16,13 @@ export const CAPABILITY_DESIGN = "delegation.design";
 export const CAPABILITY_DEPLOYMENTS = "delegation.deployments";
 export const CAPABILITY_MANAGED_STRUCTURED_DATA = "delegation.managed-structured-data";
 export const CAPABILITY_LEGAL_DRAFTS = "delegation.legal-drafts";
+export const CAPABILITY_LEGAL_MAP = "delegation.legal-map";
+
+export function legalGrantCapabilities(granted) {
+  const capabilities = [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS];
+  if (Array.isArray(granted) && granted.includes(CAPABILITY_LEGAL_MAP)) capabilities.push(CAPABILITY_LEGAL_MAP);
+  return capabilities;
+}
 
 export const SITE_AUTHORING_CAPABILITIES = Object.freeze([
   CAPABILITY_CONTENT,

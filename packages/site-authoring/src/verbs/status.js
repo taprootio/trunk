@@ -32,6 +32,7 @@ import {
 } from "../constants.js";
 import { boundedByBytes, boundedList, openSession, successResult } from "../session.js";
 import { readFailureCode } from "./health.js";
+import { describeSiteAuthoringLicense } from "../legal-privacy-facts.js";
 
 /**
  * `status` — the platform authoring switch, CLI release, deployments,
@@ -295,16 +296,7 @@ export async function status(invocation) {
         onProgress("Authored tags: Taproot did not say whether tag writes are accepted; 'plan' checks before a push.");
         return undefined;
       });
-    const authoredTagWrites = tagCapabilities === undefined ? undefined : {
-      enabled: tagCapabilities.authoredTagWritesEnabled,
-      permitted: tagCapabilities.authoredTagWritesPermitted,
-    };
-    if (authoredTagWrites !== undefined && !(authoredTagWrites.enabled && authoredTagWrites.permitted)) {
-      onProgress(authoredTagWrites.enabled
-        ? "Authored tags: this credential cannot write them; a push that sets 'tags' is refused."
-        : "Authored tags: Taproot has paused tag writes; a push that sets 'tags' is refused until an administrator "
-          + "turns them on.");
-    }
+    const authoringCapabilities = reportAuthoringCapabilities(tagCapabilities, onProgress);
     const reportedFindings = boundedList(health.findings, MAXIMUM_HEALTH_FINDINGS);
     const reportedImageFindings = boundedByBytes(health.images ?? [], MAXIMUM_HEALTH_IMAGE_BYTES);
     const stagedSiteHealth = presentationOnly
@@ -342,7 +334,7 @@ export async function status(invocation) {
       platform: platformReport,
       cliRelease: cliReleaseReport,
       ...(presentationOnly ? { authoringSurface: SURFACE_DOCS_PRESENTATION } : {}),
-      ...(authoredTagWrites === undefined ? {} : { authoredTagWrites }),
+      ...authoringCapabilities,
       readiness: publicReadiness(readiness, blockers),
       stagingHosting,
       ...(warnings.length === 0 ? {} : { warnings }),
@@ -386,4 +378,21 @@ export async function status(invocation) {
       stagedSiteHealth,
     });
   });
+}
+
+function reportAuthoringCapabilities(tagCapabilities, onProgress) {
+  if (tagCapabilities === undefined) return {};
+  const { siteLicense } = tagCapabilities;
+  if (siteLicense !== undefined) onProgress(describeSiteAuthoringLicense(siteLicense));
+  const authoredTagWrites = {
+    enabled: tagCapabilities.authoredTagWritesEnabled,
+    permitted: tagCapabilities.authoredTagWritesPermitted,
+  };
+  if (!(authoredTagWrites.enabled && authoredTagWrites.permitted)) {
+    onProgress(authoredTagWrites.enabled
+      ? "Authored tags: this credential cannot write them; a push that sets 'tags' is refused."
+      : "Authored tags: Taproot has paused tag writes; a push that sets 'tags' is refused until an administrator "
+        + "turns them on.");
+  }
+  return { authoredTagWrites, ...(siteLicense === undefined ? {} : { siteLicense }) };
 }

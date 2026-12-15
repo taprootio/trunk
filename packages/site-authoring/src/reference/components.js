@@ -1,3 +1,4 @@
+import { supportsSurfaceStyle } from "../_shared/surface-styles.js";
 import { CLI_BINARY_NAME } from "../constants.js";
 import {
   COMPONENT_TYPES,
@@ -32,12 +33,16 @@ export const REUSABLE_BLOCK_RELEASE_GUIDANCE =
 
 export function reusablePlacementReference(type) {
   const key = type === "cta" ? "open-house" : "newsletter";
-  const data = { reusableKey: key };
+  const formWidth = type === "form" ? getComponentPropertyReference(type).find(({ name }) => name === "width").schema : undefined;
+  const properties = { reusableKey: { type: "string", pattern: FORM_KEY_PATTERN.source, maxLength: FORM_KEY_MAXIMUM_LENGTH } };
+  if (formWidth !== undefined) properties.width = formWidth;
+  const data = formWidth === undefined ? { reusableKey: key } : { reusableKey: key, width: "content" };
   return {
+    fields: formWidth === undefined ? "Use reusableKey as the only field." : "Use reusableKey and an optional width override.",
     data,
     schema: {
       type: "object", required: ["reusableKey"], additionalProperties: false,
-      properties: { reusableKey: { type: "string", pattern: FORM_KEY_PATTERN.source, maxLength: FORM_KEY_MAXIMUM_LENGTH } },
+      properties,
     },
     markdown: "```component:" + type + "\n" + JSON.stringify(data) + "\n```",
     componentBlock: {
@@ -64,6 +69,9 @@ export function getComponentReference(type) {
       type === "cta" || type === "form"
         ? "Use a JSON string in componentData. A reusable reference also accepts an object, which the CLI sends as the canonical JSON string."
         : "componentData is a JSON string containing an object.",
+    ...(supportsSurfaceStyle("componentBlock", type) ? {
+      surfaceStyle: "In .pm.json set attrs.surfaceStyle beside componentData. A preset overrides the reusable key and site defaults field by field. Omit to inherit or choose none to turn it off. See help settings.",
+    } : {}),
     componentDataMaxUtf8Bytes: CONTENT_LIMITS.componentDataBytes,
     additionalProperties: false,
     properties: getComponentPropertyReference(type),

@@ -1,4 +1,4 @@
-import { createSiteAuthor, listSiteAuthors, updateSiteAuthor, withRefusalGuidance } from "../api.js";
+import { createSiteAuthor, deleteSiteAuthor, listSiteAuthors, updateSiteAuthor, withRefusalGuidance } from "../api.js";
 import {
   AUTHOR_DISPLAY_NAME_MAXIMUM_LENGTH,
   AUTHOR_HANDLE_MAXIMUM_LENGTH,
@@ -11,9 +11,9 @@ import {
   requireSameAsList,
 } from "../authors-contract.js";
 import { taprootLacksPagePersonFields, taprootOutdatedError } from "../cli-release.js";
-import { VERB_AUTHORS_ADD, VERB_AUTHORS_LIST, VERB_AUTHORS_SET } from "../constants.js";
+import { VERB_AUTHORS_ADD, VERB_AUTHORS_DELETE, VERB_AUTHORS_LIST, VERB_AUTHORS_SET } from "../constants.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
-import { boundedList, openSession, resolveSiteSession, successResult } from "../session.js";
+import { boundedByBytes, openSession, resolveSiteSession, successResult } from "../session.js";
 import { trimSocialLinkInput } from "../_shared/social-link-url.js";
 import { ApiError } from "../transport.js";
 import {
@@ -52,24 +52,44 @@ export async function authorsList(invocation) {
         listing.members.map((member) => `  ${member.email}: ${member.displayName}`).join("\n")
       }`,
   );
-  // The profile links stay out of the result: two hundred authors' lists would not fit its 64 KiB bound, so
-  // authors.json is where they are read (TR01465).
-  const authors = boundedList(listing.authors.map(({ sameAs: _sameAs, ...author }) => author), MAXIMUM_REPORTED);
-  const members = boundedList(listing.members, MAXIMUM_REPORTED);
+  const duplicates = sameNameAuthors(listing.authors);
+  for (const duplicate of duplicates) warnAboutDuplicateName(duplicate, onProgress);
+
+  // Profile links stay in authors.json. Each list has a share of the 64 KiB result.
+  const authors = reportAuthors(listing.authors.map(({ sameAs: _sameAs, ...author }) => author), 24 * 1024);
+  const members = reportAuthors(listing.members, 24 * 1024);
   return successResult(VERB_AUTHORS_LIST, siteId, {
     authorsFile: AUTHORS_FILE_NAME,
     sameAsFile: AUTHORS_FILE_NAME,
-    authors: {
-      total: listing.authors.length,
-      items: authors.items,
-      ...(authors.truncated ? { itemsTruncated: true } : {}),
-    },
-    members: {
-      total: listing.members.length,
-      items: members.items,
-      ...(members.truncated ? { itemsTruncated: true } : {}),
-    },
+    authors,
+    members,
+    ...(duplicates.length === 0 ? {} : { duplicateDisplayNames: reportAuthors(duplicates, 8 * 1024) }),
   });
+}
+
+function sameNameAuthors(authors) {
+  const byName = new Map();
+  for (const author of authors) {
+    const displayName = author.displayName.trim();
+    if (displayName === "") continue;
+    const key = displayName.toLowerCase();
+    if (!byName.has(key)) byName.set(key, { displayName, handles: [] });
+    byName.get(key).handles.push(author.handle);
+  }
+  return [...byName.values()].filter(({ handles }) => handles.length > 1);
+}
+
+function warnAboutDuplicateName({ displayName, handles }, onProgress) {
+  onProgress(`Warning: display authors named "${sanitizeDiagnostic(displayName, "Author")}" share a name: ${handles.join(", ")}.`);
+}
+
+function reportAuthors(values, budget) {
+  const { items } = boundedByBytes(values.slice(0, MAXIMUM_REPORTED), budget);
+  return {
+    total: values.length,
+    items,
+    ...(items.length === values.length ? {} : { itemsTruncated: true }),
+  };
 }
 
 /** The name readers see, trimmed, or a usage refusal. */
@@ -212,7 +232,7 @@ export async function authorsAdd(invocation) {
   const session = await resolveSiteSession(invocation);
   const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
   const opened = await session.open();
-  const { client, config, siteId, onProgress } = opened;
+  const { client, siteId, onProgress } = opened;
   if (sameAs !== undefined) requireSameAsRolledOut(opened, "authors add --same-as");
   // A handle that is already taken by the same person is a repeat of this
   // command, not a mistake: a script that adds its authors again succeeds.
@@ -247,20 +267,14 @@ export async function authorsAdd(invocation) {
       : `Created site author '${created.handle}' (${created.displayName}).`,
   );
 
-  // The listing is read back rather than patched, so authors.json is exactly
-  // what the site holds. Created is created: a failed refresh does not undo it.
-  let refreshed = false;
-  try {
-    await writeAuthorsFile(config, siteId, known ?? await listSiteAuthors(client, siteId));
-    refreshed = true;
-  } catch (error) {
-    if (!(error instanceof SiteAuthoringError)) throw error;
-    onProgress(`The author was created, but ${AUTHORS_FILE_NAME} could not be refreshed: run 'authors list'.`);
-  }
+  const { listing, refreshed } = await refreshAuthorsFile(opened, "The author was created", known);
+  const duplicates = sameNameAuthors(listing?.authors ?? []).filter(({ handles }) => handles.includes(created.handle));
+  for (const duplicate of duplicates) warnAboutDuplicateName(duplicate, onProgress);
   return successResult(VERB_AUTHORS_ADD, siteId, {
     author: authorResult(created),
     existing,
     ...(refreshed ? { authorsFile: AUTHORS_FILE_NAME } : {}),
+    ...(duplicates.length === 0 ? {} : { duplicateDisplayNames: reportAuthors(duplicates, 8 * 1024) }),
     nextStep: `Credit pages with 'author: ${created.handle}' in a page's front matter or `
       + `'pages meta set <path> --author ${created.handle}', then 'pages push'.`,
   });
@@ -328,31 +342,65 @@ export async function authorsSet(invocation) {
   });
 }
 
+export async function authorsDelete(invocation) {
+  const handle = requireHandle(invocation.authorHandle);
+  const session = await openSession(invocation);
+  const { client, siteId, onProgress } = session;
+  await withRefusalGuidance(onProgress, VERB_AUTHORS_DELETE, async () => {
+    try {
+      await deleteSiteAuthor(client, siteId, handle);
+    } catch (error) {
+      throw translateAuthorsRefusal(error, handle);
+    }
+  });
+  onProgress(`Deleted site author '${handle}'.`);
+  const { refreshed } = await refreshAuthorsFile(session, "The author was deleted");
+  return successResult(VERB_AUTHORS_DELETE, siteId, {
+    handle,
+    ...(refreshed ? { authorsFile: AUTHORS_FILE_NAME } : {}),
+  });
+}
+
+export async function refreshAuthorsFile({ client, config, siteId, onProgress }, completed, listing) {
+  try {
+    listing ??= await listSiteAuthors(client, siteId);
+    await writeAuthorsFile(config, siteId, listing);
+    return { refreshed: true, listing };
+  } catch (error) {
+    if (!(error instanceof SiteAuthoringError)) throw error;
+    onProgress(`${completed}, but ${AUTHORS_FILE_NAME} could not be refreshed: run 'authors list'.`);
+    return { refreshed: false, listing };
+  }
+}
+
 async function writeAuthorsFile(config, siteId, listing) {
   await ensureWorkspaceRoot(config);
   await writeWorkspaceJson(config.workspaceDir, AUTHORS_FILE_NAME, projectAuthorsForWorkspace(siteId, listing));
 }
 
-/** Gives the site's refusals of a new or changed author the stable codes the CLI documents. */
+/** Gives the site's author-management refusals the stable codes the CLI documents. */
 function translateAuthorsRefusal(error, handle) {
   if (!(error instanceof ApiError)) return error;
-  for (const [field, code, fallback] of [
-    ["HandleTaken", "authors.handle_taken", `A site author with the handle '${handle}' already exists.`],
-    ["Handle", "authors.handle_invalid", `'${handle}' cannot be used as a handle.`],
-    ["DisplayName", "authors.name_invalid", "The name was refused."],
-    ["Email", "authors.email_invalid", "The email address was refused."],
-    ["Link", "authors.link_conflict", "Give a page or a web address for the byline link, not both."],
-    ["LinkUrl", "authors.link_url_invalid", "The byline link must be an absolute http or https address."],
-    ["LinkPageResourceId", "authors.link_page_unknown", "The byline link is not a page on this site."],
-    ["ImageId", "authors.image_unknown", "The image is not in this site's media library."],
-    ["SameAs", "authors.same_as_invalid", "The profile links must be absolute https addresses, at most 10."],
-    ["Deployment", "authors.deployment_refused", "The change could not queue the deployment it needs."],
+  for (const [wireField, field, code, fallback] of [
+    ["HandleUnknown", "handle", "authors.handle_unknown", `This site has no author with the handle '${handle}'.`],
+    ["AuthorLinked", "handle", "authors.author_linked", "This author is linked to a site member."],
+    ["AuthorInUse", "handle", "authors.author_in_use", "A page or retained release credits this author."],
+    ["HandleTaken", "handle", "authors.handle_taken", `A site author with the handle '${handle}' already exists.`],
+    ["Handle", "handle", "authors.handle_invalid", `'${handle}' cannot be used as a handle.`],
+    ["DisplayName", "name", "authors.name_invalid", "The name was refused."],
+    ["Email", "email", "authors.email_invalid", "The email address was refused."],
+    ["Link", "link", "authors.link_conflict", "Give a page or a web address for the byline link, not both."],
+    ["LinkUrl", "linkUrl", "authors.link_url_invalid", "The byline link must be an absolute http or https address."],
+    ["LinkPageResourceId", "linkPage", "authors.link_page_unknown", "The byline link is not a page on this site."],
+    ["ImageId", "image", "authors.image_unknown", "The image is not in this site's media library."],
+    ["SameAs", "sameAs", "authors.same_as_invalid", "The profile links must be absolute https addresses, at most 10."],
+    ["Deployment", "deployment", "authors.deployment_refused", "The change could not queue the deployment it needs."],
   ]) {
-    if (error.hasField(field)) {
+    if (error.hasField(wireField)) {
       return new SiteAuthoringError(
         code,
-        sanitizeDiagnostic(error.descriptionFor(field) ?? fallback, fallback),
-        { field: field.toLowerCase() },
+        sanitizeDiagnostic(error.descriptionFor(wireField) ?? fallback, fallback),
+        { field },
       );
     }
   }

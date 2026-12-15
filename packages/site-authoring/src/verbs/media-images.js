@@ -10,17 +10,25 @@ import { ApiError } from "../transport.js";
 export async function mediaImagesList(invocation) {
   const options = imageListOptions(invocation);
   const { client, siteId, onProgress } = await openSession(invocation);
-  const images = await withRefusalGuidance(onProgress, VERB_MEDIA_IMAGES_LIST, () =>
-    listSiteImageDescriptions(client, siteId, options));
+  const images = await withRefusalGuidance(onProgress, VERB_MEDIA_IMAGES_LIST, async () => {
+    try {
+      return await listSiteImageDescriptions(client, siteId, options);
+    } catch (error) {
+      if (!(error instanceof ApiError) || !error.hasField("PageToken")) throw error;
+      throw new SiteAuthoringError("media.image_page_token_invalid",
+        "Use the exact images.nextPageToken from the previous list result, or omit --page-token to start over.",
+        { field: "pageToken", status: error.status, exitCode: 2 });
+    }
+  });
   const result = successResult(VERB_MEDIA_IMAGES_LIST, siteId, {
-    images: { ...images, count: images.items.length, missingDescription: options.missingDescription },
+    images: { ...images, count: images.items.length, missingDescription: options.missingDescription, query: options.descriptionQuery },
   });
   try {
     serializeResult(result);
   } catch (error) {
     if (!(error instanceof SiteAuthoringError) || error.code !== "output.too_large") throw error;
     throw new SiteAuthoringError("media.image_page_too_large",
-      "This page exceeds the output bound. Repeat the same cursor with a smaller --page-size; no items were omitted.",
+      "This page exceeds the output byte limit. Keep the same cursor and filter and retry with a smaller --page-size.",
       { field: "pageSize" });
   }
   onProgress(`${images.items.length} image(s) returned${images.nextPageToken ? "; use images.nextPageToken for the next page" : ""}.`);

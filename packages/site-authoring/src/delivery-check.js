@@ -1,3 +1,6 @@
+import { LOCAL_API_BASE_URL, LOCAL_STATIC_ORIGIN } from "./constants.js";
+import { extname } from "node:path/posix";
+import publishedTypes from "./_shared/published-content-types.json" with { type: "json" };
 import { sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 import { withholdCredentialLocation } from "./staging-check.js";
 
@@ -167,12 +170,37 @@ function typeOf(response) {
   return (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
 }
 
-function expectationFor(kind) {
-  if (kind === "route" || kind === "link") return { name: "text/html", test: HTML_TYPES };
-  if (kind === "site-bundle" || kind === "runtime-entry" || kind === "module" || kind === "capability") {
-    return { name: "javascript", test: SCRIPT_TYPES };
+function authoredPath(path) {
+  try {
+    return decodeURIComponent(path).replace(/\/+$/u, "");
+  } catch {
+    return path;
   }
-  return { name: "image/*", test: IMAGE_TYPES };
+}
+
+function publishedLinkType(url, authored, siteOrigin) {
+  const { pathname } = url;
+  if (pathname.endsWith("/") || (url.origin === siteOrigin && authored.has(authoredPath(pathname)))) return undefined;
+  try {
+    const extension = extname(decodeURIComponent(pathname)).toLowerCase();
+    return publishedTypes[extension]?.split(";")[0];
+  } catch {
+    return undefined;
+  }
+}
+
+function expectationFor(kind, url, context) {
+  if (kind === "link") {
+    const link = new URL(url);
+    const name = publishedLinkType(link, context.authored, context.cookieOrigin);
+    if (name === "application/javascript") return { name, matches: (value) => SCRIPT_TYPES.test(value) };
+    if (name) return { name, matches: (value) => value === name };
+  }
+  if (kind === "route" || kind === "link") return { name: "text/html", matches: (value) => HTML_TYPES.test(value) };
+  if (kind === "site-bundle" || kind === "runtime-entry" || kind === "module" || kind === "capability") {
+    return { name: "javascript", matches: (value) => SCRIPT_TYPES.test(value) };
+  }
+  return { name: "image/*", matches: (value) => IMAGE_TYPES.test(value) };
 }
 
 /** The runtime bootstrap a rendered page declares, or undefined when absent. */
@@ -218,7 +246,7 @@ export function parseBootstrap(html) {
  * network-path `//host`) that a later reparse could send elsewhere.
  */
 function resolveReference(value, base) {
-  if (typeof value !== "string" || value.includes("\\") || /[ -]/u.test(value)) return undefined;
+  if (typeof value !== "string" || value.includes("\\") || /[\u0000-\u001f\u007f]/u.test(value)) return undefined;
   let url;
   try {
     url = new URL(value, base);
@@ -237,12 +265,16 @@ function isLocalOnly(url) {
 /**
  * The references a rendered page makes that a visitor's browser would fetch
  * next, bounded, and separated into the site's own routes, its assets, and
- * anything that points at a developer-only host. Only same-origin references
- * are kept, as validated absolute URLs: an authored reference to any other
+ * anything that points at a developer-only host. Only same-origin references and the local
+ * stack’s own static assets are kept, as validated absolute URLs: an authored reference to any other
  * host is content, not delivery, and the CLI never probes a host the site did
  * not publish to.
  */
-export function discoverReferences(markup, pageUrl) {
+function shouldProbeLink(url, authored, siteOrigin) {
+  return !url.pathname.startsWith("/_") && (!url.search || publishedLinkType(url, authored, siteOrigin));
+}
+
+export function discoverReferences(markup, pageUrl, authored = new Set(), staticOrigin) {
   const page = new URL(pageUrl);
   const favicon = [];
   const modules = [];
@@ -251,7 +283,7 @@ export function discoverReferences(markup, pageUrl) {
   const localOnly = new Set();
   const note = (url, into) => {
     if (!url) return;
-    if (url.origin === page.origin) into?.(url);
+    if (url.origin === page.origin || url.origin === staticOrigin) into?.(url);
     else if (isLocalOnly(url)) localOnly.add(url.href);
   };
   for (const tag of tokenizeMarkup(markup)) {
@@ -263,14 +295,13 @@ export function discoverReferences(markup, pageUrl) {
     } else if (tag.name === "img" || tag.name === "esp-image") {
       note(resolveReference(tag.attributes.get("src"), page), (value) => images.push(value.href));
     } else if (tag.name === "a") {
-      const url = resolveReference(tag.attributes.get("href"), page);
-      if (!url) continue;
-      if (url.origin === page.origin) {
-        if (!url.pathname.startsWith("/_") && !url.search) {
-          url.hash = "";
-          internalLinks.add(url.href);
-        }
-      } else if (isLocalOnly(url)) localOnly.add(url.href);
+      note(resolveReference(tag.attributes.get("href"), page), (url) => {
+        if (!shouldProbeLink(url, authored, page.origin)) return;
+        // Probe the static object without replaying or reporting private query values.
+        url.search = "";
+        url.hash = "";
+        internalLinks.add(url.href);
+      });
     }
   }
   return {
@@ -336,8 +367,8 @@ function bounded(value) {
  * headers is retried and recorded, never thrown.
  */
 async function probe(context, url, kind, { readBody = false, maximumBytes = DELIVERY_LIMITS.htmlBytes } = {}) {
-  const expectation = expectationFor(kind);
   const origin = new URL(url).origin;
+  const expectation = expectationFor(kind, url, context);
   if (!context.allowedOrigins.has(origin)) {
     return {
       row: { url: bounded(url), kind, status: 0, contentType: "", ok: false, attempts: 0, failure: "origin_not_allowed", expectedContentType: expectation.name },
@@ -354,14 +385,14 @@ async function probe(context, url, kind, { readBody = false, maximumBytes = DELI
         redirect: "manual",
         signal: context.timeoutSignal(DELIVERY_LIMITS.requestMilliseconds),
         headers: {
-          accept: kind === "route" || kind === "link" ? "text/html" : "*/*",
+          accept: expectation.name === "text/html" ? "text/html" : "*/*",
           "user-agent": "taproot-site/delivery-check",
           ...(context.cookie && origin === context.cookieOrigin ? { cookie: context.cookie } : {}),
         },
       });
       row.status = response.status;
       row.contentType = typeOf(response);
-      row.contentTypeMatches = expectation.test.test(row.contentType);
+      row.contentTypeMatches = expectation.matches(row.contentType);
       row.cacheControl = bounded(response.headers.get("cache-control") ?? "");
       const location = response.headers.get("location");
       // A redirect from the staging edge can carry a handoff or cookie in its
@@ -464,7 +495,7 @@ async function observe(context, origin, sampledRoutes) {
   for (const { path, row, body } of routeResults) {
     routeRows.push({ path: bounded(path), ...row });
     if (!row.ok) continue;
-    const references = discoverReferences(body, row.url);
+    const references = discoverReferences(body, row.url, context.authored, context.staticOrigin);
     for (const link of references.internalLinks) links.add(link);
     for (const reference of references.localOnly) localOnly.add(reference);
     if (path === "/") {
@@ -628,6 +659,14 @@ export function selectDeliveryRoutes(routes) {
   return { selected, sampled: selected.slice(0, DELIVERY_LIMITS.routes) };
 }
 
+function deliveryOrigins(baseUrl, apiBaseUrl) {
+  const cookieOrigin = new URL(baseUrl).origin;
+  const allowedOrigins = new Set([cookieOrigin]);
+  const staticOrigin = apiBaseUrl === LOCAL_API_BASE_URL ? LOCAL_STATIC_ORIGIN : undefined;
+  if (staticOrigin) allowedOrigins.add(staticOrigin);
+  return { cookieOrigin, allowedOrigins, staticOrigin };
+}
+
 /**
  * Verify a completed deployment's public delivery.
  *
@@ -638,6 +677,7 @@ export function selectDeliveryRoutes(routes) {
  * @param options.propagationWaitSeconds Bounded wait before one complete re-observation.
  */
 export async function checkDelivery({
+  apiBaseUrl,
   fetch,
   timeoutSignal,
   baseUrl,
@@ -652,17 +692,15 @@ export async function checkDelivery({
     Math.max(0, Number.isFinite(propagationWaitSeconds) ? Math.trunc(propagationWaitSeconds) : 0),
     DELIVERY_LIMITS.propagationWaitMaximumSeconds,
   );
+  const { selected, sampled: sampledRoutes } = selectDeliveryRoutes(routes);
   const context = {
+    ...deliveryOrigins(origin, apiBaseUrl),
+    authored: new Set(selected.map(authoredPath)),
     fetch,
     timeoutSignal,
     cookie,
-    cookieOrigin: new URL(origin).origin,
-    // The site's own origin, plus whatever the page's generator-authored
-    // bootstrap declares for the runtime once it has been read.
-    allowedOrigins: new Set([new URL(origin).origin]),
     sleep: sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
   };
-  const { selected, sampled: sampledRoutes } = selectDeliveryRoutes(routes);
 
   let observed = await observe(context, origin, sampledRoutes);
   // One bounded re-observation of everything, for edge propagation: it waits
@@ -676,7 +714,7 @@ export async function checkDelivery({
   }
 
   const verdict = observed.failuresTotal === 0
-    ? "delivered"
+    ? "ok"
     : observed.routeRows.every((row) => row.ok) && observed.runtime.compatible
     ? "degraded"
     : "failed";

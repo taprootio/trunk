@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { chmod, lstat, open, rename, unlink } from "node:fs/promises";
+import { chmod, link, lstat, open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { SiteAuthoringError } from "./errors.js";
@@ -29,10 +29,10 @@ import { SiteAuthoringError } from "./errors.js";
  *    pre-create the temp path and have us write through it; `O_NOFOLLOW` means
  *    they cannot pre-create it as a link. Same directory so the rename below is
  *    a rename and not a cross-device copy.
- * 3. **fsync before the rename.** The rename is the commit point, and a rename
+ * 3. **fsync before publishing.** The rename or link is the commit point, and a publish
  *    that commits a file whose contents have not reached disk is exactly how a
  *    crash produces a truncated credential or a half-written page.
- * 4. **Rename over the destination.** Atomic, so a concurrent reader sees the
+ * 4. **Publish to the destination.** Use a link when replacing an existing file is forbidden. Both operations are atomic, so a reader sees the
  *    complete old file or the complete new one and never a partial write.
  * 5. **Best-effort parent-directory sync**, which makes the rename itself
  *    durable. Deliberately swallowed: the replacement is already live, and
@@ -56,6 +56,7 @@ import { SiteAuthoringError } from "./errors.js";
  * @param {object} options
  * @param {number} [options.mode] Creation mode for the temp file. Defaults to
  *   `0600`, the safe choice for both current callers.
+ * @param {boolean} [options.exclusive] Refuse an existing destination even if it appears during this write.
  * @param {boolean} [options.pinMode] Re-apply `mode` with an explicit `chmod`
  *   after writing. The creation mode is narrowed by the process umask, so a
  *   file that must be exactly `0600` whatever the operator's umask says needs
@@ -64,7 +65,7 @@ import { SiteAuthoringError } from "./errors.js";
  * @param {Function} [options.openDirectory] Injection seam for the parent
  *   directory sync, so a test can exercise the unsupported-directory-handle
  *   path without a platform that has one.
- * @param {{inspect: Function, notRegular: Function, write: Function}}
+ * @param {{inspect: Function, notRegular: Function, write: Function, exists?: Function}}
  *   options.failures Factories for this caller's three refusals.
  * @returns {Promise<string>} The path that was replaced.
  */
@@ -72,24 +73,12 @@ export async function atomicWriteFile(filePath, contents, {
   mode = 0o600,
   pinMode = false,
   openDirectory = open,
+  exclusive = false,
   failures,
 } = {}) {
   const directory = path.dirname(filePath);
 
-  let existing;
-  try {
-    existing = await lstat(filePath);
-  } catch (error) {
-    // A missing destination is the ordinary case for a first write, not a
-    // failure. Anything else means we cannot vouch for what is there.
-    if (!error || typeof error !== "object" || error.code !== "ENOENT") {
-      throw failures.inspect();
-    }
-  }
-  if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
-    throw failures.notRegular();
-  }
-
+  await requireAtomicDestination(filePath, exclusive, failures);
   // A valid destination filename can already use the filesystem's full limit.
   const temporaryPath = path.join(directory, `.taproot-site-${randomUUID()}.tmp`);
   let handle;
@@ -111,8 +100,7 @@ export async function atomicWriteFile(filePath, contents, {
         // Best-effort: Windows does not honor POSIX modes.
       }
     }
-    await rename(temporaryPath, filePath);
-    renamed = true;
+    renamed = await commitAtomicFile(temporaryPath, filePath, exclusive, failures);
   } catch (error) {
     if (error instanceof SiteAuthoringError) throw error;
     throw failures.write();
@@ -134,4 +122,38 @@ export async function atomicWriteFile(filePath, contents, {
     await directoryHandle?.close().catch(() => {});
   }
   return filePath;
+}
+
+async function requireAtomicDestination(filePath, exclusive, failures) {
+  let existing;
+  try {
+    existing = await lstat(filePath);
+  } catch (error) {
+    // A missing destination is the ordinary case for a first write, not a
+    // failure. Anything else means we cannot vouch for what is there.
+    if (!error || typeof error !== "object" || error.code !== "ENOENT") {
+      throw failures.inspect();
+    }
+  }
+  if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+    throw failures.notRegular();
+  }
+
+  if (exclusive && existing) throw failures.exists();
+}
+
+async function commitAtomicFile(temporaryPath, filePath, exclusive, failures) {
+  if (!exclusive) {
+    await rename(temporaryPath, filePath);
+    return true;
+  }
+
+  // Link the synced inode atomically without replacing a path created by a concurrent writer.
+  try {
+    await link(temporaryPath, filePath);
+    return false;
+  } catch (error) {
+    if (error?.code === "EEXIST") throw failures.exists();
+    throw error;
+  }
 }

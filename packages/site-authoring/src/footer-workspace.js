@@ -1,3 +1,4 @@
+import { authoringV3FooterBaseline } from "./authoring-v3.js";
 import { HEX_DIGEST } from "./constants.js";
 import { FOOTER_GROUP_LAYOUT_RELEASE, taprootLacksFooterGroupLayout, taprootOutdatedError } from "./cli-release.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
@@ -115,6 +116,7 @@ export async function advanceFooterManifest(
     file: FOOTER_SETTINGS_FILE,
     expectedDraftHash: hash,
     expectedContentHash: computeFooterContentHash(footerSettings),
+    ...authoringV3FooterBaseline(footerSettings),
     imageIds: [...new Set([...prior.imageIds, ...footerImageIds(footerSettings)])].sort(),
   };
   // Update both baselines in one manifest write. The caller only supplies a
@@ -190,10 +192,11 @@ export function readPendingPresentationSave(manifest) {
     expectedRevision: pending.expectedRevision,
     changeSetHash: pending.changeSetHash,
     startedAt: typeof pending.startedAt === "string" ? pending.startedAt : undefined,
+    authoringV3: pending.authoringV3 === true,
   };
 }
 
-export async function recordPendingPresentationSave(workspaceDir, siteId, { expectedRevision, changeSetHash, startedAt }) {
+export async function recordPendingPresentationSave(workspaceDir, siteId, { expectedRevision, changeSetHash, startedAt, authoringV3 }) {
   const manifest = await readManifest(workspaceDir, siteId);
   const baseline = readPresentationBaseline(manifest);
   if (baseline === undefined) {
@@ -203,7 +206,10 @@ export async function recordPendingPresentationSave(workspaceDir, siteId, { expe
       { field: "presentation.revision" },
     );
   }
-  manifest.presentation = { ...manifest.presentation, pending: { expectedRevision, changeSetHash, startedAt } };
+  manifest.presentation = {
+    ...manifest.presentation,
+    pending: { expectedRevision, changeSetHash, startedAt, ...(authoringV3 ? { authoringV3 } : {}) },
+  };
   await writeManifest(workspaceDir, manifest);
 }
 
@@ -221,6 +227,7 @@ export function footerManifestEntry(footerSettings, draftVersion) {
     file: FOOTER_SETTINGS_FILE,
     expectedDraftHash: computeFooterDraftHash(footerSettings, draftVersion),
     expectedContentHash: computeFooterContentHash(footerSettings),
+    ...authoringV3FooterBaseline(footerSettings),
     imageIds: footerImageIds(footerSettings),
   };
 }

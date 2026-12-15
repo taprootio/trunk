@@ -67,8 +67,10 @@ async function fixture(context) {
     if (request.headers.authorization !== `Bearer ${KEY}`) return reply(401, { code: 16 });
     const base = `/api/v1/sites/${SITE_ID}/images`;
     if (request.method === "GET" && url.pathname === base) {
+      const query = url.searchParams.get("descriptionQuery");
       const images = [...state.images.values()].filter((image) => image.siteId === SITE_ID
-        && (url.searchParams.get("missingDescription") !== "true" || image.description === null));
+        && (url.searchParams.get("missingDescription") !== "true" || image.description === null)
+        && (query === null || image.description?.toLowerCase().includes(query.toLowerCase())));
       const token = url.searchParams.get("pageToken") ?? "";
       const offset = token ? Number(token.split("\n")[1]) : 0;
       const size = Number(url.searchParams.get("pageSize"));
@@ -155,6 +157,38 @@ test("real HTTP fixture pages missing defaults, conditionally saves one, and pre
   assert.ok(state.calls.every((call) => call.authorization === `Bearer ${KEY}`));
   assert.ok(!saved.stdout.includes(KEY));
   assert.ok(!saved.stderr.includes(KEY));
+});
+
+test("image search sends literal description text and reuses its cursor across the library", async (context) => {
+  const { state, run } = await fixture(context);
+  const firstMatch = "10000000-0000-4000-8000-000000000001";
+  const secondMatch = "10000000-0000-4000-8000-000000000002";
+  const query = "%_\\BirD";
+  for (let index = 0; index < 401; index += 1) {
+    const id = `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    state.images.set(id, record(id, SITE_ID, "A bird"));
+  }
+  state.images.set(FOREIGN_ID, record(FOREIGN_ID, FOREIGN_SITE_ID, query));
+  state.images.set(firstMatch, record(firstMatch, SITE_ID, "White %_\\bird"));
+  state.images.set(secondMatch, record(secondMatch, SITE_ID, "Black %_\\BIRD"));
+
+  const first = await run(list("--query", query, "--page-size", "1"));
+  assert.equal(first.exit, 0, first.stderr);
+  assert.deepEqual(first.result.images.items.map((image) => image.imageId), [firstMatch]);
+  assert.equal(first.result.images.totalImages, 2);
+  const cursor = first.result.images.nextPageToken;
+  assert.ok(cursor);
+  const second = await run(list("--query", query, "--page-size", "1", "--page-token", cursor));
+  assert.equal(second.exit, 0, second.stderr);
+  assert.deepEqual(second.result.images.items.map((image) => image.imageId), [secondMatch]);
+  assert.equal(second.result.images.nextPageToken, "");
+  assert.deepEqual(state.calls.map((call) => call.query.descriptionQuery), [query, query]);
+  assert.equal(state.calls[1].query.pageToken, cursor);
+
+  const empty = await run(list("--query", "nothing like this"));
+  assert.equal(empty.exit, 0, empty.stderr);
+  assert.deepEqual(empty.result.images.items, []);
+  assert.equal(empty.result.images.totalImages, 0);
 });
 
 test("real HTTP conditional race preserves a manual edit and never performs a client preflight", async (context) => {

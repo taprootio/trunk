@@ -1,3 +1,4 @@
+import { normalizeSiteAuthoringLicense, normalizeSitePrivacyFacts } from "./legal-privacy-facts.js";
 import { validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
 import { normalizeNavigationReadiness } from "./navigation-readiness.js";
 import { isNavigationRevision } from "./navigation-workspace.js";
@@ -18,6 +19,7 @@ import {
   HEX_DIGEST,
   AUTHORING_PREVIEW_REVISIONS,
   HTTP_NOT_FOUND,
+  LEGAL_MAP_DEPLOYMENT,
   LIMITS,
   REFUSAL_CAPABILITY_MISSING,
   REFUSAL_CLI_OUTDATED,
@@ -31,7 +33,7 @@ import {
 // must equal acceptance on save — a prefix admitted here but refused there
 // would turn a successful mint into an orphaned key.
 import { KEY_PREFIX } from "./credentials.js";
-import { CAPABILITY_LEGAL_DRAFTS, CAPABILITY_MANAGED_STRUCTURED_DATA, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
+import { CAPABILITY_MANAGED_STRUCTURED_DATA, legalGrantCapabilities, SITE_AUTHORING_CAPABILITIES } from "./capabilities.js";
 import { isCanonicalUuid, normalizePreviewDiagnostic, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
 import { normalizeAuthorHandle, normalizeAuthorListing, parseAuthorReference } from "./authors-contract.js";
 import { docsPublicationModeFromWire, siteKindFromWire, surfaceFromWire } from "./surface.js";
@@ -162,6 +164,7 @@ export const IMAGE_OWNERSHIP_SCOPE_SITE = "IMAGE_OWNERSHIP_SCOPE_SITE";
 // is the zero member, and the navigation and settings handlers both refuse it
 // outright rather than treating it as a default — so an omitted `environment`
 // is a 400, not a fallback.
+export const SITE_ENVIRONMENT_PRODUCTION = "SITE_ENVIRONMENT_PRODUCTION";
 export const SITE_ENVIRONMENT_DRAFT = "SITE_ENVIRONMENT_DRAFT";
 
 export const AUTHORING_PREVIEW_STATUS_QUEUED = "AUTHORING_PREVIEW_STATUS_QUEUED";
@@ -379,7 +382,7 @@ function roundTrippedText(value) {
   return typeof value === "string" ? sanitizeDiagnostic(value, "") : "";
 }
 
-function query(parameters) {
+export function query(parameters) {
   const search = new URLSearchParams();
   for (const [name, value] of parameters) {
     if (value === undefined || value === "") continue;
@@ -573,6 +576,18 @@ function displayAuthorOf(summary) {
   return typeof summary.displayAuthor === "string" ? normalizeAuthorHandle(summary.displayAuthor) ?? "" : "";
 }
 
+function pageBylineResolutionOf(value) {
+  if (value === undefined || value === null) return {};
+  const receipt = requireObject(value, "api.page_contract", "page byline resolution");
+  return {
+    bylineResolution: {
+      handle: normalizeAuthorHandle(receipt.handle) ?? "",
+      usedMemberFallback: receipt.usedMemberFallback === true,
+      created: receipt.created === true,
+    },
+  };
+}
+
 export function normalizePageSummary(value) {
   const summary = requireObject(value, "api.page_contract", "page summary");
   const hasAuthor = typeof summary.authorDisplayName === "string" && summary.authorDisplayName.trim() !== "";
@@ -603,6 +618,7 @@ export function normalizePageSummary(value) {
     // The saved site author's handle, empty if no display author is selected.
     // Like the date it is not part of `bodyRevision`. A site-authoring credential can read it.
     displayAuthor: displayAuthorOf(summary),
+    ...pageBylineResolutionOf(summary.bylineResolution),
     ...structuredDataPersonOf(summary),
     ...(typeof summary.structuredDataPatchJson === "string" ? { structuredDataPatchJson: summary.structuredDataPatchJson } : {}),
     ...(typeof summary.hasBoundPlaceStructuredData === "boolean" ? { hasBoundPlaceStructuredData: summary.hasBoundPlaceStructuredData } : {}),
@@ -646,6 +662,16 @@ export async function listSitePages(client, siteId, { onProgress = () => {} } = 
  * A bare 404 is the compatibility path for a server from before the capability
  * route existed. A classified refusal or a bad response still fails the read.
  */
+function optionalSiteLicense(response) {
+  return response.siteLicense === undefined ? {} : { siteLicense: normalizeSiteAuthoringLicense(response.siteLicense) };
+}
+
+const OPTIONAL_AUTHORING_WRITE_CAPABILITIES = [
+  "articleEndOptOutWritesEnabled",
+  "formPlacementPresentationWritesEnabled",
+  "authoringV3WritesEnabled",
+];
+
 export async function getSiteAuthoringCapabilities(client, siteId) {
   let value;
   try {
@@ -668,13 +694,15 @@ export async function getSiteAuthoringCapabilities(client, siteId) {
   return {
     authoredTagWritesEnabled: response.authoredTagWritesEnabled,
     authoredTagWritesPermitted: response.authoredTagWritesPermitted,
-    ...(typeof response.articleEndOptOutWritesEnabled === "boolean"
-      ? { articleEndOptOutWritesEnabled: response.articleEndOptOutWritesEnabled }
-      : {}),
-    ...(typeof response.formPlacementPresentationWritesEnabled === "boolean"
-      ? { formPlacementPresentationWritesEnabled: response.formPlacementPresentationWritesEnabled }
-      : {}),
+    ...optionalSiteLicense(response),
+    ...Object.fromEntries(OPTIONAL_AUTHORING_WRITE_CAPABILITIES
+      .filter(field => typeof response[field] === "boolean").map(field => [field, response[field]])),
   };
+}
+
+export async function getSitePrivacyFacts(client, siteId) {
+  const response = await client.request(sitePath(siteId, "privacy-facts"));
+  return normalizeSitePrivacyFacts(response);
 }
 
 /** The snapshot for the exact page version returned by the selected read. */
@@ -838,8 +866,8 @@ async function writePage(client, path, method, body) {
   return summary;
 }
 
-export async function createPage(client, body) {
-  return await writePage(client, "v1/pages", "POST", body);
+export async function createPage(client, body, authoringV3 = false) {
+  return await writePage(client, authoringV3Path("v1/pages", authoringV3), "POST", body);
 }
 
 /**
@@ -851,8 +879,12 @@ export async function deletePage(client, pageId) {
   return normalizePageSummary(await client.request(`v1/pages/${encodeURIComponent(pageId)}`, { method: "DELETE" }));
 }
 
-export async function updatePage(client, pageId, body) {
-  return await writePage(client, `v1/pages/${encodeURIComponent(pageId)}`, "PATCH", body);
+export async function updatePage(client, pageId, body, authoringV3 = false) {
+  return await writePage(client, authoringV3Path(`v1/pages/${encodeURIComponent(pageId)}`, authoringV3), "PATCH", body);
+}
+
+function authoringV3Path(path, enabled) {
+  return enabled ? `${path}/authoring-v3` : path;
 }
 
 /**
@@ -969,6 +1001,20 @@ export async function updateSiteAuthor(client, siteId, handle, { sameAs, ...chan
   );
 }
 
+export async function deleteSiteAuthor(client, siteId, handle) {
+  const response = requireObject(
+    await client.request(sitePath(siteId, `authors/${encodeURIComponent(handle)}`), { method: "DELETE" }),
+    "api.authors_contract",
+    "deleted site author",
+  );
+  if (response.handle !== handle) {
+    throw new SiteAuthoringError("api.authors_contract", "Taproot did not confirm which author was deleted.", {
+      field: "handle",
+    });
+  }
+  return handle;
+}
+
 export async function publishDrafts(client, pageIds) {
   const response = requireObject(
     await client.request("v1/pages/publish_drafts", { method: "POST", body: { pageIds } }),
@@ -1009,6 +1055,19 @@ export async function saveNavigation(client, siteId, navItems, expectedRevision)
       maximumResponseBytes: LIMITS.navigationResponseBytes,
     }),
   );
+}
+
+/** Validates against the same revision fence as a draft replacement. */
+export async function validateNavigation(client, siteId, navItems, expectedRevision) {
+  const response = requireObject(await client.request(sitePath(siteId, "navigation:validate"), {
+    method: "POST",
+    body: { siteId, navItems, expectedRevision },
+  }), "api.navigation_contract", "navigation validation");
+  if (!isNavigationRevision(response.revision) || response.revision !== expectedRevision
+    || (response.changed !== undefined && typeof response.changed !== "boolean")) {
+    throw new SiteAuthoringError("api.navigation_contract", "Taproot returned incomplete navigation validation.");
+  }
+  return { revision: response.revision, changed: response.changed === true };
 }
 
 /** A navigation answer: the tree and the revision a later save must present. */
@@ -1137,12 +1196,11 @@ function normalizeRedirectMapEntry(entry) {
 }
 
 /**
- * Reads one *draft* settings group for the site. Same rule as navigation:
- * `GetSettings` calls `RequireEnvironment`, so the zero value is refused rather
- * than defaulted, and draft is the environment a key-authorized caller reads.
+ * GetSettings requires an explicit environment. Authenticated reads default
+ * to draft here. Legal map comparisons also request production.
  */
-export async function getSettingsGroup(client, siteId, settingsType) {
-  const search = query([["entityId", siteId], ["environment", SITE_ENVIRONMENT_DRAFT]]);
+export async function getSettingsGroup(client, siteId, settingsType, environment = SITE_ENVIRONMENT_DRAFT) {
+  const search = query([["entityId", siteId], ["environment", environment]]);
   return requireObject(
     await client.request(`v1/settings/${encodeURIComponent(settingsType)}${search}`),
     "api.settings_contract",
@@ -1157,9 +1215,10 @@ export async function setSetting(client, siteId, settingsType, setting, value) {
   });
 }
 
-export async function saveSiteFooterSettings(client, siteId, footerSettings, expectedFooterDraftHash) {
+export async function saveSiteFooterSettings(client, siteId, footerSettings, expectedFooterDraftHash, authoringV3 = false) {
+  const path = authoringV3 ? "authoring-v3/footer-settings" : "footer-settings";
   return requireObject(
-    await client.request(sitePath(siteId, "footer-settings"), {
+    await client.request(sitePath(siteId, path), {
       method: "POST",
       body: { siteId, footerSettings, expectedFooterDraftHash },
     }),
@@ -1193,12 +1252,13 @@ export async function getSitePresentation(client, siteId) {
  * replayable POST answers a lost response as already current when the save
  * committed, and applies it when it did not.
  */
-export async function saveSitePresentation(client, siteId, body) {
+export async function saveSitePresentation(client, siteId, body, authoringV3 = false) {
   // Older servers accept unknown JSON fields on the scalar save. A structured
   // change needs its own binding so an older server refuses the whole request.
-  const path = body.reusableBlockDefinitions !== undefined || body.articleEnd !== undefined
+  const legacyPath = body.reusableBlockDefinitions !== undefined || body.articleEnd !== undefined
     ? "structured-presentation"
     : "presentation";
+  const path = authoringV3 ? "authoring-v3/presentation" : legacyPath;
   const response = requireObject(
     await client.replaceablePost(sitePath(siteId, path), { body: { siteId, ...body } }),
     "api.presentation_contract",
@@ -1529,9 +1589,10 @@ function normalizeDescriptionImage(value, siteId, expectedImageId) {
 }
 
 /** One bounded page, filtered by the server before its cursor is applied. */
-export async function listSiteImageDescriptions(client, siteId, { pageSize, pageToken, missingDescription }) {
+export async function listSiteImageDescriptions(client, siteId, { pageSize, pageToken, missingDescription, descriptionQuery }) {
   const response = requireObject(await client.request(sitePath(siteId, `images${query([
     ["pageSize", pageSize], ["pageToken", pageToken], ["missingDescription", missingDescription || undefined],
+    ["descriptionQuery", descriptionQuery],
   ])}`)), "api.image_description_contract", "site images");
   if (response.images !== undefined && !Array.isArray(response.images))
     throw new SiteAuthoringError("api.image_description_contract", "Taproot returned an invalid image list.");
@@ -1615,6 +1676,15 @@ export async function updateSiteImageDescription(client, siteId, imageId, body) 
  * stored when it was generated and never recomputes it, so it does not reflect edits made since. With no
  * `deploymentId` it is the acknowledged production release; with one, that staged release.
  */
+function healthLegalGroups(links, code, text) {
+  return (links?.groups ?? []).map((group) => ({
+    ruleId: text(group.ruleId), subject: text(group.subject), severity: "warning",
+    affectedPages: (group.affectedPages ?? []).map((page) => ({
+      pageId: requireCanonicalUuid(page.pageId, code, "pageId"), path: text(page.path), title: text(page.title),
+    })),
+  }));
+}
+
 export async function getSiteHealth(client, siteId, { deploymentId: requestedDeploymentId, includeImagePageResourceIds = false } = {}) {
   const code = "api.site_health_contract";
   const healthQuery = query([
@@ -1705,13 +1775,15 @@ export async function getSiteHealth(client, siteId, { deploymentId: requestedDep
   const errors = count(response.errorCount, "errorCount");
   const warnings = count(response.warningCount, "warningCount");
   const keptErrors = findings.filter(finding => finding.severity === "error").length;
-  const keptWarnings = findings.length - keptErrors + images.length;
+  const legalLinks = healthLegalGroups(response.legalLinks, code, text);
+  const keptWarnings = findings.length - keptErrors + images.length + legalLinks.length;
   if (claimsAssessment && (errors < keptErrors || warnings < keptWarnings ||
       response.truncated !== true && (errors !== keptErrors || warnings !== keptWarnings))) {
     throw new SiteAuthoringError(code, "Taproot returned health totals that disagree with the stored findings.");
   }
   return {
-    findings, findingKeys, images, status, assessmentKnown: status !== "unknown",
+    findings, findingKeys, images, legalLinks, status, assessmentKnown: status !== "unknown",
+    currentPrivacy: text(response.currentPrivacy),
     ...(deploymentId ? { deploymentId } : {}), ...(outputReleaseId ? { outputReleaseId } : {}),
     inputHash: text(response.inputHash), checkedAt: text(response.checkedAt), ruleVersion: text(response.ruleVersion),
     coverage: response.coverage ?? [], assessedPageCount: count(response.assessedPageCount, "assessedPageCount"),
@@ -2132,6 +2204,33 @@ export async function resetSiteStaging(client, siteId) {
   return await requestDeployment(client, siteId, "deployments/staging/reset", { siteId });
 }
 
+function deploymentCandidateRefusal(error) {
+  if (error.hasField("LegalMapUndeployed")) {
+    const nextStep = LEGAL_MAP_DEPLOYMENT;
+    return new SiteAuthoringError(
+      "legal.map_undeployed",
+      `This staging selection includes undeployed legal document assignments. ${nextStep}`,
+      { field: "legalDocuments", status: error.status, nextStep },
+    );
+  }
+  if (error.hasField("AuthoringPreviewFailed")) {
+    return new SiteAuthoringError(
+      "deploy.preview_failed",
+      (error.descriptionFor("AuthoringPreviewFailed") ?? "A retained preview of a selected page failed.")
+        + " Use --allow-failed-preview only to explicitly override this refusal.",
+      { field: "AuthoringPreviewFailed", status: error.status },
+    );
+  }
+  if (error.refusalKind() === REFUSAL_UNCLASSIFIED && error.hasField("Hosting")) {
+    const detail = error.descriptionFor("Hosting") ?? "Taproot could not use the site's hosting configuration.";
+    return new SiteAuthoringError(
+      "deploy.hosting_unavailable",
+      detail === STAGING_UNAVAILABLE_MESSAGE ? STAGING_HOSTING_UNAVAILABLE : detail,
+      { field: "Hosting", status: error.status },
+    );
+  }
+}
+
 async function requestDeployment(client, siteId, path, body) {
   let response;
   try {
@@ -2164,22 +2263,8 @@ async function requestDeployment(client, siteId, path, body) {
         { field, status: error.status, reason, nextStep, stageAgainReason },
       );
     }
-    if (error instanceof ApiError && error.hasField("AuthoringPreviewFailed")) {
-      throw new SiteAuthoringError(
-        "deploy.preview_failed",
-        (error.descriptionFor("AuthoringPreviewFailed") ?? "A retained preview of a selected page failed.")
-          + " Use --allow-failed-preview only to explicitly override this refusal.",
-        { field: "AuthoringPreviewFailed", status: error.status },
-      );
-    }
-    if (error instanceof ApiError && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.hasField("Hosting")) {
-      const detail = error.descriptionFor("Hosting") ?? "Taproot could not use the site's hosting configuration.";
-      throw new SiteAuthoringError(
-        "deploy.hosting_unavailable",
-        detail === STAGING_UNAVAILABLE_MESSAGE ? STAGING_HOSTING_UNAVAILABLE : detail,
-        { field: "Hosting", status: error.status },
-      );
-    }
+    const candidateRefusal = error instanceof ApiError ? deploymentCandidateRefusal(error) : undefined;
+    if (candidateRefusal !== undefined) throw candidateRefusal;
     if (error instanceof ApiError && error.hasField("ExpectedPageCount")) {
       throw new SiteAuthoringError(
         "deploy.page_estimate_changed",
@@ -2214,6 +2299,10 @@ async function requestDeployment(client, siteId, path, body) {
   return { ...deployment, outcome };
 }
 
+function pollCadence(previousInterval, { intervalMilliseconds = previousInterval, minimumDelayMilliseconds = 0 }) {
+  return { intervalMilliseconds, delay: Math.max(intervalMilliseconds, minimumDelayMilliseconds) };
+}
+
 /**
  * Bounded polling, shaped after the Docs publisher's: a hard wall-clock
  * deadline, a read budget derived from it, and a terminal state or a stable
@@ -2240,6 +2329,7 @@ export async function poll({
 }) {
   const deadline = now() + timeoutMilliseconds;
   const maximumReads = Math.ceil(timeoutMilliseconds / intervalMilliseconds) + 2;
+  let currentInterval = intervalMilliseconds;
   for (let readCount = 0; readCount < maximumReads; readCount += 1) {
     if (now() >= deadline) break;
     let value;
@@ -2253,7 +2343,7 @@ export async function poll({
     // deadline: discarding an answer that already arrived would report a
     // timeout over a state the server has actually reached — for the claim
     // poll, that would silently orphan a minted credential.
-    const result = evaluate(value);
+    const result = evaluate(value, currentInterval);
     if (result.done) return result.value;
     // A tick with nothing new to report stays silent. The CLI-authorization
     // poll runs every few seconds for up to fifteen minutes, and a line per
@@ -2261,7 +2351,9 @@ export async function poll({
     // top of the terminal.
     if (result.progress !== undefined) onProgress(result.progress, result.event);
     if (now() >= deadline) break;
-    await client.sleep(Math.min(intervalMilliseconds, Math.max(1, deadline - now())), client.signal);
+    const cadence = pollCadence(currentInterval, result);
+    currentInterval = cadence.intervalMilliseconds;
+    await client.sleep(Math.min(cadence.delay, Math.max(1, deadline - now())), client.signal);
   }
   throw typeof timeoutError === "function"
     ? timeoutError()
@@ -3079,9 +3171,9 @@ function normalizeIssuedCredential(response, { legalDraftSiteId, managedStructur
   if (legalDraftSiteId !== undefined) {
     const capabilities = response.capabilities;
     if (response.legalDraftSiteId !== legalDraftSiteId || response.managedStructuredDataSiteId || !Array.isArray(capabilities)
-      || capabilities.length !== SITE_AUTHORING_CAPABILITIES.length + 1
+      || capabilities.length !== legalGrantCapabilities(capabilities).length
       || new Set(capabilities).size !== capabilities.length
-      || ![...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS].every((value) => capabilities.includes(value))
+      || !legalGrantCapabilities(capabilities).every((value) => capabilities.includes(value))
       || (response.legalDraftPlatformSite !== undefined && typeof response.legalDraftPlatformSite !== "boolean")
       || keyExpiresAt === undefined) {
       throw new SiteAuthoringError("login.claim_unusable", "Taproot returned an invalid legal draft grant.");

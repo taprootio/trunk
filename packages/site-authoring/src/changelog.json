@@ -1,6 +1,66 @@
 {
   "entries": [
     {
+      "version": "0.82.0",
+      "note": "Check surface assignments before saving and keep textured panels readable from the first paint.",
+      "behavior": [
+        "The updated API requires 0.82.0. See help settings surfaces for the schema, placement examples and inheritance rules.",
+        "Validate, plan and pushes warn about unresolved surface choices and incomplete checks. Use {} to clear surfaceStyles. Empty maps alone and SVG tiles are refused.",
+        "The outer active texture shows behind text. Nested panels lose their decoration except for card edges. Compact bleed overrides apply only at the viewport edges.",
+        "The help reference version is 106."
+      ],
+      "help": ["settings", "settings surfaces"]
+    },
+    {
+      "version": "0.81.0",
+      "note": "Style panels with repeating artwork and change their edges on narrow screens.",
+      "behavior": [
+        "The updated API requires 0.81.0. Define surfaceStyles in settings/taproot-styles.json. Choose light and dark artworkLibrary tiles, then assign named styles by surface or reusable key.",
+        "Override one placement in .pm.json with attrs.surfaceStyle. Omit to inherit or choose none to opt out. Validate before theme push --dry-run. Existing pages keep their appearance until a style applies.",
+        "The help reference version is 105."
+      ],
+      "help": ["settings", "sections", "page free-form", "component form", "component cta", "component latest-posts", "component card-grid", "component product-grid", "component feature-grid"]
+    },
+    {
+      "version": "0.80.0",
+      "note": "Check which legal assignments still need deployment and preview a change before saving.",
+      "behavior": [
+        "The updated API requires 0.80.0. Run legal map to compare draft and published assignments. Add --dry-run to preview an assignment or clear without writing. See legal map --help.",
+        "plan warns when undeployed legal assignments would block CLI staging of site preferences. Draft changes can still be applied. See plan --help. The legal.map_undeployed refusal names legalDocuments and explains how to discard a new assignment.",
+        "pages meta set explains how to recover a missing workspace mode. forms validate includes the reason for forms.file_invalid in error.message. Article help covers reusable section blocks.",
+        "The help reference version is 104."
+      ],
+      "help": ["page"]
+    },
+    {
+      "version": "0.79.0",
+      "note": "Match staged pages to workspace revisions, see legal and authoring guidance before publishing and let compact form backgrounds reach the phone edges.",
+      "behavior": [
+        "The updated API requires 0.79.0. Run deployments show to see selected settings with design access and compare a recorded bodyRevision with baseline.revision. The release hash remains separate.",
+        "A draft legal map needs deployment in the app before CLI staging. Check legal.map_undeployed for guidance. Health includes more legal links in JSON. Status and legal facts explain unlimited entitlements and retention. Legal starters group facts by state.",
+        "Newly pushed pages stay editable. If a page first pushed with 0.78.0 still reports pages.meta_page_readonly, save a copy of any local edits and run pull to refresh the manifest. Navigation added and removed now contain {id, title} objects. Preview and staging review report the requested scheme. Invalid image cursors are refused. Author creation warns about duplicate names. Login slows down after a rate limit.",
+        "Compact forms bleed across the phone viewport with reading, content and custom widths. The CLI explains inherited width, consent and legal links, includes setting errors in JSON and omits retained form width from written. Question marks, exclamation marks and semicolons stay with inline code.",
+        "Local delivery checks recognise Tilt static assets. See places --help for subcommands and help page <page-type> for new manifest entries.",
+        "The help reference version is 103."
+      ],
+      "help": ["page", "components", "component form", "sections", "settings", "appearance", "media", "nav"]
+    },
+    {
+      "version": "0.78.0",
+      "note": "Reuse sections, review a release in either colour scheme and draft site-specific legal documents.",
+      "behavior": [
+        "Reuse whole sections and place forms or sections at Article end. Set compact panel borders, width and artwork independently of desktop.",
+        "Align embedded forms with prose or set a custom width on the site, a reusable form or an individual placement. See help component form and help settings.",
+        "Use --scheme light or dark with staging review and preview page. Delivery checks recognize published assets and return ok on a clean run.",
+        "Use deployments show <id> to see selected revisions, removals, settings and navigation. Production promotions include a first page when available.",
+        "Pages push reports fallback bylines and author creation. Authors lists duplicate names and authors delete removes an unused handle.",
+        "Review status, legal facts, legal new and legal map before publishing a policy in the app. Health distinguishes unpublished legal links and checks the effective policy against current facts.",
+        "Set new page metadata before pushing, preview navigation with --dry-run and search image descriptions with --query.",
+        "The help reference version is 102."
+      ],
+      "help": ["preview", "delivery", "forms", "components", "component form", "sections", "settings", "media", "structured-data"]
+    },
+    {
       "version": "0.77.2",
       "note": "Fix the font catalog test when npm installs Espalier at the workspace root.",
       "behavior": [

@@ -408,6 +408,7 @@ test("every worked example in the page-type reference is a valid source, and its
     assert.equal(documentTemplate(json), type);
     for (const { doc } of contentDocuments(json)) assert.deepEqual(CONTENT.validateDocument(doc).errors, []);
     if (type === "article") {
+      assert.match(reference.document.note, /componentType section.*reusableKey.*help sections/u);
       for (const { data: { body } } of [fromMarkdown.document, json]) {
         const opening = body.content.slice(0, 5);
         assert.deepEqual(opening.map(({ type }) => type), [

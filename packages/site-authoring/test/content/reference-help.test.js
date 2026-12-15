@@ -62,7 +62,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 101);
+  assert.equal(REFERENCE_VERSION, 106);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -127,7 +127,8 @@ test("every design blueprint is structured, discoverable, and references executa
 test("CTA component and theme help describe the two schemes, repeat, compact breakpoint and readability scrim", () => {
   const artwork = getComponentReference("cta").properties.find((property) => property.name === "decoration");
   assert.equal(artwork.schema.additionalProperties, false);
-  assert.match(artwork.schema.description, /Omit darkImage to use image in both schemes/u);
+  assert.match(artwork.schema.description, /Omit darkImage to use image in both schemes at wide widths/u);
+  assert.match(artwork.schema.description, /Dark uses compactDarkImage, compactImage, darkImage, then image/u);
   assert.match(artwork.schema.description, /natural-size tile/u);
   assert.match(artwork.schema.properties.find((property) => property.name === "hideAtCompact").schema.description, /768px/u);
   assert.ok(getThemeReference().workflow.some((step) =>
@@ -246,7 +247,7 @@ test("the free-form reference exposes the production document vocabulary and aut
   });
   assert.deepEqual(
     sections.node.attrs.map((attr) => attr.name),
-    Object.keys(FREE_FORM_SECTION_REGISTRY.section.attrs),
+    [...Object.keys(FREE_FORM_SECTION_REGISTRY.section.attrs), "surfaceStyle"],
   );
   assert.deepEqual(
     sections.placementMatrix.map((row) => [row.kind, row.type]),
@@ -524,6 +525,9 @@ test("inline-facts reference is executable and documents the canonical SHY row",
 test("plain-text page help reports full-bleed placement for every supported node and component", () => {
   const sections = getSectionsReference();
   const output = formatReferenceResult({ topic: "sections", sections });
+  assert.match(output, /attrs\.surfaceStyle/u);
+  assert.equal(sections.node.attrs.find(attr => attr.name === "surfaceStyle").availableIn, ".pm.json");
+  assert.deepEqual(validateDocument({ type: "doc", content: [sections.pmJsonExample] }).errors, []);
   const placementLines = output.split("\n").filter((line) =>
     sections.placementMatrix.some((row) => line.trimStart().startsWith(`${row.kind}:${row.type}`))
   );
@@ -1171,9 +1175,12 @@ test("free-form quote help preserves ordinary multi-paragraph Markdown attributi
 test("free-form quote help provides the closed metadata schema and executable Markdown and JSON examples", async () => {
   const page = getPageTypeReference("free-form");
   const reference = page.document.blockquotes;
-  assert.deepEqual(reference.attrs.map(({ name, ...definition }) => [name, definition]), Object.entries(registry.blockquote.attrs));
+  assert.deepEqual(reference.attrs.filter(attr => attr.name !== "surfaceStyle").map(({ name, ...definition }) => [name, definition]), Object.entries(registry.blockquote.attrs));
   const { doc } = await markdownToProseMirror(reference.metadataExample, { resolveImage: async () => { throw new Error("No media in this example"); } });
-  assert.deepEqual(doc.content, [reference.pmJsonExample]);
+  assert.equal(reference.attrs.find(attr => attr.name === "surfaceStyle").availableIn, ".pm.json");
+  const { surfaceStyle, ...caption } = reference.pmJsonExample.attrs;
+  assert.equal(surfaceStyle, "paper");
+  assert.deepEqual(doc.content, [{ ...reference.pmJsonExample, attrs: caption }]);
   assert.deepEqual(validateDocument({ type: "doc", content: [reference.pmJsonExample] }).errors, []);
   const output = formatReferenceResult({ topic: "page", page });
   assert.match(output, /:::blockquote /u);

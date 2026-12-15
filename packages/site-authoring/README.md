@@ -12,6 +12,12 @@ document fails silently at render time. Every push therefore validates every
 document it will send before sending any of them, and refuses anything the
 renderer would drop.
 
+During an upgrade, wait for the server to enable reusable sections, compact
+panels and legal links before pushing those edits. If a push reports
+`authoring.v3_writes_unavailable`, keep your local changes and retry after
+the upgrade. Older servers may accept unfamiliar editor fields and omit them
+from the published page. The CLI selects the appropriate route automatically.
+
 ## Availability, as of September 2026
 
 Taproot cannot yet deliver sign-in email to people outside the team, so no
@@ -655,7 +661,9 @@ The CLI creates pages without credit unless you set `author` or
   Taproot creates that author from the member's name when the site first needs it.
 
 `authors list` lists site authors, including those linked to members, and gives
-eligible members' email addresses. It refreshes `authors.json`, as does `pull`.
+eligible members' email addresses. It warns about display names that match
+after trimming and ignoring case and gives the matching handles in
+`duplicateDisplayNames`. It refreshes `authors.json`, as does `pull`.
 `authors add jane-doe --name "Jane Doe" [--email jane@example.com]` creates an
 added author. Use this for a pen name or to credit someone separately. Taproot
 keeps `--email` private so the person can be linked to an account later.
@@ -692,6 +700,14 @@ verb asks a signed-in credential for the deployments capability as well as
 content, and a caller who may not deploy is refused
 (`authors.deployment_refused`), as is a change while a deployment is running.
 
+In the app, a signed-in site owner can open **People**, choose **Authors** and
+use **Use as my byline** on an added author. Future saves that select the
+owner's default use this author. Each existing page keeps its saved credit.
+`authors delete <handle>` deletes an unlinked, unused author and refreshes
+`authors.json`. A member link is refused with `authors.author_linked` and
+any draft, retained version or release credit with `authors.author_in_use`.
+A handle outside the site's list is `authors.handle_unknown`.
+
 Adding a handle the site already has under the same name succeeds and reports
 `existing: true`, so a script can repeat itself. The name is always compared; a
 link, image or `--same-as` list is compared only when its option was passed, so
@@ -726,13 +742,20 @@ from `authors list`. The value `none` is a handle like any other. A member's
 email address is refused with `pages.display_author_invalid`. To publish under
 a pen name, choose a separate added author before first publishing.
 
-You can change `displayAuthor` at any time. A quoted empty value
-(`displayAuthor: ""`) uses the owner's site author when the owner is a
-current site member. Otherwise it clears the display-author selection.
-Omitting the key keeps any saved selection. With no display-author selection,
-existing credit assigned with `author: <handle>` supplies the byline. A bare
-`displayAuthor:` line is refused
-(`pages.display_author_invalid`).
+On create, omitting `displayAuthor` and setting `displayAuthor: ""` both use
+the owner's linked site author when the owner is a current member. On update,
+omission keeps a saved selection and uses the owner's default if there is
+none. An explicit `displayAuthor: ""` asks for the owner's current default
+again. If there is no current member owner, the empty value clears the
+selection. Existing credit assigned with `author: <handle>` supplies the
+byline when the page has no selected display author. A bare
+`displayAuthor:` line is refused (`pages.display_author_invalid`).
+
+Each saved page reports its resolved `bylineResolution` in the push result.
+It gives the `handle`, whether the save `usedMemberFallback`, and whether it
+`created` the linked author. Progress shows that handle and how it was chosen.
+When a save creates a linked author, the push refreshes `authors.json`.
+A dry run previews page writes without creating authors or changing links.
 
 A handle missing from `authors.json` triggers an offline warning
 (`pages.display_author_unverified`). `pages push` and `plan` refresh the site's

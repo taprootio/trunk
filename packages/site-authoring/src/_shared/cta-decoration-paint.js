@@ -1,14 +1,17 @@
 // Generated from shared/cta-decoration-paint.ts by scripts/sync-field-validation.mjs. Do not edit.
+import { COMPACT_PANEL_MAX } from "./compact-panel.js";
 import registry from "./free-form-section-registry.json" with { type: "json" };
 import { imageDescriptionIssues } from "./image-description-validation.js";
-export const CTA_ART_IMAGE_KEYS = ["image", "darkImage"];
-export const CTA_ART_COMPACT_MAX = "768px";
+export const CTA_ART_IMAGE_KEYS = ["image", "darkImage", "compactImage", "compactDarkImage"];
+export const CTA_ART_COMPACT_MAX = COMPACT_PANEL_MAX;
 export const CTA_ART_LAYER_CLASS = "cta-art";
 const sectionFields = registry.section.attrs.decoration.fields;
 const { image, opacity, sizeMode: _sectionSizeMode, ...placementFields } = sectionFields;
 export const CTA_DECORATION_FIELDS = {
     image,
     darkImage: { ...image, required: false },
+    compactImage: { ...image, required: false },
+    compactDarkImage: { ...image, required: false },
     ...placementFields,
     opacity: { ...opacity, default: undefined },
     paint: { type: "enum", values: ["mask", "original"], default: "mask" },
@@ -132,9 +135,7 @@ export function normalizeCtaDecoration(value, path = "/decoration", acceptDelive
         return { issues };
     }
     reportUnknown(value, Object.keys(CTA_DECORATION_FIELDS), path, report);
-    validateImage(value.image, `${path}/image`, report, acceptDelivery);
-    if (hasOwn(value, "darkImage"))
-        validateImage(value.darkImage, `${path}/darkImage`, report, acceptDelivery);
+    const images = normalizeDecorationImages(value, path, report, acceptDelivery);
     const hasInlineSize = hasOwn(value, "inlineSizePercent");
     const hasBlockSize = hasOwn(value, "blockSizePercent");
     const tiling = value.repeat === "repeat";
@@ -145,11 +146,9 @@ export function normalizeCtaDecoration(value, path = "/decoration", acceptDelive
         });
     }
     const paint = value.paint === "original" ? "original" : CTA_DECORATION_FIELDS.paint.default;
-    const normalized = { image: value.image };
-    if (hasOwn(value, "darkImage"))
-        normalized.darkImage = value.darkImage;
+    const normalized = { ...images };
     for (const [name, definition] of Object.entries(CTA_DECORATION_FIELDS)) {
-        if (name === "image" || name === "darkImage")
+        if (definition.type === "processed-image")
             continue;
         const sent = hasOwn(value, name);
         const entry = value[name];
@@ -189,6 +188,16 @@ export function normalizeCtaDecoration(value, path = "/decoration", acceptDelive
     }
     return issues.length > 0 ? { issues } : { decoration: normalized, issues };
 }
+function normalizeDecorationImages(value, path, report, acceptDelivery) {
+    const images = {};
+    for (const name of CTA_ART_IMAGE_KEYS) {
+        if (name !== "image" && !hasOwn(value, name))
+            continue;
+        validateImage(value[name], `${path}/${name}`, report, acceptDelivery);
+        images[name] = value[name];
+    }
+    return images;
+}
 export function decorationPosition(anchor, inlineOffset, blockOffset) {
     const bases = {
         "top-start": [0, 0],
@@ -214,14 +223,25 @@ export function effectiveCtaArtScrim(decoration) {
     const strength = decoration.artScrim ?? fallback;
     return decoration.scrimEnabled === true && strength === 0 ? fallback : strength;
 }
+const artworkVariables = {
+    image: "light",
+    darkImage: "dark",
+    compactImage: "compact-light",
+    compactDarkImage: "compact-dark",
+};
+function ctaImageStyles(decoration) {
+    return CTA_ART_IMAGE_KEYS.flatMap((key) => {
+        const image = decoration[key];
+        return image?.src ? [`--taproot-cta-art-${artworkVariables[key]}: url("${escapeCssString(largestUrl(image))}")`] : [];
+    });
+}
 /** Builds the shared inline style and host attributes used in SSR and editor preview. */
 export function ctaDecorationPaint(value) {
     const { decoration } = normalizeCtaDecoration(value);
     if (!decoration?.image.src)
         return undefined;
     const { anchor, inlineOffsetPercent, blockOffsetPercent, repeat, blockSizePercent, inlineSizePercent } = decoration;
-    const light = largestUrl(decoration.image);
-    const dark = decoration.darkImage?.src ? largestUrl(decoration.darkImage) : undefined;
+    const dark = [decoration.darkImage, decoration.compactDarkImage].some(image => image?.src);
     const scrim = effectiveCtaArtScrim(decoration);
     return {
         attributes: {
@@ -231,8 +251,7 @@ export function ctaDecorationPaint(value) {
             ...(decoration.hideAtCompact ? { "data-cta-art-hide-compact": "" } : {}),
         },
         styles: [
-            `--taproot-cta-art-light: url("${escapeCssString(light)}")`,
-            ...(dark ? [`--taproot-cta-art-dark: url("${escapeCssString(dark)}")`] : []),
+            ...ctaImageStyles(decoration),
             `--taproot-cta-art-tint: var(${sectionFields.tint.tokenByValue[decoration.tint]})`,
             `--taproot-cta-art-position: ${decorationPosition(anchor, inlineOffsetPercent, blockOffsetPercent)}`,
             `--taproot-cta-art-size: ${repeat === "repeat"
@@ -263,7 +282,7 @@ export function ctaArtworkLayerCss(host, panel = "") {
       display: block;
       position: absolute;
       inset: 0;
-      border-radius: max(0px, calc(var(--esp-size-border-radius, 0px) - var(--taproot-cta-art-border, 0px)));
+      border-radius: max(0px, calc(var(--esp-size-border-radius, 0px) - var(--taproot-cta-art-effective-border, var(--taproot-cta-art-border, 0px))));
       overflow: clip;
       pointer-events: none;
     }
@@ -291,13 +310,21 @@ export function ctaArtworkLayerCss(host, panel = "") {
       display: var(--taproot-cta-art-light-display, block);
     }
     ${layer("[data-cta-art-dark]")} > .cta-art__dark {
-      --_cta-art-image: var(--taproot-cta-art-dark);
+      --_cta-art-image: var(--taproot-cta-art-dark, var(--taproot-cta-art-light));
       display: var(--taproot-cta-art-dark-display, none);
     }
     ${layer("[data-cta-art=\"original\"]")} > * { background-image: var(--_cta-art-image); }
     ${layer("[data-cta-art=\"mask\"]")} > * {
       background-color: var(--taproot-cta-art-tint);
       mask-image: var(--_cta-art-image);
+    }
+    @media (max-width: ${CTA_ART_COMPACT_MAX}) {
+      ${layer("[data-cta-art]")} > .cta-art__light {
+        --_cta-art-image: var(--taproot-cta-art-compact-light, var(--taproot-cta-art-light));
+      }
+      ${layer("[data-cta-art-dark]")} > .cta-art__dark {
+        --_cta-art-image: var(--taproot-cta-art-compact-dark, var(--taproot-cta-art-compact-light, var(--taproot-cta-art-dark, var(--taproot-cta-art-light))));
+      }
     }
     @container taproot-cta (max-width: ${CTA_ART_COMPACT_MAX}) {
       ${layer("[data-cta-art-hide-compact]")} { display: none; }
@@ -317,5 +344,12 @@ export const CTA_ART_FALLBACK_CSS = `
   }
   taproot-cta:not(:defined) > .cta-art { z-index: -1; }
   taproot-cta:defined > .cta-art { display: none; }
+  @media (max-width: ${CTA_ART_COMPACT_MAX}) {
+    taproot-cta:not(:defined)[data-compact-panel-border] {
+      --taproot-cta-art-effective-border: var(--taproot-compact-panel-border);
+      border: var(--taproot-compact-panel-border) solid var(--esp-color-border);
+      border-radius: var(--esp-size-border-radius);
+    }
+  }
   ${ctaArtworkLayerCss((attribute) => `taproot-cta:not(:defined)${attribute}`, "> ")}
 `;

@@ -43,20 +43,28 @@ import {
 } from "../authors-contract.js";
 import { BATCHED_APPROVAL_SEQUENCE, legalApprovalStep, pageApprovalSequence, VERB_PAGES_PUSH } from "../constants.js";
 import { normalizeColumnsBody, validateColumnsBody } from "../_shared/free-form-columns.js";
+import { columnProblem } from "../content/validate-document.js";
+import { APPEARANCE_FILES, APPEARANCE_SCALAR_FIELDS, appearanceScalarInput } from "../appearance-contract.js";
+import { isPlainObject } from "../content/vocabulary.js";
+import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-reference-warnings.js";
+import { missingThemeSettings, readBoundSettingsDocument } from "./theme-push.js";
 import { autolinkWarnings } from "../content/link-warnings.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements, normalizeReusablePlacements, requireSupportedReusablePlacements } from "../reusable-placements.js";
+import { authoringV3PageBaseline, hasRecordedAuthoringV3Values } from "../authoring-v3.js";
 import { formPresentationHash, liveFormIndexReader, placedFormKeys, withFormIds } from "../form-references.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { ApiError } from "../transport.js";
 import { waitForProcessing } from "./media-upload.js";
+import { refreshAuthorsFile } from "./authors.js";
 import { outcomeUnknown, SiteAuthoringError } from "../errors.js";
 import { DESCRIPTION_MAXIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, descriptionWarnings } from "../page-metadata.js";
 import { pushSiteFindings } from "../site-check-findings.js";
 import { stableJson } from "../footer-draft-hash.js";
+import { readArticleEndWorkspace } from "../article-end-settings.js";
 import { articleEndBaselineAfterWrite, articleEndWriteIntent, preflightArticleEndWrites, translateArticleEndRefusal } from "../page-article-end.js";
 import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
-import { formPresentationWriteIntent, preflightFolderCardContexts, preflightFormPresentationWrites, translateFormPresentationRefusal } from "../page-form-presentation.js";
+import { formPresentationWriteIntent, preflightFolderCardContexts, preflightPagePresentationWrites, translateFormPresentationRefusal } from "../page-form-presentation.js";
 import { CHECK_AREA, appendAll, attachProblemsFile, collectProblems, planStale, problemsOf, refuseProblems, withFullProblems } from "../problems.js";
 import { RUNTIME_MIRROR_PATH_REASON, isRuntimeMirrorPath } from "../reserved-paths.js";
 import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
@@ -126,6 +134,7 @@ import {
   PAGE_SOURCE_EXTENSIONS,
   PAGE_SOURCE_FORMAT_MARKDOWN,
   PAGE_SOURCE_FORMAT_PROSEMIRROR,
+  PAGE_WORKSPACE_MODE_EDITABLE,
   pageSourceFormat,
   pageSourceRegistry,
   PAGES_DIRECTORY,
@@ -136,7 +145,6 @@ import {
   readWorkspaceJson,
   requireManifestSourceRegistry,
   SAFE_SEGMENT,
-  SETTINGS_DIRECTORY,
   SYSTEM_PAGE_NOT_FOUND_PATH,
   walkWorkspaceFiles,
   WORKSPACE_LIMITS,
@@ -413,7 +421,39 @@ export function parseFrontMatter(source, file) {
   };
 }
 
-const STYLES_FILE = `${SETTINGS_DIRECTORY}/taproot-styles.json`;
+const STYLES_FILE = APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES];
+const SURFACE_FIELD = APPEARANCE_SCALAR_FIELDS.find(field => field.name === "surfaceStyles");
+
+function pageStyles(settings) {
+  if (!isPlainObject(settings.surfaceStyles) || !isPlainObject(settings.lightTheme) || !isPlainObject(settings.darkTheme)) return;
+  if (missingThemeSettings(settings).length > 0) return;
+  return { surfaceStyles: appearanceScalarInput(SURFACE_FIELD, settings.surfaceStyles) };
+}
+
+async function optionalSurfaceInput(read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error.code === "apply.plan_stale" || error.code === "plan.workspace_changed") throw error;
+    return undefined;
+  }
+}
+
+// Content alone can push a page. Never require a Design request for this advisory check.
+async function pageSurfaceWarnings(session, manifest, pages, reusable) {
+  const { config, siteId, onProgress } = session;
+  const blocks = reusable.definitions ?? manifest.pageBlockCatalog?.definitions;
+  if (!pages.planned.some(page => page.formPresentationHash !== undefined)
+      && !(Array.isArray(blocks) && blocks.some(row => row?.section))) return;
+  const style = await optionalSurfaceInput(async () => {
+    const { settings } = await readBoundSettingsDocument(config.workspaceDir, siteId, SETTINGS_TYPE_TAPROOT_STYLES);
+    return pageStyles(settings);
+  });
+  const articleEnd = await optionalSurfaceInput(() => readArticleEndWorkspace(config.workspaceDir, manifest.authoringSurface));
+  return plannedSurfaceWarnings({
+    pages, manifest, presentation: { style, articleEnd, reusableBlocks: reusable.definitions }, pagesOnly: true, onProgress,
+  });
+}
 
 export async function readSharedThemeContexts(workspaceDir, siteId) {
   const document_ = await readWorkspaceJson(workspaceDir, STYLES_FILE, WORKSPACE_LIMITS.settingsBytes);
@@ -869,6 +909,15 @@ function requireGeneratedUpdate({ file, pagePath, target, entry, document_ }) {
   }
 }
 
+function requirePendingLegalPathVacant(source, manifestEntry, target) {
+  if (source.template !== TEMPLATE_LEGAL || manifestEntry?.pageId !== undefined || target === undefined) return;
+  throw documentError(
+    "pages.source_conflict",
+    `The site already has a page at '/${source.pagePath}'. Back up this draft and pull the existing page before editing it.`,
+    source.file,
+  );
+}
+
 /**
  * The metadata checks that are *not* part of deciding which page a source is.
  *
@@ -1053,9 +1102,10 @@ export async function validateWorkspacePageDocument({
     const location = path === "" ? file : `${file}:${path}`;
     const columns = validateColumnsBody(doc, { allowColumns: documentTemplate(document_) === TEMPLATE_FREE_FORM });
     if (columns.errors.length > 0) {
-      const first = columns.errors[0];
-      throw documentError("pages.document_invalid", `'${location}' has an invalid columns layout. Columns are available only inside sections of a free-form page.`, `${location}:${first.path}`)
-        .withProblems(columns.errors.map(error => ({ code: error.code, field: `${location}:${error.path}`, message: "Use a valid columns layout in a free-form section." })));
+      const issues = columns.errors.map(columnProblem);
+      const [first] = issues;
+      throw documentError("pages.document_invalid", `'${location}' ${first.message}`, `${location}:${first.path}`)
+        .withProblems(issues.map(({ code, path, message }) => ({ code, field: `${location}:${path}`, message })));
     }
     assertValid(content, doc, location, { mayBeEmpty, recipeStep });
     const unsupported = restricted ? unsupportedRestrictedNode(doc) : undefined;
@@ -1266,9 +1316,50 @@ function entryPersonAfterWrite(page, summary) {
   };
 }
 
-/** The display author a write left on the page: what the site reports, else what was declared. */
-function displayAuthorAfterWrite(page, summary) {
-  return summary.displayAuthor || page.declaredPerson.displayAuthor || "";
+// A bare approval could select unrelated drafts and cannot approve legal pages.
+function requiresNamedApproval(targeted, applied, legalFiles) {
+  return targeted || applied.some(entry => legalFiles.has(entry.file));
+}
+
+function appliedPageEntry(page, summary, onProgress) {
+  const path = displayPagePath(summary.path);
+  const { bylineResolution } = summary;
+  const displayAuthor = bylineResolution === undefined
+    ? summary.displayAuthor || page.declaredPerson.displayAuthor || "" : summary.displayAuthor;
+  reportSavedByline(summary, path, onProgress);
+  return {
+    file: page.file,
+    path,
+    pageId: summary.pageId,
+    action: page.action,
+    status: summary.status,
+    ...(page.author === "" ? {} : { author: page.author }),
+    ...(displayAuthor === "" ? {} : { displayAuthor }),
+    ...(bylineResolution === undefined ? {} : { bylineResolution }),
+  };
+}
+
+function summarizeBylineWrites(applied) {
+  const bylineFallbacks = applied.filter((entry) => entry.bylineResolution?.usedMemberFallback).length;
+  return bylineFallbacks > 0
+    ? { bylineFallbacks, bylinesCreated: applied.filter((entry) => entry.bylineResolution?.created).length }
+    : {};
+}
+
+async function savePushState(dirty, session, manifest, applied) {
+  if (dirty) await writeManifest(session.config.workspaceDir, manifest);
+  if (applied.some((entry) => entry.bylineResolution?.created)) {
+    await refreshAuthorsFile(session, "The pages were saved");
+  }
+}
+
+function reportSavedByline(summary, path, onProgress) {
+  const receipt = summary.bylineResolution;
+  if (!receipt?.handle) return;
+
+  const source = receipt.created ? " (created the page owner's default author)"
+    : receipt.usedMemberFallback ? " (the page owner's default author)" : "";
+  onProgress(`Byline for '${path}': '${receipt.handle}'${source}.`);
 }
 
 /**
@@ -1582,6 +1673,7 @@ export async function planPages({
           file,
         );
       }
+      requirePendingLegalPathVacant(source, manifestEntry, target);
       // A generated source the site no longer has, or whose kind Taproot retired
       // (TR01308; the site deletes the page on its next synchronization), is
       // judged before its document is read: it is reported stale like any
@@ -1929,6 +2021,7 @@ export async function planPages({
         ...(articleEndWrite === undefined ? {} : { articleEndWrite }),
         ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
         ...(formPresentationWrite === undefined ? {} : { formPresentationWrite }),
+        observedAuthoringV3Values: hasRecordedAuthoringV3Values(observedRecord),
         ...(tagIntent === undefined || target === undefined ? {} : {
           tagUpdate: { target, tagBaseline, bodyRevision: baseline?.revision },
         }),
@@ -1999,6 +2092,7 @@ export function plannedPageWriteIdentity(page) {
     page.pageId ?? "",
     page.revision ?? "",
     page.action,
+    page.authoringV3 === true,
     ...(page.structuredData === undefined ? [] : [{ structuredData: page.structuredData }]),
     ...(page.articleEndWrite === undefined ? [] : [page.articleEndWrite]),
     ...(page.formPresentationWrite === undefined ? [] : [page.formPresentationWrite]),
@@ -2279,10 +2373,12 @@ export async function pagesPush(invocation) {
     });
     const { planned, targeted, unresolved, staleGenerated } = plan;
     const reusablePlacements = await checkLiveReusablePlacements(client, siteId, planned, onProgress);
+    const surfaceWarnings = await pageSurfaceWarnings(session, manifest, plan, reusablePlacements);
     appendAll(plan.problems, reusablePlacements.problems);
     const tagCapabilities = await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
     const articleEndCapabilities = await preflightArticleEndWrites(client, siteId, plan, invocation.pageArticleEndCapabilities ?? tagCapabilities);
-    await preflightFormPresentationWrites(client, siteId, plan, invocation.pageFormPresentationCapabilities ?? articleEndCapabilities ?? tagCapabilities);
+    await preflightPagePresentationWrites(client, siteId, plan, manifest, readFormIndex,
+      invocation.pageFormPresentationCapabilities ?? articleEndCapabilities ?? tagCapabilities);
     await preflightFolderCardContexts(client, siteId, plan);
     appendAll(plan.problems, latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
     // A page that places a video names it by id, and only the library knows
@@ -2352,7 +2448,7 @@ export async function pagesPush(invocation) {
         ...warnings,
         ...(describedImages === undefined ? {} : { describedImages }),
       }), precheck, onProgress);
-      return appendReusablePlacementReport(result, reusablePlacements.report, onProgress);
+      return appendSurfaceWarnings(appendReusablePlacementReport(result, reusablePlacements.report, onProgress), surfaceWarnings);
     }
     // Before the video posters are copied, so a poster this push places is outside the check; the stored report
     // after staging covers it.
@@ -2401,8 +2497,8 @@ export async function pagesPush(invocation) {
         let summary;
         try {
           summary = page.action === "created"
-            ? await createPage(client, { siteId, ...fields })
-            : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields });
+            ? await createPage(client, { siteId, ...fields }, page.authoringV3)
+            : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields }, page.authoringV3);
         } catch (error) {
           const formError = translateFormPresentationRefusal(translateStructuredDataRefusal(error), page);
           throw translateCardContextRefusal(
@@ -2416,15 +2512,7 @@ export async function pagesPush(invocation) {
           delete manifest.pendingCreates[page.pagePath];
           if (Object.keys(manifest.pendingCreates).length === 0) delete manifest.pendingCreates;
         }
-        applied.push({
-          file: page.file,
-          path: displayPagePath(summary.path),
-          pageId: summary.pageId,
-          action: page.action,
-          status: summary.status,
-          ...(page.author === "" ? {} : { author: page.author }),
-          ...(displayAuthorAfterWrite(page, summary) === "" ? {} : { displayAuthor: displayAuthorAfterWrite(page, summary) }),
-        });
+        applied.push(appliedPageEntry(page, summary, onProgress));
         // `entry?.` because a hand-edited manifest can hold a null in the list,
         // and a raw TypeError here would collapse to an opaque `site.failed`
         // *after* pages had already been created — the one place in this verb
@@ -2458,6 +2546,7 @@ export async function pagesPush(invocation) {
           // the other beside it — stick after a single push.
           file: page.file,
           sourceFormat: page.sourceFormat,
+          workspaceMode: PAGE_WORKSPACE_MODE_EDITABLE,
           // The page's remote body is now derived from exactly these bytes.
           // No remote *hash* is recorded: a read re-projects image delivery and
           // re-serializes component data, so a hash of what was sent is not
@@ -2487,6 +2576,7 @@ export async function pagesPush(invocation) {
             ...tagBaselineAfterWrite(record.baseline, page, summary),
             ...bodyBaseline,
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
+            ...authoringV3PageBaseline(page.document),
             // Recorded for the pages whose push sends a date, so the next push
             // can tell a date the site changed from one it already holds.
             ...(sentDisplayDate(page.templateType) ? { displayDate: summary.displayDate } : {}),
@@ -2552,7 +2642,7 @@ export async function pagesPush(invocation) {
       }
       throw error;
     } finally {
-      if (manifestDirty) await writeManifest(config.workspaceDir, manifest);
+      await savePushState(manifestDirty, session, manifest, applied);
     }
 
     // The flag sets missing image defaults only now, after the pages are saved, so a refused push sets nothing. A
@@ -2580,18 +2670,19 @@ export async function pagesPush(invocation) {
     // With nothing set the next step is what it always was. After images were set, a page still holding a draft
     // (sent now, or sent earlier and not approved) is approved first: deploying would stage the older approved content.
     const imagesSet = describedImages !== undefined && describedImages.set.total > 0;
-    // A path-scoped push names every selected page that still holds a draft; a whole-workspace one keeps the bare step.
-    const waiting = targeted ? pagesWaitingForApproval(planned, applied, livePages) : [];
+    const legalFiles = new Set(planned.filter(page => isLegalTemplateType(page.templateType)).map(page => page.file));
+    const specifyPages = requiresNamedApproval(targeted, applied, legalFiles);
+    const waiting = specifyPages ? pagesWaitingForApproval(planned, applied, livePages) : [];
     const awaitingApproval = targeted ? waiting.length > 0 : applied.length > 0 || (imagesSet && planned.some((page) =>
       page.unchanged && livePages.find((live) => live.pageId === page.pageId)?.hasDraft === true));
     const nextStep = awaitingApproval
-      ? (targeted ? targetedApprovalStep(waiting) : "approve")
+      ? (specifyPages ? targetedApprovalStep(waiting) : "approve")
       : imagesSet ? "deploy --staging" : undefined;
 
     // Pages are authorless unless a source names an author, and an owner
     // otherwise finds the missing byline only after publishing (TR01196).
     const authorless = applied.filter((entry) =>
-      entry.action === "created" && entry.author === undefined && entry.displayAuthor === undefined);
+      entry.action === "created" && !legalFiles.has(entry.file) && entry.author === undefined && entry.displayAuthor === undefined);
     if (authorless.length > 0) {
       onProgress(
         `${authorless.length} page(s) were created without an author, so they publish with no byline. To credit one, `
@@ -2608,6 +2699,7 @@ export async function pagesPush(invocation) {
         updated: applied.filter((entry) => entry.action === "updated").length,
         ...selection,
         validated: planned.length,
+        ...summarizeBylineWrites(applied),
         ...(unresolved.length > 0
           ? { unresolved: unresolved.length, ...reportedList("unresolvedItems", unresolved, LIST_BYTES) }
           : {}),
@@ -2629,6 +2721,6 @@ export async function pagesPush(invocation) {
       ...(nextStep === undefined ? {} : { nextStep }),
       ...(describedImages === undefined ? {} : { describedImages }),
     }), precheck, onProgress);
-    return appendReusablePlacementReport(result, reusablePlacements.report, onProgress);
+    return appendSurfaceWarnings(appendReusablePlacementReport(result, reusablePlacements.report, onProgress), surfaceWarnings);
   });
 }
