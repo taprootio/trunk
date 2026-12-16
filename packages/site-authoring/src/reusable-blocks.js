@@ -250,9 +250,13 @@ function translateSectionForm(data, field, forms, toSite) {
   return sectionFormForSite(row, presentation, field);
 }
 
+// The catalog keeps the answer from the last pull, so an older one can refuse a form that now qualifies.
+const COMPACT_FORM_REFUSAL = "Compact layout requires a form whose only fields are a required contact email and, optionally, "
+  + "one consent checkbox. If the form qualifies, run pull --settings-only and try again.";
+
 function sectionFormForSite(row, presentation, field) {
   if (presentation.layout === "compact" && !row.compactEligible && !row.archived) {
-    invalid(field, "Compact layout requires a contact email and one consent checkbox.");
+    invalid(field, COMPACT_FORM_REFUSAL);
   }
   return { formId: row.formId, ...presentation };
 }
@@ -459,7 +463,7 @@ function validateReusableFormChoice(row, previous, layout, field) {
   const unchanged = previous?.formId === row.formId && previous.layout === layout;
   if (row.archived && !unchanged) invalid(`${field}/data/formKey`, "Choose an active form for a new or changed reference.");
   if (layout === "compact" && !row.compactEligible && !unchanged) {
-    invalid(`${field}/data/layout`, "This form cannot use the compact layout. Choose an eligible newsletter form or omit layout.");
+    invalid(`${field}/data/layout`, COMPACT_FORM_REFUSAL);
   }
 }
 

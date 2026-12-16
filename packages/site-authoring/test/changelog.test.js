@@ -112,14 +112,14 @@ test("changelog prints the installed release by default, offline, and stays out 
 
 test("changelog --since lists every release after it, newest first, and says when the record starts later", async () => {
   // A recent version, so the listed entries fit one result as the newest entries grow.
-  const since = await run(["changelog", "--since", "0.58.0"]);
+  const since = await run(["changelog", "--since", "0.59.0"]);
   assert.equal(since.exitCode, 0);
   assert.deepEqual(
     since.result.entries.map((entry) => entry.version),
-    changelogEntriesSince("0.58.0").map((entry) => entry.version),
+    changelogEntriesSince("0.59.0").map((entry) => entry.version),
   );
-  assert.ok(since.result.entries.some((entry) => entry.version === "0.59.0"));
-  assert.equal(since.result.since, "0.58.0");
+  assert.ok(since.result.entries.some((entry) => entry.version === "0.60.0"));
+  assert.equal(since.result.since, "0.59.0");
   assert.equal(since.result.complete, true);
 
   // The whole record no longer fits one result: the newest releases come first and the rest are named.
@@ -197,12 +197,12 @@ test("the installed changelog keeps the 0.58.0 trial release after it outgrows t
   );
 });
 
-test("changelog --since 0.58.0 holds the whole record of the 0.58.0 trial's follow-ups (TR01429)", async () => {
+test("the 0.59.0 entry holds the whole record of the 0.58.0 trial's follow-ups (TR01429)", async () => {
+  // Newer entries fill one result, so --since 0.58.0 names this release as left out.
   const { exitCode, result } = await run(["changelog", "--since", "0.58.0"]);
   assert.equal(exitCode, 0);
-  assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.82.0", "0.81.0", "0.80.0", "0.79.0", "0.78.0", "0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0", "0.59.0"]);
-  const entry = result.entries.find((candidate) => candidate.version === "0.59.0");
+  assert.match(result.notes.join(" "), /Releases 0\.59\.0 to \S+ are left out/u);
+  const entry = changelogEntriesSince("0.58.0").find((candidate) => candidate.version === "0.59.0");
   // Every topic a change touched is listed, so a bare changelog is enough to find the help.
   assert.deepEqual(new Set(entry.help), new Set(["theme", "footer", "delivery", "page", "component", "import"]));
   const text = entry.behavior.join("\n");
@@ -223,7 +223,7 @@ test("changelog --since 0.59.0 is enough to find the emptied folder index fix (T
   const { exitCode, result } = await run(["changelog", "--since", "0.59.0"]);
   assert.equal(exitCode, 0);
   assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.82.0", "0.81.0", "0.80.0", "0.79.0", "0.78.0", "0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
+  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.83.0", "0.82.0", "0.81.0", "0.80.0", "0.79.0", "0.78.0", "0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
   const entry = result.entries.find((candidate) => candidate.version === "0.60.0");
   assert.deepEqual(new Set(entry.help), new Set(["pages", "page"]));
   const text = entry.behavior.join("\n");

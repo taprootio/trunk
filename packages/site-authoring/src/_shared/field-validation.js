@@ -29,6 +29,8 @@ export const FIELD_TYPES = [
     "consent",
 ];
 export const CONSTRAINT_NAMES = [
+    "placeholder",
+    "hide_label",
     "required",
     "min_length",
     "max_length",
@@ -39,15 +41,15 @@ export const CONSTRAINT_NAMES = [
 ];
 /** The constraints each type accepts. Anything else is `unknown_constraint`. */
 export const CONSTRAINTS_BY_TYPE = {
-    text: ["required", "min_length", "max_length", "format"],
-    long_text: ["required", "min_length", "max_length"],
-    email: ["required", "max_length"],
+    text: ["placeholder", "hide_label", "required", "min_length", "max_length", "format"],
+    long_text: ["placeholder", "hide_label", "required", "min_length", "max_length"],
+    email: ["placeholder", "hide_label", "required", "max_length"],
     // A published phone field submits E.164, which the visitor did not type, so a
     // character limit could refuse a number they cannot shorten; the 7–15 digit
     // check bounds it instead (TR01090).
-    tel: ["required"],
-    url: ["required", "max_length"],
-    number: ["required", "min", "max", "format"],
+    tel: ["placeholder", "hide_label", "required"],
+    url: ["placeholder", "hide_label", "required", "max_length"],
+    number: ["placeholder", "hide_label", "required", "min", "max", "format"],
     date: ["required", "min", "max"],
     single_choice: ["required", "choices"],
     multi_choice: ["required", "choices", "min", "max"],
@@ -67,6 +69,8 @@ export const MAX_LABEL_LENGTH = 200;
 export const MAX_CONSENT_LABEL_LENGTH = 1000;
 /** Helper text under a field; two short sentences, the same ceiling as a label. */
 export const MAX_HINT_LENGTH = 200;
+/** The text inside an empty field; one short line, the same ceiling as a hint. */
+export const MAX_PLACEHOLDER_LENGTH = 200;
 /** The text on the submit button; one short line, so it fits a button on a phone. */
 export const MAX_SUBMIT_LABEL_LENGTH = 40;
 /** The confirmation shown in place of the form: a short paragraph, longer than a hint and shorter than a consent. */
@@ -104,15 +108,18 @@ export function contactFieldId(definition) {
     const emails = definition.fields.filter((field) => field.type === "email");
     return emails.length === 1 ? emails[0].id : undefined;
 }
-/** A validated definition can capture newsletter consent when its contact email and a consent field are required. */
-export function hasRequiredContactEmailAndConsent(definition) {
-    const contact = contactFieldId(definition);
-    return definition.fields.some((field) => field.id === contact && field.type === "email" && field.required === true)
-        && definition.fields.some((field) => field.type === "consent");
+/**
+ * A validated definition can take newsletter signups when its one email field is
+ * required. Consent is optional, because the reader confirms by email (TR01557).
+ */
+export function isNewsletterDefinition(definition) {
+    const emails = definition.fields.filter((field) => field.type === "email");
+    return emails.length === 1 && emails[0].required === true;
 }
-/** Two fields leave room for exactly the required contact email and one consent field. */
+/** The compact layout draws the required email field alone or with one consent field. */
 export function isCompactFormEligible(definition) {
-    return definition.fields.length === 2 && hasRequiredContactEmailAndConsent(definition);
+    const others = definition.fields.filter((field) => field.type !== "email");
+    return isNewsletterDefinition(definition) && others.length <= 1 && others.every((field) => field.type === "consent");
 }
 const DEFINITION_KEYS = ["fields", "contact_field", "submit_label", "after_submit", "newsletter_audience_id", "presentation"];
 const BASE_FIELD_KEYS = ["id", "type", "label", "hint"];
@@ -442,7 +449,7 @@ function validateFormSettings(definition, errors) {
         }
         else {
             for (const key of sortedKeys(presentation)) {
-                if (key !== "background" && key !== "border" && key !== "shadow" && key !== "hideRequiredLegend") {
+                if (key !== "background" && key !== "border" && key !== "shadow") {
                     errors.push({ path: `presentation.${key}`, code: "unknown_property" });
                 }
                 else if (typeof presentation[key] !== "boolean") {
@@ -517,12 +524,20 @@ function minimumContentBytes(fields) {
     }
     return total;
 }
+// How a field is drawn and whether it must be answered.
+const DISPLAY_CONSTRAINTS = ["placeholder", "hide_label", "required"];
+function isDisplayValue(name, value) {
+    if (name !== "placeholder")
+        return typeof value === "boolean";
+    return typeof value === "string" && !isBlank(value) && value.length <= MAX_PLACEHOLDER_LENGTH;
+}
 function validateConstraints(field, type, at, errors) {
     const allowed = CONSTRAINTS_BY_TYPE[type];
     const bad = (name) => errors.push({ path: `${at}.${name}`, code: "invalid_constraint" });
     const has = (name) => allowed.includes(name) && field[name] !== undefined;
-    if (has("required") && typeof field.required !== "boolean")
-        bad("required");
+    for (const name of DISPLAY_CONSTRAINTS.filter(has))
+        if (!isDisplayValue(name, field[name]))
+            bad(name);
     const ceiling = type === "long_text" ? MAX_LONG_TEXT_LENGTH : MAX_SHORT_TEXT_LENGTH;
     for (const name of ["min_length", "max_length"]) {
         if (has(name)) {

@@ -204,7 +204,7 @@ export async function formsPush(invocation) {
         }, pages?.pathById);
       } else if (plan.action === "update") {
         // Enabling newsletter capture checks the stored definition, so its new
-        // email and consent fields must land first. Disabling must do the reverse.
+        // email field and any consent field must land first. Disabling must do the reverse.
         const definitionFirst = plan.settingsChanged && plan.versionChanged
           && settings.sink === "none" && desired.sink === "newsletter";
         for (const mutation of definitionFirst ? ["definition", "settings"] : ["settings", "definition"]) {
@@ -239,15 +239,6 @@ export async function formsPush(invocation) {
       let error = caught;
       if (caught instanceof ApiError && (caught.hasField("ExpectedVersion") || caught.hasField("ExpectedSettings"))) {
         error = changedOnTheSite(form.key, caught, applied);
-      } else if (
-        caught instanceof ApiError
-        && caught.descriptionFor("Definition.presentation.hideRequiredLegend") === "form_appearance_unavailable"
-      ) {
-        error = new SiteAuthoringError(
-          "forms.appearance_unavailable",
-          "This form appearance option is temporarily unavailable. Try again after the update finishes.",
-          { field: `${formFileName(form.key)}:presentation.hideRequiredLegend`, status: caught.status },
-        );
       } else if (caught instanceof ApiError && caught.descriptionFor("Sink") === "newsletter_disabled") {
         error = new SiteAuthoringError(
           "forms.newsletter_disabled",

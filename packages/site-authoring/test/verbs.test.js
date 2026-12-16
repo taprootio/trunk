@@ -13991,9 +13991,10 @@ test("page block catalog distinguishes legacy routes from classified refusals", 
 });
 
 test("compact form validate distinguishes local, matched and unknown definition evidence", async (site) => {
+  const email = { id: "email", type: "email", label: "Email", required: true };
   const form = {
     key: "contact", name: "Contact", sink: "none", retention_days: 365,
-    definition: { fields: [{ id: "email", type: "email", label: "Email", required: true }] },
+    definition: { fields: [email, { id: "name", type: "text", label: "Name" }] },
   };
   const row = { key: "contact", formId: CONTACT_FORM_ID, name: "Contact", version: 1, archived: false, compactEligible: true };
   const about = formPage("contact", "compact")["pages/about.md"];
@@ -14006,6 +14007,11 @@ test("compact form validate distinguishes local, matched and unknown definition 
   assert.equal(localResult.exitCode, 0, localResult.stderr);
   const compactRule = "form.compact_unavailable";
   assert.equal(localResult.result.findings.items.find((item) => item.rule === compactRule)?.detail, "workspace");
+
+  const emailOnlySite = await fixture(site, { ...local, "forms/contact.json": { ...form, definition: { fields: [email] } } });
+  const emailOnlyResult = await cliRun(emailOnlySite, ["validate"]);
+  assert.equal(emailOnlyResult.exitCode, 0, emailOnlyResult.stderr);
+  assert.equal(emailOnlyResult.result.findings.items.some((item) => item.rule === compactRule), false);
 
   const mixed = wholeWorkspace({ uploaded: true, files: {
     "pages/about.md": about + '\n```component:form\n{"formKey":"outside","layout":"compact"}\n```\n',

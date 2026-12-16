@@ -23,18 +23,14 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "presentation": {
-      "description": "Sparse embedded-form appearance choices. Background, border, and shadow inherit the site's staged defaults when omitted. Explicit false disables each surface choice. The required-field legend is a per-form choice. Omit the object when no choices are set.",
+      "description": "Sparse embedded-form appearance choices. Background, border, and shadow inherit the site's staged defaults when omitted. Explicit false disables each surface choice. Omit the object when no choices are set.",
       "type": "object",
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
         "background": { "type": "boolean" },
         "border": { "type": "boolean" },
-        "shadow": { "type": "boolean" },
-        "hideRequiredLegend": {
-          "description": "True hides the required-field legend. False or omission shows it when there are required fields. Required fields keep their indicators and validation.",
-          "type": "boolean"
-        }
+        "shadow": { "type": "boolean" }
       }
     },
     "submit_label": {
@@ -92,6 +88,16 @@
       "minLength": 1,
       "maxLength": 200
     },
+    "placeholder": {
+      "description": "Optional text inside the empty field. The validator rejects a placeholder containing only spaces, tabs or line breaks.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "hideLabel": {
+      "description": "True hides the label from view. It still names the field for screen readers. Without a placeholder, the label text shows inside the empty field.",
+      "type": "boolean"
+    },
     "required": { "type": "boolean" },
     "shortLength": { "type": "integer", "minimum": 0, "maximum": 500 },
     "shortMaxLength": { "type": "integer", "minimum": 1, "maximum": 500 },
@@ -131,6 +137,8 @@
             "type": { "const": "text" },
             "label": { "$ref": "#/$defs/label" },
             "hint": { "$ref": "#/$defs/hint" },
+            "placeholder": { "$ref": "#/$defs/placeholder" },
+            "hide_label": { "$ref": "#/$defs/hideLabel" },
             "required": { "$ref": "#/$defs/required" },
             "min_length": { "$ref": "#/$defs/shortLength" },
             "max_length": { "$ref": "#/$defs/shortMaxLength" },
@@ -144,6 +152,8 @@
             "type": { "const": "long_text" },
             "label": { "$ref": "#/$defs/label" },
             "hint": { "$ref": "#/$defs/hint" },
+            "placeholder": { "$ref": "#/$defs/placeholder" },
+            "hide_label": { "$ref": "#/$defs/hideLabel" },
             "required": { "$ref": "#/$defs/required" },
             "min_length": { "$ref": "#/$defs/longLength" },
             "max_length": { "$ref": "#/$defs/longMaxLength" }
@@ -156,6 +166,8 @@
             "type": { "enum": ["email", "url"] },
             "label": { "$ref": "#/$defs/label" },
             "hint": { "$ref": "#/$defs/hint" },
+            "placeholder": { "$ref": "#/$defs/placeholder" },
+            "hide_label": { "$ref": "#/$defs/hideLabel" },
             "required": { "$ref": "#/$defs/required" },
             "max_length": { "$ref": "#/$defs/shortMaxLength" }
           },
@@ -167,6 +179,8 @@
             "type": { "const": "tel" },
             "label": { "$ref": "#/$defs/label" },
             "hint": { "$ref": "#/$defs/hint" },
+            "placeholder": { "$ref": "#/$defs/placeholder" },
+            "hide_label": { "$ref": "#/$defs/hideLabel" },
             "required": { "$ref": "#/$defs/required" }
           },
           "additionalProperties": false
@@ -177,6 +191,8 @@
             "type": { "const": "number" },
             "label": { "$ref": "#/$defs/label" },
             "hint": { "$ref": "#/$defs/hint" },
+            "placeholder": { "$ref": "#/$defs/placeholder" },
+            "hide_label": { "$ref": "#/$defs/hideLabel" },
             "required": { "$ref": "#/$defs/required" },
             "min": { "type": "number" },
             "max": { "type": "number" },

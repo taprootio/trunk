@@ -1,6 +1,19 @@
 {
   "entries": [
     {
+      "version": "0.83.0",
+      "note": "Build a signup that is one email box and a button, with the label inside the box.",
+      "behavior": [
+        "The updated API requires 0.83.0. A newsletter form needs exactly one required email field. A consent field is optional: with none, submitting the form is the signup and the reader confirms by email.",
+        "Text, long_text, email, tel, url and number fields take placeholder, shown inside the empty box, and hide_label, which hides the label from view. With hide_label and no placeholder, the label shows inside the box. Other types refuse both as unknown_constraint. forms validate, push and pull keep both.",
+        "The '* Required' line above a form's fields is gone, and so is presentation.hideRequiredLegend. Remove that property from your form files, and the presentation object too when it was the only choice: forms validate and push refuse it as unknown_property. forms pull leaves it out of a form that still has it. Visible labels of required fields keep their asterisk, and a hidden label carries none.",
+        "Compact layout accepts a form whose only fields are a required contact email, alone or with one consent checkbox. The email alone sits on one row with the button and stacks in a narrow form. A page that already places such a form in the compact layout uses it at its next publish.",
+        "After the next publish, existing forms change too. A placeholder is softer than typed text, or slanted where the field leaves no room for a softer color. A required field with a hidden label says '<label> is required.' A form with one field shows only that field's message, with no summary under it. A newsletter form with no message of its own now says 'Thanks! If your subscription still needs confirmation, check your inbox for a confirmation link.' for every address; your own message or page still wins.",
+        "The help reference version is 107."
+      ],
+      "help": ["forms", "component form", "components", "sections"]
+    },
+    {
       "version": "0.82.0",
       "note": "Check surface assignments before saving and keep textured panels readable from the first paint.",
       "behavior": [

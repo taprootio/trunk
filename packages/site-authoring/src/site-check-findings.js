@@ -58,7 +58,7 @@ export const SITE_CHECK_WORDING = Object.freeze({
       : `places the form '${finding.subject}', which is not a form key (lowercase letters, digits and single hyphens)`,
   [RULE_FORM_COMPACT_UNAVAILABLE]: (finding) =>
     `uses Compact layout for '${finding.subject}', but the ${finding.detail === "workspace" ? "workspace definition" : "recorded form version"} `
-    + "needs exactly a required contact email and one consent checkbox. The selected release’s form version determines its layout",
+    + "needs only a required contact email and, optionally, one consent checkbox. The selected release’s form version determines its layout",
   "form.not_supported_on_site_type": () => "places a form, but forms are available on standard sites only",
   "form.after_submit_page_unpublished": (finding) =>
     `the form '${finding.detail}' sends visitors to ${finding.subject || "a page that no longer exists"}, which the release does not publish`,

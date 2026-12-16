@@ -7,10 +7,12 @@ import {
   MAX_FIELDS,
   MAX_HINT_LENGTH,
   MAX_LABEL_LENGTH,
+  MAX_PLACEHOLDER_LENGTH,
   MAX_SUBMISSION_BYTES,
   MAX_SUBMIT_LABEL_LENGTH,
   RELATIVE_BOUND_GRACE_DAYS,
 } from "../_shared/field-validation.js";
+import { DEFAULT_SUCCESS_MESSAGE, NEWSLETTER_SUCCESS_MESSAGE } from "../_shared/form-confirmation.js";
 import { CLI_BINARY_NAME } from "../constants.js";
 import {
   FORMS_DIRECTORY,
@@ -51,7 +53,8 @@ export const FORMS_REFERENCE = Object.freeze({
     + "are refused (forms.name_duplicate, forms.name_taken) before anything is written. "
     + `sink is one of ${FORM_SINKS.join(", ")} and defaults to `
     + "'none' (store submissions only); 'newsletter' requests double-opt-in confirmation for the contact address. "
-    + "A newsletter sink requires a required email contact field and at least one consent checkbox; every consent checkbox must be checked. "
+    + "A newsletter sink requires exactly one email field, and it must be required. A consent checkbox is optional: with none, submitting the form is the signup and the confirmation email is the proof. "
+    + "A form that has consent checkboxes needs every one of them checked. "
     + "If forms push reports forms.newsletter_disabled, use sink: none or ask a Taproot platform administrator to enable "
     + "Newsletter sink enabled under Site Forms. "
     + `retention_days is ${FORM_RETENTION_DAYS.minimum} to ${FORM_RETENTION_DAYS.maximum} (a site's plan may cap it lower): `
@@ -60,13 +63,13 @@ export const FORMS_REFERENCE = Object.freeze({
     + "so a key cannot do it; the site refuses it, and an owner or admin must make that change.",
     "For a newsletter signup, the site needs a license that includes newsletters, a saved physical mailing address "
     + "and an enabled Newsletter. Place the form on a published page. On the live site, a visitor submits the "
-    + "contact email and consent, then follows the confirmation link in their inbox. Staging test submissions "
+    + "contact email (and consent, when the form has a consent field), then follows the confirmation link in their inbox. Staging test submissions "
     + "send no confirmation email and do not add subscribers. In Newsletter → Subscribers "
     + "the address stays pending until it confirms. To route confirmed readers to a specific manual audience, "
     + "choose an active audience in the form editor or set definition.newsletter_audience_id to that audience's ID. "
-    + "The confirmation adds the reader to the chosen audience. For a Newsletter form, set the custom after-submit message "
-    + "to tell visitors what to do, for example 'If your subscription still needs confirmation, check your inbox for a confirmation link.' "
-    + "A staging test also shows that message, beside the staging notice.",
+    + "The confirmation adds the reader to the chosen audience. Leave the after-submit message out and a newsletter form says "
+    + `'${NEWSLETTER_SUCCESS_MESSAGE}' The words are the same for a new, a pending and a confirmed address, so they never tell a visitor who is on the list. `
+    + "A message or page of your own replaces them. A staging test shows the same words, beside the staging notice.",
     "For a reusable newsletter signup, put heading, introduction, context and finePrint beside formKey in the reusable Form definition in settings/reusable-blocks.json. "
     + "Place the block with just reusableKey. Edit the definition once, then include publishing preferences in the next stage. "
     + "Pair finePrint.linkLabel with finePrint.linkUrl. Use taproot-legal:privacy for the mapped policy or a path such as /privacy for a literal link. See help component form for the inline fields.",
@@ -83,9 +86,12 @@ export const FORMS_REFERENCE = Object.freeze({
     + "Delivery also requires Taproot's rollout and email provider readiness; opt-in enables neither, and earlier submissions are not backfilled.",
     `definition is { fields, contact_field?, submit_label?, after_submit? } (contact_field only with several email fields). Each field is { id, type, label, hint?, ...constraints }; the closed `
     + `field types are ${FIELD_TYPES.join(", ")}. hint is optional helper text of up to ${MAX_HINT_LENGTH} `
-    + "characters, drawn under the field on the published form. The published form marks a required field itself: its label "
-    + "ends with ' *' and the form shows a '* Required' legend by default. Use the field label or hint for the visitor's instructions. The "
+    + "characters, drawn under the field on the published form. The published form marks a required field itself: a visible label "
+    + "ends with ' *'. Use the field label or hint for the visitor's instructions. The "
     + "stored label stays exactly as written. "
+    + `The six text-like types (text, long_text, email, tel, url, number) also take placeholder, text of up to ${MAX_PLACEHOLDER_LENGTH} `
+    + "characters shown inside the empty box, and hide_label, a boolean that hides the label from view while it still names the field for a screen reader. "
+    + "With hide_label and no placeholder, the label shows inside the box. A hidden label carries no required mark, so the error on an empty required field names it, as in 'Email address is required.' A placeholder is drawn softer than typed text, or slanted where the field leaves no room for a softer color. Every other type refuses both as unknown_constraint. "
     + `At most ${MAX_FIELDS} fields and ${MAX_SUBMISSION_BYTES} bytes `
     + "per submission. There are no author-supplied regular expressions: use 'format' from its closed list. "
     + "The exact constraints per type are in shared/field-schema.json, which 'forms validate' enforces by "
@@ -107,7 +113,7 @@ export const FORMS_REFERENCE = Object.freeze({
     + "depend on the day and are not compared.",
     `submit_label is the text on the submit button, up to ${MAX_SUBMIT_LABEL_LENGTH} characters; leave it out for "Send". `
     + "after_submit says what the visitor sees once a response is sent. Leave it out, or write "
-    + `{ "show": "message" }, for Taproot's own confirmation; { "show": "message", "message": "..." } replaces `
+    + `{ "show": "message" }, for Taproot's own confirmation: '${DEFAULT_SUCCESS_MESSAGE}', or the newsletter words above on a form with the newsletter sink. { "show": "message", "message": "..." } replaces `
     + `its words (up to ${MAX_AFTER_SUBMIT_MESSAGE_LENGTH} characters, line breaks kept). { "show": "page", `
     + `"page_path": "/thanks" } sends the visitor to that page on this site instead. The page is written as `
     + "its path: a leading slash, no trailing slash, '/' for the home page. 'forms push' looks the page up "
@@ -119,7 +125,7 @@ export const FORMS_REFERENCE = Object.freeze({
     + "each release is the one the page has in that release, so the published form never asks the site where "
     + "to go. The page must be one you created, the home page included: a generated page (a folder index or "
     + "the published archive), the 404 page, a legal page (help page legal) and an integration-managed page are refused as forms.page_not_allowed. The button text and the confirmation belong to the form, not to the page that places it: "
-    + "a direct form block takes formKey and optional placement presentation. Compact layout needs a required contact email and one consent checkbox, with no other fields.",
+    + "a direct form block takes formKey and optional placement presentation. Compact layout needs a form whose only fields are a required contact email and, optionally, one consent checkbox.",
     'For an embedded form, use width "reading", "content" or a custom rem value as a string, such as "47.25". '
     + "A page reference can override a reusable Form width, and an omitted placement width inherits. "
     + "Set the site default under Settings > Features > Form appearance or in site-publishing-preferences.json. "
@@ -142,10 +148,7 @@ export const FORMS_REFERENCE = Object.freeze({
     + "formBoxBorder, formBoxShadow). False turns that surface choice off. Site defaults are background on, "
     + "border off and shadow on. Use formBoxBorderColor in site publishing preferences for the panel outline. "
     + "Use a placement's compact.edgeToEdge or compact.borderWidth at the phone breakpoint, including zero for no border. "
-    + "Set presentation.hideRequiredLegend to true to hide the '* Required' legend. "
-    + "Omission or false shows the legend when the form has required fields. Required indicators and validation stay in place. "
-    + "Omit presentation when it has no choices. The release freezes the form choices and the site defaults. "
-    + "If forms push reports forms.appearance_unavailable, retry after the rollout finishes.",
+    + "Omit presentation when it has no choices. The release freezes the form choices and the site defaults.",
     "Both verbs write the file in one canonical key order, so a pulled file pushed back unchanged reports "
     + "'unchanged' and leaves the bytes as they were. Write your own files in that order and a push rewrites "
     + "nothing you did not change.",

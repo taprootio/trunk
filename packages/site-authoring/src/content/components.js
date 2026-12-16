@@ -1059,7 +1059,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
     [
       "Set formKey to the key of an existing form ('forms push' creates it); 'pages push' refuses an unknown or archived key, and the site stores the form's id, not the key.",
       "The button text and what happens after a response is sent belong to the form, not the page: set submit_label and after_submit in the form's file (see 'help forms').",
-      "Use layout: compact inside an article for a required contact email and one consent checkbox, with no other fields. Omit layout for the standard arrangement. If the selected form version no longer fits, it uses the standard layout.",
+      "Use layout: compact inside an article for a form whose only fields are a required contact email and, optionally, one consent checkbox. An email alone puts the box and the button on one row. Omit layout for the standard arrangement. If the selected form version no longer fits, it uses the standard layout.",
       "The form's field labels are its accessible names; write each so it makes sense out of context.",
       "Use heading and introduction for text above the form, and finePrint below Submit. Fine print can contain text, linkLabel with linkUrl, or both. Choose context from both site themes.",
       "Use compact.edgeToEdge for the available panel edges and compact.borderWidth to size only the phone panel outline. Zero removes it. Layout compact is the separate one-row signup control.",

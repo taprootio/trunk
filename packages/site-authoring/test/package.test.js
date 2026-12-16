@@ -168,6 +168,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/footer-fit-widths.js",
     "src/_shared/footer-fit.js",
     "src/_shared/footer-font-metrics.js",
+    "src/_shared/form-confirmation.js",
     "src/_shared/form-placement-presentation.js",
     "src/_shared/form-placement-presentation.json",
     "src/_shared/free-form-columns.js",

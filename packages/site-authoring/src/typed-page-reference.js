@@ -279,7 +279,7 @@ const TYPE_DETAILS = Object.freeze({
     note: "In .pm.json, put a componentBlock node in data.body.content between paragraphs. Set attrs.componentType "
       + "to the component type and attrs.componentData to the JSON string for its fields. See 'help components' for types such as form and cta. "
       + "For a reusable section, place the block directly in data.body.content with componentType section and only a reusableKey in componentData. "
-      + "See 'help sections' and 'help settings'. A compact Form block needs a required email and one consent field.",
+      + "See 'help sections' and 'help settings'. A compact Form block needs a form whose only fields are a required email and, optionally, one consent field.",
     markdownExample: ARTICLE_EXAMPLE,
     documentExample: documentExample(
       TEMPLATE_ARTICLE,

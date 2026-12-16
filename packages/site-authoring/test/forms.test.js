@@ -45,15 +45,19 @@ const CONTACT_WITHOUT_NEWSLETTER_PROOF = Object.freeze({
 
 const LEGACY_NEWSLETTER_FORM = Object.freeze({ ...CONTACT_WITHOUT_NEWSLETTER_PROOF, sink: "newsletter" });
 
-test("newsletter sinks require explicit consent and a required canonical email contact", () => {
+test("newsletter sinks require one required email field and leave consent optional", () => {
   const newsletter = { ...structuredClone(CONTACT_FORM), sink: "newsletter" };
   assert.doesNotThrow(() => validateFormDocument(newsletter, "contact"));
-  for (const defect of ["optional", "no-email", "no-consent", "different-contact"]) {
+  const emailOnly = structuredClone(newsletter);
+  emailOnly.definition.fields = [{
+    id: "email", type: "email", label: "Email address", placeholder: "you@example.com", hide_label: true, required: true,
+  }];
+  assert.doesNotThrow(() => validateFormDocument(emailOnly, "contact"));
+  for (const defect of ["optional", "no-email", "different-contact"]) {
     const invalid = structuredClone(newsletter);
     const fields = invalid.definition.fields;
     if (defect === "optional") fields.find((field) => field.id === "email").required = false;
     if (defect === "no-email") fields.find((field) => field.id === "email").type = "text";
-    if (defect === "no-consent") invalid.definition.fields = fields.filter((field) => field.type !== "consent");
     if (defect === "different-contact") {
       fields.push({ id: "other_email", type: "email", label: "Other email", required: false });
       invalid.definition.contact_field = "other_email";
@@ -1110,7 +1114,6 @@ test("help forms names the capability that carries form authoring and the one no
   assert.match(details, /submissions are in no capability/iu);
   assert.match(details, /site\.forms\.submissions\.manage/u);
   assert.match(details, /hint\?, \.\.\.constraints \}/u);
-  assert.match(details, /'\* Required' legend/u);
   assert.doesNotMatch(details, /not marked 'Required'/u);
 });
 
@@ -1205,12 +1208,12 @@ test("forms validate accepts the button text and either after_submit choice, and
 
 test("form appearance projects sparse choices in stable order and keeps the supported newsletter audience", () => {
   const form = withSettings({
-    presentation: { hideRequiredLegend: true, shadow: false, background: false, border: true },
+    presentation: { shadow: false, background: false, border: true },
     newsletter_audience_id: "12345678-1234-1234-1234-123456789abc",
   });
   const projected = projectFormForWorkspace(form);
-  assert.deepEqual(Object.keys(projected.definition.presentation), ["background", "border", "shadow", "hideRequiredLegend"]);
-  assert.deepEqual(projected.definition.presentation, { background: false, border: true, shadow: false, hideRequiredLegend: true });
+  assert.deepEqual(Object.keys(projected.definition.presentation), ["background", "border", "shadow"]);
+  assert.deepEqual(projected.definition.presentation, { background: false, border: true, shadow: false });
   assert.equal(projected.definition.newsletter_audience_id, form.definition.newsletter_audience_id);
   assert.deepEqual(projectFormForWorkspace(projected), projected);
   assert.doesNotThrow(() => validateFormDocument(projected, "contact"));
@@ -1220,35 +1223,33 @@ test("form appearance projects sparse choices in stable order and keeps the supp
   assert.throws(() => validateFormDocument(future, "contact"), /future_setting: unknown_property/u);
 });
 
-test("forms validate refuses a nonboolean required-field legend choice by path and code", async (t) => {
-  const form = withSettings({ presentation: { hideRequiredLegend: "false" } });
+for (const [label, presentation, pulled] of [
+  ["alone", { hideRequiredLegend: true }, undefined],
+  ["beside another choice", { hideRequiredLegend: true, shadow: false }, { shadow: false }],
+]) {
+  test(`a stored form with the retired legend choice ${label} pulls without it and pushes as unchanged`, async (t) => {
+    const site = await workspace(t, { ".taproot-site-manifest.json": MANIFEST });
+    const stored = { ...CONTACT_FORM, definition: { ...CONTACT_FORM.definition, presentation } };
+    const scripted = scriptedSite({ forms: { contact: wireForm(stored, { version: 2 }) } });
+    assert.equal((await runWithSite(site, scripted, ["forms", "pull"])).exit, 0);
+    assert.deepEqual(JSON.parse(await readText(site, "forms/contact.json")).definition.presentation, pulled);
+    const { exit, result } = await runWithSite(site, scripted, ["forms", "push"]);
+    assert.equal(exit, 0);
+    assert.deepEqual(result.forms.items, [{ key: "contact", action: "unchanged", version: 2 }]);
+    assert.deepEqual(writes(scripted), []);
+  });
+}
+
+test("forms validate names the retired required-field legend choice so the author can delete it", async (t) => {
+  const form = withSettings({ presentation: { hideRequiredLegend: true } });
   const site = await workspace(t, { [formFileName("contact")]: form });
 
   const { exit, result, stderr } = await run(site, ["forms", "validate"]);
 
   assert.equal(exit, 1);
   assert.equal(result.error.code, "forms.file_invalid");
-  assert.match(stderr, /presentation\.hideRequiredLegend: invalid_presentation_value/u);
+  assert.match(stderr, /presentation\.hideRequiredLegend: unknown_property/u);
 });
-
-for (const hideRequiredLegend of [false, true]) {
-  test(`forms pull and push keep an explicit ${hideRequiredLegend} legend choice without writing a version`, async (t) => {
-    const site = await workspace(t, { ".taproot-site-manifest.json": MANIFEST });
-    const presentation = { shadow: false, hideRequiredLegend };
-    const stored = withSettings({ presentation });
-    const scripted = scriptedSite({ forms: { contact: wireForm(stored, { version: 2 }) } });
-
-    const pulled = await runWithSite(site, scripted, ["forms", "pull"]);
-    assert.equal(pulled.exit, 0, pulled.stderr);
-    const before = await readText(site, "forms/contact.json");
-    assert.deepEqual(JSON.parse(before).definition.presentation, presentation);
-    const pushed = await runWithSite(site, scripted, ["forms", "push"]);
-    assert.equal(pushed.exit, 0, pushed.stderr);
-    assert.deepEqual(pushed.result.forms.items, [{ key: "contact", action: "unchanged", version: 2 }]);
-    assert.equal(await readText(site, "forms/contact.json"), before);
-    assert.deepEqual(writes(scripted), []);
-  });
-}
 
 test("the projection writes the settings in one order and spells a known page by its path", () => {
   const pathById = new Map([[THANKS_ID, "/about/thanks"]]);
@@ -1585,12 +1586,12 @@ test("forms push sends the recorded version and settings, and a save made in bet
   assert.equal(state.forms.waitlist.form.name, "Renamed by someone else");
 });
 
-test("forms push sends the legend choice and the version it last read when saving a definition", async (t) => {
+test("forms push sends the appearance choice and the version it last read when saving a definition", async (t) => {
   const site = await workspace(t, { ".taproot-site-manifest.json": MANIFEST });
   const scripted = scriptedSite({ forms: { contact: wireForm(CONTACT_FORM, { version: 4 }) } });
   await runWithSite(site, scripted, ["forms", "pull"]);
   const edited = JSON.parse(await readText(site, "forms/contact.json"));
-  edited.definition.presentation = { hideRequiredLegend: true };
+  edited.definition.presentation = { shadow: false };
   await writeFile(path.join(site.workspaceDir, "forms", "contact.json"), `${JSON.stringify(edited, undefined, 2)}\n`);
 
   const { exit } = await runWithSite(site, scripted, ["forms", "push"]);
@@ -1598,31 +1599,7 @@ test("forms push sends the legend choice and the version it last read when savin
   assert.equal(exit, 0);
   const version = writes(scripted).find((call) => call.pathname.endsWith("/versions"));
   assert.equal(version.body.expectedVersion, 4);
-  assert.deepEqual(JSON.parse(version.body.definition).presentation, { hideRequiredLegend: true });
-});
-
-test("forms push reports a closed legend rollout and settings already saved", async (t) => {
-  const site = await workspace(t, { ".taproot-site-manifest.json": MANIFEST });
-  const state = { forms: { contact: wireForm(CONTACT_FORM, { version: 1 }) } };
-  const scripted = scriptedSite(state);
-  await runWithSite(site, scripted, ["forms", "pull"]);
-  const edited = JSON.parse(await readText(site, "forms/contact.json"));
-  edited.name = "Contact us";
-  edited.definition.presentation = { hideRequiredLegend: true };
-  await writeFile(path.join(site.workspaceDir, "forms", "contact.json"), `${JSON.stringify(edited, undefined, 2)}\n`);
-  state.beforeWrite = ({ method, pathname }) => method === "POST" && pathname.endsWith("/versions")
-    ? fieldRefusal("Definition.presentation.hideRequiredLegend", "form_appearance_unavailable")
-    : undefined;
-
-  const refusal = await runWithSite(site, scripted, ["forms", "push"]);
-
-  assert.equal(refusal.exit, 1);
-  assert.equal(refusal.result.error.code, "forms.appearance_unavailable");
-  assert.equal(refusal.result.error.field, "forms/contact.json:presentation.hideRequiredLegend");
-  assert.equal(refusal.result.error.status, "grpc:3");
-  assert.deepEqual(refusal.result.error.completedWrites, ["contact"]);
-  assert.equal(state.forms.contact.form.name, "Contact us");
-  assert.equal(state.forms.contact.form.currentVersion, 1);
+  assert.deepEqual(JSON.parse(version.body.definition).presentation, { shadow: false });
 });
 
 test("forms push says the settings were applied when the definition is then refused as stale", async (t) => {
@@ -1689,4 +1666,111 @@ test("help forms states which pages a form may send visitors to", () => {
   const text = getWorkflowReference("forms").details.join(" ");
   assert.match(text, /must be one you created, the home page included/u);
   assert.match(text, /forms\.page_not_allowed/u);
+});
+
+// ---------------------------------------------------------------------------
+// The one-field signup: an email box with its label inside, and a button (TR01557)
+// ---------------------------------------------------------------------------
+
+const SIGNUP_FORM = Object.freeze({
+  key: "contact",
+  name: "Signup",
+  sink: "newsletter",
+  retention_days: 365,
+  definition: {
+    fields: [{ id: "email", type: "email", label: "Email address", placeholder: "you@example.com", hide_label: true, required: true }],
+    submit_label: "Subscribe",
+  },
+});
+
+test("forms validate accepts the one-field signup with a hidden label and a placeholder", async (t) => {
+  const site = await workspace(t, { [formFileName("contact")]: SIGNUP_FORM });
+  const { exit, result } = await run(site, ["forms", "validate"]);
+  assert.equal(exit, 0);
+  assert.deepEqual(result.forms.items, [{ key: "contact", file: "forms/contact.json", fields: 1, sink: "newsletter" }]);
+});
+
+for (const [name, field, expected] of [
+  ["a placeholder on a checkbox", { id: "ok", type: "checkbox", label: "OK", placeholder: "Yes" }, /fields\[1\]\.placeholder: unknown_constraint/u],
+  ["a hidden label on a choice", { id: "pick", type: "single_choice", label: "Pick", choices: ["a", "b"], hide_label: true }, /fields\[1\]\.hide_label: unknown_constraint/u],
+  ["a blank placeholder", { id: "note", type: "text", label: "Note", placeholder: "   " }, /fields\[1\]\.placeholder: invalid_constraint/u],
+  ["an overlong placeholder", { id: "note", type: "text", label: "Note", placeholder: "x".repeat(201) }, /fields\[1\]\.placeholder: invalid_constraint/u],
+  ["a hide_label that is not a boolean", { id: "note", type: "text", label: "Note", hide_label: "yes" }, /fields\[1\]\.hide_label: invalid_constraint/u],
+]) {
+  test(`forms validate refuses ${name} by path and code`, async (t) => {
+    const document = structuredClone(SIGNUP_FORM);
+    document.definition.fields.push(field);
+    const site = await workspace(t, { [formFileName("contact")]: document });
+    const { exit, result, stderr } = await run(site, ["forms", "validate"]);
+    assert.equal(exit, 1);
+    assert.equal(result.error.code, "forms.file_invalid");
+    assert.match(stderr, expected);
+  });
+}
+
+test("forms validate still refuses a newsletter form with a second email field or an optional email", () => {
+  const second = structuredClone(SIGNUP_FORM);
+  second.definition.fields.push({ id: "other", type: "email", label: "Other email" });
+  second.definition.contact_field = "email";
+  assert.throws(() => validateFormDocument(second, "contact"));
+  const optional = structuredClone(SIGNUP_FORM);
+  delete optional.definition.fields[0].required;
+  assert.throws(() => validateFormDocument(optional, "contact"));
+});
+
+test("forms push creates the one-field signup, and pull then push writes the same bytes and no version", async (t) => {
+  const shuffled = {
+    definition: {
+      submit_label: "Subscribe",
+      fields: [{ required: true, hide_label: true, placeholder: "you@example.com", label: "Email address", type: "email", id: "email" }],
+    },
+    sink: "newsletter",
+    name: "Signup",
+    key: "contact",
+  };
+  const site = await workspace(t, { ".taproot-site-manifest.json": MANIFEST, "forms/contact.json": shuffled });
+  const state = { forms: {} };
+  const scripted = scriptedSite(state);
+  const pushed = await runWithSite(site, scripted, ["forms", "push"]);
+  assert.equal(pushed.exit, 0, pushed.stderr);
+  assert.deepEqual(pushed.result.forms.items, [{ key: "contact", action: "create", version: 1 }]);
+  const [created] = writes(scripted);
+  assert.equal(created.body.sink, "SITE_FORM_SINK_NEWSLETTER");
+  assert.deepEqual(JSON.parse(created.body.definition), SIGNUP_FORM.definition);
+  const written = await readText(site, "forms/contact.json");
+  assert.deepEqual(Object.keys(JSON.parse(written).definition.fields[0]), ["id", "type", "label", "placeholder", "hide_label", "required"]);
+
+  const pulled = await runWithSite(site, scripted, ["forms", "pull"]);
+  assert.equal(pulled.exit, 0, pulled.stderr);
+  assert.equal(await readText(site, "forms/contact.json"), written);
+  const noOp = await runWithSite(site, scripted, ["forms", "push"]);
+  assert.equal(noOp.exit, 0, noOp.stderr);
+  assert.deepEqual(noOp.result.forms.items, [{ key: "contact", action: "unchanged", version: 1 }]);
+  assert.equal(writes(scripted).length, 1);
+});
+
+test("forms push saves an edited placeholder and hidden label as a new version", async (t) => {
+  const site = await workspace(t, { ".taproot-site-manifest.json": MANIFEST });
+  const scripted = scriptedSite({ forms: { contact: wireForm(SIGNUP_FORM, { version: 1 }) } });
+  await runWithSite(site, scripted, ["forms", "pull"]);
+  await editContactFile(site, (document) => {
+    document.definition.fields[0].placeholder = "Your email";
+    delete document.definition.fields[0].hide_label;
+  });
+  const pushed = await runWithSite(site, scripted, ["forms", "push"]);
+  assert.equal(pushed.exit, 0, pushed.stderr);
+  assert.deepEqual(pushed.result.forms.items, [{ key: "contact", action: "update", version: 2 }]);
+  const [version] = writes(scripted);
+  assert.deepEqual(JSON.parse(version.body.definition).fields[0], {
+    id: "email", type: "email", label: "Email address", placeholder: "Your email", required: true,
+  });
+});
+
+test("help forms states the newsletter rule without requiring a consent checkbox, and explains the two field options", () => {
+  const text = getWorkflowReference("forms").details.join(" ");
+  assert.doesNotMatch(text, /at least one consent checkbox/u);
+  assert.match(text, /A consent checkbox is optional/u);
+  assert.match(text, /placeholder/u);
+  assert.match(text, /hide_label/u);
+  assert.match(text, /A hidden label carries no required mark/u);
 });

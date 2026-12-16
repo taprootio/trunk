@@ -1,5 +1,5 @@
 import { SiteAuthoringError } from "./errors.js";
-import { contactFieldId, hasRequiredContactEmailAndConsent, validateDefinition } from "./_shared/field-validation.js";
+import { contactFieldId, isNewsletterDefinition, validateDefinition } from "./_shared/field-validation.js";
 
 /**
  * The workspace contract for a form (TR01061).
@@ -40,7 +40,7 @@ const FORM_FILE_KEYS = ["key", "name", "sink", "retention_days", "notify_owner",
 // The order `forms pull` writes, which `forms push` writes back after a save.
 // Fixed rather than inherited from the response so the same form is always the
 // same bytes.
-const FIELD_KEY_ORDER = ["id", "type", "label", "hint", "required", "min_length", "max_length", "min", "max", "format", "choices"];
+const FIELD_KEY_ORDER = ["id", "type", "label", "hint", "placeholder", "hide_label", "required", "min_length", "max_length", "min", "max", "format", "choices"];
 const AFTER_SUBMIT_KEY_ORDER = ["show", "message", "page_path", "page_resource_id"];
 // A nil id stands in for a `page_path` while the shared validator checks everything else about the file.
 const PLACEHOLDER_RESOURCE_ID = "00000000-0000-0000-0000-000000000000";
@@ -109,8 +109,8 @@ function describeDefinitionErrors(errors, definition) {
 
 /** Checks newsletter admission after the definition has passed shared validation. */
 export function validateNewsletterDefinition(file, definition) {
-  if (!hasRequiredContactEmailAndConsent(definition)) {
-    throw invalid(file, "a newsletter sink requires a required email contact field and at least one consent checkbox.", "definition");
+  if (!isNewsletterDefinition(definition)) {
+    throw invalid(file, "a newsletter sink needs exactly one email field, and it must be required.", "definition");
   }
 }
 
@@ -276,6 +276,22 @@ function canonicalField(field) {
   return ordered;
 }
 
+/** The stored properties `projectFormForWorkspace` may leave out on purpose. */
+const SEPARATELY_PROJECTED = new Set(["contact_field", "presentation"]);
+
+/**
+ * The appearance choices in one order. A stored version can still carry the retired hideRequiredLegend
+ * choice, which a push refuses, so it is left out (TR01557). Stop once no form's current version has it.
+ */
+function canonicalPresentation(stored) {
+  if (stored === undefined) return undefined;
+  const presentation = {};
+  for (const name of ["background", "border", "shadow", ...Object.keys(stored).sort()]) {
+    if (name !== "hideRequiredLegend" && stored[name] !== undefined) presentation[name] = stored[name];
+  }
+  return "hideRequiredLegend" in stored && Object.keys(presentation).length === 0 ? undefined : presentation;
+}
+
 /**
  * The form file for a form as the site holds it. Defaults are written out so a
  * pulled file states the retention and sink it is actually running with. `pathById`
@@ -295,16 +311,11 @@ export function projectFormForWorkspace(form, pathById) {
   if (form.definition.newsletter_audience_id !== undefined) {
     definition.newsletter_audience_id = form.definition.newsletter_audience_id;
   }
-  if (form.definition.presentation !== undefined) {
-    const presentation = {};
-    for (const name of ["background", "border", "shadow", ...Object.keys(form.definition.presentation).sort()]) {
-      if (form.definition.presentation[name] !== undefined) presentation[name] = form.definition.presentation[name];
-    }
-    definition.presentation = presentation;
-  }
+  const presentation = canonicalPresentation(form.definition.presentation);
+  if (presentation !== undefined) definition.presentation = presentation;
   // Preserve future properties on pull so an older workspace cannot silently erase them.
   for (const name of Object.keys(form.definition).sort()) {
-    if (name !== "contact_field" && definition[name] === undefined) definition[name] = form.definition[name];
+    if (!SEPARATELY_PROJECTED.has(name) && definition[name] === undefined) definition[name] = form.definition[name];
   }
   return {
     key: form.key,
