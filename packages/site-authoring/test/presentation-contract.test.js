@@ -477,7 +477,11 @@ test("theme help publishes the installed settable properties, including shared h
   }
   const guidance = reference.headingAndQuoteColors.join(" ");
   assert.match(guidance, /native h1–h4 under esp-root.*published page title.*recipe card title/u);
-  assert.match(guidance, /slotted product-grid title.*shadow headings.*chrome headings keep the semantic headings color/u);
+  assert.match(guidance, /form block[^.]*h3 color/u);
+  assert.match(guidance, /product, card, feature and post titles[^.]*--esp-color-headings/u);
+  assert.match(guidance, /over an image[^.]*overlay/u);
+  assert.match(guidance, /poster card title[^.]*body text[^.]*fitted heading ink/u);
+  assert.match(guidance, /chrome headings[^.]*semantic headings color/u);
   assert.match(guidance, /authored h3 as h3.*normalizes it to h2.*h2 color/u);
   assert.match(guidance, /glyph follows the bar when unset.*quote fill defaults to layer 1.*--esp-blockquote-surface/u);
   assert.match(guidance, /--esp-blockquote-font-family sets the font of the quote's own paragraphs and lists/u);
