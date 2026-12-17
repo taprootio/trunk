@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "0.83.2",
+      "note": "A surface style's edges win over the panel's theme context.",
+      "behavior": [
+        "After the next publish, a border, radius or shadow in a surface style always replaces the one from the panel's theme context, normally and in bleed. Before, shadow none had no effect on a form whose own context sets --esp-box-shadow.",
+        "A panel whose style leaves shadow out now keeps the theme's shadow. A form, raised section or article end paints the --esp-box-shadow of its context, or of the page theme, once. Before, it painted level 1, and a form could paint both. Elevated sections keep level 2. No file or setting changes.",
+        "The help reference version is 109."
+      ],
+      "help": ["settings surfaces", "theme"]
+    },
+    {
       "version": "0.83.1",
       "note": "Form headings and card titles keep one look at every heading level.",
       "behavior": [
