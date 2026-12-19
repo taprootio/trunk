@@ -566,6 +566,20 @@ export async function fitLintWarnings(light, dark) {
   return (await fitLints(light, dark)).items.map((item) => item.text);
 }
 
+/** Espalier quietly moves a syntax color that is too faint for its code block, so say which one changed (TR01572). */
+function syntaxColorWarnings(rows, prefix) {
+  return rows
+    .filter((row) => row.name.startsWith("--esp-syntax-") && row.adjusted && !row.inherited)
+    .map((row) => ({
+      text: `${prefix}componentProperties.${row.name} is too faint on ${row.apca.against} ${row.apca.againstColor}. `
+        + `The page shows ${row.resolved} instead of ${row.requested}. `
+        + "Choose a color with more contrast, or remove the property to use the theme's color.",
+    }));
+}
+
+/** Long enough for any ordinary name, and leaves a warning room for its details. */
+const FIT_LINT_CONTEXT_LENGTH = 200;
+
 /** The fit lints with the report each came from, for proposing a passing value. */
 async function fitLints(light, dark) {
   const fit = await loadFitReport();
@@ -582,11 +596,14 @@ async function fitLints(light, dark) {
   }
   const items = [];
   for (const scheme of ["light", "dark"]) {
-    for (const report of suite[scheme]) {
-      const surface = report.surface === fit.ROOT_SURFACE ? "" : `contexts.${report.surface} `;
+    for (const [position, report] of suite[scheme].entries()) {
+      const surface = report.surface === fit.ROOT_SURFACE
+        ? ""
+        : `contexts.${abbreviateThemeContext(report.surface, FIT_LINT_CONTEXT_LENGTH, position)} `;
       for (const lint of report.lints) {
         items.push({ scheme, report, lint, text: `${scheme}: ${surface}fit lint ${lint.id} — ${lint.message}` });
       }
+      items.push(...syntaxColorWarnings(report.componentProperties, `${scheme}: ${surface}`));
     }
   }
   return { fit, items };

@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.84.0",
+      "note": "Color code blocks by language, and a smaller copy button.",
+      "behavior": [
+        "The updated API requires 0.84.0. codeHighlightingEnabled in settings/site-publishing-preferences.json colors code blocks by the language named after the opening fence. It is off on existing sites and on for new Standard sites. help theme lists the languages. A block with no language or an unsupported one stays plain.",
+        "Nine component properties choose the colors: --esp-syntax-comment, -string, -keyword, -function, -type, -constant, -tag, -attribute and -punctuation. Without them the colors come from the site theme. validate and theme push --dry-run warn when one you set had to change to stay readable on the code background.",
+        "After the next publish, codeCopyEnabled shows an icon in the top corner of each code block instead of a Copy bar. It keeps clear of the code, stays in place while long lines scroll, and takes its color from the block.",
+        "The help reference version is 110."
+      ],
+      "help": ["settings", "theme"]
+    },
+    {
       "version": "0.83.2",
       "note": "A surface style's edges win over the panel's theme context.",
       "behavior": [

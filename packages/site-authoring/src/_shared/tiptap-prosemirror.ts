@@ -112,13 +112,15 @@ export interface RenderProseMirrorOptions {
     maxHeightVh?: TiptapImageMaxHeightVh | number | null;
   };
   headingSpacing?: { imagePlacement: unknown };
-  /** The published shell makes the preformatted region scroll and keeps its action in view. */
+  /** The published shell makes the code itself the scroll area, beside the block's action. */
   codeScrollRegion?: boolean;
   keepInlineCodePunctuation?: boolean;
   /** Generator-only render hooks for structured nodes that need page context. */
   nodeRenderers?: {
     componentBlock?: (node: ProseMirrorNode, headingFlow: boolean) => string | undefined;
     codeBlockDecoration?: (node: ProseMirrorNode) => string;
+    /** Returns the code as colored HTML, or undefined to render it plain (TR01572). */
+    codeBlockContent?: (code: string, language: unknown) => string | undefined;
     taprootImage?: (
       node: ProseMirrorNode,
       context: { groupColumns?: number; fullWidth: boolean; root: boolean },
@@ -590,23 +592,28 @@ function paintedRichTextAttrs(attrs: Record<string, string | undefined>, paint?:
   };
 }
 
+function codeElementAttributes(language: string | undefined, scrollRegion: boolean | undefined) {
+  return {
+    // A name with a space in it would add a second class of the author's choosing.
+    ...(language && !/\s/u.test(language.trim()) ? { class: `language-${language.trim()}` } : {}),
+    ...(scrollRegion ? { role: "region", "aria-label": "Code block", tabindex: "0" } : {}),
+  };
+}
+
 function renderCodeBlock(node: ProseMirrorNode, options: RenderProseMirrorOptions, headingFlow: boolean): string {
   const language = stringAttr(node.attrs?.language);
-  const attrs = language ? { class: `language-${language}` } : {};
+  const attrs = codeElementAttributes(language, options.codeScrollRegion);
   const text = (node.content ?? [])
     .map((child) => child.text ?? "")
     .join("");
   const preAttributes = withProseMeasure(
-    {
-      ...headingNeighborAttrs("code", headingFlow),
-      ...(options.codeScrollRegion
-        ? { "data-code-scroll": "", role: "region", "aria-label": "Code block", tabindex: "0" }
-        : {}),
-    },
+    headingNeighborAttrs("code", headingFlow),
     node.type,
     options,
   );
-  return `<pre${serializeAttributes(preAttributes)}><code${serializeAttributes(attrs)}>${escapeHtml(text)}</code>${
+  // A browser reads a bare carriage return as a line feed, which would change the code a reader copies.
+  const content = (options.nodeRenderers?.codeBlockContent?.(text, language) ?? escapeHtml(text)).replaceAll("\r", "&#13;");
+  return `<pre${serializeAttributes(preAttributes)}><code${serializeAttributes(attrs)}>${content}</code>${
     options.nodeRenderers?.codeBlockDecoration?.(node) ?? ""
   }</pre>`;
 }
@@ -1877,7 +1884,7 @@ function numberAttr(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

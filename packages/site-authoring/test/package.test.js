@@ -74,7 +74,7 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   assert.deepEqual(packageJson.scripts, { test: "node --import ./test-support/isolated-home.js --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
   // and the release manifest's identity gate refuses anything else.
-  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "8.0.0", mediabunny: "1.61.1" });
+  assert.deepEqual(packageJson.dependencies, { "@taprootio/espalier": "8.1.0", mediabunny: "1.61.1" });
   assert.equal(packageJson.devDependencies, undefined);
   // The public release identity (TR00635). The Trunk stager refuses a package
   // without public access, provenance, and the public repository pointer, and
@@ -152,6 +152,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/button-styles.js",
     "src/_shared/chrome-features.js",
     "src/_shared/chrome-paint-catalog-taproot.json",
+    "src/_shared/code-languages.js",
     "src/_shared/compact-panel.js",
     "src/_shared/component-urls.js",
     "src/_shared/content-inset.js",
@@ -204,6 +205,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/structured-data-corpus.json",
     "src/_shared/structured-data-rules.json",
     "src/_shared/surface-styles.js",
+    "src/_shared/syntax-roles.js",
     "src/_shared/template-token-reach.json",
     "src/_shared/testimonial-google-reviews.js",
     "src/_shared/theme-contexts.js",

@@ -13,12 +13,16 @@ import {
 } from "@taprootio/espalier/shared/theme";
 
 import { CTA_ART_GUIDANCE } from "../../_shared/cta-decoration-paint.js";
+import { SYNTAX_ROLES } from "../../_shared/syntax-roles.js";
 import { APPEARANCE_FILES } from "../../appearance-contract.js";
 import { CLI_BINARY_NAME, PREVIEW_DESIGN_LOOP_POINTER } from "../../constants.js";
 import { getSettableComponentProperties } from "../../espalier-shared.js";
 import { withinByteBudget } from "../../problems.js";
+import { CODE_LANGUAGE_NAMES } from "../../setting-reference.js";
 import { SETTINGS_TYPE_TAPROOT_STYLES } from "../../settings-catalog.js";
 import { THEME_GROUPS } from "./theme-fields.js";
+
+const SYNTAX_COLOR_PROPERTIES = SYNTAX_ROLES.map((role) => `--esp-syntax-${role}`).join(", ");
 
 let espalierVersion;
 
@@ -249,7 +253,11 @@ export function getThemeReference() {
       "For published preformatted code, set --esp-pre-background and --esp-pre-color together. Espalier checks "
       + "the pair for contrast. --esp-pre-shadow chooses an elevation using the theme’s shadow geometry. Set these "
       + "properties per scheme or context. Long lines scroll inside the code block. Inline code keeps its existing styling. "
-      + "On Standard sites, enable codeCopyEnabled in site publishing preferences to add a keyboard-accessible Copy button.",
+      + "On Standard sites, enable codeCopyEnabled in site publishing preferences to add a keyboard-accessible copy button.",
+      "For syntax highlighting on a Standard site, enable codeHighlightingEnabled in site publishing preferences and name a language after each opening fence, "
+      + `such as \`\`\`csharp. Languages: ${CODE_LANGUAGE_NAMES}. Any other block stays plain. The colors come from the site theme by default. To choose them, `
+      + `set these componentProperties per scheme or context: ${SYNTAX_COLOR_PROPERTIES}. Each is fitted to --esp-pre-background at 4.5:1 or better, and validate warns `
+      + "when an authored color had to change.",
       `For call-to-action panels, the artwork's mask uses the tint token from the panel context. ${CTA_ART_GUIDANCE} Run validate for possible low contrast in each scheme, and see help component cta for the Markdown fields.`,
       "Retune status intents at the root and data palettes separately. Statuses and action are re-rendered at the action color's lightness stop and chroma. Fills closer than 0.045 apart in OKLab raise an advisory warning. Intents are set per scheme at the root; a context cannot set its own. For a context warning involving action, adjust that context's action color. For a warning between two statuses, adjust the root intents. statusWarningPaints shows which components paint the color and statusWarningPaintsOmitted counts dropped warnings. A proposal stays within 16 degrees of its hue. When none passes, adjust the action stop, chroma or other hue family.",
       "theme resolve reports contextUsage for every named context. scope is workspace or site, status is complete, partial or unavailable, and contexts holds { context, usedBy } rows. usedBy gives header, footer, listingCards, placeCard, placeVerdict and saveButton booleans (null if unknown), plus folders (folder pages that name the context as their card colors), sections and ctas counts (null without page evidence, including --site and settings-only Docs workspaces). Partial counts cover valid readable sources. Inventory errors supply reason. omitted counts rows left out of JSON. Use narrowWith or --context to narrow. An omitted report sets contextUsageOmitted if it fits, or prints progress. The text view prints usage rows. "

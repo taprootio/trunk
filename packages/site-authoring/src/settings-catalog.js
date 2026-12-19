@@ -256,6 +256,7 @@ export const SETTINGS_GROUPS = Object.freeze([
       ...stringFields("timeZone"),
       { name: "allowSearch", wireType: "boolean" },
       { name: "codeCopyEnabled", wireType: "boolean" },
+      { name: "codeHighlightingEnabled", wireType: "boolean" },
       { name: "albumSeamless", wireType: "boolean" },
       // Negative sense on the wire (TR00868): an omitted value means the site
       // shows lightbox comments, which is also what `false` means here, so the

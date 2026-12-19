@@ -121,7 +121,7 @@ export function getAppearanceReference() {
     fieldMap: CLI_BINARY_NAME
       + " help settings maps pulled fields to their app controls.",
     imageReferences:
-      "Use site-owned image ids retained from pull or returned by media upload. URLs are server projections, never authored inputs.",
+      "Use site-owned image ids retained from pull or returned by media upload. URLs are read-only.",
     logoContract:
       "Set lightLogoId and darkLogoId for expanded art. Fixed headers above 1.0 can use lightCompactLogoId and darkCompactLogoId after the regular logo resolves. Pending compact artwork keeps the regular logo. "
       + "For each slot, upload the highest-resolution file you have and assign it. Trim PNG or WebP padding and use genuine alpha. Taproot sizes one file. An @2x suffix is a name and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text.",
@@ -131,7 +131,7 @@ export function getAppearanceReference() {
       "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo). The header and footer choose independently. Deleting the key resets it on theme push. Footer overrides and scale still apply. "
       + "validate checks brand.logo_on_surface against layer2 brightness. Check footer artwork separately. "
       + "Evaluate lightLogoId against the rendered light-scheme header and darkLogoId against the rendered dark-scheme header at desktop and compact/mobile widths. "
-      + "Transparent pixels provide no contrast. Inspect the visible mark and supply scheme-specific logo assets if one mark lacks contrast in either scheme.",
+      + "Transparent pixels provide no contrast. Inspect the visible mark and supply scheme-specific logo assets if it lacks contrast in either scheme.",
     chromeContrastContract:
       "theme resolve, validate and theme push check registered header and footer colors in both schemes. Text needs 4.5:1. Icons and focus indicators need 3:1. "
       + "Inspect background artwork and states outside the audited interactions on staging. "

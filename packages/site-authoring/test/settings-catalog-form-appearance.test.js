@@ -24,11 +24,13 @@ test("publishing settings preserve an omitted form width and explicit content as
   }
 });
 
-test("projects Code copy as an off-by-default boolean", () => {
-  assert.equal(project({}).codeCopyEnabled, false);
-  assert.equal(project({ codeCopyEnabled: false }).codeCopyEnabled, false);
-  assert.equal(project({ codeCopyEnabled: true }).codeCopyEnabled, true);
-});
+for (const setting of ["codeCopyEnabled", "codeHighlightingEnabled"]) {
+  test(`projects ${setting} as an off-by-default boolean`, () => {
+    assert.equal(project({})[setting], false);
+    assert.equal(project({ [setting]: false })[setting], false);
+    assert.equal(project({ [setting]: true })[setting], true);
+  });
+}
 
 test("explicit form appearance booleans survive a settings snapshot round trip", () => {
   const settings = project({ formBoxBackground: false, formBoxBorder: true, formBoxShadow: false });

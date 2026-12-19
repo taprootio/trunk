@@ -8,6 +8,7 @@ import {
   SURFACE_BLENDS, SURFACE_BORDERS, SURFACE_COMPONENTS, SURFACE_MAP_LIMIT, SURFACE_POSITIONS, SURFACE_SHADOWS,
   SURFACE_SIDES, SURFACE_STYLES_MAX_BYTES, SURFACE_TYPES,
 } from "./_shared/surface-styles.js";
+import { CODE_LANGUAGES } from "./_shared/code-languages.js";
 import { CLI_BINARY_NAME, LIMITS } from "./constants.js";
 import { FORM_KEY_MAXIMUM_LENGTH, FORM_KEY_PATTERN } from "./forms-contract.js";
 import { APPEARANCE_SCALAR_FIELDS } from "./appearance-contract.js";
@@ -43,6 +44,11 @@ import { projectPulledTheme } from "./theme-projection.js";
  * platform's rendering is a known limit, the entry says so plainly.
  */
 
+/** Each language highlighted in code blocks, with the other names an author can write for it. */
+export const CODE_LANGUAGE_NAMES = CODE_LANGUAGES
+  .map(({ id, aliases }) => aliases.length === 0 ? id : `${id} (${aliases.join(", ")})`)
+  .join(", ");
+
 const BRAND = "Brand & style > Brand";
 const BRAND_STYLE = "Brand & style";
 const HEADER = "Header & navigation";
@@ -62,8 +68,8 @@ function readOnlyEntry(appLabel, sourceField, renders = `Renders as ${sourceFiel
   return Object.freeze({
     ...entry(
       appLabel,
-      `The delivery URL projected from ${sourceField}.`,
-      `${renders} The server fills this read-only URL when the image is ready.`,
+      `Delivery URL projected from ${sourceField}.`,
+      `${renders} The server fills this read-only URL once ready.`,
     ),
     noDefault: true,
   });
@@ -549,8 +555,13 @@ const PREFERENCES_ENTRIES = {
   ),
   codeCopyEnabled: entry(
     "Settings > Footer > Publishing preferences > Code copy",
-    "Whether readers can copy the text of a preformatted code block with one button.",
-    "Published pages on Standard sites, including member-only content after unlock. A change applies after deployment.",
+    "Adds a copy button to each code block.",
+    "Published Standard pages, after deployment.",
+  ),
+  codeHighlightingEnabled: entry(
+    "Settings > Footer > Publishing preferences > Syntax highlighting",
+    "Colors code by the language each block names (help theme). On for new Standard sites.",
+    "Published Standard pages, after deployment.",
   ),
   albumSeamless: entry(
     `${FEATURES} > Album layout`,

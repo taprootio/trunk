@@ -872,6 +872,28 @@ test("validate and theme push report Espalier's fit lints on every surface, in b
   assert.equal(globalThis.customElements, undefined);
 });
 
+test("a syntax color the page has to change is reported, and one that already reads is not", async () => {
+  const { light, dark } = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
+  const withComment = (theme, value) => ({ ...theme, componentProperties: { ...theme.componentProperties, "--esp-syntax-comment": value } });
+  const syntaxWarnings = async (value) =>
+    (await validateAndLintThemePair(withComment(light.theme, value), dark.theme)).warnings.filter((text) => text.includes("--esp-syntax-"));
+
+  const [warning, ...others] = await syntaxWarnings("--esp-color-layer-2");
+  assert.match(warning, /^light: componentProperties\.--esp-syntax-comment is too faint on --esp-pre-background .+ The page shows oklch\(.+\) instead of oklch\(.+\)\. Choose a color with more contrast, or remove the property to use the theme's color\.$/u);
+  assert.deepEqual(others, []);
+  assert.deepEqual(await syntaxWarnings("--esp-color-text"), []);
+
+  // A long context name must not push the colors out of the warning.
+  const longContext = (theme) => ({
+    ...theme,
+    contexts: { ...theme.contexts, ["c".repeat(2100)]: { componentProperties: { "--esp-syntax-comment": "--esp-color-layer-2" } } },
+  });
+  const named = (await validateAndLintThemePair(longContext(light.theme), longContext(dark.theme))).warnings
+    .filter((text) => text.includes("--esp-syntax-comment"));
+  assert.ok(named.length > 0);
+  assert.ok(named.every((text) => / instead of oklch\(/u.test(text)), named.join("\n"));
+});
+
 test("chrome warning completion preserves the private legacy groups and runs their single cap", async () => {
   const defaults = JSON.parse(await readFile(DEFAULT_THEME_URL, "utf8"));
   const inert = (theme) => ({

@@ -1474,6 +1474,7 @@ test("the settings catalog materializes only real enum members", async (site) =>
       commentsMode: "SITE_COMMENTS_MODE_UNSPECIFIED",
       allowSearch: false,
       codeCopyEnabled: false,
+      codeHighlightingEnabled: false,
       albumSeamless: false,
       hideLightboxComments: false,
       analyticsConsentPrompt: false,
@@ -2437,15 +2438,18 @@ test("theme push reports only the same legacy warnings once on comparison, fence
   }
 });
 
-test("theme push refuses enabling code copy on a managed Docs site before reading or saving settings", async (site) => {
+for (const [setting, code] of [
+  ["codeCopyEnabled", "theme.code_copy_unsupported"],
+  ["codeHighlightingEnabled", "theme.code_highlighting_unsupported"],
+]) test(`theme push refuses enabling ${setting} on a managed Docs site before reading or saving settings`, async (site) => {
   const files = themeWorkspace();
-  files["settings/site-publishing-preferences.json"].settings.codeCopyEnabled = true;
+  files["settings/site-publishing-preferences.json"].settings[setting] = true;
   const workspace = await fixture(site, files, { config: { authoringSurface: "docs-presentation" } });
   const wire = api([]);
 
   for (const dryRun of [true, false]) {
     const { invocation } = invoke(workspace, wire, { verb: "theme push", surface: "docs-presentation", dryRun });
-    await assert.rejects(themePush(invocation), (error) => error.code === "theme.code_copy_unsupported");
+    await assert.rejects(themePush(invocation), (error) => error.code === code);
   }
   assert.deepEqual(wire.calls, []);
 });

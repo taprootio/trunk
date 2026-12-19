@@ -236,6 +236,11 @@ function requireStandardPublishingSurface(publishing, surface) {
       field: "site-publishing-preferences.codeCopyEnabled",
     });
   }
+  if (publishing.codeHighlightingEnabled === true) {
+    throw new SiteAuthoringError("theme.code_highlighting_unsupported", "Syntax highlighting is available on Standard sites.", {
+      field: "site-publishing-preferences.codeHighlightingEnabled",
+    });
+  }
 }
 
 /** The API allows clearing these settings on any site. Check nonempty writes before reporting a dry run. */
