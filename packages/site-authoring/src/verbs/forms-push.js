@@ -9,11 +9,52 @@ import {
   saveSiteFormVersion,
   updateSiteFormSettings,
 } from "../forms-api.js";
-import { afterSubmitPage, formFileName, projectFormForWorkspace, storedDefinition, validateNewsletterDefinition } from "../forms-contract.js";
+import { NEWSLETTER_SUBMITTERS_REFUSAL, afterSubmitPage, formFileName, projectFormForWorkspace, storedDefinition, validateNewsletterDefinition } from "../forms-contract.js";
 import { comparableFormName, readWorkspaceForms, recordedForm, siteSettingsBaseline, withRecordedForm } from "../forms-workspace.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { ApiError } from "../transport.js";
 import { readManifest, writeManifest, writeWorkspaceJson } from "../workspace.js";
+
+/**
+ * What the site can refuse about a form that no offline check sees, by the request field and code it names.
+ * `members_feature_off` and the rest are the site's own codes for definition.submitters (TR01157).
+ */
+const SITE_REFUSALS = Object.freeze({
+  Sink: Object.freeze({
+    field: "sink",
+    codes: Object.freeze({
+      newsletter_disabled: "Taproot has disabled newsletter capture. Set sink to 'none' to keep collecting "
+        + "form submissions, or ask a Taproot administrator to turn on Site Forms → Newsletter sink enabled.",
+    }),
+  }),
+  "Definition.submitters": Object.freeze({
+    field: "definition.submitters",
+    codes: Object.freeze({
+      newsletter_submitters_not_allowed: NEWSLETTER_SUBMITTERS_REFUSAL,
+      members_feature_off: "Memberships is turned off for the site owner's account. Use who: signed_in, or leave submitters out.",
+      members_license_required: "a members form needs a license that includes memberships. Use who: signed_in, or leave submitters out.",
+    }),
+  }),
+  "Definition.submitters.membership_slugs": Object.freeze({
+    field: "definition.submitters.membership_slugs",
+    codes: Object.freeze({
+      paid_membership_license_required: "a paid membership in membership_slugs needs a Grow or Scale license.",
+      unknown_membership: "membership_slugs names a membership this site does not have, or one that is still a draft. Use the Slug shown on the membership's page under Memberships.",
+    }),
+  }),
+});
+
+function siteRefusal(key, caught) {
+  for (const [property, { field, codes }] of Object.entries(SITE_REFUSALS)) {
+    const code = caught.descriptionFor(property);
+    if (!Object.hasOwn(codes, code ?? "")) continue;
+    return new SiteAuthoringError(`forms.${code}`, `${formFileName(key)}: ${codes[code]}`, {
+      field: `${formFileName(key)}:${field}`,
+      status: caught.status,
+    });
+  }
+  return undefined;
+}
 
 function changedOnTheSite(key, cause, applied) {
   const outcome = applied.settings && applied.definition
@@ -239,13 +280,8 @@ export async function formsPush(invocation) {
       let error = caught;
       if (caught instanceof ApiError && (caught.hasField("ExpectedVersion") || caught.hasField("ExpectedSettings"))) {
         error = changedOnTheSite(form.key, caught, applied);
-      } else if (caught instanceof ApiError && caught.descriptionFor("Sink") === "newsletter_disabled") {
-        error = new SiteAuthoringError(
-          "forms.newsletter_disabled",
-          `${formFileName(form.key)}: Taproot has disabled newsletter capture. Set sink to 'none' to keep collecting `
-            + "form submissions, or ask a Taproot administrator to turn on Site Forms → Newsletter sink enabled.",
-          { field: `${formFileName(form.key)}:sink`, status: caught.status },
-        );
+      } else if (caught instanceof ApiError) {
+        error = siteRefusal(form.key, caught) ?? caught;
       }
       if (error instanceof SiteAuthoringError) {
         const completed = results.filter((item) => item.action !== "unchanged").map((item) => item.key);

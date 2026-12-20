@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "version": "0.85.0",
+      "note": "Ask visitors to sign in, or to be members, before they send a form.",
+      "behavior": [
+        "The updated API requires 0.85.0. A form's definition takes submitters: { \"who\": \"signed_in\" } for any Taproot account, { \"who\": \"members\" } for any membership on the site, or membership_slugs beside it for named ones. Leave submitters out and anyone can send the form, as before. Push, then deploy, to change a published form.",
+        "Each response to such a form shows who sent it. The account's address is the contact address, so contact_field is refused as contact_field_not_used. A newsletter form cannot use submitters.",
+        "The help reference version is 111."
+      ],
+      "help": ["forms"]
+    },
+    {
       "version": "0.84.0",
       "note": "Color code blocks by language, and a smaller copy button.",
       "behavior": [

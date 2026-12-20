@@ -84,7 +84,7 @@ export const FORMS_REFERENCE = Object.freeze({
     + "on an existing form preserves the site's preference. It opts into hourly counts-only email to the current site "
     + "account owner, never visitor answers or addresses. This setting takes effect without a new version or publishing. "
     + "Delivery also requires Taproot's rollout and email provider readiness; opt-in enables neither, and earlier submissions are not backfilled.",
-    `definition is { fields, contact_field?, submit_label?, after_submit? } (contact_field only with several email fields). Each field is { id, type, label, hint?, ...constraints }; the closed `
+    `definition is { fields, contact_field?, submitters?, submit_label?, after_submit? } (contact_field only with several email fields). Each field is { id, type, label, hint?, ...constraints }; the closed `
     + `field types are ${FIELD_TYPES.join(", ")}. hint is optional helper text of up to ${MAX_HINT_LENGTH} `
     + "characters, drawn under the field on the published form. The published form marks a required field itself: a visible label "
     + "ends with ' *'. Use the field label or hint for the visitor's instructions. The "
@@ -130,12 +130,20 @@ export const FORMS_REFERENCE = Object.freeze({
     + "A page reference can override a reusable Form width, and an omitted placement width inherits. "
     + "Set the site default under Settings > Features > Form appearance or in site-publishing-preferences.json. "
     + "A change applies after deployment. See help component form and help settings for width and precedence.",
-    "A form's contact address is the value of one email field, stored with each submission. That is what lets the "
+    "On a form open to anyone, the contact address is the value of one email field, stored with each submission. That is what lets the "
     + "owner find and delete every row for a visitor who asks. With exactly one email field, that field is the "
     + "contact address and the file leaves contact_field out (a file that names it anyway is accepted, and a pull "
     + "writes it without). With two or more email fields, contact_field must name one of them; leaving it out is "
     + "refused as contact_field_required. A form with no email field has no contact address, and contact_field "
     + "there is refused as invalid_contact_field.",
+    "submitters says who can send the form. Leave it out for anyone. { \"who\": \"signed_in\" } asks the visitor to "
+    + "sign in with a Taproot account. { \"who\": \"members\" } asks for any membership on this site, and "
+    + "{ \"who\": \"members\", \"membership_slugs\": [\"supporter\"] } for one of the 1 to 20 memberships listed. A "
+    + "membership's slug is the Slug shown when you edit it under Memberships. Each response then "
+    + "shows who sent it, and the account's address is the contact address, so contact_field is refused as "
+    + "contact_field_not_used. An email field is an ordinary question there. A newsletter form takes anyone, so submitters "
+    + "is refused with the newsletter sink. Saving a members form needs a license that includes memberships, and "
+    + "naming a paid membership needs Grow or Scale; 'forms validate' cannot check either, or that a slug exists.",
     `A consent field's label is the exact words the visitor agrees to, up to ${MAX_CONSENT_LABEL_LENGTH} characters `
     + `(every other field's label is at most ${MAX_LABEL_LENGTH}). Consent checkboxes are always required, and `
     + "a consent field rejects the required key, including required: true. A form has no separate consent text. "

@@ -919,6 +919,27 @@ test("forms push explains a disabled newsletter sink and reports the work alread
   assert.equal(state.forms.contact.form.sink, "SITE_FORM_SINK_NONE");
 });
 
+for (const [field, code, where, advice] of [
+  ["Definition.submitters", "newsletter_submitters_not_allowed", "definition.submitters", /takes anyone/u],
+  ["Definition.submitters", "members_feature_off", "definition.submitters", /turned off/u],
+  ["Definition.submitters", "members_license_required", "definition.submitters", /license that includes memberships/u],
+  ["Definition.submitters.membership_slugs", "unknown_membership", "definition.submitters.membership_slugs", /does not have/u],
+  ["Definition.submitters.membership_slugs", "paid_membership_license_required",
+    "definition.submitters.membership_slugs", /Grow or Scale/u],
+]) {
+  test(`forms push explains ${code}`, async (t) => {
+    const { site, state, scripted } = await newsletterConversion(t);
+    state.beforeWrite = ({ method }) => method === "POST" ? fieldRefusal(field, code) : undefined;
+
+    const result = await runWithSite(site, scripted, ["forms", "push"]);
+
+    assert.equal(result.exit, 1);
+    assert.equal(result.result.error.code, `forms.${code}`);
+    assert.equal(result.result.error.field, `forms/contact.json:${where}`);
+    assert.match(result.stderr, advice);
+  });
+}
+
 for (const failure of ["server", "precondition"]) {
   test(`forms push resumes a newsletter conversion after a settings ${failure} failure`, async (t) => {
     const { site, state, scripted, desired } = await newsletterConversion(t);
@@ -1204,6 +1225,38 @@ test("forms validate accepts the button text and either after_submit choice, and
   for (const bad of ["thanks", "/thanks/", "//evil.example", "/a b", "/a?b=1", "/a#b", "https://evil.example/", "/a\\b", ""]) {
     refused({ after_submit: { show: "page", page_path: bad } }, /page_path must be a site path/u);
   }
+});
+
+test("forms validate takes each submitters choice and says how to fix the rest", () => {
+  const noEmail = { fields: [{ id: "note", type: "text", label: "Note" }] };
+  const form = (submitters, extra) => ({ ...CONTACT_FORM, definition: { ...noEmail, ...extra, submitters } });
+  for (const submitters of [
+    { who: "signed_in" }, { who: "members" }, { who: "members", membership_slugs: ["supporter", "patron"] },
+  ]) assert.doesNotThrow(() => validateFormDocument(form(submitters), "contact"));
+  const refused = (document_, pattern) => assert.throws(() => validateFormDocument(document_, "contact"), pattern);
+  refused(form({ who: "everyone" }), /submitters: invalid_submitters \(who must be signed_in or members/u);
+  refused(form({ who: "members", membership_slugs: [] }), /membership_slugs: invalid_membership_slugs \(list 1 to 20/u);
+  refused(form({ who: "signed_in", membership_slugs: ["a"] }), /submitters.membership_slugs: unknown_property/u);
+  const email = { id: "email", type: "email", label: "Email", required: true };
+  refused(
+    form({ who: "signed_in" }, { fields: [email], contact_field: "email" }),
+    /contact_field: contact_field_not_used \(leave contact_field out/u,
+  );
+  refused({ ...form({ who: "signed_in" }, { fields: [email] }), sink: "newsletter" }, /a newsletter form takes anyone: remove definition.submitters/u);
+});
+
+test("a pulled submitters setting has one key order and keeps the membership order and newer properties", () => {
+  const pulled = withSettings({
+    submit_label: "Send",
+    submitters: { later: true, membership_slugs: ["patron", "founders"], who: "members" },
+  });
+  const once = projectFormForWorkspace(pulled);
+  assert.deepEqual(Object.keys(once.definition), ["fields", "submitters", "submit_label"]);
+  assert.equal(
+    JSON.stringify(once.definition.submitters),
+    '{"who":"members","membership_slugs":["patron","founders"],"later":true}',
+  );
+  assert.equal(JSON.stringify(projectFormForWorkspace(once)), JSON.stringify(once));
 });
 
 test("form appearance projects sparse choices in stable order and keeps the supported newsletter audience", () => {

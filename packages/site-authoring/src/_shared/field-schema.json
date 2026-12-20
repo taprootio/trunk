@@ -14,13 +14,40 @@
       "items": { "$ref": "#/$defs/field" }
     },
     "contact_field": {
-      "description": "The id of the email field whose value the API copies to subject_email. It must name an email field. Omit it when the form has one email field (that field is the contact); it is required with two or more.",
+      "description": "The id of the email field whose value the API copies to subject_email. It must name an email field. Omit it when the form has one email field (that field is the contact); it is required with two or more. Refused on a form with submitters, where the account's address is the contact.",
       "$ref": "#/$defs/id"
     },
     "newsletter_audience_id": {
       "description": "The active manual newsletter audience on the form's site that receives the reader after email confirmation. Omit it for newsletter only. The server checks ownership and availability when saving.",
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "submitters": {
+      "description": "Who may send the form. Omit it for anyone. signed_in takes any signed-in visitor; members takes any member of the site, or only holders of the named membership products. Responses are linked to the visitor's account, whose email address is the contact, so contact_field is not used. Not allowed on a newsletter form. The server checks the products and the site's license when saving.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["who"],
+          "properties": { "who": { "const": "signed_in" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["who"],
+          "properties": {
+            "who": { "const": "members" },
+            "membership_slugs": {
+              "description": "Omit it for any membership.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+            }
+          }
+        }
+      ]
     },
     "presentation": {
       "description": "Sparse embedded-form appearance choices. Background, border, and shadow inherit the site's staged defaults when omitted. Explicit false disables each surface choice. Omit the object when no choices are set.",

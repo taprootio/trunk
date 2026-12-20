@@ -6,7 +6,7 @@ import { contactFieldId, isNewsletterDefinition, validateDefinition } from "./_s
  *
  * A form is one JSON file, `forms/<key>.json`, holding what an author decides:
  * its key, name, sink, retention, owner-notification preference and definition. The definition holds the fields
- * and the form's own settings (`contact_field`, `submit_label`, `after_submit`, `presentation`),
+ * and the form's own settings (`contact_field`, `submitters`, `submit_label`, `after_submit`, `presentation`),
  * exactly as the site stores it, so one validator reads one shape. The
  * definition's own rules belong to `shared/field-validation.ts` and are run
  * here through the generated copy, so this file never restates them. The one
@@ -41,6 +41,7 @@ const FORM_FILE_KEYS = ["key", "name", "sink", "retention_days", "notify_owner",
 // Fixed rather than inherited from the response so the same form is always the
 // same bytes.
 const FIELD_KEY_ORDER = ["id", "type", "label", "hint", "placeholder", "hide_label", "required", "min_length", "max_length", "min", "max", "format", "choices"];
+const SUBMITTERS_KEY_ORDER = ["who", "membership_slugs"];
 const AFTER_SUBMIT_KEY_ORDER = ["show", "message", "page_path", "page_resource_id"];
 // A nil id stands in for a `page_path` while the shared validator checks everything else about the file.
 const PLACEHOLDER_RESOURCE_ID = "00000000-0000-0000-0000-000000000000";
@@ -96,19 +97,34 @@ export function anyUnstorableString(value) {
   return false;
 }
 
+/** What to write instead, for the codes whose name does not say it. */
+const DEFINITION_ERROR_HINTS = Object.freeze({
+  contact_field_not_used: "leave contact_field out: a signed-in visitor's account address is the contact",
+  invalid_membership_slugs: "list 1 to 20 different membership slugs exactly as the Slug field shows them, in lowercase letters, digits and single hyphens, or leave membership_slugs out for any membership",
+  invalid_submitters: "who must be signed_in or members; leave submitters out for a form anyone can send",
+});
+
+function definitionErrorHint({ path, code }, definition) {
+  const index = /^fields\[(\d+)\]\.required$/u.exec(path)?.[1];
+  const consent = code === "unknown_constraint" && definition.fields?.[index]?.type === "consent";
+  return consent ? "consent fields are always required, so omit required" : DEFINITION_ERROR_HINTS[code];
+}
+
 function describeDefinitionErrors(errors, definition) {
-  const shown = errors.slice(0, MAXIMUM_REPORTED_ERRORS).map(({ path, code }) => {
-    const index = /^fields\[(\d+)\]\.required$/u.exec(path)?.[1];
-    const consent = code === "unknown_constraint" && definition.fields?.[index]?.type === "consent";
-    const hint = consent ? " (consent fields are always required, so omit required)" : "";
-    return `${path || "definition"}: ${code}${hint}`;
+  const shown = errors.slice(0, MAXIMUM_REPORTED_ERRORS).map((error) => {
+    const hint = definitionErrorHint(error, definition);
+    return `${error.path || "definition"}: ${error.code}${hint ? ` (${hint})` : ""}`;
   });
   const more = errors.length > shown.length ? ` (and ${errors.length - shown.length} more)` : "";
   return `${shown.join("; ")}${more}`;
 }
 
+/** Why a newsletter form cannot limit who sends it, for the offline check and the site's own refusal. */
+export const NEWSLETTER_SUBMITTERS_REFUSAL = "a newsletter form takes anyone: remove definition.submitters, or set sink to 'none'.";
+
 /** Checks newsletter admission after the definition has passed shared validation. */
 export function validateNewsletterDefinition(file, definition) {
+  if (definition.submitters !== undefined) throw invalid(file, NEWSLETTER_SUBMITTERS_REFUSAL, "definition.submitters");
   if (!isNewsletterDefinition(definition)) {
     throw invalid(file, "a newsletter sink needs exactly one email field, and it must be required.", "definition");
   }
@@ -266,6 +282,16 @@ export function projectFormSettings(form) {
   };
 }
 
+/** Known names first, then anything a newer site added. Membership slugs keep the author's order. */
+function canonicalSubmitters(submitters) {
+  if (submitters === undefined) return {};
+  const ordered = {};
+  for (const name of [...SUBMITTERS_KEY_ORDER, ...Object.keys(submitters).sort()]) {
+    if (submitters[name] !== undefined) ordered[name] = submitters[name];
+  }
+  return { submitters: ordered };
+}
+
 function canonicalField(field) {
   const ordered = {};
   for (const name of FIELD_KEY_ORDER) if (field[name] !== undefined) ordered[name] = field[name];
@@ -304,6 +330,7 @@ export function projectFormForWorkspace(form, pathById) {
   // is written without it and an explicit file still round-trips as unchanged.
   const { contact_field: named } = form.definition;
   if (named !== undefined && contactFieldId({ fields: definition.fields }) !== named) definition.contact_field = named;
+  Object.assign(definition, canonicalSubmitters(form.definition.submitters));
   if (form.definition.submit_label !== undefined) definition.submit_label = form.definition.submit_label;
   if (form.definition.after_submit !== undefined) {
     definition.after_submit = canonicalAfterSubmit(form.definition.after_submit, pathById);

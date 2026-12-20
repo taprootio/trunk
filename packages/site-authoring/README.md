@@ -1028,6 +1028,9 @@ Submissions are never pulled. `help forms` states the file shape and every
 refusal, and placing a form on a page is the free-form `form`
 component.
 
+`definition.submitters` limits who can send a form: signed-in visitors, or
+members of the site. Leave it out for a form anyone can send.
+
 The optional top-level `notify_owner` boolean opts a form into hourly,
 counts-only owner email. New forms default to false; omitting it on an
 existing form preserves the site's preference. It is independent of the sink

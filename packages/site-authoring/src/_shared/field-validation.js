@@ -97,12 +97,19 @@ export const MAX_DATE_OFFSET_DAYS = 366;
  * refused for a date the page offered. The maximum is never loosened.
  */
 export const RELATIVE_BOUND_GRACE_DAYS = 1;
+/** At most this many memberships can be named by one form. */
+export const MAX_SUBMITTER_MEMBERSHIPS = 20;
+/** The longest a membership product's slug may be. */
+export const MAX_MEMBERSHIP_SLUG_LENGTH = 64;
 /**
  * The id of the field whose value is the visitor's contact address: the named
  * `contact_field`, or the form's only email field, or none. The one rule every
- * reader of a definition uses; a validated definition is expected.
+ * reader of a definition uses; a validated definition is expected. A form with
+ * `submitters` has none, because the account's address is the contact.
  */
 export function contactFieldId(definition) {
+    if (definition.submitters !== undefined)
+        return undefined;
     if (definition.contact_field !== undefined)
         return definition.contact_field;
     const emails = definition.fields.filter((field) => field.type === "email");
@@ -111,8 +118,11 @@ export function contactFieldId(definition) {
 /**
  * A validated definition can take newsletter signups when its one email field is
  * required. Consent is optional, because the reader confirms by email (TR01557).
+ * A signup proves the address the reader typed, so anyone may send it.
  */
 export function isNewsletterDefinition(definition) {
+    if (definition.submitters !== undefined)
+        return false;
     const emails = definition.fields.filter((field) => field.type === "email");
     return emails.length === 1 && emails[0].required === true;
 }
@@ -121,7 +131,7 @@ export function isCompactFormEligible(definition) {
     const others = definition.fields.filter((field) => field.type !== "email");
     return isNewsletterDefinition(definition) && others.length <= 1 && others.every((field) => field.type === "consent");
 }
-const DEFINITION_KEYS = ["fields", "contact_field", "submit_label", "after_submit", "newsletter_audience_id", "presentation"];
+const DEFINITION_KEYS = ["fields", "contact_field", "submit_label", "after_submit", "newsletter_audience_id", "presentation", "submitters"];
 const BASE_FIELD_KEYS = ["id", "type", "label", "hint"];
 const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const isInteger = (value) => typeof value === "number" && Number.isInteger(value);
@@ -427,20 +437,63 @@ export function validateDefinition(definition) {
         }
         validateConstraints(field, type, at, errors);
     });
-    const contact = definition.contact_field;
-    if (contact !== undefined && (typeof contact !== "string" || types.get(contact) !== "email")) {
-        errors.push({ path: "contact_field", code: "invalid_contact_field" });
-    }
-    else if (contact === undefined && [...types.values()].filter((type) => type === "email").length > 1) {
-        errors.push({ path: "contact_field", code: "contact_field_required" });
-    }
+    validateContactField(definition, types, errors);
     validateFormSettings(definition, errors);
+    validateSubmitters(definition, errors);
     if (errors.length === 0 && minimumContentBytes(fields) > MAX_SUBMISSION_BYTES) {
         errors.push({ path: "fields", code: "unsatisfiable_constraint" });
     }
     return errors;
 }
 /** Optional settings that sit beside the fields in a definition. */
+function validateContactField(definition, types, errors) {
+    const contact = definition.contact_field;
+    if ("submitters" in definition) {
+        if (contact !== undefined)
+            errors.push({ path: "contact_field", code: "contact_field_not_used" });
+        return;
+    }
+    if (contact !== undefined && (typeof contact !== "string" || types.get(contact) !== "email")) {
+        errors.push({ path: "contact_field", code: "invalid_contact_field" });
+    }
+    else if (contact === undefined && [...types.values()].filter((type) => type === "email").length > 1) {
+        errors.push({ path: "contact_field", code: "contact_field_required" });
+    }
+}
+/** The form a product's slug is saved in: lowercase letters, digits and single inner hyphens. */
+function isMembershipSlug(value) {
+    if (typeof value !== "string" || value.length > MAX_MEMBERSHIP_SLUG_LENGTH)
+        return false;
+    return value.split("-").every((part) => allChars(part, (c) => isLowerAscii(c) || isDigit(c)));
+}
+function isMembershipSlugList(value) {
+    return Array.isArray(value) && value.length > 0 && value.length <= MAX_SUBMITTER_MEMBERSHIPS
+        && value.every(isMembershipSlug) && new Set(value).size === value.length;
+}
+/** The properties each `who` takes; a value that is not here is refused. */
+const SUBMITTER_KEYS = new Map([
+    ["signed_in", ["who"]],
+    ["members", ["who", "membership_slugs"]],
+]);
+function validateSubmitters(definition, errors) {
+    if (!("submitters" in definition))
+        return;
+    const submitters = definition.submitters;
+    const allowed = isPlainObject(submitters) ? SUBMITTER_KEYS.get(submitters.who) : undefined;
+    if (!isPlainObject(submitters) || !allowed) {
+        errors.push({ path: "submitters", code: "invalid_submitters" });
+        return;
+    }
+    for (const key of sortedKeys(submitters)) {
+        if (!allowed.includes(key))
+            errors.push({ path: `submitters.${key}`, code: "unknown_property" });
+    }
+    if (submitters.who !== "members" || !("membership_slugs" in submitters))
+        return;
+    if (!isMembershipSlugList(submitters.membership_slugs)) {
+        errors.push({ path: "submitters.membership_slugs", code: "invalid_membership_slugs" });
+    }
+}
 function validateFormSettings(definition, errors) {
     if ("presentation" in definition) {
         const presentation = definition.presentation;
