@@ -288,7 +288,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
     }),
   }),
   // TR01420: the section reference lives in 'help sections' so this topic stays within the output limit.
-  sectionsPointer: `Sections (the :::section container, its fields, photo backgrounds, decorations, and where each block may sit) are in '${CLI_BINARY_NAME} help sections'.`,
+  sectionsPointer: `See '${CLI_BINARY_NAME} help sections' for :::section fields, photo backgrounds, decorations and block placement.`,
   columns: Object.freeze({
     pageType: "free-form",
     placement: "Directly inside a top-level section only. Each region contains ordinary flow blocks; no nested layouts or full-width bands.",

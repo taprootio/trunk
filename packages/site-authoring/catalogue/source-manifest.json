@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "rasters": {
+    "oat-paper": {
+      "file": "art/oat-paper.webp",
+      "notice": null
+    },
+    "slate-paper": {
+      "file": "art/slate-paper.webp",
+      "notice": null
+    }
+  },
+  "fonts": [
+    {
+      "family": "Young Serif",
+      "weight": "400",
+      "style": "normal",
+      "file": "fonts/young-serif-latin-400-normal.woff2",
+      "notice": "notices/young-serif.txt"
+    },
+    {
+      "family": "Plus Jakarta Sans",
+      "weight": "400",
+      "style": "normal",
+      "file": "fonts/plus-jakarta-sans-latin-400-normal.woff2",
+      "notice": "notices/plus-jakarta-sans.txt"
+    },
+    {
+      "family": "Plus Jakarta Sans",
+      "weight": "700",
+      "style": "normal",
+      "file": "fonts/plus-jakarta-sans-latin-700-normal.woff2",
+      "notice": "notices/plus-jakarta-sans.txt"
+    },
+    {
+      "family": "Syne",
+      "weight": "700",
+      "style": "normal",
+      "file": "fonts/syne-latin-700-normal.woff2",
+      "notice": "notices/syne.txt"
+    },
+    {
+      "family": "Syne",
+      "weight": "800",
+      "style": "normal",
+      "file": "fonts/syne-latin-800-normal.woff2",
+      "notice": "notices/syne.txt"
+    },
+    {
+      "family": "Fraunces",
+      "weight": "400",
+      "style": "normal",
+      "file": "fonts/fraunces-latin-400-normal.woff2",
+      "notice": "notices/fraunces.txt"
+    },
+    {
+      "family": "Fraunces",
+      "weight": "600",
+      "style": "normal",
+      "file": "fonts/fraunces-latin-600-normal.woff2",
+      "notice": "notices/fraunces.txt"
+    }
+  ]
+}

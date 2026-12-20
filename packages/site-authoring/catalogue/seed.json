@@ -1,0 +1,1222 @@
+{
+  "version": 1,
+  "id": "field-guide",
+  "label": "Field Guide",
+  "provenance": {
+    "creator": "Taproot",
+    "source": "Field Guide editorial design",
+    "evidence": "Original edition layouts, colour and type treatments. Individual files carry their own terms.",
+    "notice": "",
+    "distribute": true,
+    "modify": true,
+    "export": true
+  },
+  "brief": {
+    "intent": "A field notebook for long reads, with a landscape in the margin and room for the writer’s own photographs.",
+    "preserve": [
+      "Keep landscape ink clear of the text column.",
+      "Let the light and dark versions tell the same story at different hours."
+    ],
+    "variations": [
+      "Try a shorter line for essays or turn off the illustrations for a photo essay."
+    ],
+    "examples": [
+      "Use a field sketch as a divider between locations."
+    ]
+  },
+  "assets": [
+    {
+      "id": "cascades-day",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 160 245",
+        "paths": [
+          {
+            "d": "M34 45a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z",
+            "fill": "#E49A36",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M6 49h20M20 56h9M82 48h28M91 42h58M17 30h11M104 54h18M76 20h13M114 62h19",
+            "fill": "none",
+            "stroke": "#E49A36",
+            "strokeWidth": "1.8",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 92L17 75 31 81 58 57 66 59 76 48 83 54 87 63 94 64 102 73 111 68 145 93 160 81V155H0Z",
+            "fill": "#879E8F",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 96L35 96 54 81 46 96 81 59 78 74 87 66 110 87 100 73 128 98 160 91V147H0Z",
+            "fill": "#466659",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M32 85L58 57 66 59 76 48 83 54 87 63 94 64 102 73 87 68 83 61 80 64 77 56 70 69 71 60 57 74 59 63Z",
+            "fill": "#F1DDB4",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M17 88L25 83M27 91L35 86M44 86L60 71M58 82L73 65M61 84L69 76M64 87L75 75M90 74L102 86M94 74L111 90M104 77L120 89M115 74L132 87M118 81L136 95M125 82L139 91",
+            "fill": "none",
+            "stroke": "#F1DDB4",
+            "strokeWidth": "1.1",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 99Q32 103 62 122T160 108V159H0Z",
+            "fill": "#193E35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 137H160V201H0Z",
+            "fill": "#739E9B",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M4 142H59M65 142h62M135 142h21M45 147h38M97 147h7M39 153h16M66 153h54M45 158h39M53 164h67M12 168h35M72 171h26M86 176h46M67 181h39M94 186h25",
+            "fill": "none",
+            "stroke": "#F1DDB4",
+            "strokeWidth": "1.3",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M3 85L0 97L2 96L-2 105L1 104L-3 114L0 112L-4 123L2 121L3 132L3 132L4 121L10 123L6 113L9 114L5 104L7 106L4 96L6 97ZM17 102L15 110L16 109L14 115L16 114L13 121L15 119L13 126L16 125L17 132L17 132L18 125L22 126L19 120L21 121L19 114L20 116L18 109L19 110ZM26 97L24 107L25 106L22 113L24 112L21 120L24 118L20 127L25 125L26 134L26 134L27 125L32 127L29 119L30 120L28 112L29 114L27 106L28 107ZM33 114L32 120L32 119L31 123L32 123L30 128L32 127L30 132L33 131L33 136L33 136L33 131L36 132L35 127L36 128L34 123L35 124L34 119L34 120ZM46 116L45 121L45 121L44 124L45 124L44 128L45 127L43 131L46 130L46 135L46 135L46 130L49 131L47 127L48 128L47 124L48 125L47 120L47 121ZM54 119L53 123L53 123L52 126L53 126L52 130L53 129L51 133L54 132L54 136L54 136L54 132L57 133L55 129L56 130L55 126L56 127L55 123L55 123ZM134 88L131 100L133 100L129 109L132 107L128 118L131 116L127 127L133 124L134 136L134 136L135 124L141 127L137 116L140 118L136 107L138 110L135 99L137 100Z",
+            "fill": "#193E35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M151 74L147 90L149 88L145 100L148 98L143 111L147 109L142 123L150 120L150 134L152 134L152 120L160 123L155 109L158 111L154 98L156 101L153 88L155 90ZM122 104L120 112L121 112L119 118L120 117L118 124L120 123L117 130L121 128L122 136L122 136L123 128L127 130L124 123L126 124L124 117L125 118L123 111L124 112ZM111 118L110 123L110 122L109 126L110 125L109 129L110 128L108 133L111 132L111 136L111 136L111 132L114 133L112 129L113 129L112 125L113 126L112 122L112 123ZM100 122L99 126L100 125L99 128L99 128L98 131L99 130L98 133L100 133L100 136L100 136L100 133L102 133L101 130L102 131L101 128L101 128L100 125L101 126Z",
+            "fill": "#193E35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 146Q29 174 69 183Q101 204 160 160V232L128 225 94 229 38 221 0 226Z",
+            "fill": "#466659",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M12 80L5 110L9 108L0 130L6 126L-3 152L5 147L-5 174L10 168L11 196L13 196L14 168L29 174L20 148L26 152L18 126L22 132L15 107L19 110ZM36 118L31 140L33 138L28 154L32 152L25 170L31 167L23 186L34 182L35 202L37 202L38 182L49 186L42 168L46 170L40 152L44 156L39 137L41 140ZM53 145L50 160L51 159L47 170L50 168L46 180L50 178L44 191L52 188L52 202L54 202L54 188L62 191L57 179L60 180L56 168L58 171L55 158L56 160ZM74 170L72 180L73 179L70 186L72 185L69 194L72 192L68 201L73 199L74 208L74 208L75 199L80 201L77 192L79 194L76 185L77 187L75 179L76 180ZM144 101L137 130L141 128L133 149L138 146L129 170L137 166L127 192L142 186L143 213L145 213L146 186L161 192L152 167L157 170L150 146L154 151L147 127L151 130ZM121 145L117 161L119 160L115 172L118 170L113 183L117 181L112 195L120 192L120 207L122 207L122 192L130 195L125 182L128 183L124 170L127 173L123 159L125 161ZM102 161L99 173L101 172L97 181L100 180L96 190L99 188L95 199L101 197L102 208L102 208L103 197L109 199L105 189L108 190L104 180L106 182L103 172L105 173Z",
+            "fill": "#193E35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 178Q40 201 66 194T114 187L160 178V230L118 224 94 238 54 226 25 233 0 225Z",
+            "fill": "#193E35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M3 189L19 196M6 197L22 204M16 195L38 206M30 198L45 205M42 199L61 208M60 200L75 207M73 202L82 206M94 203L113 194M112 199L126 192M118 203L142 192M128 201L154 189M138 203L157 195M12 210L55 217M38 211L71 217M90 217L143 207M115 216L156 209",
+            "fill": "none",
+            "stroke": "#739E9B",
+            "strokeWidth": "1.3",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "bajada-day",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 160 245",
+        "paths": [
+          {
+            "d": "M34 45a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z",
+            "fill": "#F1AD4F",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M6 49h20M20 56h9M82 48h28M91 42h58M17 30h11M104 54h18M76 20h13M114 62h19",
+            "fill": "none",
+            "stroke": "#F1AD4F",
+            "strokeWidth": "1.8",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 88L19 76 24 82 49 62 55 59 69 67 93 78 125 58 147 78 160 74V174H0Z",
+            "fill": "#D78D63",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 106L22 89 28 86 32 64 52 64 56 87 69 98 76 100 90 91 97 73 111 73 116 89 142 108 160 105V168H0Z",
+            "fill": "#A75237",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M32 67L29 87 15 98M38 66L34 88 26 92M41 66L39 83M48 76V87L57 97M98 76L94 93 83 100M103 75L100 91M108 75L110 90 121 99M117 96L126 101M4 115H64M30 120h70M108 119h38",
+            "fill": "none",
+            "stroke": "#F5D7A8",
+            "strokeWidth": "1.35",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 121Q29 107 83 137Q112 148 160 116V211H0Z",
+            "fill": "#D78D63",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 174Q29 163 66 154T160 129V213H0Z",
+            "fill": "#4E7362",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M29 196L29 131Q9 130 9 110V90C9 83 18 83 18 90V109Q18 121 29 121V58C29 48 42 48 42 58V102Q54 101 54 89V76C54 69 63 69 63 76V89Q63 110 42 112V199ZM117 192V147Q99 146 99 128V116C99 110 106 110 106 116V128Q106 139 117 139V92C117 85 127 85 127 92V151Q140 150 140 137V122C140 116 148 116 148 122V138Q148 158 127 159V189Z",
+            "fill": "#4D3635",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M33 59V174M37 57V110M37 119V160M13 91V109Q13 125 27 125M59 76V88Q59 103 46 106M121 95V181M124 91V123M102 117V127Q102 140 113 142M144 123V136Q144 151 132 154",
+            "fill": "none",
+            "stroke": "#F5D7A8",
+            "strokeWidth": "1.2",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 190L13 178 22 189 22 165 32 191 45 172 38 197 61 174 53 194 82 176 73 191 92 183 107 185 98 159 119 184 135 169 133 187 160 166V225L131 235 87 227 57 238 0 228Z",
+            "fill": "#4D3635",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M1 202Q43 190 74 206T158 194M7 208Q42 197 75 212T151 206M15 213Q39 203 75 218T148 214M27 217Q41 213 71 221M106 225L143 218",
+            "fill": "none",
+            "stroke": "#F5D7A8",
+            "strokeWidth": "1.3",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "cascades-night",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 160 245",
+        "paths": [
+          {
+            "d": "M114 25 A22 22 0 1 0 122 54 A20 20 0 0 1 114 25Z",
+            "fill": "#E9D5AA",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M17 39h6m-3 -3v6M56 20h8m-4 -4v8M137 57h6m-3 -3v6M36 65h4m-2 -2v4M75 52h3M6 63h2M125 10h4",
+            "fill": "none",
+            "stroke": "#E9D5AA",
+            "strokeWidth": "1.8",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 92L17 75 31 81 58 57 66 59 76 48 83 54 87 63 94 64 102 73 111 68 145 93 160 81V155H0Z",
+            "fill": "#617687",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 96L35 96 54 81 46 96 81 59 78 74 87 66 110 87 100 73 128 98 160 91V147H0Z",
+            "fill": "#2B4958",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M32 85L58 57 66 59 76 48 83 54 87 63 94 64 102 73 87 68 83 61 80 64 77 56 70 69 71 60 57 74 59 63Z",
+            "fill": "#A0C4B3",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M17 88L25 83M27 91L35 86M44 86L60 71M58 82L73 65M61 84L69 76M64 87L75 75M90 74L102 86M94 74L111 90M104 77L120 89M115 74L132 87M118 81L136 95M125 82L139 91",
+            "fill": "none",
+            "stroke": "#A0C4B3",
+            "strokeWidth": "1.1",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 99Q32 103 62 122T160 108V159H0Z",
+            "fill": "#132D35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 137H160V201H0Z",
+            "fill": "#416370",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M4 142H59M65 142h62M135 142h21M45 147h38M97 147h7M39 153h16M66 153h54M45 158h39M53 164h67M12 168h35M72 171h26M86 176h46M67 181h39M94 186h25",
+            "fill": "none",
+            "stroke": "#A0C4B3",
+            "strokeWidth": "1.3",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M3 85L0 97L2 96L-2 105L1 104L-3 114L0 112L-4 123L2 121L3 132L3 132L4 121L10 123L6 113L9 114L5 104L7 106L4 96L6 97ZM17 102L15 110L16 109L14 115L16 114L13 121L15 119L13 126L16 125L17 132L17 132L18 125L22 126L19 120L21 121L19 114L20 116L18 109L19 110ZM26 97L24 107L25 106L22 113L24 112L21 120L24 118L20 127L25 125L26 134L26 134L27 125L32 127L29 119L30 120L28 112L29 114L27 106L28 107ZM33 114L32 120L32 119L31 123L32 123L30 128L32 127L30 132L33 131L33 136L33 136L33 131L36 132L35 127L36 128L34 123L35 124L34 119L34 120ZM46 116L45 121L45 121L44 124L45 124L44 128L45 127L43 131L46 130L46 135L46 135L46 130L49 131L47 127L48 128L47 124L48 125L47 120L47 121ZM54 119L53 123L53 123L52 126L53 126L52 130L53 129L51 133L54 132L54 136L54 136L54 132L57 133L55 129L56 130L55 126L56 127L55 123L55 123ZM134 88L131 100L133 100L129 109L132 107L128 118L131 116L127 127L133 124L134 136L134 136L135 124L141 127L137 116L140 118L136 107L138 110L135 99L137 100Z",
+            "fill": "#132D35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M151 74L147 90L149 88L145 100L148 98L143 111L147 109L142 123L150 120L150 134L152 134L152 120L160 123L155 109L158 111L154 98L156 101L153 88L155 90ZM122 104L120 112L121 112L119 118L120 117L118 124L120 123L117 130L121 128L122 136L122 136L123 128L127 130L124 123L126 124L124 117L125 118L123 111L124 112ZM111 118L110 123L110 122L109 126L110 125L109 129L110 128L108 133L111 132L111 136L111 136L111 132L114 133L112 129L113 129L112 125L113 126L112 122L112 123ZM100 122L99 126L100 125L99 128L99 128L98 131L99 130L98 133L100 133L100 136L100 136L100 133L102 133L101 130L102 131L101 128L101 128L100 125L101 126Z",
+            "fill": "#132D35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 146Q29 174 69 183Q101 204 160 160V232L128 225 94 229 38 221 0 226Z",
+            "fill": "#2B4958",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M12 80L5 110L9 108L0 130L6 126L-3 152L5 147L-5 174L10 168L11 196L13 196L14 168L29 174L20 148L26 152L18 126L22 132L15 107L19 110ZM36 118L31 140L33 138L28 154L32 152L25 170L31 167L23 186L34 182L35 202L37 202L38 182L49 186L42 168L46 170L40 152L44 156L39 137L41 140ZM53 145L50 160L51 159L47 170L50 168L46 180L50 178L44 191L52 188L52 202L54 202L54 188L62 191L57 179L60 180L56 168L58 171L55 158L56 160ZM74 170L72 180L73 179L70 186L72 185L69 194L72 192L68 201L73 199L74 208L74 208L75 199L80 201L77 192L79 194L76 185L77 187L75 179L76 180ZM144 101L137 130L141 128L133 149L138 146L129 170L137 166L127 192L142 186L143 213L145 213L146 186L161 192L152 167L157 170L150 146L154 151L147 127L151 130ZM121 145L117 161L119 160L115 172L118 170L113 183L117 181L112 195L120 192L120 207L122 207L122 192L130 195L125 182L128 183L124 170L127 173L123 159L125 161ZM102 161L99 173L101 172L97 181L100 180L96 190L99 188L95 199L101 197L102 208L102 208L103 197L109 199L105 189L108 190L104 180L106 182L103 172L105 173Z",
+            "fill": "#132D35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 178Q40 201 66 194T114 187L160 178V230L118 224 94 238 54 226 25 233 0 225Z",
+            "fill": "#132D35",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M3 189L19 196M6 197L22 204M16 195L38 206M30 198L45 205M42 199L61 208M60 200L75 207M73 202L82 206M94 203L113 194M112 199L126 192M118 203L142 192M128 201L154 189M138 203L157 195M12 210L55 217M38 211L71 217M90 217L143 207M115 216L156 209",
+            "fill": "none",
+            "stroke": "#416370",
+            "strokeWidth": "1.3",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "bajada-night",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 160 245",
+        "paths": [
+          {
+            "d": "M114 25 A22 22 0 1 0 122 54 A20 20 0 0 1 114 25Z",
+            "fill": "#F9D09B",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M17 39h6m-3 -3v6M56 20h8m-4 -4v8M137 57h6m-3 -3v6M36 65h4m-2 -2v4M75 52h3M6 63h2M125 10h4",
+            "fill": "none",
+            "stroke": "#F9D09B",
+            "strokeWidth": "1.8",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 88L19 76 24 82 49 62 55 59 69 67 93 78 125 58 147 78 160 74V174H0Z",
+            "fill": "#9F6974",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 106L22 89 28 86 32 64 52 64 56 87 69 98 76 100 90 91 97 73 111 73 116 89 142 108 160 105V168H0Z",
+            "fill": "#744257",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M32 67L29 87 15 98M38 66L34 88 26 92M41 66L39 83M48 76V87L57 97M98 76L94 93 83 100M103 75L100 91M108 75L110 90 121 99M117 96L126 101M4 115H64M30 120h70M108 119h38",
+            "fill": "none",
+            "stroke": "#DA9879",
+            "strokeWidth": "1.35",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 121Q29 107 83 137Q112 148 160 116V211H0Z",
+            "fill": "#9F6974",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 174Q29 163 66 154T160 129V213H0Z",
+            "fill": "#7A9995",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M29 196L29 131Q9 130 9 110V90C9 83 18 83 18 90V109Q18 121 29 121V58C29 48 42 48 42 58V102Q54 101 54 89V76C54 69 63 69 63 76V89Q63 110 42 112V199ZM117 192V147Q99 146 99 128V116C99 110 106 110 106 116V128Q106 139 117 139V92C117 85 127 85 127 92V151Q140 150 140 137V122C140 116 148 116 148 122V138Q148 158 127 159V189Z",
+            "fill": "#312240",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M33 59V174M37 57V110M37 119V160M13 91V109Q13 125 27 125M59 76V88Q59 103 46 106M121 95V181M124 91V123M102 117V127Q102 140 113 142M144 123V136Q144 151 132 154",
+            "fill": "none",
+            "stroke": "#DA9879",
+            "strokeWidth": "1.2",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M0 190L13 178 22 189 22 165 32 191 45 172 38 197 61 174 53 194 82 176 73 191 92 183 107 185 98 159 119 184 135 169 133 187 160 166V225L131 235 87 227 57 238 0 228Z",
+            "fill": "#312240",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M1 202Q43 190 74 206T158 194M7 208Q42 197 75 212T151 206M15 213Q39 203 75 218T148 214M27 217Q41 213 71 221M106 225L143 218",
+            "fill": "none",
+            "stroke": "#DA9879",
+            "strokeWidth": "1.3",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "fir-sprig",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 56 56",
+        "paths": [
+          {
+            "d": "M6 51Q9 12 51 6M8 38L3 28M9 34L7 17M11 30L12 12M14 25L20 6M20 18L29 4M29 13L40 3M9 36L24 27M12 30L30 22M17 24L37 17M25 17L43 13M34 12L49 10",
+            "fill": "none",
+            "stroke": "currentColor",
+            "strokeWidth": "2",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M4 47a3 3 0 1 0 6 0a3 3 0 1 0 -6 0ZM44 7a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z",
+            "fill": "currentColor",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "needle-pass",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 72 26",
+        "paths": [
+          {
+            "d": "M1 20H17L30 7 36 13 45 3 59 20H71M22 20L30 12 33 16M36 19L45 9 54 20M3 24H69",
+            "fill": "none",
+            "stroke": "currentColor",
+            "strokeWidth": "1.4",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M13 9a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z",
+            "fill": "currentColor",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "agave",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 56 56",
+        "paths": [
+          {
+            "d": "M7 49Q1 34 4 15Q10 30 11 40Q11 18 22 6Q21 22 15 36Q26 17 49 6Q39 22 20 35Q33 30 51 33Q39 40 20 40Q35 42 42 52Q21 48 12 43Z",
+            "fill": "currentColor",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "desert-sun",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 72 26",
+        "paths": [
+          {
+            "d": "M1 20H71M10 24H62M24 20A12 12 0 0 1 48 20M36 2V5M16 17L20 18M21 9L24 11M28 4L30 7M44 4L42 7M51 9L48 11M56 17L52 18",
+            "fill": "none",
+            "stroke": "currentColor",
+            "strokeWidth": "1.4",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          },
+          {
+            "d": "M28 20A8 8 0 0 1 44 20Z",
+            "fill": "currentColor",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide pen studies",
+        "evidence": "Original path geometry drawn for the Field Guide editions. Available for reuse, changes and export.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "kind": "raster",
+      "id": "oat-paper",
+      "fileId": "oat-paper",
+      "width": 256,
+      "height": 256,
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide paper study",
+        "evidence": "Original tiling grain and fibre pattern for reuse, modification and export with the design.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "kind": "raster",
+      "id": "slate-paper",
+      "fileId": "slate-paper",
+      "width": 256,
+      "height": 256,
+      "provenance": {
+        "creator": "Taproot",
+        "source": "Field Guide paper study",
+        "evidence": "Original tiling grain and fibre pattern for reuse, modification and export with the design.",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    }
+  ],
+  "editions": [
+    {
+      "id": "pacific-northwest",
+      "label": "Pacific Northwest",
+      "brief": {
+        "intent": "A river notebook. A golden sun and firs open onto the Columbia, then give way to cool blue foothills and a crescent moon.",
+        "preserve": [
+          "Keep the article measure generous, the ground lightly grained and card motion gentle.",
+          "Keep the snow line distinct in both schemes."
+        ],
+        "variations": [
+          "Use cedar accents to bring out greens in photographs."
+        ],
+        "examples": [
+          "Notes from a river crossing at daybreak."
+        ]
+      },
+      "presentation": {
+        "light": {
+          "seedColor": "#F6B92A",
+          "lightness": {
+            "surface": 0.97
+          },
+          "contexts": {
+            "feature": {
+              "lightness": {
+                "surface": 0.94,
+                "raised1": 0.96,
+                "border": 0.79
+              }
+            }
+          },
+          "fontBody": "\"Plus Jakarta Sans\", sans-serif",
+          "fontHeadings": "\"Young Serif\", serif",
+          "fontWeightBody": "400",
+          "fontWeightHeadings": "400",
+          "borderRadius": 0.5,
+          "typeRatio": 1.25,
+          "spaceRatio": 1.5,
+          "canvas": {
+            "assetId": "oat-paper",
+            "opacity": 0.18
+          }
+        },
+        "dark": {
+          "seedColor": "#1B3022",
+          "lightness": {
+            "surface": 0.17
+          },
+          "contexts": {
+            "feature": {
+              "lightness": {
+                "surface": 0.21,
+                "raised1": 0.27,
+                "border": 0.39
+              }
+            }
+          },
+          "fontBody": "\"Plus Jakarta Sans\", sans-serif",
+          "fontHeadings": "\"Syne\", sans-serif",
+          "fontWeightBody": "400",
+          "fontWeightHeadings": "700",
+          "borderRadius": 0.5,
+          "typeRatio": 1.25,
+          "spaceRatio": 1.5,
+          "canvas": {
+            "assetId": "slate-paper",
+            "opacity": 0.16
+          }
+        },
+        "style": {
+          "pageSheetMaxWidth": "60",
+          "pageSheetRadius": "1",
+          "pageSheetBlockInset": "2",
+          "pageSheetElevation": "2",
+          "readingWidth": "47.5",
+          "cornerArtwork": {
+            "art": "fir-sprig"
+          },
+          "cornerArtworkSize": "3",
+          "cornerArtworkInset": "1",
+          "horizontalRuleArtwork": {
+            "art": "needle-pass"
+          },
+          "horizontalRuleArrangement": "between-rules",
+          "horizontalRuleArtworkSize": "2",
+          "horizontalRuleLength": "16",
+          "pageArtwork": {
+            "items": [
+              {
+                "art": "cascades-day",
+                "scheme": "light",
+                "anchor": "left",
+                "width": 8,
+                "y": 8,
+                "paint": "original"
+              },
+              {
+                "art": "cascades-day",
+                "scheme": "light",
+                "anchor": "right",
+                "width": 8,
+                "y": 34,
+                "paint": "original"
+              },
+              {
+                "art": "cascades-night",
+                "scheme": "dark",
+                "anchor": "left",
+                "width": 8,
+                "y": 8,
+                "paint": "original"
+              },
+              {
+                "art": "cascades-night",
+                "scheme": "dark",
+                "anchor": "right",
+                "width": 8,
+                "y": 34,
+                "paint": "original"
+              }
+            ]
+          }
+        },
+        "listingCardInteraction": "lift",
+        "listingCardContext": "feature",
+        "cta": null
+      },
+      "adjustments": [
+        {
+          "id": "quiet-decoration",
+          "label": "Decoration",
+          "scope": "global",
+          "writes": [
+            "style.cornerArtwork",
+            "style.horizontalRuleArtwork",
+            "style.pageArtwork"
+          ],
+          "choices": [
+            {
+              "id": "plain",
+              "label": "No illustrations",
+              "values": {
+                "style.cornerArtwork": null,
+                "style.horizontalRuleArtwork": null,
+                "style.pageArtwork": {
+                  "items": []
+                }
+              }
+            },
+            {
+              "id": "marks",
+              "label": "Divider only",
+              "values": {
+                "style.cornerArtwork": null,
+                "style.horizontalRuleArtwork": {
+                  "art": "needle-pass"
+                },
+                "style.pageArtwork": {
+                  "items": []
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "reading-comfort",
+          "label": "Reading width",
+          "scope": "global",
+          "writes": [
+            "style.readingWidth"
+          ],
+          "choices": [
+            {
+              "id": "narrow",
+              "label": "Shorter lines",
+              "values": {
+                "style.readingWidth": "38"
+              }
+            }
+          ]
+        },
+        {
+          "id": "density",
+          "label": "Page spacing",
+          "scope": "global",
+          "writes": [
+            "style.pageSheetBlockInset"
+          ],
+          "choices": [
+            {
+              "id": "compact",
+              "label": "Compact",
+              "values": {
+                "style.pageSheetBlockInset": "1"
+              }
+            }
+          ]
+        },
+        {
+          "id": "brand-color",
+          "label": "Brand color",
+          "scope": "both",
+          "writes": [
+            "light.seedColor",
+            "dark.seedColor"
+          ],
+          "choices": [
+            {
+              "id": "cedar",
+              "label": "Cedar",
+              "values": {
+                "light.seedColor": "#246551",
+                "dark.seedColor": "#71BB9F"
+              }
+            }
+          ]
+        },
+        {
+          "id": "type-pairing",
+          "label": "Type pairing",
+          "scope": "both",
+          "writes": [
+            "light.fontHeadings",
+            "dark.fontHeadings",
+            "light.fontWeightHeadings",
+            "dark.fontWeightHeadings"
+          ],
+          "choices": [
+            {
+              "id": "book",
+              "label": "Book serif at all hours",
+              "values": {
+                "light.fontHeadings": "\"Fraunces\", serif",
+                "dark.fontHeadings": "\"Fraunces\", serif",
+                "light.fontWeightHeadings": "400",
+                "dark.fontWeightHeadings": "600"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sonoran",
+      "label": "Sonoran",
+      "brief": {
+        "intent": "A desert notebook. Terracotta cliffs hold the last light while tall saguaros frame a plum dusk.",
+        "preserve": [
+          "Keep the article measure generous, the ground lightly grained and card motion gentle.",
+          "Keep the ridge low so the cactus arms stand against open sky."
+        ],
+        "variations": [
+          "Use turquoise accents for an essay about the monsoon."
+        ],
+        "examples": [
+          "An evening walk beneath the first summer clouds."
+        ]
+      },
+      "presentation": {
+        "light": {
+          "seedColor": "#BA5128",
+          "lightness": {
+            "surface": 0.97
+          },
+          "contexts": {
+            "feature": {
+              "lightness": {
+                "surface": 0.94,
+                "raised1": 0.96,
+                "border": 0.79
+              }
+            }
+          },
+          "fontBody": "\"Plus Jakarta Sans\", sans-serif",
+          "fontHeadings": "\"Fraunces\", serif",
+          "fontWeightBody": "400",
+          "fontWeightHeadings": "600",
+          "borderRadius": 0.25,
+          "typeRatio": 1.25,
+          "spaceRatio": 1.5,
+          "canvas": {
+            "assetId": "oat-paper",
+            "opacity": 0.18
+          }
+        },
+        "dark": {
+          "seedColor": "#632C41",
+          "lightness": {
+            "surface": 0.17
+          },
+          "contexts": {
+            "feature": {
+              "lightness": {
+                "surface": 0.21,
+                "raised1": 0.27,
+                "border": 0.39
+              }
+            }
+          },
+          "fontBody": "\"Plus Jakarta Sans\", sans-serif",
+          "fontHeadings": "\"Syne\", sans-serif",
+          "fontWeightBody": "400",
+          "fontWeightHeadings": "800",
+          "borderRadius": 0.25,
+          "typeRatio": 1.25,
+          "spaceRatio": 1.5,
+          "canvas": {
+            "assetId": "slate-paper",
+            "opacity": 0.16
+          }
+        },
+        "style": {
+          "pageSheetMaxWidth": "60",
+          "pageSheetRadius": "0.5",
+          "pageSheetBlockInset": "2",
+          "pageSheetElevation": "2",
+          "readingWidth": "47.5",
+          "cornerArtwork": {
+            "art": "agave"
+          },
+          "cornerArtworkSize": "3",
+          "cornerArtworkInset": "1",
+          "horizontalRuleArtwork": {
+            "art": "desert-sun"
+          },
+          "horizontalRuleArrangement": "between-rules",
+          "horizontalRuleArtworkSize": "2",
+          "horizontalRuleLength": "16",
+          "pageArtwork": {
+            "items": [
+              {
+                "art": "bajada-day",
+                "scheme": "light",
+                "anchor": "left",
+                "width": 8,
+                "y": 8,
+                "paint": "original"
+              },
+              {
+                "art": "bajada-day",
+                "scheme": "light",
+                "anchor": "right",
+                "width": 8,
+                "y": 34,
+                "paint": "original"
+              },
+              {
+                "art": "bajada-night",
+                "scheme": "dark",
+                "anchor": "left",
+                "width": 8,
+                "y": 8,
+                "paint": "original"
+              },
+              {
+                "art": "bajada-night",
+                "scheme": "dark",
+                "anchor": "right",
+                "width": 8,
+                "y": 34,
+                "paint": "original"
+              }
+            ]
+          }
+        },
+        "listingCardInteraction": "lift",
+        "listingCardContext": "feature",
+        "cta": null
+      },
+      "adjustments": [
+        {
+          "id": "quiet-decoration",
+          "label": "Decoration",
+          "scope": "global",
+          "writes": [
+            "style.cornerArtwork",
+            "style.horizontalRuleArtwork",
+            "style.pageArtwork"
+          ],
+          "choices": [
+            {
+              "id": "plain",
+              "label": "No illustrations",
+              "values": {
+                "style.cornerArtwork": null,
+                "style.horizontalRuleArtwork": null,
+                "style.pageArtwork": {
+                  "items": []
+                }
+              }
+            },
+            {
+              "id": "marks",
+              "label": "Divider only",
+              "values": {
+                "style.cornerArtwork": null,
+                "style.horizontalRuleArtwork": {
+                  "art": "desert-sun"
+                },
+                "style.pageArtwork": {
+                  "items": []
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "reading-comfort",
+          "label": "Reading width",
+          "scope": "global",
+          "writes": [
+            "style.readingWidth"
+          ],
+          "choices": [
+            {
+              "id": "narrow",
+              "label": "Shorter lines",
+              "values": {
+                "style.readingWidth": "38"
+              }
+            }
+          ]
+        },
+        {
+          "id": "density",
+          "label": "Page spacing",
+          "scope": "global",
+          "writes": [
+            "style.pageSheetBlockInset"
+          ],
+          "choices": [
+            {
+              "id": "compact",
+              "label": "Compact",
+              "values": {
+                "style.pageSheetBlockInset": "1"
+              }
+            }
+          ]
+        },
+        {
+          "id": "brand-color",
+          "label": "Brand color",
+          "scope": "both",
+          "writes": [
+            "light.seedColor",
+            "dark.seedColor"
+          ],
+          "choices": [
+            {
+              "id": "turquoise",
+              "label": "Turquoise",
+              "values": {
+                "light.seedColor": "#146F77",
+                "dark.seedColor": "#64C3B8"
+              }
+            }
+          ]
+        },
+        {
+          "id": "type-pairing",
+          "label": "Type pairing",
+          "scope": "both",
+          "writes": [
+            "light.fontHeadings",
+            "dark.fontHeadings",
+            "light.fontWeightHeadings",
+            "dark.fontWeightHeadings"
+          ],
+          "choices": [
+            {
+              "id": "book",
+              "label": "Book serif at all hours",
+              "values": {
+                "light.fontHeadings": "\"Fraunces\", serif",
+                "dark.fontHeadings": "\"Fraunces\", serif",
+                "light.fontWeightHeadings": "400",
+                "dark.fontWeightHeadings": "600"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

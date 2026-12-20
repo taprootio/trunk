@@ -1,0 +1,297 @@
+{
+  "version": 1,
+  "id": "field-guide",
+  "label": "Field Guide",
+  "provenance": {
+    "creator": "Fixture author",
+    "source": "Synthetic design specimen",
+    "evidence": "Original test data",
+    "notice": "",
+    "distribute": true,
+    "modify": true,
+    "export": true
+  },
+  "brief": {
+    "intent": "Give a field journal a quiet reading surface with landscape details.",
+    "preserve": ["Keep the reading sheet clear of the landscape marks."],
+    "variations": ["Change the type pairing or the vertical inset."],
+    "examples": ["A serif title over a compact sans-serif field note."]
+  },
+  "assets": [
+    {
+      "id": "corner",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 12 12",
+        "paths": [
+          {
+            "d": "M1 11 L1 1 L11 1",
+            "fill": "none",
+            "stroke": "currentColor",
+            "strokeWidth": "1",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic drawing",
+        "evidence": "Original test geometry",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "divider",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 16 4",
+        "paths": [
+          {
+            "d": "M1 2 L6 2 L8 1 L10 2 L15 2",
+            "fill": "none",
+            "stroke": "currentColor",
+            "strokeWidth": "1",
+            "strokeLinecap": "round",
+            "strokeLinejoin": "round",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic drawing",
+        "evidence": "Original test geometry",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "ridge-day",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 32 12",
+        "paths": [
+          {
+            "d": "M0 12 L9 3 L16 8 L23 1 L32 12 Z",
+            "fill": "#526344",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "butt",
+            "strokeLinejoin": "miter",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic drawing",
+        "evidence": "Original test geometry",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "ridge-night",
+      "kind": "vector",
+      "geometry": {
+        "viewBox": "0 0 32 12",
+        "paths": [
+          {
+            "d": "M0 12 L7 6 L13 8 L24 2 L32 12 Z",
+            "fill": "#a3b492",
+            "stroke": "none",
+            "strokeWidth": "0",
+            "strokeLinecap": "butt",
+            "strokeLinejoin": "miter",
+            "fillRule": "nonzero"
+          }
+        ]
+      },
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic drawing",
+        "evidence": "Original test geometry",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "leaf-day",
+      "kind": "raster",
+      "fileId": "asset-01",
+      "width": 480,
+      "height": 360,
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic asset record",
+        "evidence": "Original test metadata",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "leaf-night",
+      "kind": "raster",
+      "fileId": "asset-02",
+      "width": 480,
+      "height": 360,
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic asset record",
+        "evidence": "Original test metadata",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "grain-day",
+      "kind": "raster",
+      "fileId": "asset-03",
+      "width": 256,
+      "height": 256,
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic asset record",
+        "evidence": "Original test metadata",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    },
+    {
+      "id": "grain-night",
+      "kind": "raster",
+      "fileId": "asset-04",
+      "width": 256,
+      "height": 256,
+      "provenance": {
+        "creator": "Fixture author",
+        "source": "Synthetic asset record",
+        "evidence": "Original test metadata",
+        "notice": "",
+        "distribute": true,
+        "modify": true,
+        "export": true
+      }
+    }
+  ],
+  "editions": [
+    {
+      "id": "woodland",
+      "label": "Woodland",
+      "brief": {
+        "intent": "Set field notes on a rounded sheet with muted greens and a lifted listing card.",
+        "preserve": ["Keep a distinct surface and hover color for feature cards in each scheme."],
+        "variations": ["Set the headings and body together or tighten the sheet inset."],
+        "examples": ["Set a long trail report at a comfortable reading width."]
+      },
+      "presentation": {
+        "light": {
+          "seedColor": "#526344",
+          "lightness": { "surface": 0.96 },
+          "contexts": { "feature": { "lightness": { "surface": 0.92, "raised1": 0.95, "border": 0.78 } } },
+          "fontBody": "system-ui",
+          "fontHeadings": "\"Georgia\", serif",
+          "fontWeightBody": "400",
+          "fontWeightHeadings": "600",
+          "borderRadius": 0.5,
+          "typeRatio": 1.25,
+          "spaceRatio": 1.5,
+          "canvas": { "assetId": "grain-day", "opacity": 0.12 }
+        },
+        "dark": {
+          "seedColor": "#a3b492",
+          "lightness": { "surface": 0.2 },
+          "contexts": { "feature": { "lightness": { "surface": 0.25, "raised1": 0.3, "border": 0.42 } } },
+          "fontBody": "system-ui",
+          "fontHeadings": "\"Georgia\", serif",
+          "fontWeightBody": "400",
+          "fontWeightHeadings": "600",
+          "borderRadius": 0.5,
+          "typeRatio": 1.25,
+          "spaceRatio": 1.5,
+          "canvas": { "assetId": "grain-night", "opacity": 0.18 }
+        },
+        "style": {
+          "pageSheetMaxWidth": "60",
+          "pageSheetRadius": "1",
+          "pageSheetBlockInset": "2",
+          "pageSheetElevation": "2",
+          "readingWidth": "47.5",
+          "cornerArtwork": { "art": "corner" },
+          "cornerArtworkSize": "3",
+          "cornerArtworkInset": "1",
+          "horizontalRuleArtwork": { "art": "divider" },
+          "horizontalRuleArrangement": "between-rules",
+          "horizontalRuleArtworkSize": "2",
+          "horizontalRuleLength": "16",
+          "pageArtwork": {
+            "items": [
+              { "art": "ridge-day", "scheme": "light", "anchor": "left", "width": 8, "y": 10, "paint": "original" },
+              { "art": "ridge-night", "scheme": "dark", "anchor": "left", "width": 8, "y": 10, "paint": "original" }
+            ]
+          }
+        },
+        "listingCardInteraction": "lift",
+        "listingCardContext": "feature",
+        "cta": {
+          "image": "leaf-day",
+          "darkImage": "leaf-night",
+          "anchor": "bottom-end",
+          "paint": "mask",
+          "opacity": 0.2,
+          "inlineSizePercent": 35
+        }
+      },
+      "adjustments": [
+        {
+          "id": "type-pairing",
+          "label": "Type pairing",
+          "scope": "both",
+          "writes": ["light.fontHeadings", "light.fontBody", "dark.fontHeadings", "dark.fontBody"],
+          "choices": [
+            {
+              "id": "plain-print",
+              "label": "Plain print",
+              "values": {
+                "light.fontHeadings": "sans-serif",
+                "light.fontBody": "serif",
+                "dark.fontHeadings": "sans-serif",
+                "dark.fontBody": "serif"
+              }
+            }
+          ]
+        },
+        {
+          "id": "density",
+          "label": "Sheet density",
+          "scope": "global",
+          "writes": ["style.pageSheetBlockInset"],
+          "choices": [
+            {
+              "id": "compact",
+              "label": "Compact",
+              "values": { "style.pageSheetBlockInset": "1" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

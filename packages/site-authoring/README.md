@@ -403,6 +403,82 @@ distribution, and every other host is refused before a bearer can be built.
 Sign-ins are stored per origin, so switching away and back finds the one that
 was already there.
 
+## Resolve a local design
+
+Discover editions, adjustments, and choices in the bundled Field Guide catalogue.
+
+```bash
+taproot-site design list
+```
+
+The Field Guide includes the Pacific Northwest and Sonoran editions. Its font
+credits and licences are in the installed package under `catalogue/notices/`.
+To use another version 1 seed, pass `--catalogue ./design/seed.json` to both
+`design list` and `design resolve`.
+
+Create `baseline.json` with `seedId`, `editionId`, and the complete `presentation`.
+For an unmodified starting point, copy the selected edition's presentation from
+the seed. This example uses the Pacific Northwest edition from a global npm
+install.
+
+```bash
+node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  const [file, editionId] = process.argv.slice(1);
+  const seed = JSON.parse(readFileSync(file, "utf8"));
+  const edition = seed.editions.find(entry => entry.id === editionId);
+  if (!edition) throw new Error("Choose an edition ID from the catalogue.");
+  console.log(JSON.stringify({ seedId: seed.id, editionId, presentation: edition.presentation }, null, 2));
+' "$(npm root -g)/@taprootio/site-authoring/catalogue/seed.json" pacific-northwest > ./baseline.json
+```
+
+Save one of these objects as `operation.json`, substituting IDs from discovery.
+An edition operation selects a complete starting point.
+
+```json
+{ "kind": "edition", "editionId": "sonoran" }
+```
+
+A choice operation applies a named adjustment in the baseline edition.
+Optional `protectedPaths` prevent changes to the listed fields or their
+descendants. This example protects the dark heading font, so the resolver refuses a choice that changes it.
+
+```json
+{
+  "kind": "choice",
+  "adjustmentId": "type-pairing",
+  "choiceId": "book",
+  "protectedPaths": ["dark.fontHeadings"]
+}
+```
+
+A reset restores only the paths that the named adjustment writes, using values
+from the baseline edition.
+
+```json
+{ "kind": "reset", "adjustmentId": "density" }
+```
+
+```bash
+taproot-site design resolve --baseline ./baseline.json --operation ./operation.json
+```
+
+Both commands print JSON to stdout and run without credentials, a version check,
+or a network connection. List returns the seed and edition briefs and the
+available choices. Resolve returns detached before and after snapshots and the
+changed presentation paths in design order. Invalid inputs or proposals return
+field diagnostics with a nonzero exit code. The commands leave the files and
+`GITHUB_OUTPUT` untouched.
+
+Generic font families need no inventory. For named fonts, place a version 1
+`source-manifest.json` next to the seed. Each entry in `fonts` supplies the
+`family`, `weight` string, `style` (`normal` or `italic`), relative `file` for
+a WOFF2 font, and relative `notice` path when a notice is required. Use
+`null` for a font or raster with no required notice. The companion also
+contains a `rasters` object keyed by file ID. The CLI checks its paths
+without opening the raster files. Keep all resource paths beneath the seed
+directory and use forward slashes.
+
 ## Design walkthrough
 
 `taproot-site help walkthrough` is the self-contained version of this pass;
@@ -1139,10 +1215,14 @@ whose approval code and URL exist only as progress). While a deployment is
 awaited, a terminal shows one in-place line (spinner, phase, elapsed time) that
 starts a new line only when the phase changes; a pipe or CI log never receives
 control characters, only one line per phase change plus a heartbeat at most
-every 60 seconds. Stdout carries exactly
-one JSON object per run, schema version `1`: `ok`, the CLI name and version,
-the verb, and the verb's own result on success; a stable `error.code` with an
-optional `field`, `status`, and classified `refusal` on failure. Exit codes are
+every 60 seconds.
+
+[Local design commands](#resolve-a-local-design) print `{ ok: true, value }` on
+success and `{ ok: false, diagnostics }` on failure. Regular authoring responses
+use schema version `1`. Each run prints one JSON object with `ok`, the CLI name
+and version, the verb, and the verb's own result on success. Failures include a
+stable `error.code` with an optional `field`, `status`, and classified `refusal`.
+Exit codes are
 `0` success, `1` failure, and `2` usage fault. The six refusal classes an
 automation should branch on are `cli_outdated` (this package is behind the
 latest published release, which is the only one Taproot accepts; upgrade it,
@@ -1202,8 +1282,9 @@ an empty directory outside the working copy, then run `taproot-site pull`.
 exact surface also paints a resting footer link over layer2. The card's
 display name can be shorter than that surface's context name.
 
-When `GITHUB_OUTPUT` names the runner's existing output file, every
-operational verb appends the same JSON under `taproot_site_result` through a
+The offline commands `design list`, `design resolve` and local `validate` leave
+`GITHUB_OUTPUT` untouched. When it names the runner's existing output file,
+operational site commands append the same JSON under `taproot_site_result` through a
 random delimiter block, plus `taproot_site_verb` on success. Credentials,
 Authorization values, signed upload headers, preview handoffs outside the
 final result, and page bodies never appear in progress, diagnostics, JSON, or

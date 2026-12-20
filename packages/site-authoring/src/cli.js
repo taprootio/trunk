@@ -93,6 +93,7 @@ import {
   normalizePreviewRecovery,
   SiteAuthoringError,
 } from "./errors.js";
+import { DESIGN_FILE_OPTIONS, DESIGN_HELP_ROWS, DESIGN_VERB_NAMES, runDesignCli } from "./design-cli.js";
 import { LOCAL_CERTIFICATE_RECOVERY } from "./local-certificate.js";
 import { failureResult, humanFailure, serializeResult, writeGithubActionsOutput } from "./output.js";
 import { createProgressReporter } from "./progress.js";
@@ -134,13 +135,13 @@ import { VERB_HANDLERS } from "./verbs/index.js";
 import { siteNeedsWorkspaceError } from "./verbs/validate.js";
 
 const LINK_SOURCE_KEYS = LINK_SOURCES.map((source) => source.key);
+const GLOBAL_COMMAND_OPTIONS = new Set(["--config", "--legal-drafts", "--managed-structured-data"]);
 
 /**
  * The verbs the local version gate applies to (TR00703).
  *
- * Exactly the ones that make no request. Every other verb reaches Taproot,
- * whose own refusal is authoritative and better informed than this recording,
- * so gating them here would only duplicate an answer — and gating `login`,
+ * These commands use the recorded server version before working offline.
+ * Taproot owns the online version check. Gating `login`,
  * `logout`, or `env` would take away the commands an operator needs while they
  * are outdated. `--help` and `--version` are outside it for the same reason:
  * they are how someone finds out what they have.
@@ -1397,10 +1398,12 @@ Run '${CLI_UPGRADE_COMMAND}' and try again; if the
 release is minutes old, npm may not serve it yet, so wait and retry the
 upgrade. Once a production sign-in has recorded a newer release, help,
 validate, forms validate, theme resolve, and whoami refuse the same way
-offline. --version and --help always answer.
+offline. Design list and resolve read local files without checking the release.
+--version and --help always answer.
 
 Verbs:
 ${VERBS.map((verb) => `  ${verb.tokens.join(" ").padEnd(20)} ${verb.summary}`).join("\n")}
+${DESIGN_HELP_ROWS}
 
 Configuration:
   Site verbs read taproot-site.json, found by walking up from the current
@@ -2215,7 +2218,7 @@ function globalOptions(arguments_) {
   let legalDrafts = false;
   let managedStructuredData = false;
   let globalIndex = 0;
-  while (["--config", "--legal-drafts", "--managed-structured-data"].includes(arguments_[globalIndex])) {
+  while (GLOBAL_COMMAND_OPTIONS.has(arguments_[globalIndex])) {
     if (arguments_[globalIndex] === "--config") {
       if (configPath !== undefined) throw usageError("cli.duplicate_option", "--config may be supplied only once.");
       configPath = parseConfigOption(arguments_, globalIndex);
@@ -2269,7 +2272,7 @@ function parseArguments(arguments_) {
   if (!verb) {
     throw usageError(
       "cli.usage",
-      `Expected one of: ${VERBS.map((candidate) => candidate.tokens.join(" ")).join(", ")}.`,
+      `Expected one of: ${[...VERBS.map((candidate) => candidate.tokens.join(" ")), ...DESIGN_VERB_NAMES].join(", ")}.`,
     );
   }
   let rest = commandArguments.slice(verb.tokens.length);
@@ -2873,6 +2876,41 @@ function previewRecoveryForOutput(verb, result) {
     : { single: normalizePreviewRecovery(result) };
 }
 
+function fileValueBeforeCommand(arguments_, index) {
+  const value = arguments_[index + 1];
+  if (typeof value !== "string" || value.startsWith("--")) return false;
+  // A path named "design" is legal unless the following token makes it the command.
+  const next = arguments_[index + 2];
+  return value !== "design" || (next !== "--help" && !DESIGN_VERB_NAMES.includes(`design ${next}`));
+}
+
+function designCommandIndex(arguments_) {
+  if (!Array.isArray(arguments_)) return -1;
+  let index = 0;
+  // Even an unsupported flag (including --config=path) must result in a read-only usage error.
+  while (typeof arguments_[index] === "string" && arguments_[index].startsWith("-")) {
+    const option = arguments_[index];
+    const hasPath = (option === "--config" || DESIGN_FILE_OPTIONS.has(option)) && fileValueBeforeCommand(arguments_, index);
+    index += hasPath ? 2 : 1;
+  }
+  return arguments_[index] === "design" ? index : -1;
+}
+
+function isReadOnlyValidation(arguments_) {
+  // `validate` promises not to write even when parsing later rejects its
+  // invocation. Detect its only legal command positions without consulting
+  // config or environment, so a malformed offline command cannot fall through
+  // to the generic GitHub Actions output writer.
+  // `validate --site` reads the site and writes the output as `theme resolve` does, including when its usage is
+  // refused; every other `validate` stays suppressed (TR01371).
+  return Array.isArray(arguments_)
+    && (
+      arguments_[0] === VERB_VALIDATE
+      || (arguments_[0] === "--config" && arguments_[2] === VERB_VALIDATE)
+    )
+    && (!arguments_.includes("--site") || arguments_.includes("--structured-data"));
+}
+
 export async function runCli({
   arguments_ = process.argv.slice(2),
   environment = process.env,
@@ -2884,6 +2922,16 @@ export async function runCli({
   signal,
   connectTls,
 } = {}) {
+  // Keep even a design usage error out of the authoring output hooks.
+  const designIndex = designCommandIndex(arguments_);
+  if (designIndex !== -1) {
+    return runDesignCli({
+      arguments_: arguments_.slice(designIndex + 1),
+      hasGlobalOptions: designIndex > 0,
+      cwd,
+      stdout,
+    });
+  }
   let parsed;
   let progress;
   let completedPreviewRecovery;
@@ -2892,18 +2940,7 @@ export async function runCli({
       arguments_[0] === "help"
       || (arguments_[0] === "--config" && arguments_[2] === "help")
     );
-  // `validate` promises not to write even when parsing later rejects its
-  // invocation. Detect its only legal command positions without consulting
-  // config or environment, so a malformed offline command cannot fall through
-  // to the generic GitHub Actions output writer.
-  // `validate --site` reads the site and writes the output as `theme resolve` does, including when its usage is
-  // refused; every other `validate` stays suppressed (TR01371).
-  const isValidationInvocation = Array.isArray(arguments_)
-    && (
-      arguments_[0] === VERB_VALIDATE
-      || (arguments_[0] === "--config" && arguments_[2] === VERB_VALIDATE)
-    )
-    && (!arguments_.includes("--site") || arguments_.includes("--structured-data"));
+  const isValidationInvocation = isReadOnlyValidation(arguments_);
   try {
     parsed = parseArguments(arguments_);
     if (parsed.mode === "help") {

@@ -147,6 +147,8 @@ export interface RenderProseMirrorOptions {
    * The value is the use's paint mode, which the shared artwork rules read from the divider (TR01479).
    */
   ruleMarker?: "mask" | "original";
+  /** Preserve authored separators in a sample, even before it has divider artwork. */
+  designSample?: { divider: "data-design-divider" };
 }
 
 export function createEmptyProseMirrorDocument(): ProseMirrorDocument {
@@ -408,7 +410,7 @@ function renderNode(
     case "codeBlock":
       return renderCodeBlock(node, options, headingFlow);
     case "horizontalRule":
-      return renderRule(options.ruleMarker, headingFlow);
+      return renderRule(options, headingFlow);
     case "table":
       return placement === "root" || placement === "section" || placement === "column"
         ? renderTable(node, options)
@@ -441,10 +443,11 @@ function renderNode(
   }
 }
 
-function renderRule(marker: RenderOptionsWithLayout["ruleMarker"], headingFlow: boolean): string {
+function renderRule({ ruleMarker: marker, designSample }: RenderOptionsWithLayout, headingFlow: boolean): string {
   return `<hr${
     serializeAttributes({
       ...headingNeighborAttrs("rule", headingFlow),
+      ...(designSample ? { [designSample.divider]: true } : {}),
       ...(marker ? { "data-taproot-rule": true, "data-paint": marker } : {}),
     })
   }>`;

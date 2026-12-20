@@ -442,6 +442,17 @@ test("usage faults exit 2 with stable codes", async (testContext) => {
   }
 });
 
+test("an unknown verb points to both local design commands", async () => {
+  const stdout = sink();
+  const stderr = sink();
+  const exitCode = await runCli({ arguments_: ["unknown-verb"], environment: {}, stdout, stderr });
+
+  assert.equal(exitCode, 2);
+  assert.equal(JSON.parse(stdout.read()).error.code, "cli.usage");
+  assert.match(stderr.read(), /\bdesign list\b/u);
+  assert.match(stderr.read(), /\bdesign resolve\b/u);
+});
+
 test("threads verb positionals into the invocation", async (testContext) => {
   const cases = [
     {

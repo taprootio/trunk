@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -42,7 +43,7 @@ test("the release inventory stages the round 2 artwork files", { skip: MONOREPO_
   }
 });
 
-function packedFiles(output) {
+function packedPackage(output) {
   const packResult = JSON.parse(output);
   let packs = [];
   if (Array.isArray(packResult)) {
@@ -52,7 +53,7 @@ function packedFiles(output) {
   }
   assert.equal(packs.length, 1);
   assert.ok(Array.isArray(packs[0].files));
-  return packs[0].files.map((file) => file.path).sort();
+  return packs[0];
 }
 
 test("package metadata pins the repo Node baseline, the shared theme contract, and the public release identity", () => {
@@ -69,7 +70,13 @@ test("package metadata pins the repo Node baseline, the shared theme contract, a
   // at it: a global install with nothing pulled has no other fixture to
   // validate (TR00647).
   assert.deepEqual(packageJson.files, [
-    "bin/", "examples/", "src/", "LICENSE", "README.md", DEFAULT_SITE_THEME,
+    "bin/",
+    "catalogue/fonts/*.woff2",
+    "catalogue/notices/*.txt",
+    "catalogue/notices/NOTICES",
+    "catalogue/seed.json",
+    "catalogue/source-manifest.json",
+    "examples/", "src/", "LICENSE", "README.md", DEFAULT_SITE_THEME,
   ]);
   assert.deepEqual(packageJson.scripts, { test: "node --import ./test-support/isolated-home.js --test", prepack: "npm test" });
   // Exact, not a range: the CLI validates against one Espalier theme contract,
@@ -101,22 +108,38 @@ test("the installed Espalier compiler emits the pinned contrast trace", async ()
 });
 
 test("the packaged surface is exactly the reviewed runtime", (testContext) => {
-  const npmCache = mkdtempSync(path.join(os.tmpdir(), "taproot-site-npm-cache-"));
-  testContext.after(() => rmSync(npmCache, { recursive: true, force: true }));
+  const temporary = mkdtempSync(path.join(os.tmpdir(), "taproot-site-npm-pack-"));
+  testContext.after(() => rmSync(temporary, { recursive: true, force: true }));
   const output = execFileSync(
     "npm",
-    ["pack", "--json", "--dry-run", "--ignore-scripts"],
+    ["pack", "--workspaces=false", "--offline", "--json", "--ignore-scripts", "--pack-destination", temporary],
     {
       cwd: PACKAGE_ROOT,
       encoding: "utf8",
-      env: { ...process.env, npm_config_cache: npmCache },
+      env: { ...process.env, npm_config_cache: path.join(temporary, "npm-cache") },
     },
   );
-  assert.deepEqual(packedFiles(output), [
+  const packed = packedPackage(output);
+  assert.deepEqual(packed.files.map(file => file.path).sort(), [
     // The npm package page and the license text the ISC declaration promises.
     "LICENSE",
     "README.md",
     "bin/taproot-site.js",
+    // The bundled Field Guide catalogue ships without its demo media.
+    "catalogue/fonts/fraunces-latin-400-normal.woff2",
+    "catalogue/fonts/fraunces-latin-600-normal.woff2",
+    "catalogue/fonts/plus-jakarta-sans-latin-400-normal.woff2",
+    "catalogue/fonts/plus-jakarta-sans-latin-700-normal.woff2",
+    "catalogue/fonts/syne-latin-700-normal.woff2",
+    "catalogue/fonts/syne-latin-800-normal.woff2",
+    "catalogue/fonts/young-serif-latin-400-normal.woff2",
+    "catalogue/notices/NOTICES",
+    "catalogue/notices/fraunces.txt",
+    "catalogue/notices/plus-jakarta-sans.txt",
+    "catalogue/notices/syne.txt",
+    "catalogue/notices/young-serif.txt",
+    "catalogue/seed.json",
+    "catalogue/source-manifest.json",
     // The complete offline fixture the README's first command validates and
     // 'help fixture' locates (TR00647). About 32 KB unpacked, 17 KB of it the
     // light and dark theme pair in taproot-styles.json.
@@ -157,6 +180,12 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/component-urls.js",
     "src/_shared/content-inset.js",
     "src/_shared/cta-decoration-paint.js",
+    "src/_shared/design-checks.js",
+    "src/_shared/design-presentation.js",
+    "src/_shared/design-resolver.js",
+    "src/_shared/design-resources.js",
+    "src/_shared/design-seed.js",
+    "src/_shared/design-validation.js",
     "src/_shared/display-scale.js",
     "src/_shared/external-link.js",
     "src/_shared/field-schema.json",
@@ -214,6 +243,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/utm-link.js",
     // The video embed card's link rules, generated from shared/ (TR01109).
     "src/_shared/video-embed-url.js",
+    "src/_shared/woff2-tables.js",
     // The verb-support modules TR00604 S2 added alongside the S1 foundation:
     // wire vocabulary, the image header sniffer, session/result shaping, the
     // covered settings catalog, and the workspace and its manifests.
@@ -261,6 +291,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/cta-artwork-warnings.js",
     "src/delivery-browser.js",
     "src/delivery-check.js",
+    "src/design-cli.js",
     "src/errors.js",
     "src/espalier-shared.js",
     "src/field-suggestions.js",
@@ -428,7 +459,80 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // Settings and appearance help report the seeded default theme (TR01399).
     DEFAULT_SITE_THEME,
   ]);
+  assertOfflineDesignInstall(temporary, packed.filename);
 });
+
+function preparePackedInstall(directory, archive) {
+  execFileSync("tar", ["-xzf", path.join(directory, archive), "-C", directory]);
+  const installed = path.join(directory, "package");
+  const metadata = JSON.parse(readFileSync(path.join(installed, "package.json"), "utf8"));
+  const require = createRequire(import.meta.url);
+  // Reuse locally prepared modules. An isolated package must load its own code
+  // and catalogue even when dependencies are available only in this checkout.
+  for (const name of Object.keys(metadata.dependencies)) {
+    const source = require.resolve.paths(name)
+      .map(modules => path.join(modules, name))
+      .find(candidate => existsSync(path.join(candidate, "package.json")));
+    assert.ok(source, `Install ${name} before running the package tests.`);
+    const destination = path.join(installed, "node_modules", name);
+    mkdirSync(path.dirname(destination), { recursive: true });
+    cpSync(source, destination, { recursive: true, dereference: true });
+  }
+  return installed;
+}
+
+function assertOfflineDesignInstall(directory, archive) {
+  const installed = preparePackedInstall(directory, archive);
+  const cwd = path.join(directory, "workspace");
+  mkdirSync(cwd);
+  const failOnNetwork = "globalThis.fetch = () => { throw new Error('Network is unavailable'); };";
+  const networkGuard = `data:text/javascript,${encodeURIComponent(failOnNetwork)}`;
+  const cliBin = path.join(installed, "bin", "taproot-site.js");
+  const catalogue = path.join(installed, "catalogue");
+  const seedPath = path.join(catalogue, "seed.json");
+
+  const run = (arguments_, status = 0) => {
+    const result = spawnSync(process.execPath, ["--import", networkGuard, cliBin, "design", ...arguments_], {
+      cwd,
+      encoding: "utf8",
+      env: { HOME: directory, XDG_CONFIG_HOME: path.join(directory, "config") },
+    });
+    assert.equal(result.status, status, result.stderr || result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const listed = run(["list"]);
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.value.editions.map(({ id }) => id), ["pacific-northwest", "sonoran"]);
+
+  const seed = JSON.parse(readFileSync(seedPath, "utf8"));
+  const [edition] = seed.editions;
+  const baselinePath = path.join(cwd, "baseline.json");
+  const writeBaseline = seedId => writeFileSync(baselinePath, JSON.stringify({
+    seedId, editionId: edition.id, presentation: edition.presentation,
+  }));
+  const resolve = ["resolve", "--baseline", "baseline.json", "--operation", "operation.json"];
+  writeBaseline(seed.id);
+  writeFileSync(path.join(cwd, "operation.json"), JSON.stringify({
+    kind: "choice", adjustmentId: "type-pairing", choiceId: "book",
+  }));
+  assert.equal(run(resolve).value.after.presentation.dark.fontHeadings, '"Fraunces", serif');
+
+  const explicitDirectory = path.join(cwd, "local");
+  cpSync(catalogue, explicitDirectory, { recursive: true });
+  const localId = "local-field-guide";
+  const explicit = ["--catalogue", "local/seed.json"];
+  writeFileSync(path.join(explicitDirectory, "seed.json"), JSON.stringify({ ...seed, id: localId }));
+  writeBaseline(localId);
+  assert.equal(run(["list", ...explicit]).value.id, localId);
+  assert.equal(run([...resolve, ...explicit]).value.after.seedId, localId);
+
+  rmSync(seedPath);
+  for (const arguments_ of [["list"], resolve]) {
+    const result = run(arguments_, 1);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.diagnostics.map(({ field, code }) => [field, code]), [["catalogue", "unresolved"]]);
+  }
+}
 
 /**
  * An installed copy whose `examples/` directory is gone (TR00647).
