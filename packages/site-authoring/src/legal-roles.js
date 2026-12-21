@@ -8,6 +8,8 @@ import { SiteAuthoringError } from "./errors.js";
 
 export const LEGAL_ROLE_OTHER_NOTICE = "other_notice";
 export const LEGAL_ROLE_MEMBERSHIP_TERMS = "membership_terms";
+const TESTER_LICENSE_TERMS_ROLE = "tester_license_terms";
+const TESTER_LICENSE_TERMS_KEY = "tester-license-terms";
 
 /** The roles a creator site may use. Every other role is Taproot's own. */
 export const CREATOR_LEGAL_ROLES = Object.freeze([LEGAL_ROLE_OTHER_NOTICE, LEGAL_ROLE_MEMBERSHIP_TERMS]);
@@ -24,6 +26,7 @@ export const TAPROOT_OWNED_LEGAL_ROLES = Object.freeze([
   "creator_merchant_member_purchase_terms",
   "free_membership_program_terms",
   "free_membership_join_terms",
+  TESTER_LICENSE_TERMS_ROLE,
 ]);
 
 /** A membership-terms key is its product slug and this suffix, at `/<product-slug>/membership-terms` (`LegalDocumentRoles`). */
@@ -48,6 +51,7 @@ export const TAPROOT_RESERVED_LEGAL_KEYS = Object.freeze([
   "creator-merchant-member-purchase-terms",
   "free-membership-program-terms",
   "free-membership-join-terms",
+  TESTER_LICENSE_TERMS_KEY,
 ]);
 
 /**
@@ -57,16 +61,12 @@ export const TAPROOT_RESERVED_LEGAL_KEYS = Object.freeze([
  */
 export function legalRoleRefusal({ documentRole, documentKey }, pagePath, file, { platformLegalSite = false } = {}) {
   const role = (documentRole ?? "").trim().toLowerCase();
-  if (TAPROOT_OWNED_LEGAL_ROLES.includes(role)) {
-    if (platformLegalSite) return undefined;
-    return new SiteAuthoringError(
-      "pages.legal_role_taproot_owned",
-      `'${file}' uses the documentRole '${role}', which only Taproot's platform legal site may use. A site's own `
-        + `policy, its privacy policy included, uses '${LEGAL_ROLE_OTHER_NOTICE}' with the documentKey equal to the `
-        + "last segment of its path (documentKey 'privacy' at /privacy).",
-      { field: `${file}:data.documentRole` },
-    );
+  const key = (documentKey ?? "").trim().replace(/^\/+|\/+$/gu, "").toLowerCase();
+  const path = (pagePath ?? "").replace(/^\/+|\/+$/gu, "");
+  if (isTesterTermsIdentity(role, key, path)) {
+    return testerTermsRefusal({ role, key, path, file, platformLegalSite });
   }
+  if (TAPROOT_OWNED_LEGAL_ROLES.includes(role)) return ownedRoleRefusal(role, file, platformLegalSite);
   if (!CREATOR_LEGAL_ROLES.includes(role)) {
     return new SiteAuthoringError(
       "pages.legal_role_unknown",
@@ -75,9 +75,22 @@ export function legalRoleRefusal({ documentRole, documentKey }, pagePath, file, 
       { field: `${file}:data.documentRole` },
     );
   }
-  // As the site compares them: the key trimmed of spaces and slashes and lower-cased, the last path segment as written.
-  const lastSegment = (pagePath ?? "").split("/").filter(Boolean).at(-1) ?? "";
-  const key = (documentKey ?? "").trim().replace(/^\/+|\/+$/gu, "").toLowerCase();
+  return creatorLegalRoleRefusal({ role, documentKey, key, path, file, platformLegalSite });
+}
+
+function ownedRoleRefusal(role, file, platformLegalSite) {
+  if (platformLegalSite) return undefined;
+  return new SiteAuthoringError(
+    "pages.legal_role_taproot_owned",
+    `'${file}' uses the documentRole '${role}', which only Taproot's platform legal site may use. A site's own `
+      + `policy, its privacy policy included, uses '${LEGAL_ROLE_OTHER_NOTICE}' with the documentKey equal to the `
+      + "last segment of its path (documentKey 'privacy' at /privacy).",
+    { field: `${file}:data.documentRole` },
+  );
+}
+
+function creatorLegalRoleRefusal({ role, documentKey, key, path, file, platformLegalSite }) {
+  const lastSegment = path.split("/").at(-1) ?? "";
   if (role === LEGAL_ROLE_OTHER_NOTICE && !platformLegalSite
     && TAPROOT_RESERVED_LEGAL_KEYS.includes(key)) {
     return new SiteAuthoringError(
@@ -102,20 +115,52 @@ export function legalRoleRefusal({ documentRole, documentKey }, pagePath, file, 
       { field: `${file}:data.documentKey` },
     );
   }
-  if (role === LEGAL_ROLE_MEMBERSHIP_TERMS) {
-    const productSlug = key.endsWith(MEMBERSHIP_TERMS_KEY_SUFFIX) ? key.slice(0, -MEMBERSHIP_TERMS_KEY_SUFFIX.length) : "";
-    // The site trims the path of slashes and compares it as written.
-    const path = (pagePath ?? "").replace(/^\/+|\/+$/gu, "");
-    if (productSlug === "" || path !== `${productSlug}/${MEMBERSHIP_TERMS_PATH_SEGMENT}`) {
-      return new SiteAuthoringError(
-        "pages.legal_membership_terms_mismatch",
-        `'${file}' is ${LEGAL_ROLE_MEMBERSHIP_TERMS} with the documentKey '${documentKey ?? ""}' at /${path}. Membership `
-          + `terms use the documentKey '<product-slug>${MEMBERSHIP_TERMS_KEY_SUFFIX}' at `
-          + `/<product-slug>/${MEMBERSHIP_TERMS_PATH_SEGMENT}, where <product-slug> is one of the site's membership `
-          + "products; the site checks that the product exists.",
-        { field: `${file}:data.documentKey` },
-      );
-    }
+  return role === LEGAL_ROLE_MEMBERSHIP_TERMS ? membershipTermsRefusal(key, path, file, documentKey) : undefined;
+}
+
+function membershipTermsRefusal(key, path, file, documentKey) {
+  const productSlug = key.endsWith(MEMBERSHIP_TERMS_KEY_SUFFIX) ? key.slice(0, -MEMBERSHIP_TERMS_KEY_SUFFIX.length) : "";
+  if (productSlug === "" || path !== `${productSlug}/${MEMBERSHIP_TERMS_PATH_SEGMENT}`) {
+    return new SiteAuthoringError(
+      "pages.legal_membership_terms_mismatch",
+      `'${file}' is ${LEGAL_ROLE_MEMBERSHIP_TERMS} with the documentKey '${documentKey ?? ""}' at /${path}. Membership `
+        + `terms use the documentKey '<product-slug>${MEMBERSHIP_TERMS_KEY_SUFFIX}' at `
+        + `/<product-slug>/${MEMBERSHIP_TERMS_PATH_SEGMENT}, where <product-slug> is one of the site's membership `
+        + "products; the site checks that the product exists.",
+      { field: `${file}:data.documentKey` },
+    );
   }
   return undefined;
+}
+
+function isTesterTermsIdentity(role, key, path) {
+  return role === TESTER_LICENSE_TERMS_ROLE || key === TESTER_LICENSE_TERMS_KEY || path === TESTER_LICENSE_TERMS_KEY;
+}
+
+function testerTermsRefusal({ role, key, path, file, platformLegalSite }) {
+  if (!platformLegalSite) {
+    return new SiteAuthoringError(
+      "pages.legal_role_taproot_owned",
+      `'${file}' uses the Tester License Terms identity, which is reserved for Taproot's platform legal site.`,
+      { field: `${file}:data.documentRole` },
+    );
+  }
+  if (role !== TESTER_LICENSE_TERMS_ROLE || key !== TESTER_LICENSE_TERMS_KEY || path !== TESTER_LICENSE_TERMS_KEY) {
+    return new SiteAuthoringError(
+      "pages.legal_tester_terms_identity",
+      `'${file}' must use documentRole '${TESTER_LICENSE_TERMS_ROLE}' and documentKey '${TESTER_LICENSE_TERMS_KEY}' at /${TESTER_LICENSE_TERMS_KEY}.`,
+      { field: `${file}:data.documentKey` },
+    );
+  }
+  return undefined;
+}
+
+export function testerTermsNonLegalPathRefusal(pagePath, file) {
+  const path = (pagePath ?? "").replace(/^\/+|\/+$/gu, "").toLowerCase();
+  if (path !== TESTER_LICENSE_TERMS_KEY) return undefined;
+  return new SiteAuthoringError(
+    "pages.legal_tester_terms_identity",
+    `'${file}' uses /${TESTER_LICENSE_TERMS_KEY}, which is reserved for the platform Tester License Terms page.`,
+    { field: `${file}:path` },
+  );
 }

@@ -114,7 +114,7 @@ import {
   wirePageFields,
   wireTemplate,
 } from "../typed-pages.js";
-import { legalRoleRefusal } from "../legal-roles.js";
+import { legalRoleRefusal, testerTermsNonLegalPathRefusal } from "../legal-roles.js";
 import { requireDeclaredCardContext } from "../theme-validation.js";
 import {
   hasNamedFreeFormSectionContext,
@@ -1944,10 +1944,11 @@ export async function planPages({
           }
         }
       }
-      // Only a changed legal source is checked, as the site checks only what it saves, and after
-      // the identity fence so an edited identity is named as that (TR01433).
-      if (documentTemplate(document_) === TEMPLATE_LEGAL && !unchanged) {
-        const refusal = legalRoleRefusal(legalIdentity(document_.data), pagePath, file, { platformLegalSite });
+      // Check changed sources after the identity fence so a changed legal identity is named first (TR01433).
+      if (!unchanged) {
+        const refusal = documentTemplate(document_) === TEMPLATE_LEGAL
+          ? legalRoleRefusal(legalIdentity(document_.data), pagePath, file, { platformLegalSite })
+          : testerTermsNonLegalPathRefusal(pagePath, file);
         if (refusal !== undefined) throw refusal;
       }
       // Only for a page this push sends: a description stored before the limit

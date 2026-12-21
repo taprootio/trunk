@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "0.87.0",
+      "note": "Reserve Tester License Terms for Taproot's platform legal site.",
+      "behavior": [
+        "Only the platform legal site can use the tester_license_terms role, tester-license-terms key and /tester-license-terms path. The three must match.",
+        "The help reference version is 112."
+      ],
+      "help": ["page legal"]
+    },
+    {
       "version": "0.86.0",
       "note": "Explore the bundled Field Guide editions and validate proposed design changes offline.",
       "behavior": [
