@@ -1109,6 +1109,7 @@ test("a theme at the context limit with long names and many flags still fits the
       }
     }
   });
+  let json;
   for (const extra of [["--json"], []]) {
     const { exitCode, stdout } = await run(site, ["theme", "resolve", ...extra]);
     assert.equal(exitCode, 0, stdout.slice(0, 300));
@@ -1116,9 +1117,10 @@ test("a theme at the context limit with long names and many flags still fits the
     if (extra.length === 0) {
       assert.match(stdout, /Use --scheme dark to view the omitted dark root page\./u);
       assert.match(stdout, /A root retry keeps its scheme's named contexts and chrome\./u);
+    } else {
+      json = JSON.parse(stdout);
     }
   }
-  const { json } = await resolveJson(site);
   assert.equal(json.omittedSurfaces.truncated, true);
   assert.ok(json.omittedSurfaces.items.every(({ scheme, context }) => scheme !== "dark" || context !== null));
   assert.deepEqual(json.omittedSurfaces.retryRootSchemes, ["dark"]);

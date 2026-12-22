@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "0.87.1",
+      "note": "Internal test changes only. Nothing you run changes.",
+      "behavior": [
+        "No command, option, file or result changes.",
+        "The help reference version is 112."
+      ],
+      "help": []
+    },
+    {
       "version": "0.87.0",
       "note": "Reserve Tester License Terms for Taproot's platform legal site.",
       "behavior": [

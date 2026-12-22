@@ -259,7 +259,9 @@ test("login stores an approved credential and never emits the secret or the devi
   const site = await fixture(testContext);
   const outputPath = path.join(site.root, "github-output");
   await writeFile(outputPath, "");
-  const wire = api([startRoute(), claimRoute(PENDING, PENDING, ISSUED)]);
+  // runCli has no injectable clock, so a pending answer here would wait out the real poll interval.
+  // The silent polling has its own test below on the injected clock.
+  const wire = api([startRoute(), claimRoute(ISSUED)]);
 
   let stdout = "";
   let stderr = "";
@@ -321,10 +323,6 @@ test("login stores an approved credential and never emits the secret or the devi
   assert.doesNotMatch(stderr, /Press Enter/u);
   assert.match(stderr, /'Laptop CLI'/u);
 
-  // The poll ran twice before ISSUED and said nothing either time: a line per
-  // tick would scroll the code out of view over fifteen minutes.
-  assert.doesNotMatch(stderr, /Still waiting/u);
-
   // Unauthenticated on the wire, and asking for exactly what the contract says.
   const start = wire.calls.find((call) => call.pathname === START_PATH);
   assert.equal(Object.hasOwn(start.headers, "authorization"), false);
@@ -336,6 +334,16 @@ test("login stores an approved credential and never emits the secret or the devi
     assert.equal(Object.hasOwn(claim.headers, "authorization"), false);
     assert.deepEqual(claim.body, { deviceCode: DEVICE_CODE });
   }
+});
+
+test("login polls twice before ISSUED and says nothing either time", async (testContext) => {
+  // A line per tick would scroll the code out of view over fifteen minutes.
+  const site = await fixture(testContext);
+  const wire = api([startRoute(), claimRoute(PENDING, PENDING, ISSUED)]);
+  const { invocation, progress } = invoke(site, wire, { verb: "login" });
+  await login(invocation);
+  assert.equal(wire.calls.filter((call) => call.pathname === CLAIM_PATH).length, 3);
+  assert.doesNotMatch(progress.join("\n"), /Still waiting/u);
 });
 
 test("login writes the store with a 0700 directory and a 0600 file", async (testContext) => {
