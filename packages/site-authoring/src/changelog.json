@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "version": "0.88.0",
+      "note": "The affiliate agreement is no longer a legal document role.",
+      "behavior": [
+        "The affiliate_agreement role is refused, and the affiliate-agreement key is no longer reserved.",
+        "The help reference version is 113."
+      ],
+      "help": ["page legal"]
+    },
+    {
       "version": "0.87.1",
       "note": "Internal test changes only. Nothing you run changes.",
       "behavior": [
