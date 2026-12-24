@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.89.0",
+      "note": "Schedule pages to publish at a set time on the site's clock.",
+      "behavior": [
+        "New: schedule list, set, cancel and defaults; approve --publish-at; preview page --approved.",
+        "publishAt is read from front matter, typed .pm.json and pages meta set; push saves it and never schedules.",
+        "approve skips scheduled pages, and approve, deploy --staging and status name saved times that are not scheduled.",
+        "The help reference version is 114."
+      ],
+      "help": ["schedule"]
+    },
+    {
       "version": "0.88.0",
       "note": "The affiliate agreement is no longer a legal document role.",
       "behavior": [

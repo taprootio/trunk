@@ -136,7 +136,7 @@ test("the bounded findings keep the link warnings when a frequent rule fires on 
   assert.equal(findings.total, 801);
   assert.equal(findings.truncated, true);
   assert.equal(findings.items[0].rule, "link.page_missing");
-  assert.match(lines[0], /pages\/p399\.md links to \/gone/u);
+  assert.match(lines[0], /pages\/p399\.md links to \/gone.*publishes as plain text/u);
 });
 
 test("validate prints missing reviewer advisories before title advice fills the progress limit", () => {

@@ -1,3 +1,4 @@
+import { statusSchedules } from "./schedule.js";
 import { describeNavigationReadiness, reportNavigationReadiness } from "../navigation-readiness.js";
 import {
   getDeploySelection,
@@ -33,6 +34,11 @@ import {
 import { boundedByBytes, boundedList, openSession, successResult } from "../session.js";
 import { readFailureCode } from "./health.js";
 import { describeSiteAuthoringLicense } from "../legal-privacy-facts.js";
+
+// `deployments show` names the pages. Naming them for every release here could pass the result bound.
+function withoutScheduledPages({ scheduledPages, ...deployment }) {
+  return scheduledPages === undefined ? deployment : { ...deployment, scheduledPageCount: scheduledPages.length };
+}
 
 /**
  * `status` — the platform authoring switch, CLI release, deployments,
@@ -234,7 +240,7 @@ function publicReadiness(readiness, blockers) {
 }
 
 export async function status(invocation) {
-  const { client, siteId, surface, platform, release, apiBaseUrl, onProgress } = await openSession(invocation);
+  const { client, siteId, surface, platform, release, apiBaseUrl, now, onProgress } = await openSession(invocation);
   const presentationOnly = surface === SURFACE_DOCS_PRESENTATION;
   // Said first, and before any wire read: an operator running `status` because
   // writes are being refused should not have to wait on network calls to
@@ -297,6 +303,7 @@ export async function status(invocation) {
         return undefined;
       });
     const authoringCapabilities = reportAuthoringCapabilities(tagCapabilities, onProgress);
+    const schedules = await statusSchedules(client, siteId, { presentationOnly, now, onProgress });
     const reportedFindings = boundedList(health.findings, MAXIMUM_HEALTH_FINDINGS);
     const reportedImageFindings = boundedByBytes(health.images ?? [], MAXIMUM_HEALTH_IMAGE_BYTES);
     const stagedSiteHealth = presentationOnly
@@ -317,7 +324,7 @@ export async function status(invocation) {
         })),
       MAXIMUM_FAILED_IMAGES,
     );
-    const reportedDeployments = boundedList(deployments, MAXIMUM_DEPLOYMENTS);
+    const reportedDeployments = boundedList(deployments.map(withoutScheduledPages), MAXIMUM_DEPLOYMENTS);
     const blockers = boundedList(readiness.blockers, MAXIMUM_BLOCKERS);
 
     onProgress(describeNavigationReadiness(readiness.navigationReadiness));
@@ -335,6 +342,7 @@ export async function status(invocation) {
       cliRelease: cliReleaseReport,
       ...(presentationOnly ? { authoringSurface: SURFACE_DOCS_PRESENTATION } : {}),
       ...authoringCapabilities,
+      ...schedules,
       readiness: publicReadiness(readiness, blockers),
       stagingHosting,
       ...(warnings.length === 0 ? {} : { warnings }),

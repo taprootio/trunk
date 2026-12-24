@@ -1,3 +1,4 @@
+import { scheduleNextStep } from "./page-schedules.js";
 import {
   BANDWIDTH_ALLOWANCE_REFUSAL_REASON,
   CAPABILITY_REFUSAL_FIELD,
@@ -588,6 +589,7 @@ export class ApiError extends SiteAuthoringError {
         // that `hasField()` classifies on.
         field: fields[0] ?? (capability === undefined ? undefined : CAPABILITY_REFUSAL_FIELD),
         status: grpcCode === undefined ? `http:${httpStatus}` : `grpc:${grpcCode}`,
+        nextStep: scheduleNextStep(fields[0]),
       },
     );
     this.httpStatus = httpStatus;

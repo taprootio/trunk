@@ -43,6 +43,7 @@ import { navigationManifestEntry } from "../navigation-workspace.js";
 import { redirectsManifestEntry } from "../redirects-workspace.js";
 import { projectNavigationForWorkspace } from "./nav-push.js";
 import { parseFrontMatter, readWorkspacePageSource } from "./pages-push.js";
+import { pulledPublishAt, sitePublishAt } from "../publish-at.js";
 import { boundedByBytes, boundedList, openSession, successResult } from "../session.js";
 import {
   projectSettingsGroup,
@@ -883,13 +884,17 @@ function trackedStructuredDataPerson(page, templateType) {
     : undefined;
 }
 
+/** Whether the page's publish time and person values are in its manifest entry, not in its source file. */
+const personValuesInManifest = (templateType, source) =>
+  isFreeFormTemplateType(templateType) && source?.sourceFormat !== PAGE_SOURCE_FORMAT_MARKDOWN;
+
 /**
  * What a free-form .pm.json manifest entry holds for the site's display author and Person setting (TR01465): the
  * handle, and the setting only for a page that leaves its Person out. A site that does not report the setting
  * leaves the entry's own value alone. Typed pages and Markdown sources keep these in their source and baseline only.
  */
 function entryPersonFromSite(page, templateType, source) {
-  if (!isFreeFormTemplateType(templateType) || source?.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) return {};
+  if (!personValuesInManifest(templateType, source)) return {};
   const displayAuthor = trackedDisplayAuthor(page, templateType);
   // An older API reports no value. Fall back to the last value seen on the site, never to a pending
   // `pages meta set` value: recording that as the site's would make the next push skip the page.
@@ -897,6 +902,7 @@ function entryPersonFromSite(page, templateType, source) {
     ?? source?.baseline?.structuredDataPerson
     ?? (source === undefined || metadataEditedLocally(source, templateType) ? undefined : source.metadata?.structuredDataPerson);
   return {
+    ...sitePublishAt(page),
     ...(displayAuthor === "" ? {} : { displayAuthor }),
     ...(structuredDataPerson === false ? { structuredDataPerson: false } : {}),
   };
@@ -905,7 +911,7 @@ function entryPersonFromSite(page, templateType, source) {
 /** The person values a `pages meta set` edit left in the manifest entry, which a pull keeps like the rest of the edit. */
 function pendingEntryPerson(metadata) {
   return Object.fromEntries(
-    ["displayAuthor", "structuredDataPerson"].filter((key) => metadata?.[key] !== undefined).map((key) => [key, metadata[key]]),
+    ["publishAt", "displayAuthor", "structuredDataPerson"].filter((key) => metadata?.[key] !== undefined).map((key) => [key, metadata[key]]),
   );
 }
 
@@ -1277,6 +1283,7 @@ export async function pull(invocation) {
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...authoringV3PageBaseline(body),
             ...(displayDate === undefined ? {} : { displayDate }),
+            ...sitePublishAt(page),
             ...(displayAuthor === undefined ? {} : { displayAuthor }),
             ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
             ...(page.articleEnd === undefined ? {} : { articleEnd: page.articleEnd }),
@@ -1638,6 +1645,9 @@ export async function pull(invocation) {
         ...siteEntryPerson,
       });
       const keepLocal = markdown || localChanged;
+      const agreedPublishAt = pulledPublishAt(page, source.baseline, {
+        inManifest: personValuesInManifest(summary.templateType, source), metadataEdited, sourceKept: keepLocal,
+      });
       const localArticleEnd = () => markdown
         ? markdownSourceArticleEnd(sourceBytes, source.file)
         : localDocument !== undefined && (localDocument.articleEnd === undefined || typeof localDocument.articleEnd === "boolean")
@@ -1727,6 +1737,7 @@ export async function pull(invocation) {
             ...(formHash === undefined || formHash !== source.baseline?.formPresentationHash ? {} : { formPresentationHash: formHash }),
             ...authoringV3PageBaseline(body),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
+            ...agreedPublishAt,
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
             ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),
@@ -1742,6 +1753,7 @@ export async function pull(invocation) {
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
             ...authoringV3PageBaseline(body),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
+            ...agreedPublishAt,
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
             ...(baselineStructuredDataPerson === undefined ? {} : { structuredDataPerson: baselineStructuredDataPerson }),
             ...(remoteArticleEnd === undefined ? {} : { articleEnd: remoteArticleEnd }),

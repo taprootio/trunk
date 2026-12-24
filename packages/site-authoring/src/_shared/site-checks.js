@@ -84,7 +84,7 @@ function htmlDecodeRepeatedly(value) {
     return decoded;
 }
 /** Percent-decoding that leaves a malformed run as written, the way .NET's does. */
-function unescapeData(value) {
+export function unescapeData(value) {
     return value.replace(/(?:%[0-9a-fA-F]{2})+/gu, (run) => {
         try {
             return decodeURIComponent(run);
@@ -161,8 +161,8 @@ function addHtmlLinks(links, html, currentPagePath, canonicalHost) {
 }
 function isUrlProperty(name) {
     const lower = name.toLowerCase();
-    // Component buttons and cards (cta, card-grid, product-grid; TR01323).
-    return lower === "href" || lower === "url" || lower === "link" || lower === "pagepath"
+    // Component buttons and cards (cta, card-grid, product-grid; TR01323), and a quote's source (TR01623).
+    return lower === "href" || lower === "cite" || lower === "url" || lower === "link" || lower === "pagepath"
         || lower === "buttonurl" || lower === "linkurl";
 }
 function addEncodedComponentLinks(links, value, currentPagePath, canonicalHost) {
@@ -215,6 +215,8 @@ function addFormLink(links, value, currentPagePath, canonicalHost) {
     else
         addCandidate(links, link, currentPagePath, canonicalHost);
 }
+// JSON kept as text inside the body: a component's data, and an integration page's introduction (TR01623).
+const ENCODED_JSON = new Set(["componentdata", "ownerintroductionjson"]);
 function addLinks(links, element, currentPagePath, canonicalHost) {
     if (Array.isArray(element)) {
         for (const item of element)
@@ -233,7 +235,7 @@ function addLinks(links, element, currentPagePath, canonicalHost) {
                 addCandidate(links, value, currentPagePath, canonicalHost);
             if (/<a/iu.test(value))
                 addHtmlLinks(links, value, currentPagePath, canonicalHost);
-            if (name.toLowerCase() === "componentdata")
+            if (ENCODED_JSON.has(name.toLowerCase()))
                 addEncodedComponentLinks(links, value, currentPagePath, canonicalHost);
         }
         else {
@@ -284,8 +286,9 @@ export function classifyFrozenLegalLink(target, knownPaths, unpublishedPaths, pu
         return { ruleId: RULE_LEGAL_LINK_UNPUBLISHED, severity: "warning", subject: link, detail: "" };
     return { ruleId: RULE_LINK_PAGE_MISSING, severity: "warning", subject: link, detail: "" };
 }
-export function missingPageLinkFindings(templateData, currentPagePath, knownPaths) {
-    return extractPageLinks(templateData, currentPagePath)
+export function missingPageLinkFindings(templateData, currentPagePath, knownPaths, canonicalHost) {
+    return extractPageDestinations(templateData, currentPagePath, canonicalHost)
+        .flatMap(target => target.kind === "literal" ? [target.href] : [])
         .filter((link) => !knownPaths.has(normalizeStoredPath(link).toLowerCase()))
         .map((link) => ({ ruleId: RULE_LINK_PAGE_MISSING, severity: "warning", subject: link, detail: "" }));
 }

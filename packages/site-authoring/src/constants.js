@@ -231,6 +231,10 @@ export const HEX_DIGEST = /^[0-9a-f]{64}$/u;
 /** The identity `plan` reports and `apply --plan` requires. */
 export const PLAN_HASH = /^sha256:[0-9a-f]{64}$/u;
 export const VERB_ENV = "env";
+export const VERB_SCHEDULE_LIST = "schedule list";
+export const VERB_SCHEDULE_SET = "schedule set";
+export const VERB_SCHEDULE_CANCEL = "schedule cancel";
+export const VERB_SCHEDULE_DEFAULTS = "schedule defaults";
 
 // Which authoring verbs a site accepts (TR00790), as `use` records it in the
 // configuration and as the exchange reports it. Spelled for humans rather

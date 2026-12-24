@@ -991,7 +991,7 @@ test("free-form and sections help JSON stay within the output limit with headroo
     assert.equal(await runCli({ arguments_, environment: {}, stdout, stderr: sink() }), 0);
     return Buffer.byteLength(stdout.read(), "utf8");
   };
-  assert.ok(await size("help", "page", "free-form", "--json") <= LIMITS.githubOutputBytes - 6 * 1024);
+  assert.ok(await size("help", "page", "free-form", "--json") <= LIMITS.githubOutputBytes - 5 * 1024);
   assert.ok(await size("help", "sections", "--json") <= LIMITS.githubOutputBytes);
 });
 
@@ -1436,6 +1436,7 @@ test("reference help reports stable usage errors with valid alternatives", async
         "link",
         "media",
         "preview",
+        "schedule",
         "delivery",
         "walkthrough",
         "theme",

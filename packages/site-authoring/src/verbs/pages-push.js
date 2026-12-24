@@ -88,6 +88,7 @@ import {
   generatedPageTitle,
   placedVideoIds,
   posterlessVideoEmbeds,
+  declaredPublishAt,
   freeFormPersonFromFields,
   requireDisplayAuthor,
   requireKeys,
@@ -114,6 +115,7 @@ import {
   wirePageFields,
   wireTemplate,
 } from "../typed-pages.js";
+import { planPublishAt, publishAtBaseline, publishAtWarnings } from "../publish-at.js";
 import { legalRoleRefusal, testerTermsNonLegalPathRefusal } from "../legal-roles.js";
 import { requireDeclaredCardContext } from "../theme-validation.js";
 import {
@@ -713,11 +715,8 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
         if (manifestEntry.structuredDataPerson !== undefined) {
           requireStructuredDataPerson(manifestEntry.structuredDataPerson, file);
         }
-        const { displayAuthor, structuredDataPerson } = pageEntryMetadata(manifestEntry);
-        declaredPerson = {
-          ...(displayAuthor === undefined ? {} : { displayAuthor }),
-          ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
-        };
+        declaredPublishAt(manifestEntry.publishAt, file);
+        declaredPerson = entryHeldValues(pageEntryMetadata(manifestEntry));
       } catch (error) {
         fault = error;
       }
@@ -1013,9 +1012,8 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
   }
   // Dropping one of these silently would publish the page under the member's own byline, or still publish its
   // Person (TR01402, TR01465). The two person keys belong in the manifest entry.
-  for (const key of ["displayAuthor", "structuredDataPerson"]) {
+  for (const [key, flag] of [["publishAt", "--publish-at"], ["displayAuthor", "--display-author"], ["structuredDataPerson", "--structured-data-person"]]) {
     if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, key)) {
-      const flag = key === "displayAuthor" ? "--display-author" : "--structured-data-person";
       throw documentError(
         "pages.document_shape",
         `'${file}' declares ${key}, which the free-form template does not accept in its document.`
@@ -1303,6 +1301,13 @@ export function liveAuthorsRefresher({ client, workspaceDir, siteId, write, onPr
   };
 }
 
+/** The values a free-form .pm.json page keeps in its manifest entry, each only when the entry declares it. */
+function entryHeldValues(metadata) {
+  return Object.fromEntries(["publishAt", "displayAuthor", "structuredDataPerson"]
+    .filter((key) => metadata[key] !== undefined)
+    .map((key) => [key, metadata[key]]));
+}
+
 /**
  * What a free-form .pm.json manifest entry holds once a write is answered: the site's display author handle, and
  * the Person setting only when it is left out. That is the form a pull writes, so the entry, the key and the next
@@ -1311,6 +1316,7 @@ export function liveAuthorsRefresher({ client, workspaceDir, siteId, write, onPr
 function entryPersonAfterWrite(page, summary) {
   const structuredDataPerson = summary.structuredDataPerson ?? page.declaredPerson.structuredDataPerson;
   return {
+    ...publishAtBaseline(page.publishAt, summary),
     ...(summary.displayAuthor === "" ? {} : { displayAuthor: summary.displayAuthor }),
     ...(structuredDataPerson === false ? { structuredDataPerson: false } : {}),
   };
@@ -1858,6 +1864,8 @@ export async function planPages({
         file, document: document_, target, baseline, observed: observedRecord,
       }) : undefined;
 
+      const schedulePlan = planPublishAt({ freeFormPage, declaredPerson, document_, baseline, target });
+
       // The duplicate-source check above only catches two workspace files
       // fighting over one path. This catches the other half: a path some *live*
       // page already holds. Renaming onto it, or creating at it, is a duplicate
@@ -1924,7 +1932,7 @@ export async function planPages({
       // An author the site no longer holds is a change to send, however the
       // source compares with the record.
       const unchanged = isUnchanged(observedRecord, authorship.author)
-        && articleEndWrite === undefined && formPresentationWrite === undefined
+        && [articleEndWrite, formPresentationWrite, schedulePlan.publishAtWrite].every((write) => write === undefined)
         && !(online && target !== undefined && authorship.sendAuthor);
       if (documentTemplate(document_) === TEMPLATE_LEGAL && !unchanged && online) {
         if (legalRevisionGuard !== undefined) requireReconciledRevision(legalRevisionGuard);
@@ -2020,6 +2028,7 @@ export async function planPages({
         requiresStructuredDataValidation: structuredData !== undefined || target?.hasBoundPlaceStructuredData === true,
         tagIntent,
         ...(articleEndWrite === undefined ? {} : { articleEndWrite }),
+        ...schedulePlan,
         ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
         ...(formPresentationWrite === undefined ? {} : { formPresentationWrite }),
         observedAuthoringV3Values: hasRecordedAuthoringV3Values(observedRecord),
@@ -2411,6 +2420,7 @@ export async function pagesPush(invocation) {
       ...descriptionWarnings(sending, onProgress),
       // The shared structure rule, so a push says what validate would about the pages it sends (TR01465).
       ...pushSiteFindings(sending, onProgress),
+      ...publishAtWarnings(planned, onProgress),
     };
     const refusalSummary = dryRun ? "pages push --dry-run found problems and sent nothing" : "pages push sent nothing";
     refuseProblems(plan.problems, refusalSummary);
@@ -2478,6 +2488,7 @@ export async function pagesPush(invocation) {
           ...wirePageFields(page.document, page.declaredPerson),
           ...page.tagFields,
           ...page.articleEndWrite,
+          ...page.publishAtWrite,
           ...page.formPresentationWrite,
           ...(page.structuredData === undefined ? {} : { structuredDataPatchJson: JSON.stringify(page.structuredData) }),
           ...(page.requiresStructuredDataValidation && page.revision !== undefined
@@ -2581,6 +2592,7 @@ export async function pagesPush(invocation) {
             // Recorded for the pages whose push sends a date, so the next push
             // can tell a date the site changed from one it already holds.
             ...(sentDisplayDate(page.templateType) ? { displayDate: summary.displayDate } : {}),
+            ...publishAtBaseline(page.publishAt, summary),
             // Recorded from the handle the write's answer returns, so a second
             // push with no pull between compares with what the site holds now.
             ...(sentDisplayAuthor(page.templateType) ? { displayAuthor: summary.displayAuthor } : {}),
@@ -2602,6 +2614,7 @@ export async function pagesPush(invocation) {
         // A page now authored as Markdown, or typed, keeps these in its source and baseline only.
         delete record.displayAuthor;
         delete record.structuredDataPerson;
+        delete record.publishAt;
         if (entryPerson !== undefined) Object.assign(record, entryPerson);
         if (existing === undefined) manifest.pages.push(record);
         // The override this page's record permitted has now been taken, and

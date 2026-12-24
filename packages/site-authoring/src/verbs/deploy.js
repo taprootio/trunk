@@ -31,6 +31,7 @@ import {
   VERB_DEPLOY,
 } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
+import { reportLeftForSchedules } from "../page-schedules-api.js";
 import { boundedByBytes, boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { stagingCertificateWarnings } from "../local-certificate.js";
 import { HANDOFF_NOT_REQUESTED_PROGRESS, handoffNotRequested, inspectStagingPreview } from "../staging-check.js";
@@ -428,6 +429,9 @@ export async function deploy(invocation) {
     }
     onProgress("Reading the changed release set shown on the Deployments page.");
     const defaults = await getDeploySelection(client, siteId);
+    const leftForSchedules = await reportLeftForSchedules(client, siteId, defaults.scheduledPages, {
+      presentationOnly, now, onProgress,
+    });
     // The review is site-type-blind, and a Docs site's settings-only
     // production manifest makes any draft navigation row read as a change
     // forever. The Deployments page zeroes pages and navigation for a Docs
@@ -594,6 +598,7 @@ export async function deploy(invocation) {
     return fitStagingReport(successResult(VERB_DEPLOY, siteId, {
       target,
       environment: DEPLOYMENT_ENVIRONMENT_STAGING,
+      ...leftForSchedules,
       selection: {
         stagedPageCount: stagedPageIds.length,
         selectedSettingsTypes,

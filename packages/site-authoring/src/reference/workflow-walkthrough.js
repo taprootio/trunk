@@ -19,8 +19,8 @@ export const WALKTHROUGH_REFERENCE = Object.freeze({
     + "a theme from memory or from an example. semanticMappings holds only authored pins, listed in explicitMappingTokens "
     + "at the root; a context's pins need no marker. "
     + "site-publishing-preferences.json also carries timeZone, the site's IANA zone (UTC until the owner sets it), "
-    + "which decides what \"today\" means for relative form date bounds; it is read-only here, so ask the owner to set "
-    + "it in the editor under Site settings.",
+    + "which decides what \"today\" means for relative form date bounds and the clock a schedule runs on; it is "
+    + `read-only in this file, so change it with ${CLI_BINARY_NAME} schedule defaults --time-zone <Zone> and pull again.`,
     "Decorating a site with tinted artwork: https://app.taproot.io/help/guides/decorating-a-site/ "
     + "(local: https://docs.taproot.test/help/guides/decorating-a-site/). After pull and the guide's edits, run "
     + "validate, theme push --dry-run, footer push, theme push, preview page, then deploy --staging and staging review. "

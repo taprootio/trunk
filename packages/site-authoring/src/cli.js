@@ -84,6 +84,10 @@ import {
   VERB_USE,
   VERB_VALIDATE,
   VERB_WHOAMI,
+  VERB_SCHEDULE_CANCEL,
+  VERB_SCHEDULE_DEFAULTS,
+  VERB_SCHEDULE_LIST,
+  VERB_SCHEDULE_SET,
 } from "./constants.js";
 import {
   asSiteAuthoringError,
@@ -131,6 +135,7 @@ import { imageDescriptionOptions, imageListOptions, requireImageId } from "./ima
 import { parseOutFileArgument } from "./out-file.js";
 import { formatThemeResolve } from "./theme-resolve.js";
 import { encodePageTokenReach } from "./token-reach.js";
+import { applyScheduleOptions, scheduleOptionHelp, takeScheduleOptions } from "./schedule-options.js";
 import { VERB_HANDLERS } from "./verbs/index.js";
 import { siteNeedsWorkspaceError } from "./verbs/validate.js";
 
@@ -1063,6 +1068,53 @@ const VERBS = Object.freeze([
       + " no page this workspace tracks refuses the whole call.",
   },
   {
+    name: VERB_SCHEDULE_LIST,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["schedule", "list"],
+    summary: "List scheduled pages with the site's time zone and default publish time.",
+    note: "Each schedule reports its state (scheduled, publishing or held), localTime and timeZone, publishAtUtc, "
+      + "who scheduled it, and for a held page holdReason, holdMessage and nextStep. 'taproot-site help schedule' "
+      + "lists every code.",
+  },
+  {
+    name: VERB_SCHEDULE_SET,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS],
+    tokens: ["schedule", "set"],
+    summary: "Schedule, or reschedule, the approved version of pages to publish at a time on the site's clock.",
+    positionals: "schedulePages",
+    dryRun: true,
+    note: "Name pages by path ('/' is home) or page id. This schedules the approved version; to schedule a draft, "
+      + "run 'taproot-site approve <page> --publish-at <date[Ttime]>'. A scheduled page is left out of every other "
+      + "release. Each page gets its own result in pages.items with its versionToken and warnings; a refused page "
+      + "does not stop the rest and the exit code is 1. Run it first with --dry-run, look at the page with 'preview "
+      + "page <page> --approved', then pass that versionToken as --expected-version. 'taproot-site help schedule' "
+      + "explains times, codes and next steps.",
+  },
+  {
+    name: VERB_SCHEDULE_CANCEL,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS],
+    tokens: ["schedule", "cancel"],
+    summary: "Cancel the schedule of pages.",
+    positionals: "schedulePages",
+    dryRun: true,
+    note: "A canceled page stays approved, so the next 'deploy --staging' offers it again. A page that is being "
+      + "published cannot be canceled. A refused page does not stop the rest and the exit code is 1.",
+  },
+  {
+    name: VERB_SCHEDULE_DEFAULTS,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_DESIGN],
+    tokens: ["schedule", "defaults"],
+    summary: "Read or set the site's time zone and default publish time.",
+    dryRun: true,
+    note: "With no options it reads them ('schedule list' reports them too). A new time zone moves every waiting "
+      + "schedule to the same local time in that zone and holds the ones whose time has then passed; published pages "
+      + "show the new zone after the next release. A --dry-run says only how many schedules are waiting.",
+  },
+  {
     name: VERB_DEPLOY,
     surface: SURFACE_DOCS_PRESENTATION,
     // Deployments is the only capability this verb *writes* with; the other two
@@ -1485,6 +1537,7 @@ function structuredDataHelp(verb) {
 const POSITIONAL_USAGE = Object.freeze({
   fixturePath: " [<directory>] | --structured-data <file> --target <site-place|page>",
   pageSelectors: " <page-path-or-id> [<page-path-or-id>...]",
+  schedulePages: " <page-path-or-id> [<page-path-or-id>...]",
   previewIds: " <page-id> <snapshot-id>",
   environmentSelector: " [production | local | <url>]",
   siteSelector: " <site-name-or-id>",
@@ -1717,7 +1770,7 @@ function verbHelp(verb) {
 ${verb.summary}
 ${boundary}
 
-${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}${patchReference}
+${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${scheduleOptionHelp(verb.name)}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}${patchReference}
 `;
 }
 
@@ -2305,6 +2358,8 @@ function parseArguments(arguments_) {
   if (rest.length === 1 && rest[0] === "--help") return { mode: "verb_help", verb };
   if (rest.length === 1 && rest[0] === "--version") return { mode: "version" };
 
+  const scheduled = takeScheduleOptions(verb.name, rest);
+  rest = scheduled.rest;
   let init = false;
   let quiet = false;
   let deployTarget;
@@ -2750,7 +2805,8 @@ function parseArguments(arguments_) {
   checkSinglePageArgument(verb, positionals);
   if (
     verb.metaOptions
-    && [metaTitle, metaDescription, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson, metaCardContext]
+    && [metaTitle, metaDescription, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson, metaCardContext,
+      scheduled.values.metaPublishAt]
       .every(value => value === undefined)
   ) {
     throw usageError(
@@ -2801,7 +2857,7 @@ function parseArguments(arguments_) {
       { field: "quiet" },
     );
   }
-  return {
+  return applyScheduleOptions(verb.name, scheduled.values, {
     mode: "run",
     verb: verb.name,
     // The smallest capability set this verb's requests need — every permission
@@ -2861,7 +2917,7 @@ function parseArguments(arguments_) {
           || ["deploymentId", "authorHandle", "imageId", "legalType"].includes(verb.positionals),
       }
       : undefined,
-  };
+  });
 }
 
 function presentOptions(options) {
@@ -2993,6 +3049,7 @@ export async function runCli({
         .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       ...(parsed.placeInteractive ? { promptOutput: stderr } : {}),
       deployTarget: parsed.deployTarget,
+      ...parsed.scheduleFields,
       ...(parsed.stagingDeploymentId === undefined ? {} : { stagingDeploymentId: parsed.stagingDeploymentId }),
       allowFailedPreview: parsed.allowFailedPreview,
       ...(parsed.handoff === undefined ? {} : { handoff: parsed.handoff }),
@@ -3060,7 +3117,8 @@ export async function runCli({
     const formatText = parsed.verb === VERB_THEME_RESOLVE ? formatThemeResolve
       : parsed.verb === VERB_LEGAL_FACTS ? formatLegalFacts : undefined;
     stdout.write(formatText !== undefined && !parsed.json ? formatText(result) : `${json}\n`);
-    return 0;
+    // A command over several pages reports each one and fails when any was refused (TR01623).
+    return Number(result.ok === false);
   } catch (unknownError) {
     progress?.stop();
     if (parsed?.managedStructuredData && unknownError instanceof ApiError

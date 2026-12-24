@@ -23,6 +23,7 @@ import {
   isGeneratedTemplateType,
   isLegalTemplateType,
   PAGE_TEMPLATES,
+  declaredPublishAt,
   requireDisplayAuthor,
   sentDisplayAuthor,
   TEMPLATE_GENERATED,
@@ -74,12 +75,12 @@ export async function pagesMetaSet(invocation) {
   // "nothing changed" for a request that asked for nothing.
   if (
     [invocation.metaTitle, invocation.metaDescription, invocation.metaAuthor, invocation.metaDisplayAuthor,
-      invocation.metaStructuredDataPerson, invocation.metaCardContext].every(value => value === undefined)
+      invocation.metaStructuredDataPerson, invocation.metaCardContext, invocation.metaPublishAt].every(value => value === undefined)
   ) {
     throw new SiteAuthoringError(
       "pages.meta_nothing_to_set",
       "Name what to set: --title, --description, --author, --display-author, --structured-data-person, "
-        + "--card-context, or any of them.",
+        + "--card-context, --publish-at, or any of them.",
       { exitCode: 2 },
     );
   }
@@ -96,6 +97,7 @@ export async function pagesMetaSet(invocation) {
     ? undefined
     : requireDisplayAuthor(invocation.metaDisplayAuthor, "--display-author");
   const structuredDataPerson = invocation.metaStructuredDataPerson;
+  const publishAt = declaredPublishAt(invocation.metaPublishAt, "--publish-at");
   // An empty --card-context clears a folder's card colors so its pages inherit (TR01474).
   const cardContext = invocation.metaCardContext?.trim();
   const requested = normalizePagePath(invocation.metaPagePath);
@@ -123,7 +125,7 @@ export async function pagesMetaSet(invocation) {
   const freeForm = isFreeFormTemplateType(templateType);
   const typedDisplayAuthor = supportsPendingDisplayAuthor(pendingSource, templateType);
 
-  requireSupportedPersonSettings({ displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown });
+  requireSupportedPersonSettings({ publishAt, displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown });
   // Only a folder page carries card colors, and the folder check on its source is in setGeneratedMetadata.
   if (cardContext !== undefined && !isGeneratedTemplateType(templateType)) {
     throw new SiteAuthoringError(
@@ -136,8 +138,8 @@ export async function pagesMetaSet(invocation) {
   if (entry.sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN || sourceFormat === PAGE_SOURCE_FORMAT_MARKDOWN) {
     throw new SiteAuthoringError(
       "pages.meta_markdown",
-      `'${shown}' is authored in ${entry.file}, whose front matter holds its title, description, author, displayAuthor `
-        + "and structuredDataPerson; edit them there.",
+      `'${shown}' is authored in ${entry.file}, whose front matter holds its title, description, author, displayAuthor, `
+        + "publishAt and structuredDataPerson; edit them there.",
       { field: shown },
     );
   }
@@ -232,10 +234,10 @@ export async function pagesMetaSet(invocation) {
 
   // `approve` refuses a legal page, so its sequence ends in the app.
   const nextStep = isLegalTemplateType(templateType) ? legalPageChangeSequence(shown) : pageChangeSequence(shown);
-  const { next, priorDisplayAuthor, manifestChanged } = metadataChanges({
-    entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor, structuredDataPerson,
+  const { next, sourceChanged, manifestChanged } = metadataChanges({
+    entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor,
+    structuredDataPerson, publishAt,
   });
-  const sourceChanged = typedDisplayAuthor && next.displayAuthor !== priorDisplayAuthor;
   await writeMetadataChanges({
     config, entry, manifest, next, sourceChanged, manifestChanged, typedDisplayAuthor, pendingSource,
   });
@@ -254,6 +256,7 @@ export async function pagesMetaSet(invocation) {
       ...(next.author === "" ? {} : { author: next.author }),
       ...(next.displayAuthor === undefined ? {} : { displayAuthor: next.displayAuthor }),
       ...(next.structuredDataPerson === undefined ? {} : { structuredDataPerson: next.structuredDataPerson }),
+      ...(next.publishAt === undefined ? {} : { publishAt: next.publishAt }),
     },
     changed,
     ...descriptionWarnings([{ file: entry.file, pagePath: entry.path, description: next.description }], onProgress),
@@ -301,53 +304,69 @@ function supportsPendingDisplayAuthor(source, templateType) {
   return source !== undefined && !isFreeFormTemplateType(templateType) && sentDisplayAuthor(templateType);
 }
 
-function requireSupportedPersonSettings({ displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown }) {
+function requireSupportedPersonSettings({ publishAt, displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown }) {
   // Keep the source guidance for existing typed and Markdown pages.
-  if ((displayAuthor !== undefined && !typedDisplayAuthor || structuredDataPerson !== undefined) && !freeForm) {
-    const flags = [
-      displayAuthor !== undefined && "--display-author",
-      structuredDataPerson !== undefined && "--structured-data-person",
-    ].filter(Boolean).join(" and ");
+  const typedSourceValue = (displayAuthor !== undefined || publishAt !== undefined) && !typedDisplayAuthor;
+  if ((typedSourceValue || structuredDataPerson !== undefined) && !freeForm) {
+    const flags = givenFlags({
+      "--display-author": displayAuthor, "--structured-data-person": structuredDataPerson, "--publish-at": publishAt,
+    });
     const takesNone = isGeneratedTemplateType(templateType) || isLegalTemplateType(templateType);
     throw new SiteAuthoringError(
       "pages.meta_free_form_only",
       takesNone
         ? `'${shown}' is a ${isLegalTemplateType(templateType) ? "legal" : "generated"} page, which takes no `
-          + `display author or Person setting, so ${flags} does not apply.`
-        : `${flags} sets a free-form page's value in the manifest. '${shown}' keeps its display author and Person `
-          + `setting in its source, ${entry.file}; edit them there.`,
+          + `display author, publish time or Person setting, so ${flags} does not apply.`
+        : `${flags} sets a free-form page's value in the manifest. '${shown}' keeps its display author, publish time `
+          + `and Person setting in its source, ${entry.file}; edit them there.`,
       { field: shown },
     );
   }
 }
 
+function givenFlags(values) {
+  return Object.entries(values).filter(([, value]) => value !== undefined).map(([flag]) => flag).join(" and ");
+}
+
 function metadataChanges({
   entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor, structuredDataPerson,
+  publishAt,
 }) {
-  const priorDisplayAuthor = typedDisplayAuthor ? pendingSource.displayAuthor : entry.displayAuthor;
+  // A new typed draft keeps these two in its source; every other page keeps them in the manifest entry.
+  const prior = typedDisplayAuthor ? pendingSource : entry;
   const nextAuthor = clearAuthor ? "" : author;
   const next = {
     title: title ?? entry.title,
     description: description ?? entry.description ?? "",
     author: nextAuthor ?? entry.author ?? "",
-    displayAuthor: displayAuthor ?? priorDisplayAuthor,
+    ...sourceValues(prior, { displayAuthor, publishAt }),
     structuredDataPerson: structuredDataPerson ?? entry.structuredDataPerson,
   };
   const manifestChanged = manifestMetadataChanged(entry, next, typedDisplayAuthor);
-  return { next, priorDisplayAuthor, manifestChanged };
+  return { next, sourceChanged: typedSourceChanged(prior, next, typedDisplayAuthor), manifestChanged };
+}
+
+function sourceValues(prior, { displayAuthor, publishAt }) {
+  return { displayAuthor: displayAuthor ?? prior.displayAuthor, publishAt: publishAt ?? prior.publishAt };
+}
+
+function typedSourceChanged(prior, next, typedDisplayAuthor) {
+  return typedDisplayAuthor && (next.displayAuthor !== prior.displayAuthor || next.publishAt !== prior.publishAt);
 }
 
 function manifestMetadataChanged(entry, next, typedDisplayAuthor) {
   return next.title !== entry.title
     || next.description !== (entry.description ?? "")
     || next.author !== (entry.author ?? "")
-    || (!typedDisplayAuthor && next.displayAuthor !== entry.displayAuthor)
+    || (!typedDisplayAuthor && (next.displayAuthor !== entry.displayAuthor || next.publishAt !== entry.publishAt))
     || next.structuredDataPerson !== entry.structuredDataPerson;
 }
 
 async function writeMetadataChanges({ config, entry, manifest, next, sourceChanged, manifestChanged, typedDisplayAuthor, pendingSource }) {
   if (sourceChanged) {
-    const nextSource = typedDocumentFromJson({ ...pendingSource, displayAuthor: next.displayAuthor }, entry.file);
+    const nextSource = typedDocumentFromJson(
+      { ...pendingSource, displayAuthor: next.displayAuthor, publishAt: next.publishAt }, entry.file,
+    );
     await writeWorkspaceJson(config.workspaceDir, entry.file, nextSource);
   }
   if (!manifestChanged) return;
@@ -366,6 +385,7 @@ function applyManifestMetadata(entry, next, typedDisplayAuthor) {
   if (next.author === "") delete entry.author;
   else entry.author = next.author;
   if (!typedDisplayAuthor && next.displayAuthor !== undefined) entry.displayAuthor = next.displayAuthor;
+  if (!typedDisplayAuthor && next.publishAt !== undefined) entry.publishAt = next.publishAt;
   if (next.structuredDataPerson !== undefined) entry.structuredDataPerson = next.structuredDataPerson;
 }
 
@@ -390,6 +410,7 @@ function describeFields(invocation) {
     invocation.metaDisplayAuthor !== undefined && "display author",
     invocation.metaStructuredDataPerson !== undefined && "Person setting",
     invocation.metaCardContext !== undefined && "card colors",
+    invocation.metaPublishAt !== undefined && "publish time",
   ]
     .filter(Boolean)
     .join(" and ");

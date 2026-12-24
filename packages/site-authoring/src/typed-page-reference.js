@@ -22,6 +22,15 @@ import { MANIFEST_FILE_NAME, PAGE_SOURCE_FORMAT_PROSEMIRROR, PAGE_WORKSPACE_MODE
  * worked examples are checked against that same parser by the test suite.
  */
 
+export const PUBLISH_AT_FIELD_HELP = Object.freeze({
+  type: "YYYY-MM-DD or YYYY-MM-DDTHH:MM",
+  required: false,
+  description:
+    "When the page should publish, on the site's clock; a date alone uses the site's default publish time. A push saves "
+    + "it but schedules nothing: run approve <page> --publish-at, or schedule set. An empty value clears it, and omitting "
+    + `it keeps the saved one. See '${CLI_BINARY_NAME} help schedule'.`,
+});
+
 export const STRUCTURED_DATA_FIELD_HELP = Object.freeze({
   type: "inline JSON object",
   description: `Use one line, for example ${STRUCTURED_DATA_FRONT_MATTER_EXAMPLE}. Omit the field to keep the saved patch or use {} to clear it. See '${CLI_BINARY_NAME} help structured-data'.`,
@@ -86,6 +95,7 @@ const FIELD_HELP = Object.freeze({
       "The date the page is about or was originally published. Set it to preserve an imported date; omit it to use the "
       + "first publication date. An empty value clears it.",
   },
+  publishAt: PUBLISH_AT_FIELD_HELP,
   displayAuthor: {
     type: "site author handle",
     required: false,
@@ -665,7 +675,7 @@ function typedReference(type) {
           purpose: generated
             ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
               + `are the custom ones in data. Use pages structured-data for overrides. See '${CLI_BINARY_NAME} help structured-data'.`
-            : "The pulled form: { template, displayDate?, displayAuthor?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, structuredData?, data }. "
+            : "The pulled form: { template, displayDate?, publishAt?, displayAuthor?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, structuredData?, data }. "
               + "structuredData is an optional JSON-LD patch. tags is "
               + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
               + "writes now. Title, path and description come from the manifest.",

@@ -11,6 +11,7 @@ import {
   LEGAL_PLATFORM_LINK_GUIDANCE,
   MARKDOWN_PAGE_TYPES,
   NEW_PAGE_MANIFEST,
+  PUBLISH_AT_FIELD_HELP,
   STRUCTURED_DATA_FIELD_HELP,
 } from "../typed-page-reference.js";
 import { INTERNAL_PAGE_BASELINE_DIRECTORY, SYSTEM_PAGE_NOT_FOUND_PATH } from "../workspace.js";
@@ -144,6 +145,13 @@ export const FREE_FORM_REFERENCE = Object.freeze({
               + "only fills a page that has none, and never replaces one.",
           }),
           Object.freeze({
+            name: "publishAt",
+            ...PUBLISH_AT_FIELD_HELP,
+            requiredForNew: false,
+            inheritedForTracked: true,
+            defaultForNew: "",
+          }),
+          Object.freeze({
             name: "displayAuthor",
             type: "string",
             requiredForNew: false,
@@ -185,7 +193,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
         metadata: Object.freeze([]),
         metadataSource:
           "Read page metadata from .taproot-site-manifest.json at the workspace root. "
-          + "displayAuthor and structuredDataPerson live there too: pages meta set <path> --display-author/--structured-data-person. "
+          + "publishAt, displayAuthor, structuredDataPerson: pages meta set <path> --publish-at/--display-author/--structured-data-person. "
           + `For JSON-LD overrides add structuredData to the ProseMirror root beside type and content. See '${CLI_BINARY_NAME} help structured-data'.`,
       }),
     ]),

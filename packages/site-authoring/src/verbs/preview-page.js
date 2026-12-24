@@ -65,7 +65,9 @@ export async function previewPage(invocation) {
       for (const [index, pageId] of pageIds.entries()) {
         const report = progressFor(onProgress, batch ? `[${index + 1}/${pageIds.length}] ` : "");
         report("Requesting an immutable authoring preview snapshot.");
-        const snapshot = await createAuthoringPreview(client, siteId, pageId, { graphOnly: invocation.structuredDataGraph });
+        const snapshot = await createAuthoringPreview(client, siteId, pageId, {
+          graphOnly: invocation.structuredDataGraph, useApprovedVersion: invocation.useApprovedVersion,
+        });
         created.push(snapshot);
         report(
           `Authoring preview created: pageId=${snapshot.pageId} snapshotId=${snapshot.snapshotId} revision=${snapshot.revision} expiresAt=${snapshot.expiresAt} storedPreviews=${snapshot.storedPreviewCount}/${snapshot.storedPreviewCap}.`,

@@ -9,6 +9,7 @@ import { DEPLOY_SELECTION_CHECK, VERB_APPROVE } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { boundedByBytes, boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { isLegalTemplateType } from "../typed-pages.js";
+import { approvalUnscheduled, approveAndSchedule, leaveScheduled } from "./approve-schedule.js";
 import { displayPagePath, normalizePagePath, readManifest, writeManifest } from "../workspace.js";
 
 /**
@@ -32,7 +33,16 @@ const ALTERNATIVES_BYTES = 16 * 1024;
 // so batches stay one-site and bounded rather than unbounded and clever.
 const MAXIMUM_BATCH = 100;
 
+function nothingToApprove({ legalDrafts, scheduled, skipped, deployGuidance }) {
+  if (legalDrafts.length > 0) return "No ordinary drafts to approve; approve the skipped legal drafts in the app.";
+  if (scheduled.length > 0) return "Nothing to approve besides scheduled pages.";
+  return skipped.length > 0
+    ? `Nothing to approve: the requested page(s) have no pending draft.${deployGuidance}`
+    : "No page in this workspace is carrying a draft; there is nothing to approve.";
+}
+
 export async function approve(invocation) {
+  if (invocation.publishAt !== undefined) return approveAndSchedule(invocation);
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
   // One advisory line before this verb does any work, and only when the
@@ -95,7 +105,8 @@ export async function approve(invocation) {
     const selected = tracked.filter((summary) =>
       summary.hasDraft && (requestedPaths === undefined || requestedPaths.has(pathOf(summary))));
     const legalDrafts = requestedPaths === undefined ? selected.filter(isLegal) : [];
-    const candidates = selected.filter((page) => !isLegal(page));
+    const ordinary = selected.filter((page) => !isLegal(page));
+    const { remaining: candidates, skipped: scheduled } = leaveScheduled(ordinary, pathOf, onProgress);
 
     // A requested page with nothing to approve is reported, not refused, so
     // one already-approved path does not stop the rest of the batch. A path
@@ -106,11 +117,12 @@ export async function approve(invocation) {
       status: page.status,
       reason: "legal_requires_app",
     }));
+    skipped.push(...scheduled);
     if (legalDrafts.length > 0) {
       onProgress(`Skipping ${legalDrafts.length} legal draft${legalDrafts.length === 1 ? "" : "s"}; approve ${legalDrafts.length === 1 ? "it" : "them"} in the app.`);
     }
     if (requestedPaths !== undefined) {
-      const matched = new Set(candidates.map(pathOf));
+      const matched = new Set(ordinary.map(pathOf));
       const unknown = [];
       for (const requested of [...requestedPaths].filter((value) => !matched.has(value)).sort()) {
         const summary = pages.find((page) => !isGonePage(page) && pathOf(page) === requested);
@@ -139,7 +151,7 @@ export async function approve(invocation) {
           { field: unknown[0], alternatives: listed },
         );
       }
-      for (const item of skipped) {
+      for (const item of skipped.filter((entry) => entry.reason !== "scheduled")) {
         onProgress(`${item.path} has no pending draft (${item.reason.replaceAll("_", " ")}); skipping it.`);
       }
     }
@@ -155,16 +167,11 @@ export async function approve(invocation) {
       : {};
 
     if (candidates.length === 0) {
-      onProgress(
-        legalDrafts.length > 0
-          ? "No ordinary drafts to approve; approve the skipped legal drafts in the app."
-          : skipped.length > 0
-          ? `Nothing to approve: the requested page(s) have no pending draft.${deployGuidance}`
-          : "No page in this workspace is carrying a draft; there is nothing to approve.",
-      );
+      onProgress(nothingToApprove({ legalDrafts, scheduled, skipped, deployGuidance }));
       return successResult(VERB_APPROVE, siteId, {
         approved: { total: 0, items: [] },
         ...skippedResult,
+        ...await approvalUnscheduled(session, tracked, pathOf, requestedPaths),
         stagedNotDeployed: true,
         nextStep: legalDrafts.length > 0 ? "approve legal drafts in the app" : afterApprove,
       });
@@ -202,6 +209,7 @@ export async function approve(invocation) {
         ...(reported.truncated ? { itemsTruncated: true } : {}),
       },
       ...skippedResult,
+      ...await approvalUnscheduled(session, tracked, pathOf, requestedPaths, approved),
       // Said explicitly so a caller cannot read "approve" as "live".
       stagedNotDeployed: true,
       nextStep: afterApprove,

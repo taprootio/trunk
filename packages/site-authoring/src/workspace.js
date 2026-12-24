@@ -398,7 +398,7 @@ export function workspacePageSourceBodyHash({ tags: _tags, ...document_ }) {
  */
 export function pageContentKey(
   sourceHash,
-  { title, path, description, author, displayAuthor, structuredDataPerson },
+  { title, path, description, author, displayAuthor, structuredDataPerson, publishAt },
   documentHash = "",
 ) {
   // The author joins the key only when there is one (TR01196). Every page
@@ -420,6 +420,7 @@ export function pageContentKey(
         ...(typeof author === "string" && author !== "" ? [author] : []),
         ...(typeof displayAuthor === "string" ? [`displayAuthor=${displayAuthor}`] : []),
         ...(typeof structuredDataPerson === "boolean" ? [`structuredDataPerson=${structuredDataPerson}`] : []),
+        ...(typeof publishAt === "string" ? [`publishAt=${publishAt}`] : []),
       ]),
       "utf8",
     ),
@@ -439,6 +440,14 @@ function normalizeAuthorValue(value) {
 // A calendar date or "" (no date). Anything else is a damaged baseline member.
 function normalizeBaselineDisplayDate(value) {
   return typeof value === "string" && (value === "" || /^\d{4}-\d{2}-\d{2}$/u.test(value)) ? value : undefined;
+}
+
+// A requested publish time or "" (none), as a member of an entry or baseline. Only the shape is checked here.
+function publishAtMember(record) {
+  const value = record?.publishAt;
+  return typeof value === "string" && /^(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)?$/u.test(value)
+    ? { publishAt: value }
+    : {};
 }
 
 // A site author's handle or "" (no display author). Anything else is a damaged
@@ -471,6 +480,7 @@ export function pageEntryMetadata(entry) {
     author: normalizeAuthorValue(entry?.author) ?? "",
     ...(displayAuthor === undefined ? {} : { displayAuthor }),
     ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
+    ...publishAtMember(entry),
   };
 }
 
@@ -565,6 +575,7 @@ export function pageSourceRegistry(manifest) {
           ...(contentKey === undefined ? {} : { contentKey }),
           ...(revision === undefined ? {} : { revision }),
           ...(displayDate === undefined ? {} : { displayDate }),
+          ...publishAtMember(declared),
           ...(displayAuthor === undefined ? {} : { displayAuthor }),
           ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
           ...(articleEnd === undefined ? {} : { articleEnd }),

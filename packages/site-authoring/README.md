@@ -722,6 +722,35 @@ existing 1 MiB response limit and 2 MiB workspace input limit remain in force:
 a large hydrated page can be refused by the CLI even when it is valid on the
 server. A refused response does not partially replace workspace files.
 
+## Scheduled publishing
+
+A schedule publishes one version of an authored page on a Standard site at a time
+on the site's clock. The site must have been published once, and legal pages are
+scheduled in the app. Scheduling needs Content and Deployments access.
+
+```bash
+taproot-site schedule list                      # time zone, default time, scheduled pages
+taproot-site schedule defaults --time-zone America/Los_Angeles --time 08:00   # Design access
+taproot-site approve news/launch --publish-at 2027-01-05T09:00   # approve a draft and schedule it
+taproot-site preview page news/launch --approved
+taproot-site schedule set news/launch --at 2027-01-06 --dry-run
+taproot-site schedule set news/launch --at 2027-01-06 --expected-version <versionToken>
+taproot-site schedule cancel news/launch
+```
+
+Each named page gets its own result in `pages.items`, and the exit code is 1 when
+any page is refused. A scheduled page is left out of every other release. To
+change what publishes, push the edit and run `approve <page> --publish-at <its
+time>`; do not cancel first. A dry run returns `versionToken`, and
+`--expected-version` refuses any other version.
+
+`publishAt` (`YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`) in Markdown front matter, a typed
+`.pm.json`, or `pages meta set --publish-at` for a free-form `.pm.json` page is the
+page's requested time. `pages push` saves it when the file newly declares it and
+never schedules; `pull` returns it. `approve`, `deploy --staging` and `status`
+name pages whose future `publishAt` is not scheduled. `help schedule` lists every
+refusal, hold reason and warning code with its next step.
+
 ## Page authors
 
 The CLI creates pages without credit unless you set `author` or

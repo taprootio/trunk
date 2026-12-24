@@ -101,8 +101,8 @@ export const FORMS_REFERENCE = Object.freeze({
     + `from is one of ${DATE_ANCHORS.join(", ")}, the site's calendar date today or that day of this or next month; `
     + `offset_days is a whole number of days from -${MAX_DATE_OFFSET_DAYS} to ${MAX_DATE_OFFSET_DAYS} (default 0; a `
     + "year either way covers a leap year, and further out is a fixed date). There is no expression language. "
-    + "'Today' is the site's date in the site's time zone, which is UTC until the owner sets one in the editor's "
-    + "Site settings; 'pull' shows it as timeZone in settings/site-publishing-preferences.json, read-only here. "
+    + "'Today' is the site's date in the site's time zone, which is UTC until one is set ('taproot-site schedule "
+    + "defaults --time-zone <Zone>' or Site settings); 'pull' shows it as timeZone in settings/site-publishing-preferences.json, read-only there. "
     + "The published form sets the date picker's limits when the page loads and checks them again when the visitor "
     + `submits; the site lets a relative minimum reach back ${RELATIVE_BOUND_GRACE_DAYS} day so a visitor who loaded `
     + "the page before midnight and submits after it is not refused for a date the page offered (a relative maximum "

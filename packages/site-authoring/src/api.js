@@ -1,3 +1,4 @@
+import { normalizeScheduleSummary } from "./page-schedules.js";
 import { normalizeSiteAuthoringLicense, normalizeSitePrivacyFacts } from "./legal-privacy-facts.js";
 import { validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
 import { normalizeNavigationReadiness } from "./navigation-readiness.js";
@@ -588,6 +589,31 @@ function pageBylineResolutionOf(value) {
   };
 }
 
+// The saved publish time ("" for none) and the open schedule, if the site reports one (TR01623).
+function scheduleFieldsOf(summary) {
+  const schedule = normalizeScheduleSummary(summary.schedule);
+  return {
+    publishAt: typeof summary.requestedPublishAt === "string" ? summary.requestedPublishAt : "",
+    ...(schedule === undefined ? {} : { schedule }),
+  };
+}
+
+// What a scheduled release holds and who scheduled each page. Absent for every other deployment.
+function scheduledReleaseOf(deployment) {
+  if (deployment.releaseReason !== "scheduled") return {};
+  return {
+    releaseReason: "scheduled",
+    scheduledPages: (Array.isArray(deployment.scheduledPages) ? deployment.scheduledPages : []).map((page) => ({
+      pageId: text(page?.pageId),
+      title: text(page?.title),
+      localTime: text(page?.localTime),
+      timeZone: text(page?.timeZone),
+      scheduledBy: text(page?.scheduledByName),
+      scheduledAt: text(page?.scheduledAt),
+    })),
+  };
+}
+
 export function normalizePageSummary(value) {
   const summary = requireObject(value, "api.page_contract", "page summary");
   const hasAuthor = typeof summary.authorDisplayName === "string" && summary.authorDisplayName.trim() !== "";
@@ -618,6 +644,7 @@ export function normalizePageSummary(value) {
     // The saved site author's handle, empty if no display author is selected.
     // Like the date it is not part of `bodyRevision`. A site-authoring credential can read it.
     displayAuthor: displayAuthorOf(summary),
+    ...scheduleFieldsOf(summary),
     ...pageBylineResolutionOf(summary.bylineResolution),
     ...structuredDataPersonOf(summary),
     ...(typeof summary.structuredDataPatchJson === "string" ? { structuredDataPatchJson: summary.structuredDataPatchJson } : {}),
@@ -1828,6 +1855,19 @@ export async function getDeploySelection(client, siteId) {
       changed.some((group) => group.settingsType === type)
     ),
     includeNavigation: review.navigationChanged === true,
+    ...scheduledPagesOf(repeated(review.scheduledPages, "scheduledPages")),
+  };
+}
+
+// Approved pages the review leaves out because a schedule will publish them.
+function scheduledPagesOf(pages) {
+  if (pages.length === 0) return {};
+  return {
+    scheduledPages: pages.map((page) => ({
+      pageId: text(page?.pageId),
+      path: text(page?.path) || "/",
+      ...normalizeScheduleSummary(page?.schedule),
+    })),
   };
 }
 
@@ -2153,6 +2193,7 @@ export function normalizeDeployment(value) {
     completedAt: text(deployment.completedAt),
     errorMessage: text(deployment.errorMessage),
     ...(deployment.stagingReset === true ? { stagingReset: true } : {}),
+    ...scheduledReleaseOf(deployment),
     pageCount: safeCount(deployment.pageCount),
     pagesGenerated: optionalCount(deployment.pagesGenerated),
     phaseTimings: normalizePhaseTimings(deployment.phaseHistory),
@@ -2171,7 +2212,7 @@ export function normalizeDeployment(value) {
 export async function listDeployments(
   client,
   siteId,
-  { environment, pageSize = DEPLOYMENT_PAGE_SIZE } = {},
+  { environment, pageSize = DEPLOYMENT_PAGE_SIZE, pageToken } = {},
   requestOptions = {},
 ) {
   const response = requireObject(
@@ -2182,6 +2223,7 @@ export async function listDeployments(
           query([
             ["pageSize", pageSize],
             ["environment", environment],
+            ["pageToken", pageToken],
           ])
         }`,
       ),
@@ -2193,6 +2235,7 @@ export async function listDeployments(
   return {
     deployments: (Array.isArray(response.deployments) ? response.deployments : []).map(normalizeDeployment),
     truncated: typeof response.nextPageToken === "string" && response.nextPageToken !== "",
+    nextPageToken: typeof response.nextPageToken === "string" ? response.nextPageToken : "",
   };
 }
 
@@ -2669,11 +2712,14 @@ export function normalizeAuthoringPreviewCreate(value, expected) {
   };
 }
 
-export async function createAuthoringPreview(client, siteId, pageId, { graphOnly = false } = {}) {
+export async function createAuthoringPreview(client, siteId, pageId, { graphOnly = false, useApprovedVersion = false } = {}) {
   return normalizeAuthoringPreviewCreate(
     await client.request(sitePath(siteId, `authoring-previews/pages/${encodeURIComponent(pageId)}`), {
       method: "POST",
-      body: { siteId, pageId, ...(graphOnly ? { graphOnly: true } : {}) },
+      body: {
+        siteId, pageId, ...(graphOnly ? { graphOnly: true } : {}),
+        ...(useApprovedVersion ? { useApprovedVersion: true } : {}),
+      },
     }),
     { siteId, pageId, graphOnly },
   );

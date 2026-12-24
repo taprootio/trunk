@@ -358,6 +358,9 @@ export function violation(field, description = "rejected") {
  * have caught those two; a contract the double applies by pathname catches the
  * next one too.
  */
+export const PAGE_SCHEDULES = /^\/api\/v1\/sites\/[^/]+\/page-schedules$/u;
+export const PAGE_SCHEDULE = /^\/api\/v1\/sites\/[^/]+\/page-schedules\/[^/]+$/u;
+export const DEFAULT_PUBLISH_TIME = /^\/api\/v1\/sites\/[^/]+\/default-publish-time$/u;
 export const PUBLISHING_PREFERENCES = /^\/api\/v1\/settings\/SETTING_TYPE_SITE_PUBLISHING_PREFERENCES$/u;
 
 export const REQUIRED_QUERY = [
@@ -843,6 +846,10 @@ export const PERMISSION_CAPABILITIES = Object.freeze({
  * further ones on a promotion, which `promotionPermissions` below covers.
  */
 export const ROUTE_PERMISSIONS = Object.freeze([
+  { method: "GET", pattern: PAGE_SCHEDULES, permission: "site.pages.edit_any", alternate: "site.theme.manage" },
+  { method: "POST", pattern: PAGE_SCHEDULE, permission: "site.pages.publish_any", alsoRequires: ["site.deploy"] },
+  { method: "DELETE", pattern: PAGE_SCHEDULE, permission: "site.pages.publish_any", alsoRequires: ["site.deploy"] },
+  { method: "POST", pattern: DEFAULT_PUBLISH_TIME, permission: "site.theme.manage" },
   { method: "GET", pattern: PAGES_LIST, permission: "site.pages.edit_any" },
   { method: "GET", pattern: PAGE_BLOCK_CATALOG, permission: "site.pages.edit_any" },
   { method: "GET", pattern: TAG_CAPABILITIES_PATH, permission: "site.pages.edit_any", alternate: "site.theme.manage" },

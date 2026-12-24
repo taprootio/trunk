@@ -42,7 +42,8 @@ export function imageCheckSkipped(code) {
 
 /** The CLI's sentence for each rule, keyed by rule id. A rule without an entry falls back to its id. */
 export const SITE_CHECK_WORDING = Object.freeze({
-  "link.page_missing": (finding) => `links to ${finding.subject}, which is not a page of this site`,
+  "link.page_missing": (finding) => `links to ${finding.subject}, which is not a page of this site; `
+    + "unless a redirect covers it, a text link publishes as plain text until it is fixed",
   "link.legal_unpublished": finding => `links to the legal document at ${finding.subject}, which is outside this release`,
   "legal.purpose_unresolved": finding => `uses a legal link for ${finding.subject} without a published destination`,
   "legal.newsletter_privacy_unmapped": () => "includes a newsletter signup. Map the site's privacy policy",
@@ -113,7 +114,7 @@ export const AFTER_PAGE_FIX =
 export const SITE_CHECK_REMEDIES = Object.freeze({
   "brand.logo_on_surface": "Choose a readable header or footer logoVariant in the settings files, run taproot-site theme push, and inspect both schemes on staging. This brightness heuristic does not inspect image pixels or footer background art.",
   "footer.word_breaks": "Widen the named footer region or shorten its text in settings/site-publishing-preferences.json, run taproot-site footer push, then taproot-site deploy --staging to refresh the report.",
-  "link.page_missing": `Change the link to a page this site has, or create that page, ${AFTER_PAGE_FIX}.`,
+  "link.page_missing": `A text link to it publishes as plain text. Change the link to a page this site has, or create that page, ${AFTER_PAGE_FIX}.`,
   "link.legal_unpublished": "Publish the legal document through the app, then run taproot-site deploy --staging.",
   "legal.purpose_unresolved": "Map a public legal document to the affected purpose with taproot-site legal map <purpose> <page-path>. Ask a legal document manager to deploy the publishing preferences in Taproot.",
   "legal.newsletter_privacy_unmapped": "Map the site's privacy policy with taproot-site legal map privacy <page-path>. Ask a legal document manager to deploy the publishing preferences in Taproot.",

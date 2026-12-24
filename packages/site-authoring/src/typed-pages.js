@@ -65,14 +65,14 @@ export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "descrip
  * its bare document, which has nowhere to carry them, so it does not accept
  * them, except the two person fields below (TR01465).
  */
-const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImage", "tags"]);
+const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImage", "tags"]);
 
 /**
  * The page metadata a free-form page may carry beside `author` (TR01465): who its structured data credits, and
  * whether it names a Person at all. Like `author`, they live in the front matter or, for a .pm.json page, in the
  * workspace manifest entry, never in the bare document.
  */
-const FREE_FORM_PERSON_KEYS = Object.freeze(["displayAuthor", "structuredDataPerson"]);
+const FREE_FORM_PERSON_KEYS = Object.freeze(["publishAt", "displayAuthor", "structuredDataPerson"]);
 
 /** Front-matter fields only one template accepts. Others are refused for it. */
 const TEMPLATE_FRONT_MATTER_KEYS = Object.freeze({
@@ -413,6 +413,29 @@ export function requireDisplayDate(value, file) {
 }
 
 /**
+ * The requested publish time (TR01623): a date, or a date and a time on the site's clock. It never schedules
+ * anything. "" clears it, and an absent value stays absent.
+ */
+export function declaredPublishAt(value, file) {
+  if (value === undefined || value === "") return value;
+  const [date, time, ...rest] = typeof value === "string" ? value.split("T") : [];
+  if (!isCalendarDate(date) || rest.length > 0 || (time !== undefined && !/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(time))) {
+    throw fail(
+      "pages.publish_at_invalid",
+      `'${file}' declares publishAt '${typeof value === "string" ? value.slice(0, 40) : ""}'. `
+        + "Use YYYY-MM-DD or YYYY-MM-DDTHH:mm, or leave the value empty to clear it.",
+      file,
+    );
+  }
+  return value;
+}
+
+const pagePublishAt = (page, generated) =>
+  !generated && typeof page.requestedPublishAt === "string" && page.requestedPublishAt !== ""
+    ? page.requestedPublishAt
+    : undefined;
+
+/**
  * A display author is a site author's handle. An empty value requests the
  * current member owner's default or clears the selection when there is no
  * current member owner. The value `none` is a handle.
@@ -449,6 +472,7 @@ export function requireStructuredDataPerson(value, file, { fromText = false } = 
 /** The free-form person fields a front-matter block declares, checked; absent ones stay absent. */
 export function freeFormPersonFromFields(fields, file) {
   return definedEntries([
+    ["publishAt", declaredPublishAt(fields.get("publishAt"), file)],
     ["displayAuthor", fields.has("displayAuthor") ? requireDisplayAuthor(fields.get("displayAuthor"), file) : undefined],
     [
       "structuredDataPerson",
@@ -742,10 +766,11 @@ function canonicalSourceData(template, data, file) {
  * The canonical workspace document for a typed page, with keys in one fixed
  * order. The order is part of the byte-stability contract.
  */
-function typedDocument(template, { displayDate, displayAuthor, structuredDataPerson, articleEnd, coverImageId, tags, data }) {
+function typedDocument(template, { displayDate, publishAt, displayAuthor, structuredDataPerson, articleEnd, coverImageId, tags, data }) {
   return {
     template,
     ...(displayDate === undefined ? {} : { displayDate }),
+    ...(publishAt === undefined ? {} : { publishAt }),
     ...(displayAuthor === undefined ? {} : { displayAuthor }),
     ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
     ...(articleEnd === undefined ? {} : { articleEnd }),
@@ -757,7 +782,7 @@ function typedDocument(template, { displayDate, displayAuthor, structuredDataPer
 
 /** Validates a parsed `.pm.json` that declares a template, and returns its canonical form. */
 export function typedDocumentFromJson(parsed, file) {
-  requireKeys(parsed, ["template", "displayDate", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImageId", "tags", "data"], file, "document");
+  requireKeys(parsed, ["template", "displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImageId", "tags", "data"], file, "document");
   const template = requireTemplateName(parsed.template, file);
   const articleEnd = Object.hasOwn(parsed, "articleEnd")
     ? requireArticleEnd(template, parsed.articleEnd, file)
@@ -771,10 +796,10 @@ export function typedDocumentFromJson(parsed, file) {
       file,
     );
   }
-  if ((template === TEMPLATE_GENERATED || template === TEMPLATE_LEGAL) && (parsed.displayDate !== undefined || parsed.displayAuthor !== undefined || parsed.structuredDataPerson !== undefined || parsed.coverImageId !== undefined)) {
+  if ((template === TEMPLATE_GENERATED || template === TEMPLATE_LEGAL) && ["displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "coverImageId"].some((key) => parsed[key] !== undefined)) {
     throw fail(
       "pages.document_shape",
-      `'${file}' is a ${template} page, which has no displayDate, displayAuthor, structuredDataPerson or coverImageId of its own: its document is `
+      `'${file}' is a ${template} page, which has no displayDate, publishAt, displayAuthor, structuredDataPerson or coverImageId of its own: its document is `
         + "{ template, data }.",
       file,
     );
@@ -790,6 +815,7 @@ export function typedDocumentFromJson(parsed, file) {
   }
   return typedDocument(template, {
     displayDate,
+    publishAt: declaredPublishAt(parsed.publishAt, file),
     displayAuthor,
     structuredDataPerson,
     articleEnd,
@@ -905,6 +931,7 @@ export function workspaceDocumentFromPage(page, listedTemplateType) {
     displayDate: !generated && typeof page.displayDate === "string" && page.displayDate !== ""
       ? page.displayDate
       : undefined,
+    publishAt: pagePublishAt(page, generated),
     displayAuthor: !generated && typeof page.displayAuthor === "string" && page.displayAuthor !== ""
       ? normalizeAuthorHandle(page.displayAuthor)
       : undefined,
@@ -967,9 +994,9 @@ export function isFreeFormTemplateType(wireType) {
  * pull against a replica that does not report the setting uses it to keep the source's own value (TR01465).
  */
 export function withStructuredDataPerson(document_, structuredDataPerson) {
-  const { template, displayDate, displayAuthor, articleEnd, coverImageId, tags, data } = document_;
+  const { template, displayDate, publishAt, displayAuthor, articleEnd, coverImageId, tags, data } = document_;
   return typedDocument(template, {
-    displayDate, displayAuthor, structuredDataPerson, articleEnd, coverImageId, tags, data,
+    displayDate, publishAt, displayAuthor, structuredDataPerson, articleEnd, coverImageId, tags, data,
   });
 }
 
@@ -1494,7 +1521,7 @@ export async function typedDocumentFromMarkdown({
   return typedDocumentFromJson(
     {
       template,
-      ...definedEntries([["displayDate", displayDate], ["displayAuthor", displayAuthor], ["structuredDataPerson", structuredDataPerson], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["tags", tags]]),
+      ...definedEntries([["displayDate", displayDate], ["publishAt", declaredPublishAt(fields.get("publishAt"), file)], ["displayAuthor", displayAuthor], ["structuredDataPerson", structuredDataPerson], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["tags", tags]]),
       data: withoutUndefined(data),
     },
     file,

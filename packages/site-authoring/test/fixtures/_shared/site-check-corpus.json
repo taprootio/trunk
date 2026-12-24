@@ -276,6 +276,15 @@
       ]
     },
     {
+      "name": "an integration page's introduction is read from its JSON text",
+      "currentPath": "garden",
+      "templateData": {
+        "ownerIntroductionJson": "{\"body\":{\"type\":\"text\",\"text\":\"About\",\"marks\":[{\"type\":\"link\",\"attrs\":{\"href\":\"/about\"}}]}}",
+        "fragments": []
+      },
+      "expected": ["/about"]
+    },
+    {
       "name": "component button and card link addresses are read (buttonUrl, linkUrl)",
       "currentPath": "rates",
       "templateData": {

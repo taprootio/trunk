@@ -1,7 +1,7 @@
-import { query, requireObject, sitePath, withRefusalGuidance } from "../api.js";
+import { listDeployments, query, requireObject, sitePath, withRefusalGuidance } from "../api.js";
 import { LIMITS, VERB_DEPLOYMENTS_SHOW } from "../constants.js";
 import { isCanonicalUuid, SiteAuthoringError } from "../errors.js";
-import { openSession, successResult } from "../session.js";
+import { boundedByBytes, openSession, successResult } from "../session.js";
 
 export function deploymentOptions(ids, { pageSize = 25, pageToken = "" }) {
   if (ids.length !== 1 || !isCanonicalUuid(ids[0])) {
@@ -45,13 +45,50 @@ async function readContents(client, siteId, deploymentId, search) {
   };
 }
 
+// The contents share the result with these pages.
+const SCHEDULED_PAGES_BYTES = 16 * 1024;
+
+// Only the list says why a release was made and who scheduled its pages (TR01623).
+async function scheduledRelease(client, siteId, deploymentId) {
+  let pageToken;
+  do {
+    const { deployments, nextPageToken } = await listDeployments(client, siteId, { pageToken });
+    const found = deployments.find((deployment) => deployment.id === deploymentId);
+    if (found !== undefined) {
+      const { releaseReason, scheduledPages } = found;
+      return releaseReason === undefined ? {} : { release: {
+        releaseReason,
+        scheduledPages: { total: scheduledPages.length, ...boundedByBytes(scheduledPages, SCHEDULED_PAGES_BYTES) },
+      } };
+    }
+    pageToken = nextPageToken;
+  } while (pageToken !== "");
+  return {};
+}
+
+function describeRelease({ release }, onProgress) {
+  for (const page of release?.scheduledPages.items ?? []) {
+    onProgress(
+      `Scheduled release: ${page.title || page.pageId}, set for ${page.localTime.replace("T", " ")} (${page.timeZone}) `
+        + `by ${page.scheduledBy || "a removed account"} on ${page.scheduledAt}.`,
+    );
+  }
+}
+
 export async function deploymentsShow(invocation) {
   const search = deploymentOptions([invocation.deploymentId], invocation);
   const { client, siteId, onProgress } = await openSession(invocation);
-  return withRefusalGuidance(onProgress, VERB_DEPLOYMENTS_SHOW, async () =>
-    successResult(VERB_DEPLOYMENTS_SHOW, siteId, {
-      contents: await readContents(client, siteId, invocation.deploymentId, search),
-    }));
+  return withRefusalGuidance(onProgress, VERB_DEPLOYMENTS_SHOW, async () => {
+    const contents = await readContents(client, siteId, invocation.deploymentId, search);
+    // The pages were read; a failed second read must not lose them.
+    const release = await scheduledRelease(client, siteId, invocation.deploymentId).catch((error) => {
+      if (!(error instanceof SiteAuthoringError)) throw error;
+      onProgress(`Warning: whether a schedule made this release could not be read (${error.code}).`);
+      return {};
+    });
+    describeRelease(release, onProgress);
+    return successResult(VERB_DEPLOYMENTS_SHOW, siteId, { contents, ...release });
+  });
 }
 
 export async function promotedContents(client, siteId, deploymentId, presentationOnly) {

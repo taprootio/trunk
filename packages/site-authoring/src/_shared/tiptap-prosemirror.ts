@@ -142,6 +142,8 @@ export interface RenderProseMirrorOptions {
   siteHosts?: ReadonlySet<string>;
   /** Recipe step links carry their stored, validated title. */
   linkTitles?: boolean;
+  /** A release prints a text link to an address it does not serve as plain words (TR01623). */
+  isBrokenLink?: (href: string) => boolean;
   /**
    * Marks each divider the renderer owns, so a site's rule artwork reaches it and not an adopted fragment's (TR01475).
    * The value is the use's paint mode, which the shared artwork rules read from the divider (TR01479).
@@ -529,14 +531,17 @@ function wrapMark(html: string, mark: ProseMirrorMark, options: RenderProseMirro
       return `<s>${html}</s>`;
     case "code":
       return `<code>${html}</code>`;
-    case "link": {
-      const href = stringAttr(mark.attrs?.href);
-      if (!href || !isSafeUrl(href)) return html;
-      return renderLink(href, mark.attrs, html, options);
-    }
+    case "link":
+      return renderLinkMark(html, mark, options);
     default:
       return html;
   }
+}
+
+function renderLinkMark(html: string, mark: ProseMirrorMark, options: RenderProseMirrorOptions): string {
+  const href = stringAttr(mark.attrs?.href);
+  if (!href || !isSafeUrl(href)) return html;
+  return renderLink(href, mark.attrs, html, options);
 }
 
 function renderHeading(node: ProseMirrorNode, options: RenderOptionsWithLayout, headingFlow: boolean): string {
@@ -1867,6 +1872,7 @@ function renderLink(
   html: string,
   options: RenderProseMirrorOptions,
 ): string {
+  if (options.isBrokenLink?.(href)) return html;
   const linkAttributes = linkRelAttributes(attrs, href, options.siteHosts);
   const cue = options.siteHosts !== undefined && linkAttributes.target === "_blank" ? NEW_TAB_CUE_HTML : "";
   const title = options.linkTitles ? stringAttr(attrs?.title) : undefined;

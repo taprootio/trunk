@@ -65,6 +65,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "The no-deploy design loop: render up to five pages under the draft theme, with limits and recovery.",
   }),
   Object.freeze({
+    name: "schedule",
+    usage: `${CLI_BINARY_NAME} help schedule`,
+    summary: "Publish pages at a set time: time zone, approve and schedule, reschedule, cancel, and every code.",
+  }),
+  Object.freeze({
     name: "delivery",
     usage: `${CLI_BINARY_NAME} help delivery`,
     summary: "Verify visitor-facing delivery after a deployment: routes, assets, runtime, browser.",

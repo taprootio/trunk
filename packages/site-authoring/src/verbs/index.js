@@ -48,6 +48,10 @@ import {
   VERB_REDIRECTS_CHECK,
   VERB_REDIRECTS_PULL,
   VERB_REDIRECTS_PUSH,
+  VERB_SCHEDULE_CANCEL,
+  VERB_SCHEDULE_DEFAULTS,
+  VERB_SCHEDULE_LIST,
+  VERB_SCHEDULE_SET,
   VERB_SITES,
   VERB_LEGAL_MAP,
   VERB_DEPLOYMENTS_SHOW,
@@ -59,6 +63,7 @@ import {
   VERB_VALIDATE,
   VERB_WHOAMI,
 } from "../constants.js";
+import { scheduleCancel, scheduleDefaults, scheduleList, scheduleSet } from "./schedule.js";
 import { approve } from "./approve.js";
 import { authorsAdd, authorsDelete, authorsList, authorsSet } from "./authors.js";
 import { changelog } from "./changelog.js";
@@ -229,6 +234,10 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_MEDIA_IMAGES_GET]: mediaImagesGet,
   [VERB_MEDIA_IMAGES_DESCRIBE]: mediaImagesDescribe,
   [VERB_APPROVE]: approve,
+  [VERB_SCHEDULE_LIST]: scheduleList,
+  [VERB_SCHEDULE_SET]: scheduleSet,
+  [VERB_SCHEDULE_CANCEL]: scheduleCancel,
+  [VERB_SCHEDULE_DEFAULTS]: scheduleDefaults,
   [VERB_DEPLOY]: deploy,
   [VERB_PREVIEW_PAGE]: previewPage,
   [VERB_PREVIEW_REVOKE]: previewRevoke,

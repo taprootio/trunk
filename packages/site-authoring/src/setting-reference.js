@@ -543,8 +543,10 @@ const PREFERENCES_ENTRIES = {
   ),
   timeZone: entry(
     `${FEATURES} > Time zone`,
-    "The site's IANA time zone, which decides what \"today\" means for relative date limits on forms.",
-    "Form date pickers and the check at submit. A change applies after a deployment.",
+    "The site's IANA time zone, which decides what \"today\" means for relative date limits on forms and the clock page schedules run on. "
+      + "Set it with 'schedule defaults --time-zone'.",
+    "Form date pickers and the check at submit (a change applies after a deployment), and waiting schedules (moved "
+      + "at once).",
     "UTC",
   ),
   allowSearch: entry(
