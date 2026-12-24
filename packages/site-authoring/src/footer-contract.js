@@ -72,7 +72,6 @@ export const FOOTER_FIELD_INVENTORY = Object.freeze({
     "asideBodyContent",
     "bottomContent",
     "featureImage",
-    "showBrandText",
     "socialLinks",
     "brandSpan",
     "asideSpan",
@@ -575,7 +574,6 @@ export function footerDefaults() {
     asideBodyContent: { paragraphs: [] },
     bottomContent: { paragraphs: [] },
     featureImage: undefined,
-    showBrandText: true,
     socialLinks: [],
   };
 }
@@ -743,7 +741,6 @@ function normalizeFooterDocument(
       tolerateStoredValues,
     ),
     ...(normalizedFeatureImage === undefined ? {} : { featureImage: normalizedFeatureImage }),
-    showBrandText: boolean(value.showBrandText, true, "footerSettings.showBrandText"),
     socialLinks: array(value.socialLinks, "footerSettings.socialLinks", FOOTER_LIMITS.socialLinks)
       .map((link, index) =>
         socialLink(link, `footerSettings.socialLinks[${index}]`, seenLinkIds, tolerateStoredValues)
@@ -895,7 +892,6 @@ export const FOOTER_EXAMPLE = Object.freeze({
     imageId: "df51103e-6983-477d-8fc7-d59640e284df",
     alt: "A sunlit creative studio with books, artwork, and a writing desk",
   }),
-  showBrandText: true,
   // The icon row between the bottom content and the bottom links. A label is
   // the link's text; without one the platform's name is read out.
   socialLinks: Object.freeze([

@@ -5,7 +5,6 @@ import {
   PAGE_STATUS_APPROVED,
   PAGE_STATUS_PUBLISHED,
 } from "./api.js";
-import { resolveBrandColors, resolveBrandColorSourceFields, resolveBrandColorToken, resolveFooterBrandColors } from "./_shared/brand-color.js";
 import { chromeFeatures } from "./_shared/chrome-features.js";
 import { isCanonicalUuid, sanitizeDiagnostic } from "./errors.js";
 import { validateFooterDocument } from "./footer-contract.js";
@@ -259,7 +258,6 @@ export function buildChromeInput({ appearance, resources, completeSkippedLinks =
   const navItems = settingsOnly || resources.navigation === undefined ? undefined
     : resolveNavigationItems(resources.navigation.navItems, footerPagePaths, NAVIGATION_KINDS);
   const logoPairs = resolveLogoPairs(style, header, footerSettings, resources.mediaManifest?.media, resources.presentation);
-  const headerBrandColors = resolveBrandColors(header, resolveBrandColorToken);
   const features = chromeFeatures({
     headerSettings: header,
     footerSettings,
@@ -272,17 +270,15 @@ export function buildChromeInput({ appearance, resources, completeSkippedLinks =
   });
   const contexts = new Set(sharedDeclaredThemeContextNames(style?.lightTheme, style?.darkTheme));
   const surfaces = [
-    { role: "header", context: header?.context || null, brandColors: headerBrandColors, features: features.header },
+    { role: "header", context: header?.context || null, features: features.header },
     {
       role: "footer",
       context: footerSettings?.enabled === true ? footerSettings.context || null : null,
-      brandColors: resolveFooterBrandColors(headerBrandColors),
       features: features.footer,
     },
   ];
   return {
     paintSurfaces: surfaces.filter(({ context, features }) => features !== undefined && (context === null || contexts.has(context))),
-    brandColorSourceFields: resolveBrandColorSourceFields(header),
     badgeSettings: settingsOnly ? undefined : resources.badgeSettings ?? publishing,
     navigationUnavailable: navItems === undefined,
     skippedNavigationLinks: inventory === undefined ? undefined : skippedLinks(inventory, navItems, footerSettings, completeSkippedLinks),

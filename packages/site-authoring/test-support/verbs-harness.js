@@ -1052,7 +1052,7 @@ export function capabilityGatedFetch(verbName, fetchImpl) {
 
 export function manifestFixture(pages, extra = {}) {
   return {
-    manifestVersion: 8,
+    manifestVersion: 9,
     siteId: SITE_ID,
     pulledAt: "2026-08-20T00:00:00.000Z",
     navigation: { file: "nav.json", items: 1, revision: NAVIGATION_REVISION },
@@ -1089,6 +1089,14 @@ export function agentTheme(source) {
       feature: { canvas: "anchor:brand", ink: "primary", action: "anchor:brand" },
     },
   };
+}
+
+
+/** Headings almost as light as the page, so header text that uses them fails contrast. */
+export function faintHeadings(theme) {
+  theme.tones = { ...theme.tones, "faint-heading": 0.95 };
+  theme.semanticMappings = { ...theme.semanticMappings, headings: { source: "anchor:brand", lightness: "tone:faint-heading" } };
+  theme.explicitMappingTokens = [...theme.explicitMappingTokens, "headings"];
 }
 
 
@@ -1148,16 +1156,11 @@ export function themeWorkspace(overrides = {}) {
       navDrawerStyle: "full-screen",
       navDrawerTransition: "fade",
       brandText: "Taproot",
-      brandColor: "--esp-color-headings",
-      logoAlt: "Taproot home",
       navMenuDisplay: "auto",
       headerPosition: "normal",
       showThemeToggle: true,
-      showBrandText: true,
       brandLogoSize: "standard",
       brandHoverGrow: false,
-      lightBrandColor: "#b83280",
-      darkBrandColor: "oklch(0.8 0.1 330)",
       ...overrides.header,
     }),
     "settings/site-publishing-preferences.json": publishingPreferencesDocument(footerSettings),

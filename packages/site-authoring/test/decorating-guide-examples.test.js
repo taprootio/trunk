@@ -92,10 +92,9 @@ test("the decorating guide's artwork and settings validate for both footer layou
       assert.equal(publishing.listingCardLayout, "below");
       assert.ok(header.brandText.trim());
       assert.equal(header.showThemeToggle, true);
-      const { enabled, showBrand, showBrandText, brandSpan: actualBrandSpan, linkColumns } = publishing.footerSettings;
+      const { enabled, showBrand, brandSpan: actualBrandSpan, linkColumns } = publishing.footerSettings;
       assert.equal(enabled, true);
       assert.equal(showBrand, true);
-      assert.equal(showBrandText, true);
       assert.equal(actualBrandSpan, brandSpan);
       assert.deepEqual(linkColumns.map(column => column.span), columnSpans);
       const groups = linkColumns.flatMap(column => column.groups);

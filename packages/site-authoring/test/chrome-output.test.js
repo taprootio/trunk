@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { describePaintDerivation } from "@taprootio/espalier/shared/theme";
 
-import { resolveBrandColors, resolveBrandColorToken, resolveFooterBrandColors } from "../src/_shared/brand-color.js";
 import { chromeFeatures } from "../src/_shared/chrome-features.js";
 import { decodeChromeGround, decodeChromePair, displayChromeContext, indexChromePaint } from "../src/chrome-output.js";
 import taprootCatalog from "../src/_shared/chrome-paint-catalog-taproot.json" with { type: "json" };
@@ -130,20 +129,10 @@ const MAXIMAL_FOOTER = {
   socialLinks: [{ platform: "instagram", url: "https://www.instagram.com/taprootwitness" }],
 };
 
-function optionalBrandSettings() {
-  // The three slots may be authored independently. Values change the measured ratio, while
-  // their presence chooses between the catalog's brand-color identifier and headings fallback.
-  return [false, true].flatMap((useLight) => [false, true].flatMap((useDark) => [false, true].map((useGeneric) => ({
-    lightBrandColor: useLight ? "#123456" : "",
-    darkBrandColor: useDark ? "--esp-color-text" : "",
-    brandColor: useGeneric ? "--esp-color-primary" : "",
-  }))));
-}
-
 test("bounds every reachable selection of the released and Taproot paint catalogs", async () => {
   const [
-    { PAINT_CATALOG, PAINT_FLAG_DERIVERS, enabledPaintEntries }, { resolveConfiguredBrandColor }, { firstPaintByIdentity }, { paintRequiredRatio },
-  ] = await Promise.all(["paint-catalog.js", "configured-brand-color.js", "paint-identity.js", "paint-color.js"].map(loadEspalierShared));
+    { PAINT_CATALOG, PAINT_FLAG_DERIVERS, enabledPaintEntries }, { firstPaintByIdentity }, { paintRequiredRatio },
+  ] = await Promise.all(["paint-catalog.js", "paint-identity.js", "paint-color.js"].map(loadEspalierShared));
   const extras = taprootCatalog;
   // The compiler appends the flags its derivers read from the surface's compiled theme values, then selects entries.
   const withCompilerFlags = (facts, scheme, theme) => ({
@@ -164,58 +153,50 @@ test("bounds every reachable selection of the released and Taproot paint catalog
   let sawGround = false;
   for (const navDrawerStyle of ["full-screen", "panel"]) {
     for (const footer of ["enabled", "off"]) {
-      for (const headerColors of optionalBrandSettings()) {
-        const headerBrand = resolveBrandColors(headerColors, resolveBrandColorToken);
-        const footerBrand = resolveFooterBrandColors(headerBrand);
-        const colors = { header: headerBrand, footer: footerBrand };
-        const hasConfiguredBrand = Object.values(headerColors).some(Boolean);
-        for (const [brand, themed, controls] of ["text", "light-only", "dark-only"].flatMap(name =>
-          [[name, false], [name, true]]).flatMap(row => CONTROL_SCHEMES.map((schemes) => [...row, schemes]))) {
-          const features = chromeFeatures({
-            themes: themed ? { light: THEMED, dark: THEMED } : undefined,
-            headerSettings: {
-              navDrawerStyle, navMenuDisplay: "auto", headerLayout: "standard", headerPosition: "fixed",
-              headerHeightMultiplier: "3.0", headerMinHeightMultiplier: "1.0", brandText: "Budget witness", showThemeToggle: true,
-            },
-            footerSettings: footer === "enabled" ? { ...MAXIMAL_FOOTER, showBrandText: brand === "text" } : { enabled: false },
-            navItems,
-            logoPairs: { footer: {
-              light: { url: brand === "light-only" ? "https://example.test/light.png" : "" },
-              dark: { url: brand === "dark-only" ? "https://example.test/dark.png" : "" },
-            } },
-            searchEnabled: true, hasIconSprite: true,
-          });
-          if (!hasConfiguredBrand && brand === "text" && controls === CONTROL_SCHEMES[0]) {
-            for (const [role, facts] of Object.entries(features)) {
-              maximalFacts[role].push(...CONTROL_STYLES.map((style) => withCompilerFlags(facts.light, "light", style)));
-            }
+      for (const [brand, themed, controls] of ["text", "light-only", "dark-only"].flatMap(name =>
+        [[name, false], [name, true]]).flatMap(row => CONTROL_SCHEMES.map((schemes) => [...row, schemes]))) {
+        const features = chromeFeatures({
+          themes: themed ? { light: THEMED, dark: THEMED } : undefined,
+          headerSettings: {
+            navDrawerStyle, navMenuDisplay: "auto", headerLayout: "standard", headerPosition: "fixed",
+            headerHeightMultiplier: "3.0", headerMinHeightMultiplier: "1.0", brandText: "Budget witness", showThemeToggle: true,
+          },
+          footerSettings: footer === "enabled" ? MAXIMAL_FOOTER : { enabled: false },
+          navItems,
+          logoPairs: { footer: {
+            light: { url: brand === "light-only" ? "https://example.test/light.png" : "" },
+            dark: { url: brand === "dark-only" ? "https://example.test/dark.png" : "" },
+          } },
+          searchEnabled: true, hasIconSprite: true,
+        });
+        if (brand === "text" && controls === CONTROL_SCHEMES[0]) {
+          for (const [role, facts] of Object.entries(features)) {
+            maximalFacts[role].push(...CONTROL_STYLES.map((style) => withCompilerFlags(facts.light, "light", style)));
           }
-          let serial = 0;
-          const entries = Object.fromEntries(SCHEMES.map((scheme, schemeIndex) => [scheme, Object.entries(features).map(([role, facts]) => {
-            const brandColor = resolveConfiguredBrandColor(colors[role][scheme], colors[role].generic);
-            assert.equal(Boolean(brandColor), hasConfiguredBrand, "header and footer use the same configured-brand fallback");
-            const selected = withCompilerFlags(facts[scheme], scheme, controls[schemeIndex]);
-            const builtIn = enabledPaintEntries(role, selected, PAINT_CATALOG, { brandColor });
-            const extension = enabledPaintEntries(role, selected, extras, { brandColor });
-            // Ratios are within 1..21 and floored to two decimal places. 20.99 fills all five bytes. Every pair carries its
-            // own longest ground, and the index keeps it only on the rows whose ground Espalier explains.
-            const pairs = [...firstPaintByIdentity([...builtIn, ...extension]).values()]
-              .map((pair) => ({ ...pair, ratio: 20.99, required: paintRequiredRatio(pair.kind), groundColor: worstGround(serial += 1) }));
-            if (role === "footer" && footer === "enabled") {
-              assert.equal(pairs.some(({ element }) => element === "brand-link"), brand === "text" || brand === `${scheme}-only`);
-            }
-            return { role, context: contextName, pairs };
-          })]));
-          const payload = indexChromePaint(entries);
-          for (const cards of Object.values(payload.chrome)) {
-            for (const card of cards) {
-              // Accepted names have ASCII prefixes. Use the largest safe-integer width for their original length.
-              if (card.contextTruncated) card.contextLength = Number.MAX_SAFE_INTEGER;
-            }
-          }
-          sawGround ||= Object.values(payload.chrome).flat().some((card) => card.grounds !== undefined);
-          maxBytes = Math.max(maxBytes, Buffer.byteLength(JSON.stringify(payload)));
         }
+        let serial = 0;
+        const entries = Object.fromEntries(SCHEMES.map((scheme, schemeIndex) => [scheme, Object.entries(features).map(([role, facts]) => {
+          const selected = withCompilerFlags(facts[scheme], scheme, controls[schemeIndex]);
+          const builtIn = enabledPaintEntries(role, selected, PAINT_CATALOG);
+          const extension = enabledPaintEntries(role, selected, extras);
+          // Ratios are within 1..21 and floored to two decimal places. 20.99 fills all five bytes. Every pair carries its
+          // own longest ground, and the index keeps it only on the rows whose ground Espalier explains.
+          const pairs = [...firstPaintByIdentity([...builtIn, ...extension]).values()]
+            .map((pair) => ({ ...pair, ratio: 20.99, required: paintRequiredRatio(pair.kind), groundColor: worstGround(serial += 1) }));
+          if (role === "footer" && footer === "enabled") {
+            assert.equal(pairs.some(({ element }) => element === "brand-link"), brand === "text" || brand === `${scheme}-only`);
+          }
+          return { role, context: contextName, pairs };
+        })]));
+        const payload = indexChromePaint(entries);
+        for (const cards of Object.values(payload.chrome)) {
+          for (const card of cards) {
+            // Accepted names have ASCII prefixes. Use the largest safe-integer width for their original length.
+            if (card.contextTruncated) card.contextLength = Number.MAX_SAFE_INTEGER;
+          }
+        }
+        sawGround ||= Object.values(payload.chrome).flat().some((card) => card.grounds !== undefined);
+        maxBytes = Math.max(maxBytes, Buffer.byteLength(JSON.stringify(payload)));
       }
     }
   }

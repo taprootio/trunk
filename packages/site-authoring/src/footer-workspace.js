@@ -1,6 +1,5 @@
 import { authoringV3FooterBaseline } from "./authoring-v3.js";
 import { HEX_DIGEST } from "./constants.js";
-import { FOOTER_GROUP_LAYOUT_RELEASE, taprootLacksFooterGroupLayout, taprootOutdatedError } from "./cli-release.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { appearanceImageIds } from "./appearance-contract.js";
 import { projectFooterContent } from "./_shared/footer-content.js";
@@ -92,7 +91,6 @@ export async function advanceFooterManifest(
   footerSettings,
   expectedDraftHash,
   {
-    draftVersion,
     presentationRevision,
     tagDestinations,
     authoredTagSlugs,
@@ -104,7 +102,7 @@ export async function advanceFooterManifest(
 ) {
   const manifest = await readManifest(workspaceDir, siteId);
   const prior = requireFooterMetadata(manifest);
-  const hash = expectedDraftHash ?? computeFooterDraftHash(footerSettings, draftVersion);
+  const hash = expectedDraftHash ?? computeFooterDraftHash(footerSettings);
   if (!SHA256.test(hash)) {
     throw new SiteAuthoringError(
       "api.footer_settings_contract",
@@ -222,10 +220,10 @@ export async function clearPendingPresentationSave(workspaceDir, siteId) {
   await writeManifest(workspaceDir, manifest);
 }
 
-export function footerManifestEntry(footerSettings, draftVersion) {
+export function footerManifestEntry(footerSettings) {
   return {
     file: FOOTER_SETTINGS_FILE,
-    expectedDraftHash: computeFooterDraftHash(footerSettings, draftVersion),
+    expectedDraftHash: computeFooterDraftHash(footerSettings),
     expectedContentHash: computeFooterContentHash(footerSettings),
     ...authoringV3FooterBaseline(footerSettings),
     imageIds: footerImageIds(footerSettings),
@@ -237,9 +235,9 @@ export function hasFooterContentEdits(footer, workspaceFooterSettings) {
 }
 
 /** Compare the same content fields and draft token that a footer save uses. */
-export function compareFooterContent(footer, current, proposed, draftVersion) {
+export function compareFooterContent(footer, current, proposed) {
   const baseline = footer.expectedDraftHash;
-  const currentDraftHash = computeFooterDraftHash(current, draftVersion);
+  const currentDraftHash = computeFooterDraftHash(current);
   const { paths, truncated } = describeJsonDifferences(
     { footerSettings: projectFooterContent(current) },
     { footerSettings: projectFooterContent(proposed) },
@@ -249,20 +247,6 @@ export function compareFooterContent(footer, current, proposed, draftVersion) {
     draftHash: { baseline, current: currentDraftHash, stale: baseline !== currentDraftHash },
     differences: { file: FOOTER_SETTINGS_FILE, paths, ...(truncated ? { truncated: true } : {}) },
   };
-}
-
-/** An older server would drop the inline layout during a footer save. */
-export function footerLayoutCompatibilityRefusal(footerSettings, reportedLatestVersion) {
-  if (!taprootLacksFooterGroupLayout(reportedLatestVersion)) return undefined;
-  const columns = footerSettings?.linkColumns;
-  if (!Array.isArray(columns) || !columns.some((column) =>
-    Array.isArray(column?.groups) && column.groups.some((group) => group?.layout === "inline"))) return undefined;
-  return taprootOutdatedError(
-    ["footerSettings.linkColumns.groups.layout"],
-    "This workspace uses the inline footer link-group layout.",
-    reportedLatestVersion,
-    FOOTER_GROUP_LAYOUT_RELEASE,
-  );
 }
 
 export function reportFooterPreview({ changed, draftHash, differences }, onProgress) {

@@ -1,4 +1,6 @@
-import { assertTimeCloseTo, encodeTheme, parseTheme, assert, readdir, readFile, writeFile, path, test, APPEARANCE_SCALAR_FIELDS, readHeadingSpacing, CAPABILITY_CONTENT, CAPABILITY_DESIGN, CHROME_UNAVAILABLE_MESSAGE, runCli, LIMITS, saveCredential, BADGE_FOCUS_RING, supportsBadgeFocusRing, projectFooterSettingsForWorkspace, HEADER_CONTROLS_EXAMPLE, computeFooterContentHash, computeFooterDraftHash, footerManifestEntry, failureResult, footerPush, projectPulledTheme, loadFitReport, MAXIMUM_THEME_WARNINGS, missingThemeFields, validateAndLintThemePair, pull, status, themePush, validateThemeWorkspace, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, NAVIGATION, SETTINGS, SETTING, FOOTER_SETTINGS, PRESENTATION, STRUCTURED_PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, capabilityDenied, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, appearanceChoiceCases, STATUS_COLLISION_INTENTS, assertStatusPaintRecords, declareCollidingContexts, sectionIn, ctaIn, assertContextUsage, countingContent, breadcrumbFrameWorkspace, fontWeightWorkspace, YOUNG_SERIF_HEADINGS, SINGLE_FACE_WEIGHT_CASES, refuseSeveralThemeProblems, trackedAboutEntry, FOLDER_PAGE_ID, CONTACT_FORM_ID, runSite, HOME_ENTRY, wholeWorkspace, cliRun, writes, ARTWORK_STORED_LIBRARY, artworkWorkspace, ARTWORK_FILES_LIBRARY, artworkSiteRoutes, FOOTER_LAYERS_TEXT } from "../test-support/verbs-harness.js";
+import { assertTimeCloseTo, encodeTheme, parseTheme, assert, readdir, readFile, writeFile, path, test, APPEARANCE_SCALAR_FIELDS, readHeadingSpacing, CAPABILITY_CONTENT, CAPABILITY_DESIGN, CHROME_UNAVAILABLE_MESSAGE, runCli, LIMITS, saveCredential, BADGE_FOCUS_RING, supportsBadgeFocusRing, projectFooterSettingsForWorkspace, HEADER_CONTROLS_EXAMPLE, computeFooterContentHash, computeFooterDraftHash, footerManifestEntry, failureResult, footerPush, projectPulledTheme, loadFitReport, MAXIMUM_THEME_WARNINGS, missingThemeFields, validateAndLintThemePair, pull, status, themePush, validateThemeWorkspace, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, NAVIGATION, SETTINGS, SETTING, FOOTER_SETTINGS, PRESENTATION, STRUCTURED_PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, capabilityDenied, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, appearanceChoiceCases, STATUS_COLLISION_INTENTS, assertStatusPaintRecords, declareCollidingContexts, sectionIn, ctaIn, assertContextUsage, countingContent, breadcrumbFrameWorkspace, fontWeightWorkspace, YOUNG_SERIF_HEADINGS, SINGLE_FACE_WEIGHT_CASES, refuseSeveralThemeProblems, trackedAboutEntry, FOLDER_PAGE_ID, CONTACT_FORM_ID, runSite, HOME_ENTRY, wholeWorkspace, cliRun, writes, ARTWORK_STORED_LIBRARY, artworkWorkspace, ARTWORK_FILES_LIBRARY, artworkSiteRoutes, FOOTER_LAYERS_TEXT, faintHeadings } from "../test-support/verbs-harness.js";
+import { houseTheme } from "../src/_shared/theme-checks.js";
+import { validateAppearanceScalarGroup } from "../src/appearance-contract.js";
 
 
 // ---------------------------------------------------------------------------
@@ -110,7 +112,7 @@ test("pull snapshots pages, navigation, and settings with a manifest that maps i
   assert.deepEqual((await readWorkspaceJson(workspace, "nav.json")).navItems.length, 1);
 
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-  assert.equal(manifest.manifestVersion, 8);
+  assert.equal(manifest.manifestVersion, 9);
   assert.equal(manifest.siteId, SITE_ID);
   assertTimeCloseTo(Date.parse(manifest.pulledAt), 1_700_000_000_000);
   assert.deepEqual(
@@ -136,7 +138,7 @@ test("pull snapshots pages, navigation, and settings with a manifest that maps i
   const header = await readWorkspaceJson(workspace, "settings/site-header.json");
   assert.equal(header.settings.headerLayout, "centered-brand");
   assert.equal(header.settings.showThemeToggle, true);
-  assert.equal(header.settings.showBrandText, false);
+  assert.equal(header.settings.brandHoverGrow, false);
   assert.equal(header.settings.brandText, "");
   const publishing = await readWorkspaceJson(workspace, "settings/site-publishing-preferences.json");
   // The zero member is spelled UNSPECIFIED, not UNKNOWN like most of this
@@ -459,10 +461,10 @@ test("the settings catalog materializes only real enum members", async (site) =>
   // cannot be read back.
   const snapshots = {
     "settings/taproot-styles.json": {
-      // Themes are projected to the complete effective defaults (TR00775);
-      // the other zeros stay the wire's own.
-      lightTheme: projectPulledTheme({}, "light"),
-      darkTheme: projectPulledTheme({}, "dark"),
+      // A site without a theme shows Taproot's own, written out in full
+      // (TR00775, TR01580); the other zeros stay the wire's own.
+      lightTheme: projectPulledTheme(houseTheme("light"), "light"),
+      darkTheme: projectPulledTheme(houseTheme("dark"), "dark"),
       defaultScheme: "",
       blockSpacing: "",
       ...readHeadingSpacing(),
@@ -479,7 +481,6 @@ test("the settings catalog materializes only real enum members", async (site) =>
       navDrawerStyle: "",
       navDrawerTransition: "",
       showThemeToggle: false,
-      showBrandText: false,
       brandLogoSize: "",
       brandHoverGrow: false,
     },
@@ -491,10 +492,14 @@ test("the settings catalog materializes only real enum members", async (site) =>
       albumSeamless: false,
       hideLightboxComments: false,
       analyticsConsentPrompt: false,
-      tiptapImageMaxHeightVh: 0,
+      // Never zero on the site, so the omitted value is the default.
+      tiptapImageMaxHeightVh: 60,
+      tiptapImageMaxImagesPerRow: 2,
       tiptapImageBorderWidth: 0,
       albumBorderWidth: 0,
-      tiptapImagePlacement: "",
+      albumMaxImagesPerRow: 2,
+      albumMaxRowHeightVh: 90,
+      tiptapImagePlacement: "left",
       recipeJumpControl: "none",
       recipeTagsIcon: "info",
       pageTagBadges: "none",
@@ -759,7 +764,6 @@ test("theme push saves the complete change set in one request fenced by the pull
   const currentFooter = {
     enabled: true,
     showBrand: false,
-    showBrandText: false,
     brandSize: "large",
     brandSpan: 3,
     asideSpan: 2,
@@ -848,7 +852,7 @@ test("theme push saves the complete change set in one request fenced by the pull
   assert.equal(publishing.settings.footerSettings.context, "feature");
   assert.equal(publishing.settings.footerSettings.light.backgroundImageOpacity, 0.4);
   assert.equal(publishing.settings.footerSettings.logoScale, "3.1");
-  for (const key of ["showBrand", "showBrandText", "brandSize", "brandSpan", "asideSpan"]) {
+  for (const key of ["showBrand", "brandSize", "brandSpan", "asideSpan"]) {
     assert.equal(publishing.settings.footerSettings[key], currentFooter[key], key);
   }
   for (const key of ["logoBox", "alignment", "brandAlignment", "asideAlignment", "bottomAlignment", "linkColumns"]) {
@@ -869,14 +873,14 @@ test("theme push saves the complete change set in one request fenced by the pull
     computeFooterContentHash(publishing.settings.footerSettings),
   );
   assert.ok(progress.some((line) => line.includes("one transaction")));
-  assert.ok(progress.some((line) => line.includes("externally managed")));
+  assert.ok(progress.some((line) => line.includes("Saved the complete presentation")));
   wire.assertQueryContracts();
 });
 
 test("theme push compares and saves chrome using the same server-owned publishing and delivery data", async (site) => {
   const files = themeWorkspace({
     style: { lightLogoId: IMAGE_ID },
-    header: { context: "feature", showBrandText: false },
+    header: { context: "feature", brandText: "" },
     footerSettings: { logoVariant: "dark" },
   });
   files[".taproot-site-manifest.json"].appearance.imageIds = [IMAGE_ID];
@@ -884,7 +888,6 @@ test("theme push compares and saves chrome using the same server-owned publishin
   const workspace = await fixture(site, files);
   const currentFooter = {
     enabled: true,
-    showBrandText: false,
     light: { logoId: IMAGE_ID, logoUrl: "https://cdn.example.test/footer-light.webp" },
     dark: { logoId: NEW_PAGE_ID },
     asideBodyContent: { paragraphs: [{ runs: [{ text: "Current site footer" }] }] },
@@ -929,7 +932,8 @@ test("theme push compares and saves chrome using the same server-owned publishin
     assert.ok(header.features[scheme].flags.includes("searchButton"));
     assert.ok(!header.features[scheme].flags.includes("brandLink"));
     assert.ok(footer.features[scheme].flags.includes("footerBody"));
-    assert.ok(!footer.features[scheme].flags.includes("brandLink"));
+    // The dark footer logo has no address, and the site has no logo, so the light footer logo stands in.
+    assert.ok(footer.features[scheme].flags.includes("brandLink"));
   }
   assert.deepEqual(dryRun.warnings, applied.warnings);
   assert.ok(!dryRun.warnings.items.includes(CHROME_UNAVAILABLE_MESSAGE));
@@ -938,7 +942,7 @@ test("theme push compares and saves chrome using the same server-owned publishin
 test("validate and theme push keep the exact named-context warning ahead of the inert warning cap", async (site) => {
   const files = wholeWorkspace({ uploaded: true });
   const { settings: header } = files["settings/site-header.json"];
-  Object.assign(header, { context: "feature", brandColor: "", lightBrandColor: "", darkBrandColor: "" });
+  header.context = "feature";
   const { settings: styles } = files["settings/taproot-styles.json"];
   for (const scheme of ["light", "dark"]) {
     const theme = styles[scheme + "Theme"];
@@ -1191,7 +1195,7 @@ test("theme push preserves response evidence when chrome measurement fails after
     navItems: [{ id: navId(1), kind: "NAV_ITEM_KIND_EXTERNAL_URL", title: "Work", externalUrl: "https://example.test/work" }],
   };
   const workspace = await fixture(site, files);
-  const savedFooter = projectFooterSettingsForWorkspace({ enabled: true, showBrandText: false });
+  const savedFooter = projectFooterSettingsForWorkspace({ enabled: true });
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
     {
@@ -1228,12 +1232,12 @@ test("theme push preserves response evidence when chrome measurement fails after
   assert.deepEqual(manifest.presentation, { revision: NEXT_PRESENTATION_REVISION });
   const publishing = await readWorkspaceJson(workspace, "settings/site-publishing-preferences.json");
   assert.equal(publishing.settings.footerSettings.enabled, true);
-  assert.equal(publishing.settings.footerSettings.showBrandText, false);
 });
 
 test("theme push reports only the same legacy warnings once on comparison, fence, or ambiguous save errors", async (context) => {
-  const files = themeWorkspace({ header: { lightBrandColor: "#0000" } });
+  const files = themeWorkspace();
   const { lightTheme, darkTheme } = files["settings/taproot-styles.json"].settings;
+  faintHeadings(lightTheme);
   lightTheme.semanticMappings.typeLabel = { source: "danger", lightness: "ink" };
   const legacy = await validateAndLintThemePair(lightTheme, darkTheme);
   assert.ok(legacy.warnings.length > 0);
@@ -1373,7 +1377,7 @@ test("theme push --dry-run reads the site, names the paths that differ per file,
       method: "GET",
       pattern: PRESENTATION,
       reply: presentationReply({
-        headerSettings: { brandText: "Remote brand", showThemeToggle: true, showBrandText: true },
+        headerSettings: { brandText: "Remote brand", showThemeToggle: true },
         footerSettings: { context: "remote-context" },
       }),
     },
@@ -1705,7 +1709,12 @@ test("validate and theme push --dry-run refuse unknown settings without dropping
   assert.equal(accepted.exitCode, 0, accepted.stderr);
 
   Object.assign(styles, { breadcrumbSeperator: "slash", headingH2SpaceBefor: "2rem", bogus: true });
+  Object.assign(files["settings/brand.json"].settings, { faviconID: "icon" });
+  Object.assign(files["settings/site-header.json"].settings, { logoAlt: "Taproot home", showBrandText: true });
   Object.assign(publishing, { pageTagBadge: "page", tagDestination: {}, bogus: true });
+  for (const file of ["settings/brand.json", "settings/site-header.json"]) {
+    await writeFile(workspacePath(workspace, file), JSON.stringify(files[file]));
+  }
   await writeFile(workspacePath(workspace, stylesFile), JSON.stringify(files[stylesFile]));
   await writeFile(workspacePath(workspace, publishingFile), JSON.stringify(files[publishingFile]));
 
@@ -1713,6 +1722,9 @@ test("validate and theme push --dry-run refuse unknown settings without dropping
     ["taproot-styles.breadcrumbSeperator", "breadcrumbSeparator"],
     ["taproot-styles.headingH2SpaceBefor", "headingH2SpaceBefore"],
     ["taproot-styles.bogus", "help appearance"],
+    ["brand.faviconID", "faviconId"],
+    ["site-header.logoAlt", "logoAlt"],
+    ["site-header.showBrandText", "showBrandText"],
     ["site-publishing-preferences.pageTagBadge", "pageTagBadges"],
     ["site-publishing-preferences.tagDestination", "tagDestinations"],
     ["site-publishing-preferences.bogus", "help settings"],
@@ -2886,4 +2898,129 @@ test("footer push --dry-run reports draft differences and a stale token without 
   assert.match(stderr, /A footer push would refuse/u);
   assert.deepEqual(wire.calls.map(call => call.method), ["GET"]);
   assert.deepEqual(await Promise.all([publishingFile, manifestFile].map(file => readWorkspaceText(workspace, file))), before);
+});
+// Each row is [name, value on the site, value the workspace pushes, value refused].
+const FORM_IMAGE_AND_ALBUM_SETTINGS = [
+  ["formBoxBackground", false, true, "false"],
+  ["formBoxBorder", true, false, 1],
+  ["formBoxShadow", false, true, ""],
+  ["tiptapImagePlacement", "right-text-left", "left-text-right", "top"],
+  ["tiptapImageMaxHeightVh", 45, 90, 50],
+  ["tiptapImageMaxImagesPerRow", 1, 3, 4],
+  ["tiptapImageBorderWidth", 20, 0, 21],
+  ["albumSeamless", true, false, "true"],
+  ["albumBorderWidth", 20, 0, -1],
+  ["albumMaxImagesPerRow", 1, 5, 6],
+  ["albumMaxRowHeightVh", 1, 100, 101],
+];
+
+test("pull reads and theme push saves the form box, in-text image and album layout settings", async (site) => {
+  const local = themeWorkspace();
+  const styles = local["settings/taproot-styles.json"].settings;
+  const onSite = Object.fromEntries(FORM_IMAGE_AND_ALBUM_SETTINGS.map(([name, value]) => [name, value]));
+  const presentation = presentationReply({
+    styleSettings: { ...styles, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
+    brandSettings: local["settings/brand.json"].settings,
+    headerSettings: local["settings/site-header.json"].settings,
+    footerSettings: local["settings/site-publishing-preferences.json"].settings.footerSettings,
+    publishing: onSite,
+  });
+  const wire = api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: PRESENTATION, reply: presentation },
+    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },
+  ]);
+  const workspace = await fixture(site);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const file = "settings/site-publishing-preferences.json";
+  const document = await readWorkspaceJson(workspace, file);
+  for (const [name, value, pushed] of FORM_IMAGE_AND_ALBUM_SETTINGS) {
+    assert.equal(document.settings[name], value, name);
+    document.settings[name] = pushed;
+  }
+  await writeFile(workspacePath(workspace, file), JSON.stringify(document));
+
+  await themePush(invoke(workspace, wire, { verb: "theme push" }).invocation);
+
+  const [save] = wire.matching("POST", PRESENTATION);
+  for (const [name, , pushed] of FORM_IMAGE_AND_ALBUM_SETTINGS) {
+    assert.deepEqual(save.body.settings.find((write) => write.setting === name), {
+      settingsType: "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES", setting: name, value: String(pushed),
+    });
+  }
+});
+
+test("each form box, image and album setting refuses a value outside its limits and may be left out", () => {
+  const settingsType = "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES";
+  for (const [name, , , refused] of FORM_IMAGE_AND_ALBUM_SETTINGS) {
+    assert.throws(() => validateAppearanceScalarGroup(settingsType, { ...appearanceDefaults(settingsType), [name]: refused }, new Set()),
+      { code: "theme.setting_invalid", field: `site-publishing-preferences.${name}` }, name);
+    const omitted = appearanceDefaults(settingsType);
+    delete omitted[name];
+    validateAppearanceScalarGroup(settingsType, omitted, new Set());
+  }
+});
+
+function appearanceDefaults(settingsType) {
+  return Object.fromEntries(APPEARANCE_SCALAR_FIELDS.filter((field) => field.settingsType === settingsType)
+    .map((field) => [field.name, field.default]));
+}
+
+test("an earlier workspace can be pulled in full, but a settings-only pull sends it to a new folder", async (context) => {
+  const routes = () => api([
+    { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+  ]);
+  const earlier = () => {
+    const files = themeWorkspace();
+    files[".taproot-site-manifest.json"].manifestVersion = 8;
+    return files;
+  };
+  const settingsOnly = { verb: "pull", settingsOnly: true, capabilities: [CAPABILITY_DESIGN] };
+  const version = async (workspace) => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).manifestVersion;
+
+  await context.test("full pull", async (site) => {
+    const workspace = await fixture(site, earlier());
+    await pull(invoke(workspace, routes(), { verb: "pull" }).invocation);
+    assert.equal(await version(workspace), 9);
+  });
+  await context.test("settings-only pull over the earlier workspace", async (site) => {
+    const workspace = await fixture(site, earlier());
+    const wire = routes();
+    await assert.rejects(
+      pull(invoke(workspace, wire, settingsOnly).invocation),
+      (error) => error?.code === "workspace.manifest_version" && /--settings-only' in a new folder/u.test(error.message),
+    );
+    assert.deepEqual(wire.calls, []);
+    assert.equal(await version(workspace), 8);
+  });
+  await context.test("settings-only pull in a new folder", async (site) => {
+    const workspace = await fixture(site);
+    await pull(invoke(workspace, routes(), settingsOnly).invocation);
+    assert.equal(await version(workspace), 9);
+  });
+});
+
+test("a CliUpgradeRequired refusal on a presentation or footer request prints the API's message as written", async (context) => {
+  const message = "Update the CLI to 9.9.9 or later, then pull again. This version can no longer save settings.";
+  const refusal = () => jsonResponse(violation("CliUpgradeRequired", message), 400);
+  for (const [name, verb, files, routes] of [
+    ["presentation read", "theme push", themeWorkspace, [{ method: "GET", pattern: PRESENTATION, reply: refusal }]],
+    ["presentation save", "theme push", themeWorkspace, [
+      { method: "GET", pattern: PRESENTATION, reply: presentationReply() },
+      { method: "POST", pattern: PRESENTATION, reply: refusal },
+    ]],
+    ["footer save", "footer push", footerWorkspace, [{ method: "POST", pattern: FOOTER_SETTINGS, reply: refusal }]],
+  ]) {
+    await context.test(name, async (site) => {
+      const workspace = await fixture(site, files());
+      const { invocation, progress } = invoke(workspace, api(routes), { verb });
+      const run = verb === "theme push" ? themePush : footerPush;
+      await assert.rejects(run(invocation), (error) => error?.field === "CliUpgradeRequired");
+      assert.ok(progress.some((line) => line.endsWith(`own detail: ${message}`)), progress.join("\n"));
+    });
+  }
 });

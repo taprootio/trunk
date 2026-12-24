@@ -1,20 +1,17 @@
-import {
-  DEFAULT_DARK_THEME,
-  DEFAULT_LIGHT_THEME,
-  encodeTheme,
-  LIGHTNESS_KEYS,
-  mergeTheme,
-  parseTheme,
-  SEMANTIC_COLOR_NAMES,
-  validateComponentProperties,
-  validateThemePair,
-} from "@taprootio/espalier/shared/theme";
+import { mergeTheme, parseTheme } from "@taprootio/espalier/shared/theme";
 
 import { LIMITS } from "./constants.js";
 import { hasControlCharacter, sanitizeDiagnostic, SiteAuthoringError } from "./errors.js";
-import { getSettableComponentProperties, loadEspalierShared } from "./espalier-shared.js";
-import { closeFieldMatch, unknownFieldHint } from "./field-suggestions.js";
+import { getEspalierTokenManifest, getSettableComponentProperties, loadEspalierShared } from "./espalier-shared.js";
+import { unknownFieldHint } from "./field-suggestions.js";
 import { withinByteBudget } from "./problems.js";
+import {
+  checkThemePair,
+  SCHEME_DEFAULTS,
+  serializedMarkerTokens,
+  THEME_WORDING,
+  wordThemeFinding,
+} from "./_shared/theme-checks.js";
 import { sharedDeclaredThemeContextNames, sharedEncodedThemeContextNames } from "./_shared/theme-contexts.js";
 import { proposePassingValues, refuseUnavailableFontWeights } from "./theme-proposals.js";
 
@@ -25,105 +22,18 @@ export const MAXIMUM_THEME_WARNINGS = 32;
 export const MAXIMUM_THEME_WARNING_SCALARS = 2048;
 // Leave room for change paths and save evidence in the CLI result.
 const MAXIMUM_THEME_WARNING_BYTES = LIMITS.githubOutputBytes / 2;
-export const MAXIMUM_THEME_OPEN_MAP_ENTRIES = 128;
-export const MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS = 64;
-
-// Kept in the same order as DefaultSiteTheme.RequiredProperties. This is the
-// storage doctrine rather than every optional Espalier property: a site theme
-// may add optional surfaces, but it may not omit one of the groups whose
-// absence makes the app, preview, and generator resolve differently.
-export const REQUIRED_THEME_PROPERTIES = Object.freeze([
-  "seedColor",
-  "angles",
-  "chroma",
-  "lightness",
-  "semanticHues",
-  "semanticMappings",
-  "variantChroma",
-  "intents",
-  "tones",
-  "anchors",
-  "roles",
-  "contexts",
-  "dataRamps",
-  "dataPalette",
-  "borderRadius",
-  "rootFontSize",
-  "typeRatio",
-  "spaceRatio",
-  "viewportMin",
-  "viewportMax",
-  "stylesheets",
-  "pageBackgroundImage",
-  "pageBackgroundImageOpacity",
-  "fontBody",
-  "fontHeadings",
-  "fontBrand",
-  "fontMonospace",
-  "fontMenu",
-  "fontWeightBody",
-  "fontWeightHeadings",
-  "fontWeightBrand",
-  "fontWeightMonospace",
-  "fontWeightMenu",
-]);
-
-export const OPTIONAL_THEME_FIELDS = Object.freeze([
-  "explicitMappingTokens",
-  "pageBackgroundImageSize",
-  "pageBackgroundImageBlendMode",
-  "boxBackgroundImage",
-  "boxBackgroundImageOpacity",
-  "vellumOpacity",
-  "vellumBackgroundImage",
-  "vellumBackgroundImageOpacity",
-  "typeRatioMin",
-  "componentProperties",
-  "contrastTargets",
-]);
-
-export const THEME_FIELD_NAMES = Object.freeze([
-  ...REQUIRED_THEME_PROPERTIES,
-  ...OPTIONAL_THEME_FIELDS,
-]);
-
-const REQUIRED_ANGLE_LEAVES = Object.freeze([
-  "analogous",
-  "complementary",
-  "splitComplementary",
-  "triadic",
-]);
-const REQUIRED_SEMANTIC_HUE_LEAVES = Object.freeze(["danger", "success", "warning", "info"]);
-const REQUIRED_DATA_PALETTE_LEAVES = Object.freeze([
-  "series1",
-  "series2",
-  "series3",
-  "series4",
-  "series5",
-  "series6",
-  "series7",
-  "series8",
-]);
-
-// Fixed-shape descendants are part of completeness too. Espalier validation
-// accepts these objects sparsely because it also validates page-level deltas;
-// a stored agent-authored site theme has the stricter frozen-value contract.
-export const REQUIRED_THEME_PATHS = Object.freeze([
-  ...REQUIRED_ANGLE_LEAVES.map((leaf) => `angles.${leaf}`),
-  ...SEMANTIC_COLOR_NAMES.flatMap((color) => [`chroma.${color}.min`, `chroma.${color}.max`]),
-  ...LIGHTNESS_KEYS.map((leaf) => `lightness.${leaf}`),
-  ...REQUIRED_SEMANTIC_HUE_LEAVES.map((leaf) => `semanticHues.${leaf}`),
-  ...REQUIRED_DATA_PALETTE_LEAVES.map((leaf) => `dataPalette.${leaf}`),
-]);
-
-export const HEADER_BRAND_COLOR_TOKENS = Object.freeze(
-  new Set([
-    "--esp-color-headings",
-    "--esp-color-link",
-    "--esp-color-primary",
-    "--esp-color-text",
-  ]),
-);
+export {
+  authoredMappingTokens,
+  MAXIMUM_THEME_OPEN_MAP_ENTRIES,
+  MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS,
+  missingThemeFields,
+  OPTIONAL_THEME_FIELDS,
+  REQUIRED_THEME_PATHS,
+  REQUIRED_THEME_PROPERTIES,
+  SCHEME_DEFAULTS,
+  serializedMarkerTokens,
+  THEME_FIELD_NAMES,
+} from "./_shared/theme-checks.js";
 
 function surfaceContextEntries(contexts, current) {
   const publishing = current?.sitePublishingPreferences ?? {};
@@ -259,225 +169,9 @@ function fail(code, message, field) {
   throw new SiteAuthoringError(code, message, { field });
 }
 
-function hasThemePath(theme, path) {
-  let current = theme;
-  for (const segment of path.split(".")) {
-    if (!isPlainObject(current) || !Object.hasOwn(current, segment)) return false;
-    current = current[segment];
-  }
-  return true;
-}
-
-/** Collect absent contract keys without treating present invalid values as omissions. */
-export function missingThemeFields(theme, scheme) {
-  if (!isPlainObject(theme)) return [];
-  const fields = REQUIRED_THEME_PROPERTIES
-    .filter((property) => !Object.hasOwn(theme, property))
-    .map((property) => `${scheme}Theme.${property}`);
-  for (const path of REQUIRED_THEME_PATHS) {
-    const segments = path.split(".");
-    // A missing root property is already listed. A present null, array, or
-    // scalar remains a value-validation fault, not a request for a newer key.
-    if (!Object.hasOwn(theme, segments[0])) continue;
-    let current = theme;
-    for (const segment of segments) {
-      if (!isPlainObject(current)) break;
-      if (!Object.hasOwn(current, segment)) {
-        fields.push(`${scheme}Theme.${path}`);
-        break;
-      }
-      current = current[segment];
-    }
-  }
-  return fields;
-}
-
-function requireBoundedOpenMaps(theme, scheme) {
-  for (const property of ["anchors", "contexts", "dataRamps"]) {
-    const collection = theme[property];
-    if (!isPlainObject(collection)) continue;
-    if (Object.keys(collection).length > MAXIMUM_THEME_OPEN_MAP_ENTRIES) {
-      fail(
-        "theme.collection_too_large",
-        `${scheme}Theme.${property} may contain at most ${MAXIMUM_THEME_OPEN_MAP_ENTRIES} entries.`,
-        `${scheme}Theme.${property}`,
-      );
-    }
-    if (
-      property === "anchors"
-      && (
-        Object.keys(collection).some((key) => [...key].length > MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS)
-        || Object.values(collection).some((anchor) =>
-          isPlainObject(anchor)
-          && Object.keys(anchor).some((key) => key !== "color" && [...key].length > MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS)
-        )
-      )
-    ) {
-      fail(
-        "theme.collection_key_too_long",
-        `${scheme}Theme.anchors names and slot names may contain at most ${MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS} characters.`,
-        `${scheme}Theme.anchors`,
-      );
-    }
-    if (
-      property === "anchors"
-      && Object.values(collection).some((anchor) =>
-        isPlainObject(anchor)
-        && Object.keys(anchor).filter((key) => key !== "color").length
-          > MAXIMUM_THEME_OPEN_MAP_ENTRIES
-      )
-    ) {
-      fail(
-        "theme.collection_too_large",
-        `${scheme}Theme.anchors entries may define at most ${MAXIMUM_THEME_OPEN_MAP_ENTRIES} slots besides color.`,
-        `${scheme}Theme.anchors`,
-      );
-    }
-  }
-}
-
-function requireBoundedToneMap(tones, field) {
-  if (!isPlainObject(tones)) {
-    fail("theme.document_invalid", `${field} must be a JSON object.`, field);
-  }
-  if (Object.keys(tones).length > MAXIMUM_THEME_OPEN_MAP_ENTRIES) {
-    fail(
-      "theme.collection_too_large",
-      `${field} may contain at most ${MAXIMUM_THEME_OPEN_MAP_ENTRIES} entries.`,
-      field,
-    );
-  }
-  if (Object.keys(tones).some((key) => [...key].length > MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS)) {
-    fail(
-      "theme.collection_key_too_long",
-      `${field} names may contain at most ${MAXIMUM_THEME_OPEN_MAP_KEY_SCALARS} characters.`,
-      field,
-    );
-  }
-}
-
-function requireBoundedToneMaps(theme, scheme) {
-  requireBoundedToneMap(theme.tones, `${scheme}Theme.tones`);
-  if (!isPlainObject(theme.contexts)) return;
-  for (const [contextName, context] of Object.entries(theme.contexts)) {
-    if (isPlainObject(context) && Object.hasOwn(context, "tones")) {
-      requireBoundedToneMap(
-        context.tones,
-        `${scheme}Theme.contexts.${contextName}.tones`,
-      );
-    }
-  }
-}
-
-function requireCompleteTheme(theme, scheme) {
-  if (!isPlainObject(theme)) {
-    fail("theme.document_invalid", `${scheme}Theme must be a JSON object.`, `${scheme}Theme`);
-  }
-  for (const property of REQUIRED_THEME_PROPERTIES) {
-    if (!Object.hasOwn(theme, property)) {
-      fail(
-        "theme.incomplete",
-        `${scheme}Theme is missing '${property}'. Start from the complete theme written by 'taproot-site pull'.`,
-        `${scheme}Theme.${property}`,
-      );
-    }
-  }
-  for (const property of ["semanticMappings", "variantChroma", "tones"]) {
-    if (!isPlainObject(theme[property])) {
-      fail(
-        "theme.document_invalid",
-        `${scheme}Theme.${property} must be a JSON object.`,
-        `${scheme}Theme.${property}`,
-      );
-    }
-  }
-  requireBoundedOpenMaps(theme, scheme);
-  requireBoundedToneMaps(theme, scheme);
-  for (const path of REQUIRED_THEME_PATHS) {
-    if (!hasThemePath(theme, path)) {
-      fail(
-        "theme.incomplete",
-        `${scheme}Theme is missing '${path}'. Start from the complete theme written by 'taproot-site pull'.`,
-        `${scheme}Theme.${path}`,
-      );
-    }
-  }
-}
-
-function requireKnownThemeFields(theme, scheme) {
-  const key = Object.keys(theme).find((name) => !THEME_FIELD_NAMES.includes(name));
-  if (key === undefined) return;
-
-  const nearest = closeFieldMatch(key, THEME_FIELD_NAMES);
-  const field = `${scheme}Theme.${key}`;
-  throw new SiteAuthoringError(
-    "theme.field_unknown",
-    `Unknown theme field '${field}'.${unknownFieldHint(nearest)}`,
-    { field, alternatives: nearest === undefined ? undefined : [nearest] },
-  );
-}
-
-function refuseAgentStylesheets(theme, scheme) {
-  // Espalier keeps this array in its complete theme document, but an external
-  // stylesheet is mutable code outside the frozen authoring-preview inventory.
-  // Agent themes use roles, contexts, anchors, and the font-family fields; they
-  // must not add a second styling channel that the preview CSP cannot reproduce.
-  if (
-    Array.isArray(theme.stylesheets)
-    && theme.stylesheets.length > 0
-  ) {
-    fail(
-      "theme.stylesheets_unsupported",
-      `${scheme}Theme.stylesheets must remain empty. Set it to [] in settings/taproot-styles.json; this will remove it from the published site when the theme is deployed. Use Espalier roles, contexts, anchors, and font fields instead of external CSS.`,
-      `${scheme}Theme.stylesheets`,
-    );
-  }
-}
-
-/** Espalier's complete default theme for each scheme: the base every stored theme is rendered over. */
-export const SCHEME_DEFAULTS = Object.freeze({ light: DEFAULT_LIGHT_THEME, dark: DEFAULT_DARK_THEME });
-
 function sameMapping(left, right) {
   return isPlainObject(left) && isPlainObject(right)
     && left.source === right.source && left.lightness === right.lightness;
-}
-
-/**
- * The tokens a stored theme's `explicitMappingTokens` marker claims, or
- * undefined when the document has no usable marker at all.
- *
- * Espalier accepts a marker all-or-nothing: one entry that is not a semantic
- * token name, one duplicate, or one name with no matching `semanticMappings`
- * entry and it ignores the whole marker, falling back to treating every stored
- * mapping as a pin. Reading a malformed marker leniently here — keeping the
- * entries that happen to parse — would make this CLI describe and project a
- * theme that renders differently from what Espalier actually resolves, which
- * is the one thing the projection must never do.
- */
-export function serializedMarkerTokens(theme) {
-  const tokens = theme?.explicitMappingTokens;
-  if (!Array.isArray(tokens)) return undefined;
-  if (tokens.some((token) => typeof token !== "string" || !SEMANTIC_COLOR_NAMES.includes(token))) return undefined;
-  const unique = new Set(tokens);
-  if (unique.size !== tokens.length) return undefined;
-  if (unique.size > 0) {
-    if (!isPlainObject(theme.semanticMappings)) return undefined;
-    for (const token of unique) {
-      if (!Object.hasOwn(theme.semanticMappings, token)) return undefined;
-    }
-  }
-  return unique;
-}
-
-/**
- * Which of a stored theme's `semanticMappings` its author actually pinned: the
- * marker's tokens, or — for a document that carries no usable marker — all of
- * them, since a marker-less document predates the contract and every mapping
- * in it is still a pin.
- */
-export function authoredMappingTokens(theme) {
-  if (!isPlainObject(theme) || !isPlainObject(theme.semanticMappings)) return new Set();
-  return serializedMarkerTokens(theme) ?? new Set(Object.keys(theme.semanticMappings));
 }
 
 /**
@@ -731,7 +425,7 @@ function boundedThemeWarnings(allWarnings) {
 }
 
 export function validateAndEncodeThemePair(lightTheme, darkTheme) {
-  const { light, dark, warnings, inert } = checkThemePair(lightTheme, darkTheme);
+  const { light, dark, warnings, inert } = checkedThemePair(lightTheme, darkTheme);
   const all = [...warnings, ...inert];
   // The complete list, for callers that must select before the publication cap.
   return Object.defineProperty({ light, dark, ...boundedThemeWarnings(all) }, "completeWarnings", { value: all });
@@ -746,7 +440,7 @@ export function validateAndEncodeThemePair(lightTheme, darkTheme) {
  * lint is the finding an author can least afford to have cut off.
  */
 export async function validateAndLintThemePair(lightTheme, darkTheme) {
-  const { light, dark, warnings, inert } = checkThemePair(lightTheme, darkTheme);
+  const { light, dark, warnings, inert } = checkedThemePair(lightTheme, darkTheme);
   await refuseUnavailableFontWeights(light, dark);
   const { fit, items } = await fitLints(light, dark);
   const proposed = await proposePassingValues({
@@ -770,96 +464,43 @@ export function withChromeWarnings(themes, chromeWarnings) {
   return Object.defineProperty({ ...themes, ...bounded }, "warningGroups", { value: themes.warningGroups });
 }
 
-const THEME_REFUSED = "theme.validation_failed";
-
-function ordinaryRefusalField(message) {
-  return /^\s*(?:light|dark):\s*Every entry in ([A-Za-z0-9_.-]+)/u.exec(message)?.[1]
-    ?? /^\s*(?:light|dark):\s*([A-Za-z0-9_.-]+)/u.exec(message)?.[1]
-    ?? (/^\s*contexts\b/u.test(message) ? "contexts" : undefined);
-}
-
-function componentRefusal(finding, espalierMessage) {
-  const { scheme, context, property, code } = finding;
-  const field = [`${scheme}Theme`];
-  if (context !== null) field.push("contexts", context);
-  field.push("componentProperties");
-  if (property !== null) field.push(property);
-  // Espalier suggests the nearest settable name even for unrelated inputs.
-  const unknownProperty = code === "unknown" && property !== null;
-  const nearest = unknownProperty
-    ? closeFieldMatch(property.slice("--esp-".length), getSettableComponentProperties().map(({ name }) =>
-      name.slice("--esp-".length)))
-    : undefined;
-  const fullName = nearest === undefined ? undefined : "--esp-" + nearest;
-  const message = unknownProperty
-    ? `Unknown component property '${property}'.${unknownFieldHint(fullName)}`
-    : `Espalier rejected the theme: ${espalierMessage}`;
-  return { field: field.join("."), message, alternatives: fullName === undefined ? undefined : [fullName] };
-}
+const CLI_THEME_WORDING = Object.freeze({
+  ...THEME_WORDING,
+  missing: ({ scheme, path }) =>
+    `${scheme}Theme is missing '${path}'. Start from the complete theme written by 'taproot-site pull'.`,
+  unknown_field: ({ path, nearest }) => `Unknown theme field '${path}'.${unknownFieldHint(nearest)}`,
+  stylesheets: ({ scheme }) =>
+    `${scheme}Theme.stylesheets must remain empty. Set it to [] in settings/taproot-styles.json; this will remove it from the published site when the theme is deployed. Use Espalier roles, contexts, anchors, and font fields instead of external CSS.`,
+  encoding_failed: () =>
+    "The theme contains text Espalier cannot encode. Use the same theme vocabulary emitted by Taproot pull.",
+  unknown_property: ({ property, nearest }) => `Unknown component property '${property}'.${unknownFieldHint(nearest)}`,
+});
 
 /**
- * One refusal naming every problem, ordinary errors first. The top-level field and message are the first
- * problem's; the rest ride in `error.problems` (TR01419).
+ * One refusal naming every problem. The top-level field and message are the first
+ * problem's; an Espalier rejection carries the rest in `error.problems` (TR01419).
  */
-function refuseTheme(errors, findings) {
-  const ordinaryCount = Math.max(0, errors.length - findings.length);
-  const problems = [
-    ...errors.slice(0, ordinaryCount).map((message) => ({
-      code: THEME_REFUSED,
-      field: ordinaryRefusalField(message),
-      message: `Espalier rejected the theme: ${message}`,
-    })),
-    ...findings.map((finding, index) => ({
-      code: THEME_REFUSED,
-      ...componentRefusal(finding, errors[ordinaryCount + index] ?? "The theme pair is invalid."),
-    })),
-  ];
-  if (problems.length === 0) {
-    problems.push({ code: THEME_REFUSED, message: "Espalier rejected the theme: The theme pair is invalid." });
-  }
-  const [first] = problems;
-  const error = new SiteAuthoringError(THEME_REFUSED, first.message, {
+function refuseTheme(findings) {
+  const problems = findings.map((finding) => ({
+    code: finding.code,
+    field: finding.field,
+    message: wordThemeFinding(finding, CLI_THEME_WORDING),
+  }));
+  const [first] = findings;
+  const error = new SiteAuthoringError(first.code, problems[0].message, {
     field: first.field,
     alternatives: first.alternatives,
+    cause: first.cause,
   });
-  throw error.withProblems(problems);
+  throw first.code === "theme.validation_failed" ? error.withProblems(problems) : error;
 }
 
-function checkThemePair(lightTheme, darkTheme) {
-  requireCompleteTheme(lightTheme, "light");
-  requireCompleteTheme(darkTheme, "dark");
-  requireKnownThemeFields(lightTheme, "light");
-  requireKnownThemeFields(darkTheme, "dark");
-
-  let light;
-  let dark;
-  try {
-    light = encodeTheme(lightTheme);
-    dark = encodeTheme(darkTheme);
-  } catch (error) {
-    throw new SiteAuthoringError(
-      "theme.encoding_failed",
-      "The theme contains text Espalier cannot encode. Use the same theme vocabulary emitted by Taproot pull.",
-      { cause: error },
-    );
-  }
-
-  const result = validateThemePair(light, dark);
-  if (!result.valid) {
-    // Espalier appends one error per component finding after its ordinary errors (TR01419).
-    const findings = validateComponentProperties(light, dark);
-    // An external stylesheet is refused before a theme whose only errors are component findings.
-    if (findings.length >= result.errors.length) {
-      refuseAgentStylesheets(lightTheme, "light");
-      refuseAgentStylesheets(darkTheme, "dark");
-    }
-    refuseTheme(result.errors, findings);
-  }
-  refuseAgentStylesheets(lightTheme, "light");
-  refuseAgentStylesheets(darkTheme, "dark");
+function checkedThemePair(lightTheme, darkTheme) {
+  const result = checkThemePair(lightTheme, darkTheme, { tokenManifest: getEspalierTokenManifest() });
+  if (!result.ok) refuseTheme(result.findings);
   return {
-    light,
-    dark,
+    light: result.light,
+    dark: result.dark,
     warnings: result.warnings,
     inert: [...inertMappingWarnings(lightTheme, "light"), ...inertMappingWarnings(darkTheme, "dark")],
   };

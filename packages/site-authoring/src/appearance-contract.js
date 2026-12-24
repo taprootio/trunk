@@ -1,30 +1,6 @@
 import { parseSurfaceStyles, surfaceArtworkUses } from "./_shared/surface-styles.js";
-import {
-  ARTICLE_APPEARANCE_CONTRACT,
-  ARTICLE_APPEARANCE_FIELDS,
-  isArticleAppearanceValue,
-  isReadingLayoutField,
-  normalizeReadingLayoutValue,
-} from "./_shared/article-appearance.js";
-import {
-  BLOCK_SPACINGS,
-  DEFAULT_BLOCK_SPACING,
-  HEADING_SPACING_FIELDS,
-  HEADING_SPACING_MAX,
-  HEADING_SPACING_MIN,
-  HEADING_SPACING_STEP,
-  isHeadingSpacing,
-} from "./_shared/block-flow.js";
-import {
-  BREADCRUMB_ALIGNMENT_DEFAULT,
-  BREADCRUMB_ALIGNMENTS,
-  BREADCRUMB_WIDTH_DEFAULT,
-  BREADCRUMB_WIDTHS,
-  BREADCRUMB_SEPARATOR_DEFAULT,
-  BREADCRUMB_SEPARATOR_STYLES,
-  BREADCRUMB_TRAIL_END_DEFAULT,
-  BREADCRUMB_TRAIL_ENDS,
-} from "./_shared/breadcrumb-separators.js";
+import { isArticleAppearanceValue } from "./_shared/article-appearance.js";
+import { isHeadingSpacing } from "./_shared/block-flow.js";
 import {
   ARTWORK_LIBRARY_FIELD,
   ARTWORK_LIBRARY_MAX_ENTRIES,
@@ -44,53 +20,23 @@ import {
   parseBreadcrumbArtwork,
 } from "./_shared/breadcrumb-artwork.js";
 import { PAGE_ARTWORK_FIELD, pageArtworkItemUses, parsePageArtwork } from "./_shared/page-artwork.js";
-import { PLACE_TAXONOMY_FIELD, parsePlaceTaxonomy } from "./_shared/place-taxonomy.js";
-import { RECIPE_TAGS_BAR_COLOR_TOKENS } from "./_shared/brand-color.js";
+import { parsePlaceTaxonomy } from "./_shared/place-taxonomy.js";
 import {
   FOOTER_ARTWORK_FIELD,
   footerArtworkReferenceField,
   footerArtworkUses,
   parseFooterArtwork,
 } from "./_shared/footer-artwork.js";
-import { AUTHORED_TAG_SLUG, authoredTagSlug, validateAuthoredTagNames } from "./_shared/authored-tag-names.js";
-import { CONTENT_INSET_OPTIONS, DEFAULT_CONTENT_INSET } from "./_shared/content-inset.js";
+import {
+  APPEARANCE_SCALAR_FIELDS,
+  ARTWORK_SETTINGS,
+  canonicalSettingInput,
+  FOOTER_PRESENTATION_WRITERS,
+  normalizeTagDestinations as normalizeDestinations,
+} from "./_shared/site-settings-fields.js";
 import { hasControlCharacter, isCanonicalUuid, SiteAuthoringError } from "./errors.js";
-import { parseJsonWithDuplicateGuard } from "./json-guard.js";
-import { FOOTER_PRESENTATION_FIELDS } from "./_shared/footer-content.js";
-import {
-  LATEST_POSTS_INTERACTIONS,
-  LISTING_CARD_BORDER_WIDTH_MAX,
-  LISTING_CARD_IMAGE_SHAPE_DEFAULT,
-  LISTING_CARD_IMAGE_SHAPES,
-  LISTING_CARD_LAYOUT_DEFAULT,
-  LISTING_CARD_LAYOUTS,
-} from "./_shared/latest-posts-settings.js";
-import {
-  DEFAULT_PLACE_CARD_LAYOUT,
-  DEFAULT_PLACE_CARD_WIDTH,
-  DEFAULT_PLACE_VERDICT_POSITION,
-  DEFAULT_PLACE_VERDICT_ALIGNMENT,
-  DEFAULT_PLACE_VERDICT_LABEL,
-  DEFAULT_SAVE_BUTTON_ALIGNMENT,
-  PLACE_CARD_LAYOUTS,
-  PLACE_CARD_WIDTHS,
-  PLACE_VERDICT_POSITIONS,
-  PLACE_VERDICT_ALIGNMENTS,
-  PLACE_VERDICT_LABELS,
-  SAVE_BUTTON_ALIGNMENTS,
-} from "./_shared/place-review-options.js";
-import { DEFAULT_SAVE_BUTTON_STYLE, SAVE_BUTTON_STYLES } from "./_shared/save-button-styles.js";
-import { DEFAULT_PAGE_TAG_BADGES, PAGE_TAG_BADGE_MODES } from "./_shared/page-tag-badge-modes.js";
 import { refuseRetiredFooterColors } from "./footer-contract.js";
-import { HEADER_HEIGHT_MULTIPLIER_LIMITS, LOGO_VARIANTS, parseHeaderHeightMultiplier } from "./_shared/header-presentation.js";
-import {
-  DEFAULT_RECIPE_JUMP_CONTROL,
-  DEFAULT_RECIPE_TAGS_ICON,
-  DEFAULT_RECIPE_TAGS_CONTENT,
-  RECIPE_TAGS_CONTENT,
-  RECIPE_JUMP_CONTROLS,
-  RECIPE_TAGS_ICONS,
-} from "./_shared/recipe-page-options.js";
+import { parseHeaderHeightMultiplier } from "./_shared/header-presentation.js";
 import {
   SETTINGS_TYPE_BRAND,
   SETTINGS_TYPE_SITE_HEADER,
@@ -100,9 +46,11 @@ import {
 import { normalizeFormWidth } from "./_shared/form-placement-presentation.js";
 import { contentHash } from "./image-metadata.js";
 import { sharedDeclaredThemeContextNames } from "./_shared/theme-contexts.js";
-import { HEADER_BRAND_COLOR_TOKENS, requireAppearanceColor } from "./theme-validation.js";
+import { requireAppearanceColor } from "./theme-validation.js";
 
 import { readWorkspaceFile, WORKSPACE_LIMITS } from "./workspace.js";
+
+export { APPEARANCE_SCALAR_FIELDS, ARTWORK_SETTINGS };
 
 export const APPEARANCE_FILES = Object.freeze({
   [SETTINGS_TYPE_TAPROOT_STYLES]: "settings/taproot-styles.json",
@@ -111,572 +59,10 @@ export const APPEARANCE_FILES = Object.freeze({
   [SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES]: "settings/site-publishing-preferences.json",
 });
 
-export const ARTWORK_SETTINGS = new Set([ARTWORK_LIBRARY_FIELD, ...ARTWORK_USE_FIELDS, PAGE_ARTWORK_FIELD, FOOTER_ARTWORK_FIELD, "surfaceStyles"]);
-
 export function duplicateArtworkProperty(setting) {
   const field = setting === undefined ? "taproot-styles" : `taproot-styles.${setting}`;
   return new SiteAuthoringError("theme.artwork_invalid", `${field} cannot repeat a property.`, { field });
 }
-
-// Declaration order is both mutation order and help order. Adding a writable
-// scalar therefore changes one executable registry instead of a validator,
-// request mapper, and prose list independently.
-export const APPEARANCE_SCALAR_FIELDS = Object.freeze([
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: "defaultScheme",
-    path: "taproot-styles.defaultScheme",
-    type: "enum",
-    values: Object.freeze(["system", "light", "dark"]),
-    default: "light",
-  }),
-  // The names come from the synced block-flow rules, so a spacing the page
-  // has no scale for can never pass validation (TR01328).
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: "blockSpacing",
-    path: "taproot-styles.blockSpacing",
-    type: "enum",
-    values: Object.freeze(Object.keys(BLOCK_SPACINGS)),
-    default: DEFAULT_BLOCK_SPACING,
-  }),
-  ...ARTICLE_APPEARANCE_FIELDS.map(name => {
-    const contract = ARTICLE_APPEARANCE_CONTRACT[name];
-    return Object.freeze({
-      settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-      name,
-      path: `taproot-styles.${name}`,
-      type: "article-appearance",
-      ...contract,
-      ...(contract.step === undefined ? {} : { minimum: contract.min, maximum: contract.max }),
-      optional: true,
-      onlyIfPresent: true,
-      default: "",
-    });
-  }),
-  ...HEADING_SPACING_FIELDS.map((name) => Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name,
-    path: `taproot-styles.${name}`,
-    type: "heading-spacing",
-    minimum: HEADING_SPACING_MIN,
-    maximum: HEADING_SPACING_MAX,
-    step: HEADING_SPACING_STEP,
-    default: "",
-  })),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: "contentInset",
-    path: "taproot-styles.contentInset",
-    type: "enum",
-    values: CONTENT_INSET_OPTIONS,
-    default: DEFAULT_CONTENT_INSET,
-    emptyIsDefault: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: "breadcrumbSeparator",
-    path: "taproot-styles.breadcrumbSeparator",
-    type: "enum",
-    values: BREADCRUMB_SEPARATOR_STYLES,
-    default: BREADCRUMB_SEPARATOR_DEFAULT,
-    emptyIsDefault: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: "breadcrumbTrailEnd",
-    path: "taproot-styles.breadcrumbTrailEnd",
-    type: "enum",
-    values: BREADCRUMB_TRAIL_ENDS,
-    default: BREADCRUMB_TRAIL_END_DEFAULT,
-    emptyIsDefault: true,
-  }),
-  ...[
-    ["breadcrumbWidth", BREADCRUMB_WIDTHS, BREADCRUMB_WIDTH_DEFAULT],
-    ["breadcrumbAlignment", BREADCRUMB_ALIGNMENTS, BREADCRUMB_ALIGNMENT_DEFAULT],
-  ].map(([name, values, defaultValue]) => Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name,
-    path: `taproot-styles.${name}`,
-    type: "enum",
-    values,
-    default: defaultValue,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  })),
-  ...BREADCRUMB_ARTWORK_FIELDS.map(name => Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name,
-    path: "taproot-styles." + name,
-    type: "breadcrumb-artwork",
-    optional: true,
-    default: "",
-  })),
-  // The library and the slots that hold a use of it are sent only when the workspace file carries them, so a push
-  // that leaves artwork out never clears it, and an older server never sees a field it lacks (TR01473, TR01479).
-  ...[ARTWORK_LIBRARY_FIELD, ...ARTWORK_USE_FIELDS].map(name => Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name,
-    path: "taproot-styles." + name,
-    type: name === ARTWORK_LIBRARY_FIELD ? "artwork-library" : name === ARTWORK_VERDICT_FIELD ? "verdict-artwork" : "artwork-use",
-    optional: true,
-    onlyIfPresent: true,
-    default: "",
-  })),
-  // The page layers are sent only when the workspace file carries them, as the artwork slots are (TR01480).
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: PAGE_ARTWORK_FIELD,
-    path: `taproot-styles.${PAGE_ARTWORK_FIELD}`,
-    type: "page-artwork",
-    optional: true,
-    onlyIfPresent: true,
-    default: "",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: "surfaceStyles",
-    path: "taproot-styles.surfaceStyles",
-    type: "surface-styles",
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  // The footer's layers: an array in the workspace, canonical JSON text on the wire. Like the slots above, a workspace
-  // that leaves the key out never clears or sends it (TR01481).
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-    name: FOOTER_ARTWORK_FIELD,
-    path: "taproot-styles." + FOOTER_ARTWORK_FIELD,
-    type: "footer-artwork",
-    optional: true,
-    onlyIfPresent: true,
-    default: "",
-  }),
-  ...["lightLogoId", "darkLogoId", "lightCompactLogoId", "darkCompactLogoId", "lightCanvasImageId", "darkCanvasImageId"]
-    .map((name) =>
-      Object.freeze({
-        settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-        name,
-        path: `taproot-styles.${name}`,
-        type: "site-owned-image-id",
-        optional: name === "lightCompactLogoId" || name === "darkCompactLogoId",
-        default: "",
-      })
-    ),
-  ...["lightCanvasImageOpacity", "darkCanvasImageOpacity"].map((name) =>
-    Object.freeze({
-      settingsType: SETTINGS_TYPE_TAPROOT_STYLES,
-      name,
-      path: `taproot-styles.${name}`,
-      type: "number",
-      minimum: 0,
-      maximum: 1,
-      default: 1,
-    })
-  ),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_BRAND,
-    name: "faviconId",
-    path: "brand.faviconId",
-    type: "site-owned-image-id",
-    default: "",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "logoVariant",
-    path: "site-header.logoVariant",
-    type: "enum",
-    values: LOGO_VARIANTS,
-    optional: true,
-    default: "",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "context",
-    path: "site-header.context",
-    type: "theme-context",
-    optional: true,
-    default: "",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "headerLayout",
-    path: "site-header.headerLayout",
-    type: "enum",
-    values: Object.freeze(["standard", "centered-brand", "minimal", "centered-menu"]),
-    default: "standard",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "headerWidth",
-    path: "site-header.headerWidth",
-    type: "enum",
-    values: Object.freeze(["contained", "wide"]),
-    default: "contained",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "navDrawerStyle",
-    path: "site-header.navDrawerStyle",
-    type: "enum",
-    values: Object.freeze(["panel", "full-screen"]),
-    default: "full-screen",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "navDrawerTransition",
-    path: "site-header.navDrawerTransition",
-    type: "enum",
-    values: Object.freeze(["fade", "slide-down", "slide-up", "slide-left", "slide-right"]),
-    default: "fade",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "brandText",
-    path: "site-header.brandText",
-    type: "plain-text",
-    maximumLength: 120,
-    default: "",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "logoAlt",
-    path: "site-header.logoAlt",
-    type: "plain-text",
-    maximumLength: 160,
-    default: "",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "navMenuDisplay",
-    path: "site-header.navMenuDisplay",
-    type: "enum",
-    values: Object.freeze(["auto", "drawer"]),
-    default: "auto",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "headerPosition",
-    path: "site-header.headerPosition",
-    type: "enum",
-    values: Object.freeze(["normal", "sticky", "fixed"]),
-    default: "normal",
-  }),
-  ...["headerHeightMultiplier", "headerMinHeightMultiplier"].map(name =>
-    Object.freeze({
-      settingsType: SETTINGS_TYPE_SITE_HEADER,
-      name,
-      path: `site-header.${name}`,
-      type: "header-height-multiplier",
-      ...HEADER_HEIGHT_MULTIPLIER_LIMITS,
-      optional: true,
-      default: "",
-    })
-  ),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "showThemeToggle",
-    path: "site-header.showThemeToggle",
-    type: "boolean",
-    default: false,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "showBrandText",
-    path: "site-header.showBrandText",
-    type: "boolean",
-    default: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "brandLogoSize",
-    path: "site-header.brandLogoSize",
-    type: "enum",
-    values: Object.freeze(["standard", "large", "full"]),
-    default: "standard",
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_HEADER,
-    name: "brandHoverGrow",
-    path: "site-header.brandHoverGrow",
-    type: "boolean",
-    default: false,
-  }),
-  ...["brandColor", "lightBrandColor", "darkBrandColor"].map((name) =>
-    Object.freeze({
-      settingsType: SETTINGS_TYPE_SITE_HEADER,
-      name,
-      path: `site-header.${name}`,
-      type: "appearance-color",
-      allowedTokens: HEADER_BRAND_COLOR_TOKENS,
-      default: "",
-    })
-  ),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "codeCopyEnabled",
-    path: "site-publishing-preferences.codeCopyEnabled",
-    type: "boolean",
-    default: false,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "codeHighlightingEnabled",
-    path: "site-publishing-preferences.codeHighlightingEnabled",
-    type: "boolean",
-    default: false,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "recipeJumpControl",
-    path: "site-publishing-preferences.recipeJumpControl",
-    type: "enum",
-    values: RECIPE_JUMP_CONTROLS,
-    default: DEFAULT_RECIPE_JUMP_CONTROL,
-    emptyIsDefault: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "recipeTagsIcon",
-    path: "site-publishing-preferences.recipeTagsIcon",
-    type: "enum",
-    values: RECIPE_TAGS_ICONS,
-    default: DEFAULT_RECIPE_TAGS_ICON,
-    emptyIsDefault: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "recipeTagsContent",
-    path: "site-publishing-preferences.recipeTagsContent",
-    type: "enum",
-    values: RECIPE_TAGS_CONTENT,
-    default: DEFAULT_RECIPE_TAGS_CONTENT,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  ...["recipeTagsBarBackground", "recipeTagsBarBorderColor", "recipeTagsBarColor", "formBoxBorderColor"].map(name =>
-    Object.freeze({
-      settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-      name,
-      path: `site-publishing-preferences.${name}`,
-      type: "appearance-color",
-      allowedTokens: RECIPE_TAGS_BAR_COLOR_TOKENS,
-      default: "",
-      optional: true,
-      onlyIfPresent: true,
-    })
-  ),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "formBoxWidth",
-    path: "site-publishing-preferences.formBoxWidth",
-    type: "form-width",
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "listingCardInteraction",
-    path: "site-publishing-preferences.listingCardInteraction",
-    type: "enum",
-    values: LATEST_POSTS_INTERACTIONS,
-    default: LATEST_POSTS_INTERACTIONS[0],
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "listingCardBorderWidth",
-    path: "site-publishing-preferences.listingCardBorderWidth",
-    type: "number",
-    integer: true,
-    minimum: 0,
-    maximum: LISTING_CARD_BORDER_WIDTH_MAX,
-    default: 1,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "listingCardContext",
-    path: "site-publishing-preferences.listingCardContext",
-    type: "theme-context",
-    default: "",
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "listingCardLayout",
-    path: "site-publishing-preferences.listingCardLayout",
-    type: "enum",
-    values: LISTING_CARD_LAYOUTS,
-    default: LISTING_CARD_LAYOUT_DEFAULT,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "listingCardImageShape",
-    path: "site-publishing-preferences.listingCardImageShape",
-    type: "enum",
-    values: LISTING_CARD_IMAGE_SHAPES,
-    default: LISTING_CARD_IMAGE_SHAPE_DEFAULT,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeCardContext",
-    path: "site-publishing-preferences.placeCardContext",
-    type: "theme-context",
-    default: "",
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeVerdictContext",
-    path: "site-publishing-preferences.placeVerdictContext",
-    type: "theme-context",
-    default: "",
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "saveButtonStyle",
-    path: "site-publishing-preferences.saveButtonStyle",
-    type: "enum",
-    values: SAVE_BUTTON_STYLES,
-    default: DEFAULT_SAVE_BUTTON_STYLE,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "saveButtonContext",
-    path: "site-publishing-preferences.saveButtonContext",
-    type: "theme-context",
-    default: "",
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "saveButtonAlignment",
-    path: "site-publishing-preferences.saveButtonAlignment",
-    type: "enum",
-    values: SAVE_BUTTON_ALIGNMENTS,
-    default: DEFAULT_SAVE_BUTTON_ALIGNMENT,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  // What the place card holds and where the verdict sits (TR01482).
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeCardLayout",
-    path: "site-publishing-preferences.placeCardLayout",
-    type: "enum",
-    values: PLACE_CARD_LAYOUTS,
-    default: DEFAULT_PLACE_CARD_LAYOUT,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeCardWidth",
-    path: "site-publishing-preferences.placeCardWidth",
-    type: "enum",
-    values: PLACE_CARD_WIDTHS,
-    default: DEFAULT_PLACE_CARD_WIDTH,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeVerdictLabel",
-    path: "site-publishing-preferences.placeVerdictLabel",
-    type: "enum",
-    values: PLACE_VERDICT_LABELS,
-    default: DEFAULT_PLACE_VERDICT_LABEL,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeVerdictAlignment",
-    path: "site-publishing-preferences.placeVerdictAlignment",
-    type: "enum",
-    values: PLACE_VERDICT_ALIGNMENTS,
-    default: DEFAULT_PLACE_VERDICT_ALIGNMENT,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: PLACE_TAXONOMY_FIELD,
-    path: "site-publishing-preferences.placeTaxonomy",
-    type: "place-taxonomy",
-    default: Object.freeze({}),
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "placeVerdictPosition",
-    path: "site-publishing-preferences.placeVerdictPosition",
-    type: "enum",
-    values: PLACE_VERDICT_POSITIONS,
-    default: DEFAULT_PLACE_VERDICT_POSITION,
-    emptyIsDefault: true,
-    optional: true,
-    onlyIfPresent: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "recipeMetadataDestinations",
-    path: "site-publishing-preferences.recipeMetadataDestinations",
-    type: "tag-destinations",
-    onlyIfPresent: true,
-    optional: true,
-    default: Object.freeze({}),
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "pageTagBadges",
-    path: "site-publishing-preferences.pageTagBadges",
-    type: "enum",
-    values: PAGE_TAG_BADGE_MODES,
-    default: DEFAULT_PAGE_TAG_BADGES,
-    emptyIsDefault: true,
-  }),
-  Object.freeze({
-    settingsType: SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES,
-    name: "tagDestinations",
-    path: "site-publishing-preferences.tagDestinations",
-    type: "tag-destinations",
-    onlyIfPresent: true,
-    optional: true,
-    default: Object.freeze({}),
-  }),
-]);
 
 // TR00728: these four scalars were retired in favor of per-scheme theme
 // properties (docs/architecture/decisions/site-fonts-are-per-scheme-theme-properties.md).
@@ -715,14 +101,11 @@ export const APPEARANCE_READ_ONLY_FIELDS = Object.freeze([
   Object.freeze({ file: APPEARANCE_FILES[SETTINGS_TYPE_BRAND], path: "settings.faviconUrl" }),
 ]);
 
-export const APPEARANCE_FOOTER_FIELDS = Object.freeze(FOOTER_PRESENTATION_FIELDS.map(name =>
+export const APPEARANCE_FOOTER_FIELDS = Object.freeze(FOOTER_PRESENTATION_WRITERS.map(writer =>
   Object.freeze({
     file: APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES],
-    path: `settings.footerSettings.${name}`,
-    name,
-    ...(name === "context" ? { type: "theme-context" } : { type: "enum", values: LOGO_VARIANTS }),
-    optional: true,
-    default: "",
+    path: `settings.footerSettings.${writer.name}`,
+    ...writer,
   })
 ));
 
@@ -769,30 +152,9 @@ function requireString(value, field, maximum = 256 * 1024) {
 const recipeMetadataDestinationPath = "site-publishing-preferences.recipeMetadataDestinations";
 
 export function normalizeTagDestinations(value, path = "site-publishing-preferences.tagDestinations") {
-  if (value === undefined) return {};
-  const metadata = path === recipeMetadataDestinationPath;
-  const label = metadata ? "Recipe metadata value" : "Tag";
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    fail("theme.tag_destinations_invalid", path + " maps names to page resource IDs.", path);
-  }
-  const destinations = new Map();
-  for (const [name, resourceId] of Object.entries(value)) {
-    const field = path + "." + name;
-    if (!metadata) {
-      const names = validateAuthoredTagNames([name]);
-      if ("field" in names) fail("theme.tag_destinations_invalid", names.reason, field);
-    }
-    const slug = authoredTagSlug(name);
-    if (metadata && (!AUTHORED_TAG_SLUG.test(slug) || slug.length > 100 || /[\p{Cc}\p{Cs}]/u.test(name))) {
-      fail("theme.tag_destinations_invalid", "Use a metadata value that forms a slug of up to 100 characters.", field);
-    }
-    if (destinations.has(slug)) fail("theme.tag_destinations_invalid", label + " '" + name + "' is listed more than once.", field);
-    if (!isCanonicalUuid(resourceId) || resourceId === "00000000-0000-0000-0000-000000000000") {
-      fail("theme.tag_destination_page_invalid", label + " '" + name + "' needs a lowercase page resource ID from pull.", field);
-    }
-    destinations.set(slug, resourceId);
-  }
-  return Object.fromEntries([...destinations].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  const result = normalizeDestinations(value, path, { isPageId: isCanonicalUuid });
+  if (!result.ok) fail(result.code, result.message, result.field);
+  return result.value;
 }
 
 function taxonomyTargetEntries(binding, before) {
@@ -997,14 +359,15 @@ const SCALAR_VALIDATORS = Object.freeze({
     return height.canonical;
   },
   "enum"(definition, value) {
-    if (typeof value !== "string" || !definition.values.includes(value)) {
+    if (!definition.values.includes(value)) {
       fail(
         "theme.setting_invalid",
         `${definition.path} must be one of ${definition.values.join(", ")}.`,
         definition.path,
       );
     }
-    return value;
+    // Most choices are strings; image height is a number. The wire takes text.
+    return String(value);
   },
   "string"(definition, value) {
     return requireString(value, definition.path);
@@ -1077,90 +440,21 @@ function validateScalar(definition, value, knownImageIds, settings) {
   return SCALAR_VALIDATORS[definition.type](definition, value, knownImageIds, settings);
 }
 
-const CANONICAL_ARTWORK_INPUTS = Object.freeze({
-  // Both sides of a comparison take the canonical object, so key order and an empty library never read as a change.
-  "artwork-library"(input) {
-    const parsed = parseArtworkLibrary(input);
-    return parsed.ok ? (parsed.canonical === "" ? "" : parsed.library) : input;
-  },
-  "artwork-use"(input, definition) {
-    const parsed = parseArtworkUse(input, artworkFieldSlot(definition.name));
-    return parsed.ok ? parsed.use : input;
-  },
-  // The canonical object, so `{ "items": [] }` and an unset value compare equal. A value that fails to parse is
-  // returned as written, so the shape check refuses it instead of reading it as a clear.
-  "page-artwork"(input) {
-    const parsed = parsePageArtwork(input);
-    if (!parsed.ok) return input;
-    return parsed.canonical === "" ? "" : JSON.parse(parsed.canonical);
-  },
-  "verdict-artwork"(input) {
-    const parsed = parseVerdictArtwork(input);
-    return parsed.ok ? parsed.verdict : input;
-  },
-  "surface-styles"(input, definition) {
-    if (input === undefined) return {};
-    if (!isPlainObject(input)) return input;
-    const parsed = parseSurfaceStyles(input);
-    if (parsed.ok && parsed.canonical === "" && Object.keys(input).length > 0) {
-      fail("theme.setting_invalid", definition.path + " contains only empty maps. Use {} to clear all surface styles or omit the setting to keep them.", definition.path);
-    }
-    return parsed.ok ? parsed.value : input;
-  },
-  // The canonical layers, so key order and `[]` against an unset field never read as a change.
-  "footer-artwork"(input) {
-    const parsed = parseFooterArtwork(input);
-    return parsed.ok ? parsed.layers : input;
-  },
-});
-
-function canonicalArtworkInput(definition, input) {
-  if (!Object.hasOwn(CANONICAL_ARTWORK_INPUTS, definition.type)) return input;
-  return CANONICAL_ARTWORK_INPUTS[definition.type](input, definition);
-}
-
-function canonicalTaxonomyInput(definition, input) {
-  if (typeof input === "string" && input !== "") {
-    const invalid = () => new SiteAuthoringError("theme.setting_invalid",
-      `${definition.path} must contain one value for each category or tag.`, { field: definition.path });
-    parseJsonWithDuplicateGuard(input, { onDuplicate: invalid, onInvalid: invalid });
-  }
-  return parsePlaceTaxonomy(input) ?? input;
-}
-
-function checkedArtworkInput(definition, input) {
-  const canonical = canonicalArtworkInput(definition, input);
-  // Leave invalid values for the shape and size checks. For accepted serialized values, inspect the original
-  // text so a duplicate cannot silently replace or clear artwork in the canonical value.
-  if (typeof input === "string" && input !== "" && canonical !== input) {
-    parseJsonWithDuplicateGuard(input, {
-      onDuplicate: () => duplicateArtworkProperty(definition.name),
-      onInvalid: () => new SiteAuthoringError(
-        "theme.artwork_invalid", `${definition.path} must be valid artwork JSON.`, { field: definition.path },
-      ),
-    });
-  }
-  return canonical;
-}
-
-const CANONICAL_SCALAR_INPUTS = Object.freeze({
-  "header-height-multiplier": input => parseHeaderHeightMultiplier(input)?.canonical ?? input,
-  "form-width": input => normalizeFormWidth(input) ?? input,
+const INPUT_REFUSALS = Object.freeze({
+  duplicateArtwork: definition => duplicateArtworkProperty(definition.name),
+  invalidArtwork: definition => new SiteAuthoringError(
+    "theme.artwork_invalid", `${definition.path} must be valid artwork JSON.`, { field: definition.path },
+  ),
+  invalidTaxonomy: definition => new SiteAuthoringError("theme.setting_invalid",
+    `${definition.path} must contain one value for each category or tag.`, { field: definition.path }),
+  emptySurfaceMaps: definition => new SiteAuthoringError("theme.setting_invalid",
+    definition.path + " contains only empty maps. Use {} to clear all surface styles or omit the setting to keep them.",
+    { field: definition.path }),
 });
 
 /** Compare authored aliases and omitted optional fields with the same values sent to Taproot. */
 export function appearanceScalarInput(definition, value) {
-  if (value === "" && definition.emptyIsDefault) return definition.default;
-  const input = value === undefined && definition.optional ? definition.default : value;
-  const canonicalize = CANONICAL_SCALAR_INPUTS[definition.type];
-  if (canonicalize !== undefined) return canonicalize(input);
-  if (isReadingLayoutField(definition.name) && isArticleAppearanceValue(definition.name, input)) {
-    return normalizeReadingLayoutValue(definition.name, input);
-  }
-  if (definition.name === PLACE_TAXONOMY_FIELD) return canonicalTaxonomyInput(definition, input);
-  if (!ARTWORK_SETTINGS.has(definition.name)) return input;
-
-  return checkedArtworkInput(definition, input);
+  return canonicalSettingInput(definition, value, INPUT_REFUSALS);
 }
 
 const LIBRARY_RASTER_TYPES = Object.freeze({ ".png": "image/png", ".webp": "image/webp" });

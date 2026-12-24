@@ -40,7 +40,6 @@ export function resolveHeaderChromePresentation(settings) {
         menuDisplay: settings?.navMenuDisplay === "drawer" ? "drawer" : "auto",
         navDrawerStyle: settings?.navDrawerStyle === "panel" ? "panel" : "full-screen",
         brandText: settings?.brandText ?? "",
-        showBrandText: settings?.showBrandText !== false,
         showThemeToggle: settings?.showThemeToggle === true,
     };
 }

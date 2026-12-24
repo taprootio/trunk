@@ -1,4 +1,4 @@
-import { assertTimeCloseTo, CHROME_OFFLINE_PAGE_LIMITATION, assert, appendFile, readdir, readFile, rm, stat, writeFile, path, test, CHROME_UNAVAILABLE_MESSAGE, LIMITS, markdownToProseMirror, validateDocument, structuredDataCorpus, VERB_HANDLERS, navPush, pagesPush, status, pageSourceRegistry, workspaceContentHash, writeWorkspaceFile, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, DRAFT_REVISION, PRESIGNED_URL, REAL_CONTENT, png, fixture, workspacePath, readWorkspaceJson, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, AUTHORS, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, DEPLOY, SITE_IMAGES, PLACES_SEARCH, PLACES_SELECT, PLACE_CATEGORY, STRUCTURED_DATA, PLACE_CATEGORIES, REQUEST_UPLOAD, CONFIRM_UPLOAD, PRESIGNED_PUT, SITE_VIDEOS, manifestFixture, themeWorkspace, presentationReply, presentationSaveReply, FOLDER_SOURCE, draftSummary, pushRoutes, TYPED_PLACE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSource, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, redirectsDocument, VIDEO_ID, FASTSTART, unreadableMp4, formsRoute, formPage, denied, PUBLIC_ORIGIN, deliveryRoutes, HOME_ENTRY, STUDIO_MEDIA_MANIFEST, contentHashOf, wholeWorkspace, BROKEN_PAGES, siteRoutes, cliRun, writes, workspaceWithGeneratedFolder, WORKSPACE_CONTACT_FORM, aboutPlacingForm, TAGGED_ARTICLE_FILE, NEW_TAGGED_ARTICLE_BODY_REVISION, SAVED_ARTICLE_TAG_REVISION, NEW_ARTICLE_TAG_REVISION, TAGGED_ARTICLE_EXPECTATIONS, ARTICLE_TAG_WRITES_ALLOWED, articleWithTags, taggedArticleFixture, committedLostSave, routesHolding, linkedFooterWorkspace, heldImages, JANE, OWNER_MEMBER, authorsRoute } from "../test-support/verbs-harness.js";
+import { assertTimeCloseTo, CHROME_OFFLINE_PAGE_LIMITATION, assert, appendFile, readdir, readFile, rm, stat, writeFile, path, test, CHROME_UNAVAILABLE_MESSAGE, LIMITS, markdownToProseMirror, validateDocument, structuredDataCorpus, VERB_HANDLERS, navPush, pagesPush, status, pageSourceRegistry, workspaceContentHash, writeWorkspaceFile, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, DRAFT_REVISION, PRESIGNED_URL, REAL_CONTENT, png, fixture, workspacePath, readWorkspaceJson, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, AUTHORS, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, DEPLOY, SITE_IMAGES, PLACES_SEARCH, PLACES_SELECT, PLACE_CATEGORY, STRUCTURED_DATA, PLACE_CATEGORIES, REQUEST_UPLOAD, CONFIRM_UPLOAD, PRESIGNED_PUT, SITE_VIDEOS, manifestFixture, themeWorkspace, presentationReply, presentationSaveReply, FOLDER_SOURCE, draftSummary, pushRoutes, TYPED_PLACE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSource, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, redirectsDocument, VIDEO_ID, FASTSTART, unreadableMp4, formsRoute, formPage, denied, PUBLIC_ORIGIN, deliveryRoutes, HOME_ENTRY, STUDIO_MEDIA_MANIFEST, contentHashOf, wholeWorkspace, BROKEN_PAGES, siteRoutes, cliRun, writes, workspaceWithGeneratedFolder, WORKSPACE_CONTACT_FORM, aboutPlacingForm, TAGGED_ARTICLE_FILE, NEW_TAGGED_ARTICLE_BODY_REVISION, SAVED_ARTICLE_TAG_REVISION, NEW_ARTICLE_TAG_REVISION, TAGGED_ARTICLE_EXPECTATIONS, ARTICLE_TAG_WRITES_ALLOWED, articleWithTags, taggedArticleFixture, committedLostSave, routesHolding, linkedFooterWorkspace, heldImages, JANE, OWNER_MEMBER, authorsRoute, faintHeadings } from "../test-support/verbs-harness.js";
 
 
 test("validate checks a pulled workspace with no credential or request and reports every problem at once", async (site) => {
@@ -30,17 +30,13 @@ test("validate checks a pulled workspace with no credential or request and repor
 
 test("validate publishes chrome warnings once and reports an unavailable fit", async (site) => {
   const files = wholeWorkspace({ uploaded: true });
-  const header = files["settings/site-header.json"];
-  header.settings.lightBrandColor = "#0000";
-  header.settings.showBrandText = true;
-  header.settings.brandText = "Taproot";
+  faintHeadings(files["settings/taproot-styles.json"].settings.lightTheme);
   const workspace = await fixture(site, files);
   const compare = await cliRun(workspace, ["validate"]);
-  const warning = "chrome: theme.contrast_text_below_aa; site-header.lightBrandColor; light header brand-text/rest; 1.00:1 < 4.50:1. "
-    + "brand-color over layer2 (group header hover background, group icon background, host hover background, host active background). "
-    + "See taproot-site theme resolve.";
+  const expected = /^chrome: theme\.contrast_text_below_aa; lightTheme; light header brand-text\/rest; /u;
   assert.equal(compare.exitCode, 0, compare.stderr);
-  assert.equal(compare.result.warnings.items.filter((item) => item === warning).length, 1);
+  const [warning, ...others] = compare.result.warnings.items.filter((item) => expected.test(item));
+  assert.deepEqual(others, []);
   assert.equal(compare.stderr.split("\n").filter((line) => line.includes(`Espalier warning: ${warning}`)).length, 1);
 
   const unavailable = await cliRun(workspace, ["validate"], undefined, REAL_CONTENT, {
@@ -58,10 +54,9 @@ test("validate publishes chrome warnings once and reports an unavailable fit", a
   assert.ok(!refused.stderr.includes("Espalier warning: chrome:"));
 });
 
-test("validate reports footer fit for a full workspace with a logo and long brand text", async site => {
+test("validate reports footer fit for a full workspace with long brand text", async site => {
   const files = wholeWorkspace({ uploaded: true });
   files["settings/site-header.json"].settings.brandText = "Brand" + "x".repeat(90);
-  files["settings/taproot-styles.json"].settings.lightLogoId = IMAGE_ID;
   files["settings/site-publishing-preferences.json"].settings.footerSettings.enabled = true;
   const workspace = await fixture(site, files);
   const checked = await cliRun(workspace, ["validate"]);
@@ -494,10 +489,7 @@ test("plan orders the remaining steps, binds them to a hash, and writes nothing"
   const files = wholeWorkspace({
     navItems: [{ id: navId(1), kind: "NAV_ITEM_KIND_EXTERNAL_URL", title: "Blog", externalUrl: "https://example.com/blog" }],
   });
-  const { settings: header } = files["settings/site-header.json"];
-  header.brandText = "Taproot";
-  header.showBrandText = true;
-  header.lightBrandColor = "#0000";
+  faintHeadings(files["settings/taproot-styles.json"].settings.lightTheme);
   const workspace = await fixture(site, files);
   const wire = api(siteRoutes());
   const planned = await cliRun(workspace, ["plan"], wire);

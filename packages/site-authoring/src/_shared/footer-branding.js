@@ -3,6 +3,11 @@ import { DISPLAY_SCALE_LIMITS, parseDisplayScale } from "./display-scale.js";
 import { resolveHeaderLogoPairs, resolveLogoVariant, } from "./header-presentation.js";
 export const FOOTER_LOGO_SCALE_LIMITS = DISPLAY_SCALE_LIMITS;
 export const FOOTER_LOGO_BOX = Object.freeze({ heightRem: 3, maxWidthRem: 12 });
+/**
+ * A hovered footer brand gets no link background, like the header's (TR01580). The rule sits on the root at zero
+ * specificity, so a theme that sets its own brand hover background still wins.
+ */
+export const FOOTER_BRAND_HOVER_CSS = ":where(esp-root) { --esp-footer-brand-hover-background: transparent; }";
 /** TR01365's unpublished Large setting scaled both logo and text before separation. */
 export function parseFooterLogoScale(value, brandSize) {
     return parseDisplayScale(value === undefined || value === null ? (brandSize === "large" ? "1.5" : "1.0") : value);
@@ -30,15 +35,17 @@ export function footerBrandSizeStyleMap(size, logoScale) {
 export function footerBrandSizeStyles(size, logoScale) {
     return Object.entries(footerBrandSizeStyleMap(size, logoScale)).map(([key, value]) => `${key}: ${value};`).join(" ");
 }
-/** An unset footer scheme inherits its site scheme, never the other footer override. */
+/**
+ * An unset footer scheme inherits its site scheme. A scheme left without a logo shows the other one's,
+ * because a logo stands alone and the footer would show no brand at all (TR01580).
+ */
 export function resolveFooterLogoPairs(input) {
     // A footer inherits the site pair before either surface selects its artwork.
     const site = resolveHeaderLogoPairs({ ...input, logoVariant: "" });
     const override = (id, url = "", aspectRatio = "", inherited) => id ? { url, aspectRatio: url ? aspectRatio : "" } : inherited;
-    const effective = {
-        light: override(input.lightFooterLogoId, input.lightFooterLogoUrl, input.lightFooterLogoAspectRatio, site.light),
-        dark: override(input.darkFooterLogoId, input.darkFooterLogoUrl, input.darkFooterLogoAspectRatio, site.dark),
-    };
+    const light = override(input.lightFooterLogoId, input.lightFooterLogoUrl, input.lightFooterLogoAspectRatio, site.light);
+    const dark = override(input.darkFooterLogoId, input.darkFooterLogoUrl, input.darkFooterLogoAspectRatio, site.dark);
+    const effective = { light: light.url ? light : dark, dark: dark.url ? dark : light };
     const variant = resolveLogoVariant(input.logoVariant);
     return variant ? { light: effective[variant], dark: effective[variant] } : effective;
 }

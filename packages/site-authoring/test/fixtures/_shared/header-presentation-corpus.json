@@ -1325,7 +1325,7 @@
       }
     },
     {
-      "name": "broken-footer-override-keeps-unknown-geometry",
+      "name": "a-forced-variant-with-a-broken-override-shows-the-other-scheme",
       "input": {
         "lightLogoUrl": "light.svg",
         "lightLogoAspectRatio": "4 / 1",
@@ -1338,17 +1338,17 @@
       },
       "expected": {
         "light": {
-          "url": "",
-          "aspectRatio": ""
+          "url": "dark.svg",
+          "aspectRatio": "1 / 1"
         },
         "dark": {
-          "url": "",
-          "aspectRatio": ""
+          "url": "dark.svg",
+          "aspectRatio": "1 / 1"
         }
       }
     },
     {
-      "name": "custom-only-footer-does-not-supply-other-scheme",
+      "name": "custom-only-footer-supplies-both-schemes-without-a-site-logo",
       "input": {
         "lightFooterLogoUrl": "footer-light.svg",
         "lightFooterLogoAspectRatio": "1 / 3",
@@ -1360,13 +1360,13 @@
           "aspectRatio": "1 / 3"
         },
         "dark": {
-          "url": "",
-          "aspectRatio": ""
+          "url": "footer-light.svg",
+          "aspectRatio": "1 / 3"
         }
       }
     },
     {
-      "name": "forced-dark-custom-only-footer-selects-empty-effective-scheme",
+      "name": "forced-dark-custom-only-footer-uses-the-one-logo",
       "input": {
         "lightFooterLogoUrl": "footer-light.svg",
         "lightFooterLogoAspectRatio": "1 / 3",
@@ -1375,12 +1375,12 @@
       },
       "expected": {
         "light": {
-          "url": "",
-          "aspectRatio": ""
+          "url": "footer-light.svg",
+          "aspectRatio": "1 / 3"
         },
         "dark": {
-          "url": "",
-          "aspectRatio": ""
+          "url": "footer-light.svg",
+          "aspectRatio": "1 / 3"
         }
       }
     },
@@ -1430,7 +1430,7 @@
       }
     },
     {
-      "name": "broken-override-keeps-other-scheme-independent",
+      "name": "broken-override-shows-the-other-scheme",
       "input": {
         "lightLogoUrl": "light.svg",
         "lightLogoAspectRatio": "4 / 1",
@@ -1442,8 +1442,8 @@
       },
       "expected": {
         "light": {
-          "url": "",
-          "aspectRatio": ""
+          "url": "dark.svg",
+          "aspectRatio": "1 / 1"
         },
         "dark": {
           "url": "dark.svg",

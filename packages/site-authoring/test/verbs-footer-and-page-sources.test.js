@@ -193,7 +193,7 @@ test("footer push warns before sending with either optional brand file missing o
       assert.equal(result.ok, true);
       assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 1);
       assert.ok(result.findings.items.some(item => item.rule === "footer.word_breaks" && item.detail.endsWith(":column")));
-      assert.equal(result.findings.items.some(item => item.detail.endsWith(":brand")), header);
+      assert.equal(result.findings.items.some(item => item.detail.endsWith(":brand")), header && !styles);
       assert.deepEqual(result.siteChecks.ranOffline, ["footer.word_breaks"]);
     });
   }
@@ -852,7 +852,7 @@ test("pull repairs a version-4 workspace that already tracks a Markdown source",
   assert.equal(result.pages.tracked, 1);
   assert.equal(await workspaceHas(workspace, "pages/about.pm.json"), false);
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-  assert.equal(manifest.manifestVersion, 8);
+  assert.equal(manifest.manifestVersion, 9);
   assert.equal(manifest.pages[0].file, "pages/about.md");
   assert.equal(manifest.pages[0].sourceFormat, "markdown");
 });
@@ -3042,7 +3042,7 @@ test("a version-5 manifest's superseded body hash does not refuse the pull that 
   assert.equal(migrated.pages.tracked, 1);
   assert.equal(await readWorkspaceText(workspace, "pages/about.md"), ABOUT_MARKDOWN);
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-  assert.equal(manifest.manifestVersion, 8);
+  assert.equal(manifest.manifestVersion, 9);
   // The migration pull establishes the revision baseline, which is what every
   // later pull compares instead of falling back to a hash again.
   assert.equal(manifest.pages[0].baseline.revision, siteRevision(state));
@@ -3897,7 +3897,7 @@ test("pull re-pulls a version-6 read-only 404 projection as an ordinary editable
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
 
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-  assert.equal(manifest.manifestVersion, 8);
+  assert.equal(manifest.manifestVersion, 9);
   const entry = manifest.pages.find((candidate) => candidate.pageId === NOT_FOUND_PAGE_ID);
   assert.equal(entry.file, "pages/404.pm.json");
   assert.equal(entry.workspaceMode, "editable");

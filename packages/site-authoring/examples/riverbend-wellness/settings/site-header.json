@@ -7,15 +7,10 @@
     "navDrawerStyle": "full-screen",
     "navDrawerTransition": "fade",
     "brandText": "Riverbend Wellness",
-    "logoAlt": "Riverbend Wellness",
     "navMenuDisplay": "auto",
     "headerPosition": "sticky",
     "showThemeToggle": true,
-    "showBrandText": true,
     "brandLogoSize": "standard",
-    "brandHoverGrow": false,
-    "brandColor": "--esp-color-headings",
-    "lightBrandColor": "--esp-color-headings",
-    "darkBrandColor": "--esp-color-headings"
+    "brandHoverGrow": false
   }
 }

@@ -33,12 +33,12 @@ const FOOTER_LOGO_RENDERS = "The brand logo in the enabled footer, in this color
 const FOOTER_BACKGROUND_RENDERS = "The background behind the enabled footer content, in this color scheme.";
 const FOOTER_FIELD_DETAILS = Object.freeze({
   "FooterSettings.logoVariant": {
-    appLabel: "Footer > Logo",
+    appLabel: "Settings > Brand > Advanced settings",
     description: "Theme-owned artwork choice: empty matches the scheme. Light or dark forces that scheme's effective artwork after its footer override. Footer push strips it and retains the local choice. Only empty, light and dark are accepted.",
     renders: "The brand logo in the enabled footer.",
   },
   "FooterSettings.context": {
-    appLabel: "Footer > Colors",
+    appLabel: "Settings > Brand > Advanced settings",
     description:
       "Theme-owned color context. Empty follows the page. Declare the name in both schemes and save it with theme push. Footer push preserves local presentation edits. The footer base paints the context's layer2, so a layer2 pin in the root theme or in this context sets its background.",
     renders: "The enabled footer's background (the context's layer2), text, links and controls.",
@@ -50,10 +50,6 @@ const FOOTER_FIELD_DETAILS = Object.freeze({
   "FooterSettings.showBrand": {
     type: "boolean",
     renders: "Controls whether the enabled footer includes the brand region.",
-  },
-  "FooterSettings.showBrandText": {
-    type: "boolean",
-    renders: "Shows the name in the enabled footer's brand region when the brand is on.",
   },
   "FooterSettings.brandSpan": {
     type: "integer",
@@ -411,7 +407,8 @@ export function getFooterReference() {
       + "The row renders between the bottom content and the bottom links.",
     imageRule:
       "Image ids come from pull or media upload. Each scheme's logoId is an optional site-owned PNG/WebP override; "
-      + "an empty id inherits the site's logo for that scheme independently. logoUrl is response-only metadata. "
+      + "an empty id inherits the site's logo for that scheme independently. On a site with no logo, one footer logo "
+      + "serves both schemes. logoUrl is response-only metadata. "
       + "Feature images require alt text; background art is decorative.",
     layoutRule: "Brand, link columns and aside share equal tracks; each span adds tracks, with no total limit. "
       + "The brand gets its own row at tablet width, and all regions stack on phones. brandSize changes only brand text; "
@@ -434,16 +431,14 @@ export function getFooterReference() {
       + "Estimates use default fonts, spacing and the normal footer heading size. Authored fonts, spacing or heading size can change the result. "
       + "A button stays on one line, including its padding and borders. The report calls out button overflow and suggests shortening the label or choosing a link style. "
       + "Supported whitespace, hyphen and zero-width break opportunities are estimated; contextual shaping is bounded, "
-      + "and Han, Kana or Thai fragments are skipped. When local upload dimensions are unavailable the CLI assumes a maximum "
-      + "4:1 logo ratio, so it can over-report brand words beside a narrow logo. Known dimensions follow the footer's own forced artwork. Warnings never refuse a save. "
+      + "and Han, Kana or Thai fragments are skipped. A logo replaces the brand words, so only a footer without one is checked for them. "
+      + "Warnings never refuse a save. "
       + "The deployment check covers Standard sites; managed Docs sites use validate and the Footer tab.",
     readOnlyProjections: FOOTER_READ_ONLY_FIELDS,
     concurrency:
       `pull computes expectedDraftHash for the connected API. With ${FOOTER_DRAFT_VERSION} it covers asideCtaStyle, brandHoverGrow, `
       + "effective logoScale, logoBox, each group's layout, all sparse profiles and both logo ids. It excludes context, "
-      + "logoVariant, retired colors, response URLs and effective inherited choices. When sign-in reports the previous API, "
-      + "the CLI uses its v10 hash for ordinary edits. Without a reported release it uses the current hash. Inline groups "
-      + "require the new API. After an API upgrade, pull again. "
+      + "logoVariant, retired colors, response URLs and effective inherited choices. After an API upgrade, pull again. "
       + "A conflict returns footer.concurrent_modification. Pull, reconcile, and retry.",
     colorMigration:
       "Before upgrading a site with custom footer colors, pull and record its five values per scheme. In each theme declare a context: the background is layer2, text is ink.color, headings are ink.heading, links are accent.text and hover is accent.hover. Add named color anchors for literal values and bind those roles to the anchors. For a semantic background such as --esp-color-layer-1, copy that token's source/lightness mapping into the context's semanticMappings.layer2. Set footerSettings.context to the shared name, remove backgroundColor/textColor/headingColor/linkColor/linkHoverColor from both footer schemes, then theme push. Retired keys fail appearance.retired_footer_color; images, fade and padding remain footer content.",

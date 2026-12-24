@@ -1206,7 +1206,7 @@ test("--site reports verified context settings without reading page sources", as
     headerSettings: { context: "raised", headerHeightMultiplier: "invalid" },
     sitePublishingPreferences: {
       listingCardContext: "raised",
-      footerSettings: { context: "raised", enabled: true, showBrandText: "invalid" },
+      footerSettings: { context: "raised", enabled: true, showBrand: "invalid" },
     },
   };
   const options = {
@@ -1232,14 +1232,20 @@ test("--site reports verified context settings without reading page sources", as
 });
 
 test("indexed chrome shares identities across schemes, preserves provenance and decodes the text report", async (context) => {
-  const site = await workspace(context, ({ lightTheme, darkTheme }) => {
-    for (const theme of [lightTheme, darkTheme]) {
+  const site = await workspace(context, (settings) => {
+    // Without a logo the header prints the brand text, and faint headings give it a failing pair.
+    settings.lightLogoId = "";
+    settings.darkLogoId = "";
+    settings.lightTheme.tones["faint-heading"] = 0.552;
+    settings.lightTheme.semanticMappings.headings = { source: "anchor:root", lightness: "tone:faint-heading" };
+    settings.lightTheme.explicitMappingTokens.push("headings");
+    for (const theme of [settings.lightTheme, settings.darkTheme]) {
       theme.contexts.charcoal = {};
       theme.contexts.header = {};
     }
   });
   await chromeWorkspace(site, {
-    header: { context: "charcoal", lightBrandColor: "#0000" },
+    header: { context: "charcoal" },
     footer: { context: "charcoal" },
     publishing: { allowSearch: true, recipeTagsIcon: "none" },
   });
@@ -1253,14 +1259,14 @@ test("indexed chrome shares identities across schemes, preserves provenance and 
   ]);
   assert.ok(json.schemes.every((scheme) => !Object.hasOwn(scheme, "chrome")));
   const brand = chromePairs(json, "light", "header").find(({ element, state }) => element === "brand-text" && state === "rest");
-  assert.equal(brand.foreground, "brand-color");
-  assert.equal(brand.ratio, 1);
+  assert.equal(brand.foreground, "headings");
   assert.equal(brand.required, 4.5);
+  assert.ok(brand.ratio < brand.required);
   assert.ok(chromePairs(json, "light", "header").some(({ element }) => element === "search-button"));
   const brandRow = json.chrome.light[0].pairs.find((row) => decodeChromePair(json.chromeCatalog, row).element === "brand-text");
   assert.ok(json.chrome.dark[0].pairs.some(([identity]) => identity === brandRow[0]));
   assert.ok(json.flags.items.some((flag) =>
-    flag.field === "site-header.lightBrandColor" && flag.element === "brand-text" && flag.ratio === 1));
+    flag.field === "site-header.context" && flag.element === "brand-text" && flag.ratio === brand.ratio));
 
   const selected = await resolveJson(site, ["--scheme", "light", "--context", "charcoal"]);
   assert.deepEqual(Object.keys(selected.json.chrome), ["light"]);
@@ -1275,7 +1281,7 @@ test("indexed chrome shares identities across schemes, preserves provenance and 
 
   const human = await run(site, ["theme", "resolve", "--scheme", "light", "--context", "charcoal"]);
   assert.match(human.stdout, /light · header · context charcoal/u);
-  assert.match(human.stdout, /brand-text\/rest\s+brand-color\s+layer2\s+1\.00:1\s+4\.50:1\s+BELOW AA/u);
+  assert.match(human.stdout, /brand-text\/rest\s+headings\s+layer2\s+\d\.\d\d:1\s+4\.50:1\s+BELOW AA/u);
   assert.match(formatThemeResolve({ ...selected.json, schemes: [] }), /brand-text\/rest.+BELOW AA/u);
 });
 
@@ -1293,7 +1299,7 @@ test("huge selected names keep every indexed pair and the 24 KiB allowance insid
     }
   });
   await chromeWorkspace(site, {
-    header: { context: longName, lightBrandColor: "#0000", headerPosition: "fixed", headerHeightMultiplier: "3.0" },
+    header: { context: longName, headerPosition: "fixed", headerHeightMultiplier: "3.0" },
     footer: { context: longName },
     publishing: { allowSearch: true, recipeTagsIcon: "none" },
   });
@@ -1405,7 +1411,7 @@ test("measures root chrome and applies the text threshold to visible footer grou
   assert.ok(enabled.json.flags.items.some(({ element, role, scheme, required }) =>
     element === heading.element && role === "footer" && scheme === "light" && required === 4.5));
 
-  await chromeWorkspace(site, { header: { showBrandText: false }, footer: { enabled: false, context: "raised" } });
+  await chromeWorkspace(site, { header: { brandText: "" }, footer: { enabled: false, context: "raised" } });
   const disabled = await resolveJson(site);
   assert.equal(disabled.exitCode, 0, disabled.stderr);
   for (const scheme of ["light", "dark"]) {
@@ -1416,7 +1422,7 @@ test("measures root chrome and applies the text threshold to visible footer grou
 
 test("resolve keeps the base report when optional appearance or the chrome fit is unavailable", async (context) => {
   const site = await workspace(context);
-  await chromeWorkspace(site, { header: { showBrandText: "invalid" }, publishing: { allowSearch: true } });
+  await chromeWorkspace(site, { header: { showThemeToggle: "invalid" }, publishing: { allowSearch: true } });
   const optional = await resolveJson(site);
   assert.equal(optional.exitCode, 0);
   assert.deepEqual(optional.json.chrome.light.map(({ role }) => role), ["footer"]);
@@ -1566,13 +1572,14 @@ test("resolve scans all selected contexts once and reports unwarned listing-card
   const subtle = { header: false, footer: true, listingCards: false, placeCard: false, placeVerdict: false, saveButton: false, folders: 0, sections: 0, ctas: 0 };
   for (const selection of [[], ["--context", "raised"]]) {
     const expected = selection.length === 0 ? { raised, subtle } : { raised };
-    const result = await resolveJson(site, selection, { handlers });
+    // One scheme leaves room in the bounded JSON for the usage rows.
+    const result = await resolveJson(site, ["--scheme", "light", ...selection], { handlers });
     assert.equal(result.exitCode, 0, result.stderr);
     assert.ok(!result.json.statusWarningPaints?.some(({ warning }) => warning.includes("contexts.raised: ")));
     const { scope, status, contexts, omitted, narrowWith } = result.json.contextUsage;
     assert.deepEqual([scope, status, omitted, narrowWith], ["workspace", "complete", 0, undefined]);
     assert.deepEqual(Object.fromEntries(contexts.map(({ context, usedBy }) => [context, usedBy])), expected);
-    const text = await run(site, ["theme", "resolve", ...selection], { handlers });
+    const text = await run(site, ["theme", "resolve", "--scheme", "light", ...selection], { handlers });
     assert.equal(text.exitCode, 0, text.stderr);
     assert.match(text.stdout, /Context usage \(workspace, page evidence complete\)/u);
     assert.match(text.stdout, /raised: header yes, footer no, listing cards yes, place card no, place verdict no, save button no, folders 0, sections 1, calls to action 1/u);
@@ -1762,7 +1769,7 @@ test("a context used only by the place verdict counts as used in the inventory, 
 
 test("a context warning keeps its raw footer use when an unrelated footer field is invalid", async (context) => {
   const site = await collidingContextWorkspace(context);
-  await chromeWorkspace(site, { footer: { context: "highlight", showBrandText: "invalid" } });
+  await chromeWorkspace(site, { footer: { context: "highlight", showBrand: "invalid" } });
   await addPageSources(site, { "index.pm.json": { type: "doc", content: [sectionNamed("highlight")] } });
   const { exitCode, json, stderr } = await resolveJson(site, ["--scheme", "light", "--context", "highlight"]);
   assert.equal(exitCode, 0, stderr);

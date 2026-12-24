@@ -4,13 +4,12 @@ import { VERB_FOOTER_PUSH } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
 import { FOOTER_PRESENTATION_FIELDS, projectFooterContent } from "../_shared/footer-content.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
-import { computeFooterDraftHash, footerDraftVersion } from "../footer-draft-hash.js";
+import { computeFooterDraftHash } from "../footer-draft-hash.js";
 import { readFooterFitInput } from "../footer-brand-inputs.js";
 import { evaluateOfflineSiteChecks } from "../site-check-findings.js";
 import {
   advanceFooterManifest,
   compareFooterContent,
-  footerLayoutCompatibilityRefusal,
   FOOTER_SETTINGS_FILE,
   readFooterWorkspaceContext,
   readPresentationBaseline,
@@ -111,8 +110,6 @@ async function readLiveFooter(client, siteId) {
 export async function footerPush(invocation) {
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
-  const reportedVersion = session.release?.latestVersion;
-  const draftVersion = footerDraftVersion(reportedVersion);
   const dryRun = invocation.dryRun === true;
   // One advisory line before this verb does any work, and only when the
   // exchange said the platform is paused. It changes nothing else: the write
@@ -127,8 +124,6 @@ export async function footerPush(invocation) {
       knownImageIds: context.knownImageIds,
     },
   );
-  const compatibility = footerLayoutCompatibilityRefusal(footerSettings, reportedVersion);
-  if (compatibility !== undefined) throw compatibility;
   onProgress(context.manifest.settingsOnly === true
     ? "Validated the footer document and site-owned image references locally. Taproot will check page targets when saving."
     : "Validated the complete footer document, stable page targets, and site-owned image references locally.");
@@ -149,7 +144,7 @@ export async function footerPush(invocation) {
     proposed: footerSettings, current: readCurrent, footer: context.footer, field: FOOTER_SETTINGS_FILE,
   });
   if (dryRun) {
-    const preview = compareFooterContent(context.footer, await readCurrent(), footerSettings, draftVersion);
+    const preview = compareFooterContent(context.footer, await readCurrent(), footerSettings);
     reportFooterPreview(preview, onProgress);
     onProgress("Dry run: nothing was written.");
     return successResult(VERB_FOOTER_PUSH, siteId, {
@@ -187,16 +182,16 @@ export async function footerPush(invocation) {
   try {
     saved = projectFooterSettingsForWorkspace(response.footerSettings);
     retainFooterPresentation(saved, footerSettings);
-    footerDraftHash = computeFooterDraftHash(saved, draftVersion);
+    footerDraftHash = computeFooterDraftHash(saved);
     const nextDocument = structuredClone(document_);
     nextDocument.settings.footerSettings = saved;
     // The authorable document lands before its token. If either local write
     // fails, a stale token prevents the next push from overwriting the saved
     // remote footer and the completed-write report tells the caller to pull.
     await writeWorkspaceJson(config.workspaceDir, FOOTER_SETTINGS_FILE, nextDocument);
-    // Content saves report the stored presentation revision in both fields.
-    // An equal revision is a no-op; it cannot adopt newer appearance edits
-    // that this workspace has never read. Older servers may omit the fields.
+    // Only a changed design moves the presentation revision. The baseline
+    // follows it from the revision this workspace has read, so it cannot adopt
+    // newer appearance edits. Older servers may omit the fields.
     const baseline = readPresentationBaseline(context.manifest);
     const reported = PRESENTATION_REVISION.test(response.presentationRevision ?? "")
       && PRESENTATION_REVISION.test(response.previousPresentationRevision ?? "");

@@ -230,15 +230,14 @@
       }
     },
     {
-      "name": "www large brand with wider known logo ratio: all four widths including phone",
+      "name": "www logo keeps its track: all four widths including phone",
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -278,11 +277,10 @@
       "input": {
         "enabled": false,
         "brand": {
-          "text": "Extraordinarilylongbrandname",
+          "text": "",
           "hasLogo": true,
           "span": 1,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -351,116 +349,6 @@
             ]
           }
         ]
-      },
-      "expected": {
-        "findings": [],
-        "total": 0
-      }
-    },
-    {
-      "name": "unknown ratio beside a span-one logo conservatively warns at desktop",
-      "input": {
-        "enabled": true,
-        "brand": {
-          "text": "Taproot",
-          "hasLogo": true,
-          "span": 1,
-          "size": "standard"
-        },
-        "columns": [
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "Help"
-                ]
-              }
-            ]
-          },
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "Help"
-                ]
-              }
-            ]
-          }
-        ],
-        "aside": {
-          "span": 1,
-          "heading": {
-            "runs": [
-              {
-                "text": "Draft. Stage. Publish."
-              }
-            ]
-          },
-          "body": []
-        }
-      },
-      "expected": {
-        "findings": [
-          {
-            "ruleId": "footer.word_breaks",
-            "severity": "warning",
-            "subject": "Taproot",
-            "detail": "desktop:brand"
-          }
-        ],
-        "total": 1
-      }
-    },
-    {
-      "name": "known square logo avoids that desktop brand warning",
-      "input": {
-        "enabled": true,
-        "brand": {
-          "text": "Taproot",
-          "hasLogo": true,
-          "span": 1,
-          "size": "standard",
-          "logoAspectRatio": 1
-        },
-        "columns": [
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "Help"
-                ]
-              }
-            ]
-          },
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "Help"
-                ]
-              }
-            ]
-          }
-        ],
-        "aside": {
-          "span": 1,
-          "heading": {
-            "runs": [
-              {
-                "text": "Draft. Stage. Publish."
-              }
-            ]
-          },
-          "body": []
-        }
       },
       "expected": {
         "findings": [],
@@ -682,11 +570,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -724,11 +611,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -774,11 +660,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -823,11 +708,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -873,11 +757,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -926,11 +809,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -975,11 +857,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -1124,74 +1005,14 @@
       }
     },
     {
-      "name": "brand gap is subtracted from available width",
-      "input": {
-        "enabled": true,
-        "brand": {
-          "text": "aaaaaaa",
-          "hasLogo": true,
-          "span": 1,
-          "size": "standard",
-          "logoAspectRatio": 3.25
-        },
-        "columns": [
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "Help"
-                ]
-              }
-            ]
-          },
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "Help"
-                ]
-              }
-            ]
-          }
-        ],
-        "aside": {
-          "span": 1,
-          "heading": {
-            "runs": [
-              {
-                "text": "Draft. Stage. Publish."
-              }
-            ]
-          },
-          "body": []
-        }
-      },
-      "expected": {
-        "findings": [
-          {
-            "ruleId": "footer.word_breaks",
-            "severity": "warning",
-            "subject": "aaaaaaa",
-            "detail": "desktop:brand"
-          }
-        ],
-        "total": 1
-      }
-    },
-    {
       "name": "linked aside body uses bold advance at the near edge",
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -1239,11 +1060,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -1280,56 +1100,6 @@
             "severity": "warning",
             "subject": "DocumentationManual",
             "detail": "small_desktop:aside"
-          }
-        ],
-        "total": 1
-      }
-    },
-    {
-      "name": "unknown wide large logo can warn only on phone",
-      "input": {
-        "enabled": true,
-        "brand": {
-          "text": "Taproot",
-          "hasLogo": true,
-          "span": 2,
-          "size": "large"
-        },
-        "columns": [
-          {
-            "span": 1,
-            "groups": [
-              {
-                "heading": "Help",
-                "labels": [
-                  "For creators",
-                  "For communities",
-                  "For businesses",
-                  "For families"
-                ]
-              }
-            ]
-          }
-        ],
-        "aside": {
-          "span": 1,
-          "heading": {
-            "runs": [
-              {
-                "text": "Draft. Stage. Publish."
-              }
-            ]
-          },
-          "body": []
-        }
-      },
-      "expected": {
-        "findings": [
-          {
-            "ruleId": "footer.word_breaks",
-            "severity": "warning",
-            "subject": "Taproot",
-            "detail": "phone:brand"
           }
         ],
         "total": 1
@@ -1415,11 +1185,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Amplified",
-          "hasLogo": true,
+          "text": "Amplifiedgarden",
+          "hasLogo": false,
           "span": 1,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -1462,8 +1231,8 @@
           {
             "ruleId": "footer.word_breaks",
             "severity": "warning",
-            "subject": "Amplified",
-            "detail": "small_desktop:brand"
+            "subject": "Amplifiedgarden",
+            "detail": "desktop:brand"
           }
         ],
         "total": 1
@@ -1474,11 +1243,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Amplified",
-          "hasLogo": true,
+          "text": "Amplifiedgarden",
+          "hasLogo": false,
           "span": 1,
-          "size": "standard",
-          "logoAspectRatio": 1
+          "size": "standard"
         },
         "columns": [
           {
@@ -1526,11 +1294,10 @@
       "input": {
         "enabled": true,
         "brand": {
-          "text": "Taproot",
+          "text": "",
           "hasLogo": true,
           "span": 2,
-          "size": "large",
-          "logoAspectRatio": 1
+          "size": "large"
         },
         "columns": [
           {
@@ -1738,15 +1505,13 @@
       }
     },
     {
-      "name": "stored logo-only brand keeps its track",
+      "name": "stored logo replaces the brand text and keeps its track",
       "settings": {
-        "enabled": true,
-        "showBrandText": false
+        "enabled": true
       },
       "brand": {
         "brandText": "Hidden",
-        "hasLogo": true,
-        "logoAspectRatio": 1
+        "hasLogo": true
       },
       "presence": {
         "brand": true,
@@ -1798,13 +1563,12 @@
       }
     },
     {
-      "name": "stored hidden brand text without a logo takes no track",
+      "name": "stored brand without text or a logo takes no track",
       "settings": {
-        "enabled": true,
-        "showBrandText": false
+        "enabled": true
       },
       "brand": {
-        "brandText": "Hidden"
+        "brandText": ""
       },
       "presence": {
         "brand": false,
@@ -1932,62 +1696,15 @@
       }
     },
     {
-      "name": "normal-logo-with-large-text-at-every-width",
-      "input": {
-        "enabled": true,
-        "brand": {
-          "text": "Community",
-          "hasLogo": true,
-          "logoAspectRatio": 1,
-          "span": 2,
-          "size": "large",
-          "logoScale": "1.0"
-        },
-        "columns": []
-      },
-      "expected": {
-        "findings": [],
-        "total": 0
-      }
-    },
-    {
-      "name": "five-times-logo-with-normal-text-warns-on-phone",
-      "input": {
-        "enabled": true,
-        "brand": {
-          "text": "Community",
-          "hasLogo": true,
-          "logoAspectRatio": 1,
-          "span": 2,
-          "size": "standard",
-          "logoScale": "5.0"
-        },
-        "columns": []
-      },
-      "expected": {
-        "findings": [
-          {
-            "ruleId": "footer.word_breaks",
-            "severity": "warning",
-            "subject": "Community",
-            "detail": "phone:brand"
-          }
-        ],
-        "total": 1
-      }
-    },
-    {
       "name": "custom-footer-logo-only-retains-brand-track",
       "settings": {
         "enabled": true,
         "showBrand": true,
-        "showBrandText": false,
         "logoScale": "1.1"
       },
       "brand": {
         "brandText": "",
-        "hasLogo": true,
-        "logoAspectRatio": 2
+        "hasLogo": true
       },
       "presence": {
         "brand": true,

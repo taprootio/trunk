@@ -69,18 +69,10 @@ test("footer forcing chooses its own overrides and ignores the header choice", a
   assert.deepEqual(result.findings.items.map(item => [item.subject, item.detail]), [["footer", "light:light"], ["footer", "dark:light"]]);
 });
 
-test("a visible footer logo is checked when another variant resolves to no artwork", async () => {
-  const input = { styles: styles({ lightLogoId: "", darkLogoId: "" }), footer: { enabled: true, light: { logoId: LIGHT } } };
-  const visible = await check(input);
-  assert.deepEqual(visible.findings.items.map(item => [item.subject, item.detail]), [["footer", "light:light"]]);
-  const absent = await check({ ...input, footer: { ...input.footer, logoVariant: "dark" } }, async () => assert.fail("an empty selected slot should not load engines"));
-  assert.equal(absent.findings.total, 0);
-  assert.deepEqual(absent.siteChecks.skipped, [LOGO_ON_SURFACE_RULE]);
-});
-
 test("one-image, hidden, absent and ambiguous-artwork slots remain unchecked", async context => {
   for (const [name, input] of [
     ["one site logo", { styles: styles({ darkLogoId: "" }) }],
+    ["one footer logo", { styles: styles({ lightLogoId: "", darkLogoId: "" }), footer: { enabled: true, light: { logoId: LIGHT } } }],
     ["disabled footer", { styles: styles({ lightLogoId: "", darkLogoId: "" }), footer: { enabled: false, light: { logoId: LIGHT }, dark: { logoId: DARK } } }],
     ["hidden brand", { styles: styles({ lightLogoId: "", darkLogoId: "" }), footer: { enabled: true, showBrand: false, light: { logoId: LIGHT }, dark: { logoId: DARK } } }],
     ["no artwork", { styles: styles({ lightLogoId: "", darkLogoId: "" }) }],

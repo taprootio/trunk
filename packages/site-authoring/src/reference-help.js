@@ -1,4 +1,4 @@
-export const REFERENCE_VERSION = 114;
+export const REFERENCE_VERSION = 115;
 
 export { REFERENCE_TOPICS } from "./reference/topics.js";
 export { getWorkflowReference } from "./reference/index.js";

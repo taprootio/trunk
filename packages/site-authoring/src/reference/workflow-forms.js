@@ -128,7 +128,7 @@ export const FORMS_REFERENCE = Object.freeze({
     + "a direct form block takes formKey and optional placement presentation. Compact layout needs a form whose only fields are a required contact email and, optionally, one consent checkbox.",
     'For an embedded form, use width "reading", "content" or a custom rem value as a string, such as "47.25". '
     + "A page reference can override a reusable Form width, and an omitted placement width inherits. "
-    + "Set the site default under Settings > Features > Form appearance or in site-publishing-preferences.json. "
+    + "Set the site default with formBoxWidth in site-publishing-preferences.json. "
     + "A change applies after deployment. See help component form and help settings for width and precedence.",
     "On a form open to anyone, the contact address is the value of one email field, stored with each submission. That is what lets the "
     + "owner find and delete every row for a visitor who asks. With exactly one email field, that field is the "

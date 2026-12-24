@@ -1421,19 +1421,26 @@ test("footer-context-only changes appear in dry-run and plan without a footer-co
 });
 
 test(
-  "pre-context manifests refuse before footer hashes and planning",
+  "an earlier manifest version refuses before any setting is read, and says how to recover",
   async context => {
-    assert.equal(MANIFEST_VERSION, 8);
-    for (const verb of ["validate", "plan", "theme push", "footer push"]) {
+    assert.equal(MANIFEST_VERSION, 9);
+    for (const verb of ["validate", "plan", "theme push", "footer push", "pages push", "nav push"]) {
       await context.test(verb, async site => {
         const files = wholeWorkspace({ uploaded: true });
-        files[".taproot-site-manifest.json"].manifestVersion = 7;
+        files[".taproot-site-manifest.json"].manifestVersion = 8;
         files[".taproot-site-manifest.json"].footer.expectedContentHash = "a".repeat(64);
+        // Settings the old release wrote and this one refuses, so the order of the two complaints shows.
+        files["settings/site-header.json"].settings.logoAlt = "Taproot home";
+        files["settings/site-publishing-preferences.json"].settings.footerSettings.showBrandText = true;
         const workspace = await fixture(site, files);
         const wire = api([]);
         const result = await cliRun(workspace, verb.split(" "), wire);
         assert.equal(result.result.error.code, "workspace.manifest_version");
         assert.equal(result.result.error.field, "manifestVersion");
+        for (const step of [
+          "Keep a copy of your local edits, run 'taproot-site pull' again and reapply them.",
+          "With Design access only, run 'taproot-site pull --settings-only' in a new folder.",
+        ]) assert.ok(result.stderr.includes(step), result.stderr);
         assert.equal(wire.calls.length, 0);
       });
     }
@@ -2580,129 +2587,6 @@ test("authors refuses an unusable profile link before any request, a blank one b
     api(authorsSite([JANE]).routes),
   );
   assert.equal(fits.exitCode, 0, fits.stderr);
-});
-
-test("with an older Taproot reported, pull, footer preview and saves use the v10 footer hash", async (site) => {
-  const publishingFile = "settings/site-publishing-preferences.json";
-  const manifestFile = ".taproot-site-manifest.json";
-  const footerSettings = {
-    logoBox: "fixed",
-    linkColumns: [{
-      id: "33333333-3333-4333-8333-333333333333",
-      span: 1,
-      groups: [{ id: "44444444-4444-4444-8444-444444444444", heading: "Company", links: [] }],
-    }],
-  };
-  // These two hashes come from the v10 CLI before the layout token was added.
-  const originalHash = "dd36a380f3dcd82e73c43fadad4f5aab1fbc05a43266fbdd45d834d3807e39b6";
-  const editedHash = "7dc323742afcbf7a48bb5cddbbbb8a522ed3db307b9a4ef3d1345d3c2b5587bc";
-  const source = themeWorkspace({ footerSettings });
-  const styles = source["settings/taproot-styles.json"].settings;
-  let remote = source[publishingFile].settings.footerSettings;
-  const wire = api([
-    exchangeReporting("0.68.0"),
-    {
-      method: "GET", pattern: PRESENTATION, reply: () => presentationReply({
-        styleSettings: { ...styles, lightTheme: encodeTheme(styles.lightTheme), darkTheme: encodeTheme(styles.darkTheme) },
-        headerSettings: source["settings/site-header.json"].settings,
-        brandSettings: source["settings/brand.json"].settings,
-        publishing: source[publishingFile].settings,
-        footerSettings: remote,
-      }),
-    },
-    { method: "GET", pattern: SETTINGS, reply: () => ({ sitePublishingPreferences: { footerSettings: remote } }) },
-    {
-      method: "POST", pattern: FOOTER_SETTINGS, reply: ({ body }) => {
-        assert.equal(body.expectedFooterDraftHash, originalHash);
-        assert.equal("layout" in body.footerSettings.linkColumns[0].groups[0], false);
-        remote = body.footerSettings;
-        return { footerSettings: remote };
-      },
-    },
-    { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call, { footerSettings: remote }) },
-    ...siteRoutes({ live: [] }),
-  ]);
-  const workspace = await fixture(site);
-  const signedIn = await signIn(workspace);
-  const run = (verb, extra = {}) => VERB_HANDLERS[verb](invoke(workspace, wire, { verb, ...signedIn, ...extra }).invocation);
-  await run("pull");
-  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, originalHash);
-  await run("pull", { settingsOnly: true });
-  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, originalHash);
-  assert.notEqual(computeFooterDraftHash(remote), originalHash);
-
-  const document = await readWorkspaceJson(workspace, publishingFile);
-  Object.assign(document.settings.footerSettings.linkColumns[0].groups[0], { heading: "Edited links", layout: "stack" });
-  await writeWorkspaceJson(workspace.workspaceDir, publishingFile, document);
-  for (const [verb, field] of [["footer push", "draftHash"], ["theme push", "footerContent"]]) {
-    const dryRun = await run(verb, { dryRun: true });
-    assert.deepEqual(field === "draftHash" ? dryRun.draftHash : dryRun.footerContent?.draftHash, {
-      baseline: originalHash, current: originalHash, stale: false,
-    });
-  }
-  const planned = await run("plan");
-  assert.equal(planned.ready, true, JSON.stringify(planned.problems));
-  assert.equal(planned.steps.find((entry) => entry.step === "footer push").status, "ready");
-
-  // An upgrade changes the active token format. The workspace still sends only its recorded token.
-  const upgraded = api([
-    exchangeReporting("0.69.0"),
-    { method: "GET", pattern: SETTINGS, reply: { sitePublishingPreferences: { footerSettings: remote } } },
-    {
-      method: "POST", pattern: FOOTER_SETTINGS, reply: ({ body }) => {
-        assert.equal(body.expectedFooterDraftHash, originalHash);
-        return jsonResponse(violation("ExpectedFooterDraftHash", "changed after pull"), 400);
-      },
-    },
-  ]);
-  const upgradeRun = (dryRun) => footerPush(invoke(workspace, upgraded, { verb: "footer push", ...signedIn, dryRun }).invocation);
-  assert.deepEqual((await upgradeRun(true)).draftHash, {
-    baseline: originalHash, current: computeFooterDraftHash(remote), stale: true,
-  });
-  await assert.rejects(upgradeRun(false), (error) => error?.code === "footer.concurrent_modification");
-  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, originalHash);
-
-  const saved = await run("footer push");
-  assert.equal(saved.footerDraftHash, editedHash);
-  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, editedHash);
-  await run("theme push");
-  assert.equal((await readWorkspaceJson(workspace, manifestFile)).footer.expectedDraftHash, editedHash);
-});
-
-test("with an older Taproot reported, inline footer groups refuse before a write or apply's earlier media step", async (site) => {
-  const files = wholeWorkspace();
-  const document = files["settings/site-publishing-preferences.json"];
-  document.settings.footerSettings.linkColumns = [{
-    id: "33333333-3333-4333-8333-333333333333",
-    span: 1,
-    groups: [{ id: "44444444-4444-4444-8444-444444444444", heading: "Company", links: [], layout: "inline" }],
-  }];
-  const workspace = await fixture(site, files);
-  const signedIn = await signIn(workspace);
-  const older = api([exchangeReporting("0.68.0"), ...siteRoutes()]);
-  const current = api([exchangeReporting("0.69.0"), ...siteRoutes()]);
-  const run = (verb, wire, extra = {}) => VERB_HANDLERS[verb](invoke(workspace, wire, { verb, ...signedIn, ...extra }).invocation);
-  const field = "footerSettings.linkColumns.groups.layout";
-  const isCompatibilityRefusal = (error) => error?.code === "cli.taproot_outdated" && error.field === field;
-
-  for (const [verb, dryRun] of [["footer push", false], ["footer push", true], ["theme push", true]]) {
-    await assert.rejects(run(verb, older, { dryRun }), isCompatibilityRefusal);
-  }
-  const blocked = await run("plan", older);
-  assert.ok(blocked.problems.some(isCompatibilityRefusal));
-  assert.equal(blocked.steps.find((entry) => entry.step === "footer push").status, "blocked");
-
-  const ready = await run("plan", current);
-  assert.equal(ready.ready, true, JSON.stringify(ready.problems));
-  assert.equal(ready.steps.find((entry) => entry.step === "media upload").status, "ready");
-  await assert.rejects(run("apply", older, { planHash: ready.planHash }), isCompatibilityRefusal);
-  assert.deepEqual(sentToSite(older), []);
-
-  const saved = await run("footer push", current);
-  const [write] = current.matching("POST", FOOTER_SETTINGS);
-  const footer = write.body.footerSettings;
-  assert.equal(footer.linkColumns[0].groups[0].layout, "inline");
-  assert.equal(saved.footerDraftHash, computeFooterDraftHash(footer));
 });
 
 test("with an older Taproot reported, authors add and set refuse profile links before any write and send everything else", async (site) => {

@@ -157,8 +157,9 @@ export function internalPageObservedRevisionFile(pageId) {
 // list a source registry (`file`, `sourceFormat`, `baseline`); version 4
 // classified pulled files but recorded no registry. The package is in-repo and
 // its manifests are workspace state, so an older one is re-pulled rather than
-// migrated.
-export const MANIFEST_VERSION = 8;
+// migrated. Version 9 dropped the header's logo alt text, brand colors and
+// brand text switch, and the footer's brand text switch (TR01580).
+export const MANIFEST_VERSION = 9;
 
 /**
  * The shape of a page body revision as the site reports it: a scheme name and
@@ -1469,7 +1470,9 @@ export async function readManifest(workspaceDir, expectedSiteId, { required = tr
   if (parsed.manifestVersion !== MANIFEST_VERSION) {
     throw new SiteAuthoringError(
       "workspace.manifest_version",
-      `${MANIFEST_FILE_NAME} declares an unsupported manifestVersion. Run 'taproot-site pull' again.`,
+      `${MANIFEST_FILE_NAME} declares an unsupported manifestVersion. Keep a copy of your local edits, run `
+        + "'taproot-site pull' again and reapply them. With Design access only, run "
+        + "'taproot-site pull --settings-only' in a new folder.",
       { field: "manifestVersion" },
     );
   }

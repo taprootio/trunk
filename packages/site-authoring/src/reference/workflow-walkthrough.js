@@ -40,10 +40,10 @@ export const WALKTHROUGH_REFERENCE = Object.freeze({
     + "contexts and intents paired across schemes. Set appearance scalars (default scheme, header, logos, favicon) "
     + "in the appearance files: help appearance.",
     "Prepare media locally: PNG, JPEG, GIF and WebP raster files only, addressed relative to the workspace root. Make "
-    + "the variants yourself with any image tool (a transparent logo at the highest resolution you have, a square favicon); there is no "
+    + "the variants yourself with any image tool (a transparent logo at the highest resolution you have, a square favicon that reads on light and dark browser tabs); there is no "
     + "recolor, crop or SVG upload command. Upload each with media upload, then assign lightLogoId and darkLogoId "
     + "(and brand.faviconId) from the image ids .taproot-site-media.json records for those files, so each scheme carries the artwork that reads on its header. "
-    + "Optional lightCompactLogoId and darkCompactLogoId in the same styles file provide alternate artwork when a Fixed header above 1.0 starts shrinking. "
+    + "Optional lightCompactLogoId and darkCompactLogoId in the same styles file provide alternate artwork when a Fixed header taller than its effective minimum starts shrinking. "
     + "Its visible height follows scroll distance down to the minimum height (1.0 by default) and expands again when scrolling back to the top; "
     + "the compact logo switches at the first actual shrink. Choose logoVariant independently in site-header.json and footerSettings: empty matches the scheme, light or dark forces that surface's effective artwork. Theme push owns those choices; footer push preserves them. validate can warn about a logo on the opposite surface brightness. "
     + "Set headerHeightMultiplier and optional headerMinHeightMultiplier as strings in site-header.json; for example, 3.8 expanded and 1.9 minimum. See help appearance for the range and fallback rules.",
@@ -56,7 +56,7 @@ export const WALKTHROUGH_REFERENCE = Object.freeze({
     + "lists every problem in error.problems, and warns when a semanticMappings pin repeats the default on a token "
     + "your roles would have moved (the pin would keep the role from rendering). validate stays offline unless you add "
     + "--site, which also reads the site's image records to report placed images that have no default description. "
-    + "Unknown settings in taproot-styles.json and site-publishing-preferences.json fail validation and theme push, including dry runs.",
+    + "Unknown settings in any of the four appearance files fail validation and theme push, including dry runs.",
     `Plan a combined change: when pages, the footer, the theme and navigation all changed, ${CLI_BINARY_NAME} plan `
     + "checks them against the live site and lists the steps in the order they must run, each ready, blocked or "
     + `nothing to do; ${CLI_BINARY_NAME} apply --plan <planHash> runs them through the ordinary push verbs and refuses `

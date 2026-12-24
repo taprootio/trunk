@@ -107,10 +107,14 @@ test("validate reports reading width, covered page types and incomplete pulled i
 
 test("init exports a self-contained version-7 fixture, remaps identities and origins, and preserves its source", async (t) => {
   const { source, manifest } = await sourceWorkspace(t);
-  const headerFile = path.join(source, "settings", "site-header.json");
-  const header = JSON.parse(await readFile(headerFile, "utf8"));
-  Object.assign(header.settings, { lightBrandColor: "#0000", brandText: "Taproot", showBrandText: true });
-  await writeFile(headerFile, JSON.stringify(header));
+  // Headings almost as light as the page give the fixture a chrome contrast warning.
+  const stylesFile = path.join(source, "settings", "taproot-styles.json");
+  const styles = JSON.parse(await readFile(stylesFile, "utf8"));
+  const { lightTheme } = styles.settings;
+  lightTheme.tones["faint-heading"] = 0.95;
+  lightTheme.semanticMappings.headings = { source: "anchor:root", lightness: "tone:faint-heading" };
+  lightTheme.explicitMappingTokens.push("headings");
+  await writeFile(stylesFile, JSON.stringify(styles));
   const before = await readFile(path.join(source, ".taproot-site-manifest.json"), "utf8");
   const initialized = await invoke(source, ["validate", "--init", "../output"]);
   assert.equal(initialized.exit, 0, initialized.stderr);
@@ -122,7 +126,7 @@ test("init exports a self-contained version-7 fixture, remaps identities and ori
   assert.ok(initialized.result.warnings.items.every((warning) => !warning.startsWith("chrome:")));
   assert.ok(result.result.warnings.items.some((warning) => warning.startsWith("chrome:")));
   const fixture = JSON.parse(await readFile(path.join(output, "manifest.fixture.json"), "utf8"));
-  assert.equal(fixture.manifestVersion, 8);
+  assert.equal(fixture.manifestVersion, 9);
   assert.ok(fixture.appearance && fixture.footer);
   assert.notEqual(fixture.siteId, manifest.siteId);
   assert.ok(fixture.fixture.deliveryOrigins.every((origin) => new URL(origin).hostname.endsWith(".example.test")));

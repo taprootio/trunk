@@ -27,31 +27,9 @@ async function reportInputs(header = {}, footer = {}) {
   };
 }
 
-test("measures configured alpha, and opposite-scheme provenance with the released catalog", async () => {
-  const inputs = await reportInputs({ darkBrandColor: "#0000", context: "inverted" }, { context: "raised" });
-  const report = await completeChromeReport(inputs);
-  assert.equal(report.unavailable, false);
-  assert.equal(report.navigationUnavailable, false);
-  assert.equal(report.entries.light.length, 1);
-  assert.equal(report.entries.dark.length, 1);
-  for (const scheme of ["light", "dark"]) {
-    const entry = report.entries[scheme][0];
-    assert.equal(entry.context, "inverted");
-    const brand = entry.pairs.find(({ element, state }) => element === "brand-text" && state === "rest");
-    assert.equal(brand.foreground, "brand-color");
-    assert.equal(brand.ratio, 1);
-    assert.equal(brand.required, 4.5);
-    const flag = report.flags.find(({ element, state, scheme: actual }) => element === "brand-text" && state === "rest" && actual === scheme);
-    assert.equal(flag.field, "site-header.darkBrandColor");
-    assert.equal(flag.file, "settings/site-header.json");
-    assert.ok(flag.message.includes(`paints brand-color over ${HEADER_LAYER_2_REACH} at 1.00:1.`));
-  }
-});
-
-test("omits unknown contexts and preserves independent broken delivery evidence", async () => {
-  const inputs = await reportInputs({ context: "absent", showBrandText: false }, {
+test("omits unknown contexts and shows the other logo for one that was not delivered", async () => {
+  const inputs = await reportInputs({ context: "absent" }, {
     enabled: true,
-    showBrandText: false,
     light: { logoId: FOOTER_LOGO_ID },
     dark: { logoId: OTHER_LOGO_ID },
   });
@@ -63,7 +41,7 @@ test("omits unknown contexts and preserves independent broken delivery evidence"
   assert.deepEqual(input.paintSurfaces.map(({ role }) => role), ["footer"]);
   const [footer] = input.paintSurfaces;
   assert.ok(footer.features.light.flags.includes("brandLink"));
-  assert.ok(!footer.features.dark.flags.includes("brandLink"));
+  assert.ok(footer.features.dark.flags.includes("brandLink"));
   assert.equal(input.navigationUnavailable, false);
 });
 

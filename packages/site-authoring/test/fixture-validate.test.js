@@ -271,9 +271,8 @@ test("the shipped example fixture validates without credentials, network, or wri
     "light header nav-button/full-screen-focus",
     "light header nav-button/full-screen-hover-focus",
   ]);
-  assert.deepEqual(json.findings.items.map(({ rule, severity, detail }) => ({ rule, severity, detail })), [
-    { rule: "footer.word_breaks", severity: "warning", detail: "small_desktop:brand" },
-  ]);
+  // The logo stands alone in the footer, so its brand words cannot break.
+  assert.deepEqual(json.findings.items, []);
   assert.deepEqual(json.hints, []);
   assert.match(result.stderr, /^Reading manifest\.fixture\.json\./u);
   assert.match(result.stderr, /Validated 6 page\(s\), 3 navigation item\(s\)/u);

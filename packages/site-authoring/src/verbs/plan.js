@@ -30,8 +30,8 @@ import {
 } from "../constants.js";
 import { sharedThemeContextNames } from "../content/free-form-sections.js";
 import { SiteAuthoringError } from "../errors.js";
-import { computeFooterContentHash, computeFooterDraftHash, footerDraftVersion, stableJson } from "../footer-draft-hash.js";
-import { FOOTER_SETTINGS_FILE, footerLayoutCompatibilityRefusal } from "../footer-workspace.js";
+import { computeFooterContentHash, computeFooterDraftHash, stableJson } from "../footer-draft-hash.js";
+import { FOOTER_SETTINGS_FILE } from "../footer-workspace.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements } from "../reusable-placements.js";
 import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-reference-warnings.js";
@@ -219,26 +219,14 @@ function checkPlanFooterConcurrency(liveFooterDraftHash, expectedDraftHash, prob
   }
 }
 
-function planFooterCompatibility(workspaceFooter, footerChanged, theme, reportedVersion, problems) {
-  const footerCompatibility = footerChanged || theme?.changed === true || theme?.replaying === true
-    ? footerLayoutCompatibilityRefusal(workspaceFooter, reportedVersion)
-    : undefined;
-  if (footerCompatibility !== undefined) {
-    appendAll(problems, problemsOf(footerCompatibility, { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }));
-  }
-  return footerCompatibility;
-}
-
 async function checkPlanFooter(presentation, theme, manifest, session, problems) {
   // Compared as written, the way theme push's own guard compares it.
   const workspaceFooter = presentation?.publishing.footerSettings;
   const footerChanged = workspaceFooter !== undefined
     && computeFooterContentHash(workspaceFooter) !== manifest.footer?.expectedContentHash;
-  const reportedVersion = session.release?.latestVersion;
-  const footerCompatibility = planFooterCompatibility(workspaceFooter, footerChanged, theme, reportedVersion, problems);
   const liveFooterDraftHash = theme === undefined
     ? undefined
-    : computeFooterDraftHash(theme.current.sitePublishingPreferences?.footerSettings ?? {}, footerDraftVersion(reportedVersion));
+    : computeFooterDraftHash(theme.current.sitePublishingPreferences?.footerSettings ?? {});
   if (footerChanged) {
     checkPlanFooterConcurrency(liveFooterDraftHash, manifest.footer?.expectedDraftHash, problems);
     await collectProblems(problems, { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }, () =>
@@ -246,7 +234,7 @@ async function checkPlanFooter(presentation, theme, manifest, session, problems)
         proposed: workspaceFooter, current: theme?.currentFooter, footer: manifest.footer, field: FOOTER_SETTINGS_FILE,
       }));
   }
-  return { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash };
+  return { workspaceFooter, footerChanged, liveFooterDraftHash };
 }
 
 async function readPlanPresentation({ client, siteId, presentation, manifest, surface, plannedPages, workspaceDir, onProgress, problems }) {
@@ -454,7 +442,7 @@ async function preflight(session, invocation) {
     });
     const surfaceWarnings = plannedSurfaceWarnings({ pages, presentation, theme, manifest, onProgress });
 
-    const { workspaceFooter, footerChanged, footerCompatibility, liveFooterDraftHash } = await checkPlanFooter(
+    const { workspaceFooter, footerChanged, liveFooterDraftHash } = await checkPlanFooter(
       offline.presentation, theme, manifest, session, problems,
     );
 
@@ -558,7 +546,7 @@ async function preflight(session, invocation) {
     return {
       steps,
       problems,
-      compatibility: pageCompatibility ?? footerCompatibility,
+      compatibility: pageCompatibility,
       pendingMedia,
       planHash,
       theme,

@@ -9,7 +9,7 @@ import { boundedByBytes } from "./session.js";
 import { readWorkspaceJson, workspaceFileExists, workspaceImageFromReference, WORKSPACE_LIMITS } from "./workspace.js";
 
 export const ARTICLE_END_FILE = "settings/article-end.json";
-const MAX_RULES = 30;
+export const ARTICLE_END_MAX_RULES = 30;
 const TEMPLATE_LABELS = Object.freeze({ article: "Article", recipe: "Recipe", album: "Album", "place-review": "Place review" });
 const SECTION_ATTRIBUTES = FREE_FORM_SECTION_REGISTRY.section.attrs;
 const DECORATION_FIELDS = Object.keys(SECTION_ATTRIBUTES.decoration.fields);
@@ -62,7 +62,7 @@ function checkShape(data) {
     checkBand(data.defaultBand, "/defaultBand");
   }
   const rules = data.rules === undefined ? [] : data.rules;
-  if (!Array.isArray(rules) || rules.length > MAX_RULES) invalid("/rules", "Write an ordered list of up to 30 rules.");
+  if (!Array.isArray(rules) || rules.length > ARTICLE_END_MAX_RULES) invalid("/rules", `Write an ordered list of up to ${ARTICLE_END_MAX_RULES} rules.`);
   const bySlug = new Map();
   const byId = new Set();
   rules.forEach((rule, index) => {

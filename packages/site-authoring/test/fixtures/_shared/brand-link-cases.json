@@ -1,0 +1,77 @@
+{
+  "about": "The generator, the app previews and the CLI checks all run these brand link cases. `shown` is the logo each scheme shows, and `link` is null when there is no brand link.",
+  "cases": [
+    {
+      "name": "logo and brand text",
+      "brandText": "Wintergreen Studio",
+      "site": { "light": "site-light.png", "dark": "site-dark.png" },
+      "footer": {},
+      "header": { "shown": { "light": "site-light.png", "dark": "site-dark.png" }, "link": { "text": "", "logoAlt": "Wintergreen Studio" } },
+      "footerResult": { "shown": { "light": "site-light.png", "dark": "site-dark.png" }, "link": { "text": "", "logoAlt": "Wintergreen Studio" } }
+    },
+    {
+      "name": "logo without brand text",
+      "brandText": "",
+      "site": { "light": "site-light.png" },
+      "footer": {},
+      "header": { "shown": { "light": "site-light.png", "dark": "site-light.png" }, "link": { "text": "", "logoAlt": "" } },
+      "footerResult": { "shown": { "light": "site-light.png", "dark": "site-light.png" }, "link": { "text": "", "logoAlt": "" } }
+    },
+    {
+      "name": "brand text without a logo",
+      "brandText": "Wintergreen Studio",
+      "site": {},
+      "footer": {},
+      "header": { "shown": { "light": "", "dark": "" }, "link": { "text": "Wintergreen Studio", "logoAlt": "" } },
+      "footerResult": { "shown": { "light": "", "dark": "" }, "link": { "text": "Wintergreen Studio", "logoAlt": "" } }
+    },
+    {
+      "name": "neither a logo nor brand text",
+      "brandText": "",
+      "site": {},
+      "footer": {},
+      "header": { "shown": { "light": "", "dark": "" }, "link": null },
+      "footerResult": { "shown": { "light": "", "dark": "" }, "link": null }
+    },
+    {
+      "name": "a logo with blank brand text",
+      "brandText": " ",
+      "site": { "light": "site-light.png" },
+      "footer": {},
+      "header": { "shown": { "light": "site-light.png", "dark": "site-light.png" }, "link": { "text": "", "logoAlt": "" } },
+      "footerResult": { "shown": { "light": "site-light.png", "dark": "site-light.png" }, "link": { "text": "", "logoAlt": "" } }
+    },
+    {
+      "name": "blank brand text without a logo",
+      "brandText": " ",
+      "site": {},
+      "footer": {},
+      "header": { "shown": { "light": "", "dark": "" }, "link": null },
+      "footerResult": { "shown": { "light": "", "dark": "" }, "link": null }
+    },
+    {
+      "name": "one footer logo on a site without a logo",
+      "brandText": "Wintergreen Studio",
+      "site": {},
+      "footer": { "dark": "footer-dark.png" },
+      "header": { "shown": { "light": "", "dark": "" }, "link": { "text": "Wintergreen Studio", "logoAlt": "" } },
+      "footerResult": { "shown": { "light": "footer-dark.png", "dark": "footer-dark.png" }, "link": { "text": "", "logoAlt": "Wintergreen Studio" } }
+    },
+    {
+      "name": "one footer logo beside a site logo",
+      "brandText": "Wintergreen Studio",
+      "site": { "light": "site-light.png" },
+      "footer": { "dark": "footer-dark.png" },
+      "header": { "shown": { "light": "site-light.png", "dark": "site-light.png" }, "link": { "text": "", "logoAlt": "Wintergreen Studio" } },
+      "footerResult": { "shown": { "light": "site-light.png", "dark": "footer-dark.png" }, "link": { "text": "", "logoAlt": "Wintergreen Studio" } }
+    },
+    {
+      "name": "footer brand turned off",
+      "brandText": "Wintergreen Studio",
+      "site": { "light": "site-light.png" },
+      "footer": { "showBrand": false },
+      "header": { "shown": { "light": "site-light.png", "dark": "site-light.png" }, "link": { "text": "", "logoAlt": "Wintergreen Studio" } },
+      "footerResult": { "shown": { "light": "", "dark": "" }, "link": null }
+    }
+  ]
+}

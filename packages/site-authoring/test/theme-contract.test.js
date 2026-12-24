@@ -909,7 +909,7 @@ test("chrome warning completion preserves the private legacy groups and runs the
   assert.equal(Object.hasOwn(JSON.parse(legacyJson), "warningGroups"), false);
   assert.equal(JSON.stringify(withChromeWarnings(legacy, [])), legacyJson);
   const chrome = "chrome: theme.contrast_text_below_aa; site-header.context; light header brand-text/rest; 1.00:1 < 4.50:1. "
-    + "brand-color over layer2 (group header hover background, group icon background, host hover background, host active background). "
+    + "headings over layer2 (group header hover background, group icon background, host hover background, host active background). "
     + "See taproot-site theme resolve.";
   const completed = withChromeWarnings(legacy, [chrome]);
   const firstInert = legacy.warnings.findIndex((warning) => warning.includes("is not named in explicitMappingTokens"));

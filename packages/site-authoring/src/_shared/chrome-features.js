@@ -2,6 +2,7 @@
 import { isTallHeaderPaint } from "@taprootio/espalier/shared/theme";
 import { footerDestination } from "./footer-content.js";
 import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
+import { resolveBrandLink } from "./brand-link.js";
 import { resolveHeaderChromePresentation } from "./header-presentation.js";
 import { describeHeaderNavigationItem, MAX_NAVIGATION_DEPTH, prepareHeaderNavigation, SITE_NAVIGATION_KINDS, } from "./site-navigation-groups.js";
 import { isRenderableSocialLink } from "./social-link-url.js";
@@ -31,7 +32,7 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
         // Compact artwork only replaces a configured regular logo. The regular
         // logo's generic fallback can supply either scheme.
         const hasLogo = Boolean(logoPairs?.header?.light.url || logoPairs?.header?.dark.url);
-        features.header = schemeFeatures(flags, navigation, header.showBrandText ? header.brandText : undefined, {
+        features.header = schemeFeatures(flags, navigation, resolveBrandLink(header.brandText, hasLogo).text, {
             light: hasLogo,
             dark: hasLogo,
         }, themeFlags(themes, headerSettings.context));
@@ -41,11 +42,10 @@ export function chromeFeatures({ headerSettings, footerSettings, navItems, foote
         if (hasIconSprite && footerSettings.socialLinks?.some(isRenderableSocialLink))
             flags.push("socialLinks");
         const showBrand = footerSettings.showBrand !== false;
-        features.footer = schemeFeatures(flags, [], showBrand && footerSettings.showBrandText !== false ? headerSettings?.brandText : undefined, {
-            // A one-scheme footer override must not become the opposite scheme's logo.
-            light: showBrand && Boolean(logoPairs?.footer?.light.url),
-            dark: showBrand && Boolean(logoPairs?.footer?.dark.url),
-        }, themeFlags(themes, footerSettings.context));
+        // One logo already fills both schemes here (footer-branding.ts), so each side is read as it is.
+        const light = showBrand && Boolean(logoPairs?.footer?.light.url);
+        const dark = showBrand && Boolean(logoPairs?.footer?.dark.url);
+        features.footer = schemeFeatures(flags, [], showBrand ? resolveBrandLink(headerSettings?.brandText, light || dark).text : undefined, { light, dark }, themeFlags(themes, footerSettings.context));
     }
     return features;
 }

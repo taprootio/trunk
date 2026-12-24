@@ -15,6 +15,7 @@ import {
   requireSavedArticleEndBands,
   resolveArticleEndWorkspace,
 } from "../src/article-end-settings.js";
+import { getSettingsReference } from "../src/setting-reference.js";
 
 const TAG = { id: "0b5c6f7e-0000-4000-8000-000000000001", name: "Tea garden", slug: "tea-garden" };
 const SITE_ID = "0b5c6f7e-0000-4000-8000-000000000002";
@@ -51,6 +52,17 @@ test("article-end pull and workspace validation keep the exact tag ID and warn w
     (error) => error.code === "theme.article_end_invalid" && error.field.endsWith("/rules/1/ctaKey"));
   await save({ rules: [source.rules[0], source.rules[0]] });
   await assert.rejects(() => readArticleEndWorkspace(workspace), /one rule for each template and tag combination/u);
+});
+
+test("the example in help settings is a file the CLI accepts beside the reusable blocks example", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "taproot-article-end-help-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  await mkdir(join(workspace, "settings"));
+  const { articleEnd: { file, document }, reusableBlocks } = getSettingsReference();
+  await writeFile(join(workspace, file), JSON.stringify(document));
+  const authored = await readArticleEndWorkspace(workspace);
+  assert.deepEqual(authored, document);
+  resolveArticleEndWorkspace(authored, { definitions: reusableBlocks.document.blocks });
 });
 
 test("article-end bands round-trip without inheriting the default or adding missing fields", async (t) => {

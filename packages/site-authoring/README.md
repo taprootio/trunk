@@ -135,20 +135,20 @@ writes it (`help appearance` prints the same text beside each writable field,
 and the shipped help is the authority if this table drifts). The ones that are
 easy to confuse:
 
-| App control                                   | Workspace field                                                                                                   | Where it renders                                                                                                              |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Brand & style > Page style > Background image | `lightTheme` / `darkTheme` `pageBackgroundImage` (with `pageBackgroundImageOpacity`)                              | One layer across the page box behind the content; the opaque header and footer cover it, so it shows behind the main content. |
-| Brand & style > Page canvas > Canvas image    | `lightCanvasImageId` / `darkCanvasImageId` in `taproot-styles.json` (with the two `...CanvasImageOpacity` fields) | Only the empty side margins of a page. Not on a standard site today, whose margins are 0 px wide.                             |
-| Brand & style > Brand > Logo                  | `lightLogoId` / `darkLogoId`                                                                                      | The header brand and the enabled footer's inherited logo. Each footer scheme may override it with `logoId`.                   |
-| Brand & style > Brand > Favicon               | `brand.json` `faviconId`                                                                                          | The icon set in every page's head and `/favicon.ico`.                                                                         |
+| App control                        | Workspace field                                                                                                   | Where it renders                                                                                                              |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Brand > Background image           | `lightTheme` / `darkTheme` `pageBackgroundImage` (with `pageBackgroundImageOpacity`)                              | One layer across the page box behind the content; the opaque header and footer cover it, so it shows behind the main content. |
+| Brand > Advanced settings          | `lightCanvasImageId` / `darkCanvasImageId` in `taproot-styles.json` (with the two `...CanvasImageOpacity` fields) | Only the empty side margins of a page. A standard site has them only beside a page sheet (`pageSheetMaxWidth`).               |
+| Brand > Brand images > Header logo | `lightLogoId` / `darkLogoId`                                                                                      | The header brand and the enabled footer's inherited logo. Each footer scheme may override it with `logoId`.                   |
+| Brand > Brand images > Favicon     | `brand.json` `faviconId`                                                                                          | The icon set in every page's head and `/favicon.ico`.                                                                         |
 
 The canvas image tiles at its natural pixel size from the top-left and sets no
 size, repeat or position. The page background image tiles the same way unless
 the theme sets `pageBackgroundImageSize` (for example `12rem`), and it may blend
 with the page color through `pageBackgroundImageBlendMode` (`multiply`,
-`screen`, `overlay` or `soft-light`). Both are CLI-only theme fields: omit a key
-to clear it (an empty string is refused), and the app's Background image control
-keeps them when it saves.
+`screen`, `overlay` or `soft-light`). Set both in a theme file or in the app's
+Advanced settings: omit a key to clear it (an empty string is refused). The app's
+Background image control keeps them when it saves.
 
 `taproot-site validate` checks the pulled workspace `taproot-site.json` names,
 with no credential, no network, and no write: every page source (metadata,
@@ -198,12 +198,14 @@ Desktop, Small desktop, Tablet, Phone and Small phone (320px). They show at most
 metrics, type scale and gaps are assumed; custom fonts or scale may differ.
 Supported whitespace, hyphen and zero-width breaks are estimated, with bounded
 contextual shaping; fragments containing Han, Kana or Thai are skipped.
-Local upload dimensions follow the selected footer artwork. Unknown proportions
-use the 4:1 maximum, so a narrow logo can produce extra brand warnings.
+A logo replaces the brand words, so only a footer without one is checked for
+them.
 Warnings allow the push. Managed Docs workspaces get the same check; deployment
 checks cover Standard sites. Footer overrides count as logos even without
-a site logo. After upgrading to the v8 footer hash
-contract, pull again before pushing.
+a site logo.
+
+With a logo, `brandText` is the logo's alternative text and is not printed.
+Without one it is printed, and with neither there is no brand link.
 
 `validate` also runs the site checks that need nothing but the workspace, from
 the same rule catalogue the editor and the site-health page read. `findings`
@@ -1683,7 +1685,7 @@ The workspace accepts up to 2,000 navigation items in a 2 MiB navigation file.
 
 ### Header end links in 0.35.0
 
-In Site settings → Header & navigation, edit a top-level page or external link
+In **Settings → Navigation**, edit a top-level page or external link
 and set **Show in** to **Header end** to place it before the header controls.
 For CLI authoring, set `"position": "NAV_ITEM_POSITION_HEADER_END"` on that item
 in `nav.json`. Omit `position` for Menu; explicit `NAV_ITEM_POSITION_MENU` and
@@ -1745,9 +1747,11 @@ controls and active-item treatment.
 
 To use alternate artwork after shrinking, upload it with `media upload` and set
 `settings.lightCompactLogoId` and/or `settings.darkCompactLogoId` in the existing
-`settings/taproot-styles.json`. The app exposes **Compact logo** for Fixed above
-1.0 in **Settings → Header & navigation**. Each compact scheme falls back to the
-other compact scheme, then the regular resolved logo. Without alternate artwork,
+`settings/taproot-styles.json`. The app offers **Compact header logo**
+under **Settings → Brand → Edit images** when a Fixed header has a regular logo and its expanded
+height is above its effective minimum. Each compact scheme falls back to the other compact scheme,
+then the regular resolved logo. With a forced `logoVariant`, that scheme's compact logo comes first,
+then its regular logo, then the other scheme's compact logo. Without alternate artwork,
 the regular logo resizes. A compact choice needs a regular header logo and cannot
 create a brand by itself. Saved choices survive other header modes; their URLs
 are read-only server projections. Preview light/dark and desktop/390-wide, then

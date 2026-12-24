@@ -26,7 +26,6 @@ import {
 } from "../reusable-blocks.js";
 import { isReadingLayoutField } from "../_shared/article-appearance.js";
 import { FOOTER_ARTWORK_FIELD } from "../_shared/footer-artwork.js";
-import { footerDraftVersion } from "../footer-draft-hash.js";
 import { reportPageArtworkWarnings } from "../page-artwork-warnings.js";
 import { formWidthChanged, surfaceStylesChanged, presentationAuthoringV3Routing, requireAuthoringV3Writes } from "../authoring-v3.js";
 import { getSitePresentation, saveSitePresentation, withRefusalGuidance } from "../api.js";
@@ -68,7 +67,6 @@ import {
   advanceFooterManifest,
   clearPendingPresentationSave,
   compareFooterContent,
-  footerLayoutCompatibilityRefusal,
   computePresentationChangeSetHash,
   hasFooterContentEdits,
   readAppearanceWorkspaceContext,
@@ -851,7 +849,7 @@ async function pinSavedArticleEndRules(workspaceDir, source, submitted, saved, a
   if (changed) await writeWorkspaceJson(workspaceDir, ARTICLE_END_FILE, { ...current, rules });
 }
 
-async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, articleEnd, changeSet, authoringSurface, draftVersion) {
+async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, articleEnd, changeSet, authoringSurface) {
   const savedFooter = presentation.sitePublishingPreferences?.footerSettings;
   if (!isPlainObject(savedFooter)) {
     throw new SiteAuthoringError(
@@ -891,7 +889,6 @@ async function adoptSavedFooter(workspaceDir, siteId, presentation, publishing, 
     },
   );
   await advanceFooterManifest(workspaceDir, siteId, projectedFooter, undefined, {
-    draftVersion,
     presentationRevision: presentation.revision,
     tagDestinations,
     recipeMetadataDestinations,
@@ -992,10 +989,6 @@ export async function themePush(invocation, chromeDependencies) {
   }
   const session = await resolved.open();
   const { client, onProgress } = session;
-  const reportedVersion = session.release?.latestVersion;
-  const draftVersion = footerDraftVersion(reportedVersion);
-  const compatibility = footerLayoutCompatibilityRefusal(publishing.footerSettings, reportedVersion);
-  if (compatibility !== undefined) throw compatibility;
   if (!dryRun) warnIfExternalWritesPaused(session, VERB_THEME_PUSH);
   onProgress(`Validated the complete light/dark theme pair and ${scalarOperations.length} appearance settings.`);
   let comparison;
@@ -1048,7 +1041,7 @@ export async function themePush(invocation, chromeDependencies) {
     const tagDestinationWarnings = reportTagDestinationWarnings(missingTagDestinations(proposedPublishing, manifest), onProgress);
     const footerContent = proposedFooter === undefined
       ? undefined
-      : compareFooterContent(appearanceContext.footer, comparison.currentFooter, proposedFooter, draftVersion);
+      : compareFooterContent(appearanceContext.footer, comparison.currentFooter, proposedFooter);
     const pushWarnings = await completePushWarnings(
       validated,
       {
@@ -1097,7 +1090,7 @@ export async function themePush(invocation, chromeDependencies) {
 
   const { presentation, applied } = saved;
   const projectedFooter = await adoptSavedFooter(
-    config.workspaceDir, siteId, presentation, publishing, validated.articleEnd, comparison.changeSet, session.surface, draftVersion,
+    config.workspaceDir, siteId, presentation, publishing, validated.articleEnd, comparison.changeSet, session.surface,
   ).catch((error) => {
     reportPushWarnings(validated.themes, onProgress);
     throw error;
@@ -1117,7 +1110,7 @@ export async function themePush(invocation, chromeDependencies) {
   onProgress(
     applied
       ? "Saved the complete presentation in one transaction: surface contexts and logo choices, appearance settings, and both "
-        + "themes; Brand & Style now treats the color model as externally managed."
+        + "themes."
       : "The site already held this presentation; nothing was written and the baseline was refreshed.",
   );
 

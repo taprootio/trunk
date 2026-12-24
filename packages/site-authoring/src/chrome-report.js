@@ -92,11 +92,7 @@ function loweredTargetFor(suite, rootSurface, scheme, context, pair) {
   return targetFrom === undefined ? undefined : { targetFrom, targetLc };
 }
 
-function fieldFor(role, context, scheme, pair, brandColorSourceFields) {
-  const brandColorField = pair.foreground === "brand-color" ? brandColorSourceFields[scheme] : undefined;
-  if (brandColorField !== undefined) {
-    return { field: `site-header.${brandColorField}`, file: APPEARANCE_FILES[SETTINGS_TYPE_SITE_HEADER] };
-  }
+function fieldFor(role, context, scheme, pair) {
   if (pair.element === RECIPE_BAR_ICON) {
     return { field: "site-publishing-preferences.recipeTagsBarColor", file: APPEARANCE_FILES[SETTINGS_TYPE_SITE_PUBLISHING_PREFERENCES] };
   }
@@ -121,9 +117,9 @@ async function extraPaintEntries() {
   };
 }
 
-function chromeContrastFinding(suite, rootSurface, scheme, role, context, pair, brandColorSourceFields) {
+function chromeContrastFinding(suite, rootSurface, scheme, role, context, pair) {
   const { element, foreground, background, state, kind, required } = pair;
-  const { field, file } = fieldFor(role, context, scheme, pair, brandColorSourceFields);
+  const { field, file } = fieldFor(role, context, scheme, pair);
   const ratio = displayChromeRatio(pair.ratio, required);
   const shownRatio = ratio.toFixed(2);
   const shownRequirement = required.toFixed(2);
@@ -182,7 +178,7 @@ export async function completeChromeReport(inputs, { loadFit = loadFitReport } =
         pairs += measured.filter(({ element }) => element !== RECIPE_BAR_ICON).length;
         for (const pair of measured) {
           if (pair.ratio >= pair.required) continue;
-          const { flag, warning } = chromeContrastFinding(suite, fit.ROOT_SURFACE, scheme, role, context, pair, input.brandColorSourceFields);
+          const { flag, warning } = chromeContrastFinding(suite, fit.ROOT_SURFACE, scheme, role, context, pair);
           flags.push(flag);
           warnings.push(warning);
         }

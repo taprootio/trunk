@@ -627,11 +627,13 @@ test("appearance help is derived from the same ordered registries theme push exe
     {
       file: APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES],
       path: "settings.lightTheme",
+      defaultReference: "taproot-site help settings",
       type: "complete-espalier-theme",
     },
     {
       file: APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES],
       path: "settings.darkTheme",
+      defaultReference: "taproot-site help settings",
       type: "complete-espalier-theme",
     },
     ...APPEARANCE_SCALAR_FIELDS.map((field) => ({
@@ -691,13 +693,13 @@ test("appearance help is derived from the same ordered registries theme push exe
   const publishingChanges = reference.changeSet.find((step) => step.includes("settings/site-publishing-preferences.json"));
   assert.match(publishingChanges, /recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges/u);
   assert.match(publishingChanges, /"listingCardLayout": "below", "listingCardImageShape": "arch"/u);
-  assert.match(publishingChanges, /place review contexts, Save button style and alignment, and optional destination maps/u);
+  assert.match(publishingChanges, /place review contexts, Save button style and alignment, form box, in-text image and album layout, and optional destination maps/u);
   assert.match(reference.revision, /theme\.concurrent_modification/u);
-  assert.match(reference.revision, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
+  assert.match(reference.revision, /includes recipeJumpControl, recipeTagsIcon, pageTagBadges and the form box, in-text image and album layout settings when they differ from their defaults/u);
   assert.match(reference.revision, /other publishing scalars are outside the revision/u);
   const text = formatPresentationReference(reference);
   assert.ok(text.includes(publishingChanges));
-  assert.match(text, /includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults/u);
+  assert.match(text, /includes recipeJumpControl, recipeTagsIcon, pageTagBadges and the form box, in-text image and album layout settings when they differ from their defaults/u);
   assert.match(reference.dryRun, /--dry-run/u);
   assert.match(reference.retry, /applied=false/u);
   assert.match(reference.recovery, /theme\.server_unsupported/u);
@@ -837,7 +839,7 @@ test("footer defaults, pull projection and closed brand sizes agree", () => {
   assert.match(reference.fitCheck, /footer\.word_breaks/u);
   assert.match(reference.fitCheck, /deployment check covers Standard sites/u);
   assert.match(reference.fitCheck, /managed Docs sites use validate and the Footer tab/u);
-  assert.match(reference.fitCheck, /over-report/u);
+  assert.match(reference.fitCheck, /only a footer without one is checked/u);
   assert.equal(reference.example.brandSize, "large");
 });
 
@@ -920,8 +922,7 @@ test("footer logo ids are owned content and logo URLs are response-only metadata
     });
   }
   const reference = getFooterReference();
-  assert.match(reference.concurrency, /uses its v10 hash for ordinary edits/u);
-  assert.match(reference.concurrency, /Inline groups require the new API/u);
+  assert.match(reference.concurrency, /After an API upgrade, pull again/u);
   const logoScale = reference.messages.find(message => message.name === "FooterSettings").fields.find(field =>
     field.name === "logoScale"
   );

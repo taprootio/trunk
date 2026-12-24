@@ -20,7 +20,7 @@ import { describeFooterField } from "./footer.js";
 function appearanceColorReference(definition) {
   return definition.type === "appearance-color"
     ? {
-      allowedTokens: definition.allowedTokens === RECIPE_TAGS_BAR_COLOR_TOKENS ? APPEARANCE_SHARED_VALUES.panelColors : [...definition.allowedTokens],
+      allowedTokens: APPEARANCE_SHARED_VALUES.panelColors,
       customForms: APPEARANCE_COLOR_CONSTRAINT.customForms,
       maximumLength: APPEARANCE_COLOR_CONSTRAINT.maximumLength,
     }
@@ -68,6 +68,12 @@ export function withSharedValues(reference, field) {
   return resolved;
 }
 
+/** The complete default themes take 4 KB, and help settings already prints them. */
+function describeThemeField(name) {
+  const { default: _default, ...field } = describeSettingField(SETTINGS_TYPE_TAPROOT_STYLES, name);
+  return { ...field, defaultReference: CLI_BINARY_NAME + " help settings", type: "complete-espalier-theme" };
+}
+
 export function getAppearanceReference() {
   const scalarFields = APPEARANCE_SCALAR_FIELDS.map((field) => ({
     file: APPEARANCE_FILES[field.settingsType],
@@ -91,14 +97,12 @@ export function getAppearanceReference() {
       {
         file: APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES],
         path: "settings.lightTheme",
-        ...describeSettingField(SETTINGS_TYPE_TAPROOT_STYLES, "lightTheme"),
-        type: "complete-espalier-theme",
+        ...describeThemeField("lightTheme"),
       },
       {
         file: APPEARANCE_FILES[SETTINGS_TYPE_TAPROOT_STYLES],
         path: "settings.darkTheme",
-        ...describeSettingField(SETTINGS_TYPE_TAPROOT_STYLES, "darkTheme"),
-        type: "complete-espalier-theme",
+        ...describeThemeField("darkTheme"),
       },
       ...scalarFields,
       ...APPEARANCE_FOOTER_FIELDS.map(field => ({
@@ -123,10 +127,11 @@ export function getAppearanceReference() {
     imageReferences:
       "Use site-owned image ids retained from pull or returned by media upload. URLs are read-only.",
     logoContract:
-      "Set lightLogoId and darkLogoId for expanded art. Fixed headers above 1.0 can use lightCompactLogoId and darkCompactLogoId after the regular logo resolves. Pending compact artwork keeps the regular logo. "
-      + "For each slot, upload the highest-resolution file you have and assign it. Trim PNG or WebP padding and use genuine alpha. Taproot sizes one file. An @2x suffix is a name and nothing pairs it with another file. Standard sites fall back to the other scheme, then brand text.",
+      "Set lightLogoId and darkLogoId for expanded art. Fixed headers taller than their effective minimum can use lightCompactLogoId and darkCompactLogoId after the regular logo resolves. Pending compact artwork keeps the regular logo. "
+      + "For each slot, upload the highest-resolution file you have and assign it. Trim PNG or WebP padding and use genuine alpha. Taproot sizes one file. An @2x suffix is a name and nothing pairs it with another file. Standard sites fall back to the other scheme. "
+      + "With a logo, brandText is its alternative text and is not printed. Without a logo, brandText is printed.",
     faviconContract:
-      "Set brand.faviconId to an uploaded square icon and run theme push. faviconUrl is read-only. Check the icon at 16 and 32 pixels in light and dark tabs.",
+      "Set brand.faviconId to an uploaded square icon and run theme push. faviconUrl is read-only. Suggested: a mark that reads at 16 and 32 pixels on light and dark tabs, such as one on a white disc.",
     logoContrastContract:
       "logoVariant is empty (Match the color scheme), light (Light-background logo), or dark (Dark-background logo). The header and footer choose independently. Deleting the key resets it on theme push. Footer overrides and scale still apply. "
       + "validate checks brand.logo_on_surface against layer2 brightness. Check footer artwork separately. "
@@ -169,15 +174,16 @@ export function getAppearanceReference() {
     changeSet: [
       "the footer context and logo variant, saved alongside the theme and header presentation",
       "default scheme, assets, favicon, breadcrumbs, heading spacing, article and header settings. Omit article fields to preserve them. Use an empty string to reset.",
-      'recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, listing cards (e.g. "listingCardLayout": "below", "listingCardImageShape": "arch"), place review contexts, Save button style and alignment, and optional destination maps in settings/site-publishing-preferences.json',
+      'recipeJumpControl, recipeTagsIcon, recipeTagsContent, tag bar colors, pageTagBadges, listing cards (e.g. "listingCardLayout": "below", "listingCardImageShape": "arch"), place review contexts, Save button style and alignment, form box, in-text image and album layout, and optional destination maps in settings/site-publishing-preferences.json',
       "the complete light and dark themes",
     ],
     atomic: true,
     revision:
       "pull records the revision. theme push saves atomically or returns theme.concurrent_modification. "
-      + "It includes recipeJumpControl, recipeTagsIcon and pageTagBadges when they differ from their defaults. "
+      + "It includes recipeJumpControl, recipeTagsIcon, pageTagBadges and the form box, in-text image and album layout "
+      + "settings when they differ from their defaults. "
       + "Appearance, explicit form width, zero heading gaps, destination maps, reusable blocks and Article end count. "
-      + "Footer content and other publishing scalars are outside the revision.",
+      + "Footer design settings count too. Footer text, links, images and other publishing scalars are outside the revision.",
     dryRun: CLI_BINARY_NAME + " theme push --dry-run lists changed JSON paths and shows whether the baseline is current or a pending save would replay, without writing.",
     retry: "After a lost response, rerun theme push with unchanged files to replay the pending save. "
       + "Already saved returns applied=false. If the files and revision both changed, pull again.",
@@ -189,6 +195,8 @@ export function getAppearanceReference() {
       "Header, footer, listing card, place card, verdict and Save contexts must be declared in both themes. Empty follows the page. Omitted header and footer contexts clear on theme push, and omitted publishing contexts stay. "
       + "Unknown names fail settings.context_unknown. Repoint a surface in the same push when dropping its context to avoid theme.context_in_use. Clear any folder card colors that use it and push the page first (help page generated).",
     footerContentGuard: "theme push --dry-run lists unpushed footerContent differences separately. A live push returns theme.unpushed_footer_content until those edits are saved with footer push or discarded with pull. "
-      + "For theme.pull_required on an older workspace, footer push records the baseline while keeping edits. Pull records it and discards edits.",
+      + "For theme.pull_required about a missing footer baseline, footer push records it while keeping edits. Pull records it and discards edits. "
+      + "Every push refuses a workspace with an unsupported manifestVersion: copy your edits, pull again and reapply them. With Design access only, run "
+      + CLI_BINARY_NAME + " pull --settings-only in a new folder.",
   };
 }

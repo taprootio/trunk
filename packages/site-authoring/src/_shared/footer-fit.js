@@ -1,6 +1,6 @@
 // Generated from shared/footer-fit.ts by scripts/sync-field-validation.mjs. Do not edit.
+import { resolveBrandLink } from "./brand-link.js";
 import { CONTENT_WELL_MAX_REM, contentInsetPixels } from "./content-inset.js";
-import { FOOTER_LOGO_BOX, resolveFooterLogoScale } from "./footer-branding.js";
 import { resolveFooterCtaStyle } from "./footer-cta-styles.js";
 import { FOOTER_WIDTHS, MAX_FOOTER_FIT_FINDINGS } from "./footer-fit-widths.js";
 import { FOOTER_FONT_METRICS } from "./footer-font-metrics.js";
@@ -35,14 +35,13 @@ const inika = (fontSize) => ({
     metricProfile: "inika400",
     boldMetricProfile: "inika700",
 });
-function assumption(width, viewportWidth, padding, brandGap, type) {
+function assumption(width, viewportWidth, padding, type) {
     const boldLabel = noto(type.normal, true);
     return {
         width,
         viewportWidth,
         paddingInline: padding,
         columnGap: padding,
-        brandGap,
         type,
         roles: {
             link: boldLabel,
@@ -62,7 +61,7 @@ function assumption(width, viewportWidth, padding, brandGap, type) {
 // 1.618 space, 320–1200 viewport clamps. Viewport includes both inline pads.
 // Values retain clamp rounding; the production style oracle guards this table.
 export const DEFAULT_FIT_ASSUMPTIONS = {
-    desktop: assumption(1152, 1194, 20.862692, 12.920528, {
+    desktop: assumption(1152, 1194, 20.862692, {
         tiny: 15.332618,
         small: 19.166172,
         normal: 23.95642,
@@ -71,7 +70,7 @@ export const DEFAULT_FIT_ASSUMPTIONS = {
         large: 46.791241,
         huge: 58.489953,
     }),
-    small_desktop: assumption(1025, 1063, 19.198797, 12.441313, {
+    small_desktop: assumption(1025, 1063, 19.198797, {
         tiny: 14.763867,
         small: 18.455234,
         normal: 23.067845,
@@ -80,7 +79,7 @@ export const DEFAULT_FIT_ASSUMPTIONS = {
         large: 45.055666,
         huge: 56.320516,
     }),
-    tablet: assumption(769, 801, 15.844804, 11.475336, {
+    tablet: assumption(769, 801, 15.844804, {
         tiny: 13.617409,
         small: 17.022162,
         normal: 21.276702,
@@ -89,7 +88,7 @@ export const DEFAULT_FIT_ASSUMPTIONS = {
         large: 41.557184,
         huge: 51.947479,
     }),
-    phone: assumption(360, 381, 10.486277, 9.932036, {
+    phone: assumption(360, 381, 10.486277, {
         tiny: 11.785764,
         small: 14.732605,
         normal: 18.415071,
@@ -98,7 +97,7 @@ export const DEFAULT_FIT_ASSUMPTIONS = {
         large: 35.967811,
         huge: 44.960869,
     }),
-    small_phone: assumption(300.5824, 320, 9.7088, 9.7088, {
+    small_phone: assumption(300.5824, 320, 9.7088, {
         tiny: 11.52,
         small: 14.4,
         normal: 18,
@@ -122,7 +121,6 @@ export const CALIBRATION_FIT_ASSUMPTIONS = Object.fromEntries(FOOTER_WIDTHS.map(
     return [width, {
             ...base,
             columnGap: 24,
-            brandGap: 24,
             roles: Object.fromEntries(Object.keys(base.roles).map(role => [role, { ...font }])),
         }];
 }));
@@ -135,8 +133,8 @@ export function footerAsideRenders(heading, body, ctaResolves) {
 /** Offline callers treat set targets as present; the deploy supplies its real resolver. */
 export function buildFooterFitInput(settings, brand = {}, resolves = footerTargetIsSet, inset) {
     const value = settings ?? {};
-    const brandText = value.showBrandText === false ? "" : brand.brandText ?? "";
     const hasLogo = brand.hasLogo === true;
+    const brandText = resolveBrandLink(brand.brandText, hasLogo).text;
     const paragraph = (p) => ({
         runs: (p?.runs ?? []).map(run => ({
             text: run.text ?? "",
@@ -152,10 +150,8 @@ export function buildFooterFitInput(settings, brand = {}, resolves = footerTarge
             ? {
                 text: brandText,
                 hasLogo,
-                logoAspectRatio: brand.logoAspectRatio,
                 span: value.brandSpan ?? 1,
                 size: value.brandSize || "standard",
-                logoScale: resolveFooterLogoScale(value.logoScale, value.brandSize).canonical,
             }
             : undefined,
         columns: (value.linkColumns ?? []).flatMap(column => {
@@ -176,7 +172,7 @@ export function buildFooterFitInput(settings, brand = {}, resolves = footerTarge
             : undefined,
     };
 }
-/** Use the wider known scheme. An unavailable measurement keeps the 4:1 estimate. */
+/** The wider known scheme, for the app preview's reserved logo space. */
 export function footerLogoAspectRatio(ratios) {
     const known = ratios.flatMap(ratio => {
         const parts = typeof ratio === "string" ? ratio.split("/").map(Number) : [];
@@ -329,13 +325,7 @@ export function footerFitFindings(input, assumptions = DEFAULT_FIT_ASSUMPTIONS) 
             }
         };
         if (brand) {
-            let width = middle || stacked ? a.width : regionWidth(brandSpan);
-            if (brand.hasLogo && brand.text) {
-                const scale = resolveFooterLogoScale(brand.logoScale, brand.size).scale;
-                const height = FOOTER_LOGO_BOX.heightRem * 16 * scale;
-                const max = FOOTER_LOGO_BOX.maxWidthRem * 16 * scale;
-                width -= Math.min(height * (brand.logoAspectRatio ?? 4), max) + a.brandGap;
-            }
+            const width = middle || stacked ? a.width : regionWidth(brandSpan);
             const font = brand.size === "large" ? (stacked ? a.roles.brandLargeCompact : a.roles.brandLarge) : a.roles.brand;
             check(plain(brand.text), font, width, "brand");
         }

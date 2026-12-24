@@ -208,7 +208,7 @@ export const THEME_GROUPS = Object.freeze([
       themeField("stylesheets", "Agent-authored site themes must keep this exact array empty.", { exact: [] }),
       themeField(
         "pageBackgroundImage",
-        "CSS background-image (the app's Page style > Background image). " + PAGE_BACKGROUND_IMAGE_RENDERING
+        "CSS background-image (the app's Settings > Brand > Background image). " + PAGE_BACKGROUND_IMAGE_RENDERING
           + " Today it is a CSS url(...) of a delivered image, the src that .taproot-site-media.json records; it tiles "
           + "from the top-left at its natural pixel size unless pageBackgroundImageSize sets one. See canvas image in "
           + "help appearance for the separate side margins. The complete Taproot workspace includes an empty value.",

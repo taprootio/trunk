@@ -732,7 +732,6 @@ async function offlineSiteChecks(checked, manifest, mediaManifest, onProgress, i
     : footerFitInputFromSettings(
       checked.presentation?.header,
       checked.presentation?.style,
-      mediaManifest.media,
       footer,
     );
   const evaluated = evaluateOfflineSiteChecks({

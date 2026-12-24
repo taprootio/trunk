@@ -71,6 +71,15 @@ test("the effective base is complete for both schemes and is Espalier's defaults
   assert.equal(effectiveThemeBase("light").seedColor, DEFAULT_LIGHT_THEME.seedColor);
 });
 
+test("a stored background without an opacity keeps the full strength a page shows it at", () => {
+  for (const scheme of ["light", "dark"]) {
+    const image = "url(https://img.test/bg.webp)";
+    assert.equal(projectPulledTheme({ pageBackgroundImage: image }, scheme).pageBackgroundImageOpacity, 1);
+    const faded = { pageBackgroundImage: image, pageBackgroundImageOpacity: 0.2 };
+    assert.equal(projectPulledTheme(faded, scheme).pageBackgroundImageOpacity, 0.2);
+  }
+});
+
 test("a sparse stored theme projects to what the generator renders for it, with none of the house look", () => {
   const house = parseTheme(buildTaprootLightTheme(""));
   const stored = { seedColor: "#123456" };

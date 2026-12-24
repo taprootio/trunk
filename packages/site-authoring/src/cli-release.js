@@ -137,9 +137,6 @@ export const PAGE_PERSON_FIELDS_RELEASE = "0.66.0";
  */
 export const FOLDER_CARD_CONTEXT_RELEASE = "0.68.0";
 
-/** The release that accepts inline footer link groups and hashes their layout (TR01481). */
-export const FOOTER_GROUP_LAYOUT_RELEASE = "0.69.0";
-
 /**
  * Whether the latest release Taproot reported at sign-in predates `release`. Nothing reported (a
  * `TAPROOT_SITE_KEY` run never exchanges) or a value this side cannot compare is not evidence, so the CLI sends as
@@ -158,11 +155,6 @@ export function taprootLacksPagePersonFields(reportedLatestVersion) {
 /** Whether Taproot has not yet rolled out the release that accepts a folder's card colors (TR01474). */
 export function taprootLacksFolderCardContext(reportedLatestVersion) {
   return taprootLacksRelease(reportedLatestVersion, FOLDER_CARD_CONTEXT_RELEASE);
-}
-
-/** Whether Taproot still uses the footer hash from before link group layouts. */
-export function taprootLacksFooterGroupLayout(reportedLatestVersion) {
-  return taprootLacksRelease(reportedLatestVersion, FOOTER_GROUP_LAYOUT_RELEASE);
 }
 
 /**

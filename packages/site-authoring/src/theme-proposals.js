@@ -1,5 +1,3 @@
-import { bestAvailableWeight } from "@taprootio/espalier/shared/font-helpers";
-import { compileFontPlan } from "@taprootio/espalier/shared/font-plan";
 import {
   DEFAULT_DARK_THEME,
   DEFAULT_LIGHT_THEME,
@@ -10,6 +8,7 @@ import {
 } from "@taprootio/espalier/shared/theme";
 import { computeThemeProperties } from "@taprootio/espalier/shared/theme-properties";
 
+import { findFontRefusal, THEME_WORDING, wordThemeFinding } from "./_shared/theme-checks.js";
 import { FONT_WEIGHT_DEFAULTS_RULE, singleFaceWeightValue } from "./constants.js";
 import { loadEspalierShared } from "./espalier-shared.js";
 import { authoredMappingTokens } from "./theme-validation.js";
@@ -378,14 +377,6 @@ export async function proposePassingValues({ lightTheme, darkTheme, warnings, li
 // Font weights
 // ---------------------------------------------------------------------------
 
-const FONT_SLOTS = Object.freeze({
-  body: { family: "fontBody", weight: "fontWeightBody", defaultWeight: 400 },
-  headings: { family: "fontHeadings", weight: "fontWeightHeadings", defaultWeight: 700 },
-  brand: { family: "fontBrand", weight: "fontWeightBrand", defaultWeight: 700 },
-  menu: { family: "fontMenu", weight: "fontWeightMenu", defaultWeight: 700 },
-  monospace: { family: "fontMonospace", weight: "fontWeightMonospace", defaultWeight: 400 },
-});
-
 // About half a megabyte, so it is read only when a theme is checked.
 let fontCatalog;
 async function loadFontCatalog() {
@@ -394,85 +385,32 @@ async function loadFontCatalog() {
   return fontCatalog;
 }
 
-function uprightWeights(catalog, family) {
-  return Object.keys(catalog.profiles?.[family] ?? {})
-    .filter((weight) => /^\d+$/u.test(weight))
-    .sort((left, right) => Number(left) - Number(right));
-}
-
-/** The font field whose stack Espalier cannot embed, found one field at a time. */
-function invalidFontStack(themes, catalog) {
-  for (const scheme of ["light", "dark"]) {
-    for (const { family } of Object.values(FONT_SLOTS)) {
-      const value = themes[scheme][family];
-      if (typeof value !== "string" || value === "") continue;
-      try {
-        compileFontPlan({ lightTheme: { ...DEFAULT_LIGHT_THEME, fontBody: value }, darkTheme: DEFAULT_DARK_THEME, catalog });
-      } catch (error) {
-        return { field: `${scheme}Theme.${family}`, reason: error?.message ?? String(error) };
+const FONT_WORDING = Object.freeze({
+  font_stack: THEME_WORDING.font_stack,
+  font_weight: ({ misses }) => {
+    const lines = misses.map((miss) => {
+      const requested = miss.requested === null ? "that weight" : `weight ${miss.requested}`;
+      if (miss.available.length === 0) {
+        return `${miss.field}: "${miss.family}" has no upright face at all; choose another family (see 'help fonts').`;
       }
-    }
-  }
-  return undefined;
-}
-
-/**
- * The refusal a publish would hit, checked the way the generator checks it:
- * both themes merged over the defaults, compiled into a font plan against the
- * same catalog. A font field whose catalog family has no face at that field's
- * weight fails the plan; each such field is named with the nearest weight the
- * family has. A font stack Espalier cannot embed is refused by name too.
- */
-export async function refuseUnavailableFontWeights(encodedLight, encodedDark) {
-  const catalog = await loadFontCatalog();
-  const themes = {
-    light: mergeTheme(DEFAULT_LIGHT_THEME, parseTheme(encodedLight) ?? {}),
-    dark: mergeTheme(DEFAULT_DARK_THEME, parseTheme(encodedDark) ?? {}),
-  };
-  let plan;
-  try {
-    plan = compileFontPlan({ lightTheme: themes.light, darkTheme: themes.dark, catalog });
-  } catch (error) {
-    const invalid = invalidFontStack(themes, catalog);
-    throw new SiteAuthoringError(
-      "theme.font_stack_invalid",
-      `${invalid?.field ?? "A font field"} is not a font stack a published page can carry: `
-        + `${invalid?.reason ?? error?.message ?? String(error)}`,
-      { field: invalid?.field, cause: error },
-    );
-  }
-  if (plan.missingProfiles.length === 0) return;
-  // Espalier groups a missing face's schemes and slots independently, so each
-  // scheme is compiled on its own (beside the other's defaults, which request
-  // no catalog face) to know exactly which fields fail.
-  const misses = ["light", "dark"].flatMap((scheme) => {
-    const single = compileFontPlan({
-      lightTheme: scheme === "light" ? themes.light : DEFAULT_LIGHT_THEME,
-      darkTheme: scheme === "dark" ? themes.dark : DEFAULT_DARK_THEME,
-      catalog,
+      const nearest = `${miss.field}: "${miss.family}" has no face at ${requested}. Nearest passing value: `
+        + `${miss.weightField} = ${miss.nearest} `
+        + `(it offers ${miss.available.join(", ")}; see 'help fonts').`;
+      // A family with one upright face has one right answer, so say it for this slot's own field.
+      return miss.available.length === 1
+        ? `${nearest} Set ${miss.weightField} to ${singleFaceWeightValue(miss.available[0])}.`
+        : nearest;
     });
-    return single.missingProfiles.flatMap((miss) =>
-      miss.slots.map((slot) => ({ ...miss, scheme, slot: FONT_SLOTS[slot] }))
-    );
-  }).filter((miss) => miss.slot !== undefined);
-  const lines = misses.map((miss) => {
-    const field = `${miss.scheme}Theme.${miss.slot.weight}`;
-    const available = uprightWeights(catalog, miss.family);
-    const requested = miss.weight === null ? "that weight" : `weight ${miss.weight}`;
-    if (available.length === 0) {
-      return `${field}: "${miss.family}" has no upright face at all; choose another family (see 'help fonts').`;
-    }
-    const nearest = `${field}: "${miss.family}" has no face at ${requested}. Nearest passing value: `
-      + `${miss.slot.weight} = ${bestAvailableWeight(String(miss.weight ?? miss.slot.defaultWeight), available)} `
-      + `(it offers ${available.join(", ")}; see 'help fonts').`;
-    // A family with one upright face has one right answer, so say it for this slot's own field.
-    return available.length === 1
-      ? `${nearest} Set ${miss.slot.weight} to ${singleFaceWeightValue(available[0])}.`
-      : nearest;
+    return `Publishing would fail on a font weight the family does not have. ${FONT_WEIGHT_DEFAULTS_RULE} ${lines.join(" ")}`;
+  },
+});
+
+/** The refusal a publish would hit for a font field (`shared/theme-checks.ts`), worded for the terminal. */
+export async function refuseUnavailableFontWeights(encodedLight, encodedDark) {
+  const finding = findFontRefusal(encodedLight, encodedDark, await loadFontCatalog());
+  if (finding === undefined) return;
+  throw new SiteAuthoringError(finding.code, wordThemeFinding(finding, FONT_WORDING), {
+    field: finding.field,
+    cause: finding.cause,
   });
-  throw new SiteAuthoringError(
-    "theme.font_weight_unavailable",
-    `Publishing would fail on a font weight the family does not have. ${FONT_WEIGHT_DEFAULTS_RULE} ${lines.join(" ")}`,
-    { field: misses[0] === undefined ? undefined : `${misses[0].scheme}Theme.${misses[0].slot.weight}` },
-  );
 }

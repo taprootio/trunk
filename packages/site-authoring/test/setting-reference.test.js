@@ -159,7 +159,11 @@ test("public settings fields report where they render and their default or read-
 test("appearance fields and all seven response projections report render and default metadata", () => {
   const { fields, readOnlyProjections } = getAppearanceReference();
   assert.deepEqual(readOnlyProjections.map((field) => field.path).toSorted(), READ_ONLY_SETTINGS.toSorted());
-  for (const field of fields) assertRenderingAndDefault(field, field.path);
+  for (const field of fields) {
+    // The complete default themes stay in help settings to keep this topic inside the output bound.
+    if (field.defaultReference === undefined) assertRenderingAndDefault(field, field.path);
+    else assert.equal(field.type, "complete-espalier-theme", field.path);
+  }
   for (const field of readOnlyProjections) assertRenderingAndDefault(field, field.path, true);
 });
 
@@ -356,7 +360,6 @@ function assertFooterResponse(service, messages) {
     assert.ok(body.includes(code), `FooterSettings.${field} response mapping`);
   }
   assertResponseFields(footer, names("FooterSettings").filter((name) => !Object.hasOwn(deferred, name)), "settings", {
-    showBrandText: "settings.ShowBrandText ?? true",
     brandSpan: "settings.BrandSpan ?? 1",
     asideSpan: "settings.AsideSpan ?? 1",
     logoScale: "settings.LogoScale!",
@@ -414,9 +417,7 @@ const RESPONSE_CONVERSIONS = {
     faviconUrl: "ResolveImageUrl(brandSettings.FaviconId, brandUrls)",
   },
   headerSettings: {
-    ...Object.fromEntries([
-      "context", "brandText", "brandColor", "logoAlt", "lightBrandColor", "darkBrandColor",
-    ].map((name) => [name, `headerSettings.${upperInitial(name)} ?? ""`])),
+    ...Object.fromEntries(["context", "brandText"].map((name) => [name, `headerSettings.${upperInitial(name)} ?? ""`])),
     ...Object.fromEntries([...HEADER_HEIGHT_FIELDS].map((name) => [
       name, `HeaderPresentation.NormalizeHeightMultiplier(headerSettings.${upperInitial(name)})`,
     ])),
@@ -428,7 +429,6 @@ const RESPONSE_CONVERSIONS = {
     navDrawerStyle: "headerSettings.NavDrawerStyle ?? HeaderNavDrawerStyle.FullScreen",
     navDrawerTransition: "headerSettings.NavDrawerTransition ?? HeaderNavDrawerTransition.Fade",
     brandLogoSize: "headerSettings.BrandLogoSize ?? HeaderBrandLogoSize.Standard",
-    showBrandText: "headerSettings.ShowBrandText ?? true",
   },
   sitePublishingPreferences: {
     formBoxWidth: "FormWidthValues.Normalize(sitePrefs.FormBoxWidth)",
@@ -571,7 +571,7 @@ test("documented defaults agree with new Standard site settings after the respon
       assert.deepEqual(field.default, value, `${name}.${field.name}`);
     }
   }
-  for (const field of getAppearanceReference().fields) {
+  for (const field of getAppearanceReference().fields.filter((entry) => entry.defaultReference === undefined)) {
     const prefix = "settings.footerSettings.";
     const value = field.path.startsWith(prefix)
       ? rawFooter[field.path.slice(prefix.length)]
@@ -583,7 +583,7 @@ test("documented defaults agree with new Standard site settings after the respon
   }
 });
 
-test("the page texture and gutter are findable: both texture fields, the CLI-only control and the canvas property", () => {
+test("the page texture and gutter are findable: both texture fields, their control and the canvas property", () => {
   const surfaceAssets = getThemeReference().groups.find((group) => group.name === "surface-assets");
   const names = surfaceAssets.fields.map((field) => field.name);
   assert.ok(names.includes("pageBackgroundImageSize"));
@@ -591,13 +591,13 @@ test("the page texture and gutter are findable: both texture fields, the CLI-onl
   const control = getSettingsReference().themeControls
     .find((candidate) => candidate.fields.includes("pageBackgroundImageSize"));
   assert.deepEqual(control.fields, ["pageBackgroundImageSize", "pageBackgroundImageBlendMode"]);
-  assert.match(control.appLabel, /\(CLI\)/u);
+  assert.match(control.appLabel, /Advanced settings$/u);
   // The gutter is a theme property of esp-page, not a Taproot setting.
   const page = getThemeComponentReference("esp-page").componentProperties;
   assert.ok(page.some((property) => property.name === "--esp-page-canvas-background"));
   assert.ok(getThemeReference().newerProperties.some((line) => line.includes("--esp-page-canvas-background")));
   const entry = getSettingsReference().groups[0].fields.find((field) => field.path === "settings.pageArtwork");
-  assert.match(entry.appLabel, /\(CLI\)/u);
+  assert.match(entry.appLabel, /Advanced settings$/u);
 });
 
 test("the canvas image and the page background image are told apart, with where each renders", () => {
@@ -606,7 +606,7 @@ test("the canvas image and the page background image are told apart, with where 
   assert.ok(pageBackground.includes(PAGE_BACKGROUND_IMAGE_RENDERING));
   assert.notEqual(pageBackground, canvas);
   const canvasField = reference.groups[0].fields.find((field) => field.path === "settings.lightCanvasImageId");
-  assert.equal(canvasField.appLabel, "Brand & style > Page canvas > Canvas image");
+  assert.equal(canvasField.appLabel, "Settings > Brand > Advanced settings");
   assert.match(canvasField.renders, /\S/u);
   assert.ok(reference.themeControls.some((control) => control.fields.includes("pageBackgroundImage")));
 });
@@ -659,6 +659,7 @@ test("help appearance shares settings metadata for writable fields and read-only
     const source = catalogued.get(field.path);
     if (source !== undefined) {
       for (const key of ["appLabel", "description", "renders", "default", "noDefault", "defaultRendering"]) {
+        if (key === "default" && field.defaultReference !== undefined) continue;
         assert.deepEqual(field[key], source[key], `${field.path}.${key}`);
       }
     }

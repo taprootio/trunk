@@ -182,8 +182,8 @@ export function assessReusablePlacements(planned, {
         const code = definition === undefined ? UNKNOWN_KEY : WRONG_TYPE;
         if (!seen.has(`${type}:${key}`)) {
           appendAll(problems, siteError(page, placement, code, definition === undefined
-            ? `${subject}, which is missing from the draft definitions. Create it in Footer settings or save it with 'taproot-site theme push', then retry.`
-            : `${subject}, but the draft definition is a ${reusableBlockType(definition)}. Choose a key for a ${label} in Footer settings.`));
+            ? `${subject}, which is missing from the draft definitions. Add it to settings/reusable-blocks.json, run 'taproot-site theme push', then retry.`
+            : `${subject}, but the draft definition is a ${reusableBlockType(definition)}. Choose a key for a ${label} from settings/reusable-blocks.json.`));
         }
         seen.add(`${type}:${key}`);
         continue;
@@ -257,7 +257,7 @@ function renderPlacementChecks(page, placements, replacements, reusableCtaKeys, 
 
 function unavailableForm(page, placement, row) {
   return siteError(page, placement, row === undefined ? "pages.form_unknown" : "pages.form_archived",
-    `'${page.file}' places reusable Form '${placement.key}', whose form is ${row === undefined ? "missing" : "archived"}. Restore the form or choose an active form in Footer settings.`);
+    `'${page.file}' places reusable Form '${placement.key}', whose form is ${row === undefined ? "missing" : "archived"}. Restore the form or choose an active form in settings/reusable-blocks.json.`);
 }
 
 function placementIdentity({ key, type, path }) {

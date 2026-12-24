@@ -36,7 +36,6 @@ import {
 } from "../authors-contract.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { appearanceManifestEntry, footerManifestEntry, presentationManifestEntry } from "../footer-workspace.js";
-import { footerDraftVersion } from "../footer-draft-hash.js";
 import { describeJsonDifferences, reportableDifferencePaths } from "../json-path-diff.js";
 import { projectRedirectMapForWorkspace, REDIRECTS_FILE_NAME } from "../redirects-contract.js";
 import { navigationManifestEntry } from "../navigation-workspace.js";
@@ -1136,14 +1135,13 @@ const pullSettingsResult = ({ pulledSettings, skippedSettings, settingsDocuments
 
 function pulledSettingsBaselines(
   { presentation, pulledSettings, skippedSettings, pulledFooter, pulledAppearance, artworkImages, reusable, articleEnd },
-  draftVersion,
 ) {
   const reusableBlocks = reusableWorkspaceEvidence(reusable);
   const articleEndOwnedImages = articleEnd === undefined ? [] : articleEndImageIds(articleEnd.document);
   return {
     settings: pulledSettings,
     settingsSkipped: skippedSettings,
-    ...(pulledFooter === undefined ? {} : { footer: footerManifestEntry(pulledFooter, draftVersion) }),
+    ...(pulledFooter === undefined ? {} : { footer: footerManifestEntry(pulledFooter) }),
     ...(APPEARANCE_SETTINGS_TYPES.every((type) => pulledAppearance[type] !== undefined)
       ? { appearance: appearanceManifestEntry(pulledAppearance, artworkImages) } : {}),
     ...(presentation === undefined ? {} : {
@@ -1159,10 +1157,10 @@ function pulledSettingsBaselines(
   };
 }
 
-async function pullSettingsOnly({ client, config, siteId, surface, now, onProgress, release }) {
+async function pullSettingsOnly({ client, config, siteId, surface, now, onProgress }) {
   const previous = await readManifest(config.workspaceDir, siteId, { required: false });
   const snapshot = await withRefusalGuidance(onProgress, "pull", () => readPullSettings(client, siteId, onProgress, config.workspaceDir));
-  const baselines = pulledSettingsBaselines(snapshot, footerDraftVersion(release?.latestVersion));
+  const baselines = pulledSettingsBaselines(snapshot);
   const manifest = previous ?? {
     manifestVersion: MANIFEST_VERSION,
     siteId,
@@ -2043,7 +2041,7 @@ export async function pull(invocation) {
       pagesTruncated: truncated,
       ...(navigation === undefined ? {} : { navigation: navigationManifestEntry(navigation) }),
       ...(redirectMap === undefined ? {} : { redirects: redirectsManifestEntry(redirectMap) }),
-      ...pulledSettingsBaselines(settingsSnapshot, footerDraftVersion(session.release?.latestVersion)),
+      ...pulledSettingsBaselines(settingsSnapshot),
       ...(formsBaseline === undefined ? {} : { forms: formsBaseline }),
       ...(pageBlockCatalog === undefined ? {} : { pageBlockCatalog }),
       ...(marketingBaseline === undefined ? {} : { [MARKETING_MANIFEST_KEY]: marketingBaseline }),

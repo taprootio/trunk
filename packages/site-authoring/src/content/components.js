@@ -1063,7 +1063,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       "The form's field labels are its accessible names; write each so it makes sense out of context.",
       "Use heading and introduction for text above the form, and finePrint below Submit. Fine print can contain text, linkLabel with linkUrl, or both. Choose context from both site themes.",
       "Use compact.edgeToEdge for the available panel edges and compact.borderWidth to size only the phone panel outline. Zero removes it. Layout compact is the separate one-row signup control.",
-      "Set width to reading, content, or a custom string such as \"47.25\". A reusable Form reference can set width alongside reusableKey. That value overrides the reusable definition, which overrides the site width under Settings > Features > Form appearance. A direct form inherits the site width when omitted.",
+      "Set width to reading, content, or a custom string such as \"47.25\". A reusable Form reference can set width alongside reusableKey. That value overrides the reusable definition, which overrides the site width, formBoxWidth in site-publishing-preferences.json. A direct form inherits the site width when omitted.",
       "An unset site width keeps the existing 60ch cap. Explicit Content fills the available well. If the published width is still unset, Settings > Restore published settings (above the tabs) restores the cap and replaces all draft settings. Deploy changes to the site default. Compact edge-to-edge takes priority on phones.",
       "Edit shared presentation in settings/reusable-blocks.json. Pull an existing page before adding, editing or removing its inline form presentation.",
     ],
