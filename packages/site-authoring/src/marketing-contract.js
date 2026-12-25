@@ -78,9 +78,12 @@ export const MARKETING_KIND_NAMES = Object.freeze(Object.keys(MARKETING_KINDS));
 
 /**
  * The sources a tracked link can name: the shared vocabulary without `reader`, which the published page's own
- * share action sets. The medium is not chosen; the source decides it.
+ * share action sets, and without the AI tools, whose medium a link tag cannot carry (TR01634). The medium is not
+ * chosen; the source decides it.
  */
-export const LINK_SOURCES = Object.freeze(vocabulary.sources.filter((source) => source.key !== "reader"));
+export const LINK_SOURCES = Object.freeze(
+  vocabulary.sources.filter((source) => source.key !== "reader" && vocabulary.media.includes(source.medium)),
+);
 
 /** The longest name either kind accepts; the shared rule files give each kind's own. */
 function nameMaximum(kind) {

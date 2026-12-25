@@ -11,6 +11,14 @@
     { "key": "mastodon", "name": "Mastodon", "medium": "social", "aliases": ["mastodon.social", "mastodon.online", "org.joinmastodon.android"] },
     { "key": "reddit", "name": "Reddit", "medium": "social", "aliases": ["reddit.com", "redd.it", "com.reddit.frontpage"] },
     { "key": "youtube", "name": "YouTube", "medium": "social", "aliases": ["youtube.com", "youtu.be", "com.google.android.youtube"] },
+    { "key": "chatgpt", "name": "ChatGPT", "medium": "ai", "aliases": ["chatgpt.com", "chat.openai.com", "com.openai.chatgpt"] },
+    { "key": "claude", "name": "Claude", "medium": "ai", "aliases": ["claude.ai", "com.anthropic.claude"] },
+    { "key": "perplexity", "name": "Perplexity", "medium": "ai", "aliases": ["perplexity.ai", "ai.perplexity.app.android"] },
+    { "key": "gemini", "name": "Gemini", "medium": "ai", "aliases": ["gemini.google.com", "com.google.android.apps.bard"] },
+    { "key": "copilot", "name": "Microsoft Copilot", "medium": "ai", "aliases": ["copilot.com", "copilot.microsoft.com"] },
+    { "key": "grok", "name": "Grok", "medium": "ai", "aliases": ["grok.com", "ai.x.grok"] },
+    { "key": "deepseek", "name": "DeepSeek", "medium": "ai", "aliases": ["chat.deepseek.com", "com.deepseek.chat"] },
+    { "key": "meta-ai", "name": "Meta AI", "medium": "ai", "aliases": ["meta.ai", "com.facebook.stella"] },
     { "key": "newsletter", "name": "Newsletter", "medium": "email", "aliases": [] },
     { "key": "reader", "name": "Reader shares", "medium": "share", "aliases": [] }
   ]

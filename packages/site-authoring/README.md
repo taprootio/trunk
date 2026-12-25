@@ -1246,6 +1246,32 @@ Preview URLs appear only in normal output and are omitted from GitHub output.
 A denied, malformed or failed production read fails `status` instead of implying a clean site;
 a failed staged read is reported as unavailable.
 
+### The visit report
+
+`analytics summary` reads how a site is doing in a period and changes nothing.
+It needs a Standard site and the `delegation.content` capability, and no pulled
+workspace.
+
+```bash
+taproot-site analytics summary                    # the last 30 completed days
+taproot-site analytics summary --month 2026-11    # one completed month
+taproot-site analytics summary --from 2026-11-10 --to 2026-11-24 --json
+```
+
+It prints page views, the 10 top pages, the 10 top sources with their channel, the
+10 top countries, devices and daily visitors. Days are UTC, and today is never
+included. Page views is every counted view and not a number of people. Daily
+visitors is an estimate for an average day. A figure that is estimated,
+unavailable or covers part of the period says so, and an unavailable figure is
+never shown as zero.
+
+Use it for a monthly report to the site's owner, or to choose what to write next
+from the pages and sources that already bring visitors. Devices, daily visitors
+and the change from the period before need advanced analytics. A Root site gets
+the rest, and keeps up to 30 days. The report prints as text; add `--json` for the
+machine-readable result. For the text of a privacy policy, use
+`legal facts`, which says what analytics collects.
+
 ## Output contract
 
 Human progress goes to stderr and `--quiet` silences it (except for `login`,

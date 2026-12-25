@@ -14,6 +14,7 @@ import {
   VERB_FORMS_PUSH,
   VERB_FORMS_VALIDATE,
   VERB_HEALTH,
+  VERB_ANALYTICS_SUMMARY,
   VERB_LINK_BUILD,
   VERB_LEGAL_FACTS,
   VERB_LEGAL_NEW,
@@ -75,6 +76,7 @@ import { formsPull } from "./forms-pull.js";
 import { formsPush } from "./forms-push.js";
 import { formsValidate } from "./forms-validate.js";
 import { health } from "./health.js";
+import { analyticsSummary } from "./analytics-summary.js";
 import { linkBuild } from "./link-build.js";
 import { login } from "./login.js";
 import { logout } from "./logout.js";
@@ -229,6 +231,7 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_MARKETING_PULL]: marketingPull,
   [VERB_MARKETING_PUSH]: marketingPush,
   [VERB_LINK_BUILD]: linkBuild,
+  [VERB_ANALYTICS_SUMMARY]: analyticsSummary,
   [VERB_MEDIA_UPLOAD]: mediaUpload,
   [VERB_MEDIA_IMAGES_LIST]: mediaImagesList,
   [VERB_MEDIA_IMAGES_GET]: mediaImagesGet,

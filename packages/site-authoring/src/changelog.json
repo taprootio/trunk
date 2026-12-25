@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.93.0",
+      "note": "analytics summary reads a site's visit report.",
+      "behavior": [
+        "analytics summary prints page views, top pages, sources with their channel, countries, devices and daily visitors for --last, --month, or --from with --to. The default is the last 30 completed days.",
+        "It needs the Content capability and a Standard site. A current sign-in with Content needs no new approval.",
+        "The Sources report names AI tools, such as ChatGPT and Claude, in their own AI tools channel. link build does not offer them.",
+        "The help reference version is 118."
+      ],
+      "help": ["analytics"]
+    },
+    {
       "version": "0.92.0",
       "note": "Every Standard site publishes an RSS feed at /feed.xml.",
       "behavior": [

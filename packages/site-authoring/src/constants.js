@@ -104,6 +104,7 @@ export const VERB_FORMS_VALIDATE = "forms validate";
 export const VERB_MARKETING_PULL = "marketing pull";
 export const VERB_MARKETING_PUSH = "marketing push";
 export const VERB_LINK_BUILD = "link build";
+export const VERB_ANALYTICS_SUMMARY = "analytics summary";
 export const VERB_THEME_PUSH = "theme push";
 export const VERB_THEME_RESOLVE = "theme resolve";
 export const VERB_FOOTER_PUSH = "footer push";
@@ -376,6 +377,9 @@ export const LIMITS = Object.freeze({
   apiResponseBytes: 1024 * 1024,
   // Opted-in health comparisons add up to 25,000 resource IDs to a 2 MiB report.
   siteHealthComparisonResponseBytes: 4 * 1024 * 1024,
+  // The overview carries a bucket for each day of a long period and of the one before it, and the Sources report
+  // every tagged social, email or share address (TR01229).
+  analyticsReportResponseBytes: 8 * 1024 * 1024,
   // A redirect map also exceeds the ordinary response bound: two thousand
   // entries with long absolute targets. Sized with its workspace file
   // (WORKSPACE_LIMITS.redirectsBytes).

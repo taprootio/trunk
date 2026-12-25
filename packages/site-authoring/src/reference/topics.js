@@ -55,6 +55,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "Build a tracked address: path, source, optional campaign and placement; what counts and when it goes live.",
   }),
   Object.freeze({
+    name: "analytics",
+    usage: `${CLI_BINARY_NAME} help analytics`,
+    summary: "Read a site's visit report: periods, what each figure means, and how to use it.",
+  }),
+  Object.freeze({
     name: "media",
     usage: `${CLI_BINARY_NAME} help media`,
     summary: "Describe media selection, naming, and where the uploaded media is recorded.",

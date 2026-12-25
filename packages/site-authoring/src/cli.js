@@ -1,3 +1,4 @@
+import { formatAnalyticsReport } from "./analytics-report.js";
 import { formatLegalFacts } from "./legal-privacy-facts.js";
 import { deploymentOptions } from "./verbs/deployments-show.js";
 import { normalizeStagingReviewPath } from "./api.js";
@@ -43,6 +44,7 @@ import {
   VERB_FORMS_VALIDATE,
   VERB_HEALTH,
   VERB_HELP,
+  VERB_ANALYTICS_SUMMARY,
   VERB_LINK_BUILD,
   VERB_LEGAL_FACTS,
   VERB_LEGAL_NEW,
@@ -904,6 +906,18 @@ const VERBS = Object.freeze([
       + "under the source only until it is. See 'taproot-site help link'.",
   },
   {
+    name: VERB_ANALYTICS_SUMMARY,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_CONTENT],
+    tokens: ["analytics", "summary"],
+    analyticsOptions: true,
+    json: true,
+    summary: "Read page views, top pages, sources, countries and devices for a period.",
+    note: "Read-only, and needs no pulled workspace. Days are completed UTC days. A figure that is estimated, unavailable or "
+      + "covers part of the period says so. Devices, daily visitors and the comparison with the period before need advanced "
+      + "analytics. See 'taproot-site help analytics'.",
+  },
+  {
     name: VERB_THEME_PUSH,
     surface: SURFACE_DOCS_PRESENTATION,
     capabilities: [CAPABILITY_DESIGN],
@@ -1567,6 +1581,21 @@ function verbPositionalUsage(verb) {
   return POSITIONAL_USAGE[verb.positionals] ?? (verb.positionals ? " [page-path...]" : "");
 }
 
+/** The verbs whose default output is text; --json prints the result instead. */
+const TEXT_FORMATTERS = Object.freeze({
+  [VERB_THEME_RESOLVE]: formatThemeResolve,
+  [VERB_LEGAL_FACTS]: formatLegalFacts,
+  [VERB_ANALYTICS_SUMMARY]: formatAnalyticsReport,
+});
+
+function analyticsOptionHelp(verb) {
+  if (!verb.analyticsOptions) return "";
+  return `\n  --last <days>        That many completed days (default 30).
+  --month <YYYY-MM>    One completed calendar month.
+  --from <YYYY-MM-DD>  The first day; use with --to.
+  --to <YYYY-MM-DD>    The last day, included.`;
+}
+
 function verbHelp(verb) {
   const patchReference = verb.positionals === "patchArguments"
     ? `\nSee '${CLI_BINARY_NAME} help structured-data' for the patch format and examples.\n`
@@ -1638,7 +1667,7 @@ function verbHelp(verb) {
   const starterOption = verb.legalStarterOption
     ? "\n  --starter        Include the site's current privacy facts and record their hash."
     : "";
-  const jsonOption = verb.name === VERB_LEGAL_FACTS
+  const jsonOption = [VERB_LEGAL_FACTS, VERB_ANALYTICS_SUMMARY].includes(verb.name)
     ? "\n  --json           Output the stable JSON result instead of plain language."
     : verb.json && !verb.resolveOptions
     ? "\n  --json           Emit the stable JSON contract (operational output is always JSON)."
@@ -1770,7 +1799,7 @@ function verbHelp(verb) {
 ${verb.summary}
 ${boundary}
 
-${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${scheduleOptionHelp(verb.name)}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${planOption}${nameOption}${note}${patchReference}
+${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${scheduleOptionHelp(verb.name)}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${analyticsOptionHelp(verb)}${planOption}${nameOption}${note}${patchReference}
 `;
 }
 
@@ -1819,15 +1848,29 @@ const LINK_OPTION_FIELDS = Object.freeze({
   "--domain": "linkDomain",
 });
 
+/** The `analytics summary` options and the invocation field each fills. */
+const ANALYTICS_OPTION_FIELDS = Object.freeze({
+  "--last": "analyticsLast",
+  "--month": "analyticsMonth",
+  "--from": "analyticsFrom",
+  "--to": "analyticsTo",
+});
+
+/** The options with a value that this verb accepts. */
+function valueOptionFields(verb) {
+  if (verb.linkOptions) return LINK_OPTION_FIELDS;
+  return verb.analyticsOptions ? ANALYTICS_OPTION_FIELDS : {};
+}
+
 /**
- * The value after a `link build` option. An option-like value is refused so a missing value never swallows the
+ * The value after a `link build` or `analytics summary` option. An option-like value is refused so a missing value never swallows the
  * next flag; only --path may be empty, which names the home page.
  */
-function parseLinkOption(rest, index, argument) {
+function parseValueOption(rest, index, argument) {
   // `--campaign=--launch` is the one way to pass a value that starts with `--`, which a valid key may (a key may
   // begin with a hyphen); a separated value that looks like an option is refused so a missing value never swallows
   // the next flag.
-  const [name, inline] = argument.includes("=") ? [argument.slice(0, argument.indexOf("=")), argument.slice(argument.indexOf("=") + 1)] : [argument, undefined];
+  const [, name, inline] = /^([^=]*)(?:=(.*))?$/su.exec(argument);
   const value = inline ?? rest[index + 1];
   const field = name.slice(2);
   if (typeof value !== "string" || (inline === undefined && value.startsWith("--")) || (value === "" && name !== "--path")) {
@@ -1858,7 +1901,8 @@ function usageError(code, message, options = {}) {
 
 const REFERENCE_TOPICS_WITHOUT_SUBJECTS = new Set([
   "pages", "sections", "components", "designs", "nav", "media", "preview", "structured-data", "tokens", "appearance",
-  "artwork", "footer", "fixture", "redirects", "forms", "marketing", "link", "walkthrough", "delivery", "import",
+  "artwork", "footer", "fixture", "redirects", "forms", "marketing", "link", "analytics", "walkthrough", "delivery",
+  "import",
 ]);
 const REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS = new Map([["theme", "component"], ["fonts", "category"], ["settings", "subject"]]);
 
@@ -2383,7 +2427,7 @@ function parseArguments(arguments_) {
   let keyName;
   let planHash;
   let archive = false;
-  const linkValues = {};
+  const optionValues = {};
   const imageValues = {};
   let metaTitle;
   let metaDescription;
@@ -2537,13 +2581,14 @@ function parseArguments(arguments_) {
       archive = true;
       continue;
     }
-    if (verb.linkOptions && Object.hasOwn(LINK_OPTION_FIELDS, argument.split("=")[0])) {
-      const { name, value, consumed } = parseLinkOption(rest, index, argument);
-      const field = LINK_OPTION_FIELDS[name];
-      if (linkValues[field] !== undefined) {
+    const valueFields = valueOptionFields(verb);
+    if (Object.hasOwn(valueFields, argument.split("=")[0])) {
+      const { name, value, consumed } = parseValueOption(rest, index, argument);
+      const field = valueFields[name];
+      if (optionValues[field] !== undefined) {
         throw usageError("cli.duplicate_option", `${name} may be supplied only once.`, { field: name.slice(2) });
       }
-      linkValues[field] = value;
+      optionValues[field] = value;
       index += consumed;
       continue;
     }
@@ -2904,7 +2949,7 @@ function parseArguments(arguments_) {
     ...(planHash === undefined ? {} : { planHash }),
     ...(archive ? { archive } : {}),
     ...(legalStarter ? { legalStarter } : {}),
-    ...linkValues,
+    ...optionValues,
     ...imageValues,
     ...presentOptions({ metaTitle, metaDescription, metaCardContext, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson }),
     ...authorValues,
@@ -3063,7 +3108,7 @@ export async function runCli({
       ...(parsed.legalStarter ? { legalStarter: true } : {}),
       keyName: parsed.keyName,
       ...(parsed.archive ? { archive: true } : {}),
-      ...Object.fromEntries(Object.values(LINK_OPTION_FIELDS).filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
+      ...Object.fromEntries([LINK_OPTION_FIELDS, ANALYTICS_OPTION_FIELDS].flatMap(Object.values).filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       // Only when given, like the other optional fields, so each verb keeps its default (TR00925).
       ...presentOptions({
         themeScheme: parsed.themeScheme,
@@ -3114,8 +3159,7 @@ export async function runCli({
       await writeGithubActionsOutput(environment.GITHUB_OUTPUT, result);
     }
     // The table is this verb's default view; --json asks for the contract. A failure is always the JSON result.
-    const formatText = parsed.verb === VERB_THEME_RESOLVE ? formatThemeResolve
-      : parsed.verb === VERB_LEGAL_FACTS ? formatLegalFacts : undefined;
+    const formatText = TEXT_FORMATTERS[parsed.verb];
     stdout.write(formatText !== undefined && !parsed.json ? formatText(result) : `${json}\n`);
     // A command over several pages reports each one and fails when any was refused (TR01623).
     return Number(result.ok === false);

@@ -1,3 +1,4 @@
+import { ANALYTICS_REFERENCE } from "./workflow-analytics.js";
 import { ARTWORK_REFERENCE } from "../artwork-reference.js";
 import { shippedFixtureDirectory } from "../fixture-contract.js";
 import { DELIVERY_REFERENCE } from "./workflow-delivery.js";
@@ -25,6 +26,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
   forms: FORMS_REFERENCE,
   marketing: MARKETING_REFERENCE,
   link: LINK_REFERENCE,
+  analytics: ANALYTICS_REFERENCE,
   media: MEDIA_REFERENCE,
   preview: PREVIEW_REFERENCE,
   schedule: SCHEDULE_REFERENCE,

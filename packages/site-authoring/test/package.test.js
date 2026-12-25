@@ -251,6 +251,8 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // The verb-support modules TR00604 S2 added alongside the S1 foundation:
     // wire vocabulary, the image header sniffer, session/result shaping, the
     // covered settings catalog, and the workspace and its manifests.
+    "src/analytics-api.js",
+    "src/analytics-report.js",
     "src/api.js",
     "src/appearance-contract.js",
     "src/article-end-settings.js",
@@ -367,6 +369,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/reference/presentation/theme.js",
     "src/reference/tokens.js",
     "src/reference/topics.js",
+    "src/reference/workflow-analytics.js",
     "src/reference/workflow-delivery.js",
     "src/reference/workflow-fixture.js",
     "src/reference/workflow-forms.js",
@@ -411,6 +414,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/transport.js",
     "src/typed-page-reference.js",
     "src/typed-pages.js",
+    "src/verbs/analytics-summary.js",
     "src/verbs/approve-schedule.js",
     "src/verbs/approve.js",
     "src/verbs/authors.js",
