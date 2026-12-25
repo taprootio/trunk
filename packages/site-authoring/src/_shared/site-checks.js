@@ -349,7 +349,7 @@ export function normalizeRedirectPath(value) {
     const trimmed = withSlash.replace(/\/+$/u, "");
     return trimmed === "" ? "/" : trimmed;
 }
-const GENERATED_ROOT_FILES = ["404.html", "sitemap.xml", "robots.txt", "favicon.ico"];
+const GENERATED_ROOT_FILES = ["404.html", "sitemap.xml", "robots.txt", "feed.xml", "favicon.ico"];
 // The IndexNow key file (TR01304) is named by a pattern, so it cannot join the list above.
 const INDEX_NOW_KEY_FILE = /^[a-f0-9]{32}\.txt$/u;
 // The /published archive's data files (TR01309): months.json and yyyy/mm.json, with anything beneath either;

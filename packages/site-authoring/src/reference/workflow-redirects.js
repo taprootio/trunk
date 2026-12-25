@@ -104,7 +104,7 @@ export const REDIRECTS_REFERENCE = Object.freeze({
     + "check does not see may belong to a release the edge has not switched to yet; deploy --staging waits for "
     + "staging to serve the new release and reports stagingServed.",
     "A source cannot name a file the site generates: '/index.html' or any page's own 'index.html', '/404.html', "
-    + "'/sitemap.xml', '/robots.txt', '/favicon.ico', the published archive's data files ('/published/months.json' "
+    + "'/sitemap.xml', '/robots.txt', '/feed.xml', '/favicon.ico', the published archive's data files ('/published/months.json' "
     + "and '/published/<year>/<month>.json'), the map page's data file ('/map/places.json'), a path under any of those names, or the "
     + "search-engine key file Taproot publishes when a site tells search engines about its releases (32 "
     + "lowercase hexadecimal characters followed by '.txt', in any capitals). Nothing under "

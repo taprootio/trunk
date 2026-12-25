@@ -573,6 +573,16 @@
       "rule": "redirect.source_generated_file"
     },
     {
+      "submitted": "/feed.xml",
+      "normalized": "/feed.xml",
+      "rule": "redirect.source_generated_file"
+    },
+    {
+      "submitted": "/Feed.xml/old",
+      "normalized": "/Feed.xml/old",
+      "rule": "redirect.source_generated_file"
+    },
+    {
       "submitted": "/Sitemap.xml/old",
       "normalized": "/Sitemap.xml/old",
       "rule": "redirect.source_generated_file"
