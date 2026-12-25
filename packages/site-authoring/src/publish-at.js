@@ -1,8 +1,8 @@
 // The requested publish time through push and pull (TR01623). It is sent only when the source newly declares it, so
 // an unchanged file never replaces a time set by `schedule set` or in the app.
-import { cliCommand } from "./page-schedules.js";
+import { cliCommand, selectorOf } from "./page-schedules.js";
 import { displayPagePath } from "./workspace.js";
-import { boundedList } from "./session.js";
+import { reportedList } from "./session.js";
 
 const MAXIMUM_REPORTED = 20;
 
@@ -28,8 +28,11 @@ export function publishAtBaseline(declared, summary) {
   return publishAt === undefined ? {} : { publishAt };
 }
 
-/** Names the pages whose open schedule is for another time than the source says. A push never schedules. */
-export function publishAtWarnings(planned, onProgress) {
+/**
+ * Names the pages whose open schedule is for another time than the source says. A push never schedules. Before a push,
+ * a page that sends a new publishAt can also carry an edit, which would cancel its schedule.
+ */
+export function publishAtWarnings(planned, onProgress, { beforePush = false } = {}) {
   const items = planned
     .filter((page) => page.publishAt && page.schedule && !page.schedule.localTime.startsWith(page.publishAt))
     .map((page) => ({
@@ -37,8 +40,10 @@ export function publishAtWarnings(planned, onProgress) {
       path: displayPagePath(page.pagePath),
       publishAt: page.publishAt,
       scheduledFor: page.schedule.localTime,
-      nextStep: "Nothing is needed to keep the schedule. Only to move it to the file's time, run "
-        + `${cliCommand(`schedule set ${displayPagePath(page.pagePath)} --at ${page.publishAt}`)}.`,
+      nextStep: (beforePush && page.publishAtWrite !== undefined
+        ? "If the push keeps the schedule, nothing more is needed."
+        : "Nothing is needed to keep the schedule.") + " Only to move it to the file's time, run "
+        + `${cliCommand(`schedule set ${selectorOf(displayPagePath(page.pagePath))} --at ${page.publishAt}`)}.`,
     }));
   for (const item of items) {
     onProgress(
@@ -48,7 +53,7 @@ export function publishAtWarnings(planned, onProgress) {
   }
   return items.length === 0
     ? {}
-    : { scheduledForAnotherTime: { total: items.length, items: boundedList(items, MAXIMUM_REPORTED).items } };
+    : { scheduledForAnotherTime: reportedList(items, MAXIMUM_REPORTED) };
 }
 
 /** What a pull records for a source it rewrites: the site's time. */

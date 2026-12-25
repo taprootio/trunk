@@ -741,10 +741,17 @@ taproot-site schedule cancel news/launch
 ```
 
 Each named page gets its own result in `pages.items`, and the exit code is 1 when
-any page is refused. A scheduled page is left out of every other release. To
-change what publishes, push the edit and run `approve <page> --publish-at <its
-time>`; do not cancel first. A dry run returns `versionToken`, and
-`--expected-version` refuses any other version.
+any page is refused. A scheduled page is left out of every other release. A dry
+run returns `versionToken`, and `--expected-version` refuses any other version.
+
+To change what publishes, push the edit. That cancels the schedule and unapproves
+the version it held; a live version stays. Then run `approve <page> --publish-at
+<time>`. A push that changes nothing keeps the schedule, and a push is refused
+while the page is publishing. `pages push` reports each canceled schedule with its
+old time, and `--dry-run` and `plan` say so first. `approve`, `deploy --staging` and
+`status` list these pages until they are approved or scheduled again. `approve`
+with no pages leaves them as drafts; naming one approves it. To change
+member access, cancel the schedule, change it, then schedule the page again.
 
 `publishAt` (`YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`) in Markdown front matter, a typed
 `.pm.json`, or `pages meta set --publish-at` for a free-form `.pm.json` page is the

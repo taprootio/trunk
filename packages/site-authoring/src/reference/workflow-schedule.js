@@ -25,9 +25,14 @@ export const SCHEDULE_REFERENCE = Object.freeze({
     `Look before scheduling: ${run("preview page <page>")} shows the draft; add --approved for the approved version `
     + "when a newer draft exists.",
     `Change or stop: run the same command again with another time to reschedule; ${run("schedule cancel <page>")} `
-    + "cancels and leaves the page approved, so the next deploy --staging offers it again. To change what publishes, "
-    + `push the edit and run ${run("approve <page> --publish-at <its time>")}; do not cancel first, which would let an `
-    + "ordinary release publish it early.",
+    + "cancels and leaves the page approved, so the next deploy --staging offers it again.",
+    "To change what publishes, push the edit. That cancels the schedule and unapproves the version it held; a live "
+    + `version stays. Then run ${run("approve <page> --publish-at <date[Ttime]>")}. A push that changes nothing keeps `
+    + "the schedule, and a push is refused while the page is publishing. pages push reports each canceled schedule "
+    + "with its old time (canceledSchedules), and --dry-run and plan say so first (schedulesToCancel). approve, deploy "
+    + "--staging and status list these pages until they are approved or scheduled again. "
+    + "approve with no pages leaves them as drafts; naming one approves it. To change member access, "
+    + `run ${run("schedule cancel <page>")}, change it, then schedule the page again.`,
     "publishAt is a page's requested publish time, a date or date and time, in Markdown front matter, a typed .pm.json "
     + `or ${run("pages meta set <path> --publish-at <value>")} for a free-form .pm.json page. 'pages push' saves it `
     + "when the file newly declares it and never schedules; pull returns it. approve, deploy --staging and status list "

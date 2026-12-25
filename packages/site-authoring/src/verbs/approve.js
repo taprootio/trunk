@@ -7,7 +7,7 @@ import {
 } from "../api.js";
 import { DEPLOY_SELECTION_CHECK, VERB_APPROVE } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
-import { boundedByBytes, boundedList, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
+import { boundedByBytes, openSession, reportedList, successResult, warnIfExternalWritesPaused } from "../session.js";
 import { isLegalTemplateType } from "../typed-pages.js";
 import { approvalUnscheduled, approveAndSchedule, leaveScheduled } from "./approve-schedule.js";
 import { displayPagePath, normalizePagePath, readManifest, writeManifest } from "../workspace.js";
@@ -27,6 +27,8 @@ import { displayPagePath, normalizePagePath, readManifest, writeManifest } from 
  */
 
 const MAXIMUM_REPORTED = 200;
+// Each of the two lists. With the schedule reports they stay under the result bound.
+const REPORTED_BYTES = 20 * 1024;
 // Room for the unknown-path list inside the 64 KiB result, beside the envelope.
 const ALTERNATIVES_BYTES = 16 * 1024;
 // `PublishDrafts` resolves the credential from the first page id in the batch,
@@ -35,7 +37,7 @@ const MAXIMUM_BATCH = 100;
 
 function nothingToApprove({ legalDrafts, scheduled, skipped, deployGuidance }) {
   if (legalDrafts.length > 0) return "No ordinary drafts to approve; approve the skipped legal drafts in the app.";
-  if (scheduled.length > 0) return "Nothing to approve besides scheduled pages.";
+  if (scheduled.length > 0) return "Nothing to approve besides pages left for a schedule.";
   return skipped.length > 0
     ? `Nothing to approve: the requested page(s) have no pending draft.${deployGuidance}`
     : "No page in this workspace is carrying a draft; there is nothing to approve.";
@@ -106,7 +108,8 @@ export async function approve(invocation) {
       summary.hasDraft && (requestedPaths === undefined || requestedPaths.has(pathOf(summary))));
     const legalDrafts = requestedPaths === undefined ? selected.filter(isLegal) : [];
     const ordinary = selected.filter((page) => !isLegal(page));
-    const { remaining: candidates, skipped: scheduled } = leaveScheduled(ordinary, pathOf, onProgress);
+    const { remaining: candidates, skipped: scheduled } = leaveScheduled(ordinary, pathOf, onProgress,
+      { named: requestedPaths !== undefined });
 
     // A requested page with nothing to approve is reported, not refused, so
     // one already-approved path does not stop the rest of the batch. A path
@@ -155,16 +158,7 @@ export async function approve(invocation) {
         onProgress(`${item.path} has no pending draft (${item.reason.replaceAll("_", " ")}); skipping it.`);
       }
     }
-    const reportedSkipped = boundedList(skipped, MAXIMUM_REPORTED);
-    const skippedResult = skipped.length > 0
-      ? {
-        skipped: {
-          total: skipped.length,
-          items: reportedSkipped.items,
-          ...(reportedSkipped.truncated ? { itemsTruncated: true } : {}),
-        },
-      }
-      : {};
+    const skippedResult = skipped.length > 0 ? { skipped: reportedList(skipped, MAXIMUM_REPORTED, REPORTED_BYTES) } : {};
 
     if (candidates.length === 0) {
       onProgress(nothingToApprove({ legalDrafts, scheduled, skipped, deployGuidance }));
@@ -183,7 +177,9 @@ export async function approve(invocation) {
       for (let offset = 0; offset < candidates.length; offset += MAXIMUM_BATCH) {
         const batch = candidates.slice(offset, offset + MAXIMUM_BATCH);
         onProgress(`Approving ${batch.length} draft page(s).`);
-        const summaries = await publishDrafts(client, batch.map((summary) => summary.pageId));
+        const summaries = await publishDrafts(client, batch.map((summary) => summary.pageId), {
+          refuseCanceledSchedules: requestedPaths === undefined,
+        });
         manifestDirty = true;
         for (const summary of summaries) {
           approved.push({ pageId: summary.pageId, path: displayPagePath(summary.path), status: summary.status });
@@ -199,15 +195,10 @@ export async function approve(invocation) {
       if (manifestDirty) await writeManifest(config.workspaceDir, manifest);
     }
 
-    const reported = boundedList(approved, MAXIMUM_REPORTED);
     onProgress(`Approved ${approved.length} page(s). Stage the selection, then promote it to publish.${deployGuidance}`);
     onProgress("If a page moved, staging previews its automatic redirect and production promotion makes it live.");
     return successResult(VERB_APPROVE, siteId, {
-      approved: {
-        total: approved.length,
-        items: reported.items,
-        ...(reported.truncated ? { itemsTruncated: true } : {}),
-      },
+      approved: reportedList(approved, MAXIMUM_REPORTED, REPORTED_BYTES),
       ...skippedResult,
       ...await approvalUnscheduled(session, tracked, pathOf, requestedPaths, approved),
       // Said explicitly so a caller cannot read "approve" as "live".

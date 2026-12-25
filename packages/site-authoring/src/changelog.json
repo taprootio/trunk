@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "0.91.0",
+      "note": "Editing a scheduled page now cancels its schedule.",
+      "behavior": [
+        "A push that changes a scheduled page cancels its schedule and unapproves that version; schedule it again with approve --publish-at.",
+        "pages push and apply report canceledSchedules, pages push --dry-run and plan report schedulesToCancel, and approve, deploy --staging and status list these pages.",
+        "approve with no pages leaves a page that lost its schedule as a draft; naming it approves it.",
+        "Member access cannot change on a scheduled page; cancel the schedule first.",
+        "The help reference version is 116."
+      ],
+      "help": ["schedule"]
+    },
+    {
       "version": "0.90.0",
       "note": "Simpler brand settings, and theme push saves the form box, in-text image and album layout settings.",
       "behavior": [

@@ -2139,7 +2139,9 @@ test("approve stages only the drafts this workspace owns and says it did not dep
   const { invocation, progress } = invoke(workspace, wire, { verb: "approve" });
   const result = await approve(invocation);
 
-  assert.deepEqual(wire.matching("POST", PUBLISH_DRAFTS)[0].body, { pageIds: [ABOUT_PAGE_ID, NOT_FOUND_PAGE_ID] });
+  assert.deepEqual(wire.matching("POST", PUBLISH_DRAFTS)[0].body, {
+    pageIds: [ABOUT_PAGE_ID, NOT_FOUND_PAGE_ID], refuseCanceledSchedules: true,
+  });
   assert.equal(result.approved.total, 2);
   assert.equal(result.stagedNotDeployed, true);
   assert.equal(result.nextStep, "deploy --staging");

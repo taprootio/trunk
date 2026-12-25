@@ -589,12 +589,13 @@ function pageBylineResolutionOf(value) {
   };
 }
 
-// The saved publish time ("" for none) and the open schedule, if the site reports one (TR01623).
+// The saved publish time ("" for none), the open schedule, and the time of a schedule an edit canceled (TR01623).
 function scheduleFieldsOf(summary) {
   const schedule = normalizeScheduleSummary(summary.schedule);
   return {
     publishAt: typeof summary.requestedPublishAt === "string" ? summary.requestedPublishAt : "",
     ...(schedule === undefined ? {} : { schedule }),
+    ...(summary.canceledPublishAt ? { canceledPublishAt: text(summary.canceledPublishAt) } : {}),
   };
 }
 
@@ -1042,9 +1043,13 @@ export async function deleteSiteAuthor(client, siteId, handle) {
   return handle;
 }
 
-export async function publishDrafts(client, pageIds) {
+/** `refuseCanceledSchedules` is for a caller that took every draft instead of naming pages. */
+export async function publishDrafts(client, pageIds, { refuseCanceledSchedules = false } = {}) {
   const response = requireObject(
-    await client.request("v1/pages/publish_drafts", { method: "POST", body: { pageIds } }),
+    await client.request("v1/pages/publish_drafts", {
+      method: "POST",
+      body: { pageIds, ...(refuseCanceledSchedules ? { refuseCanceledSchedules } : {}) },
+    }),
     "api.page_contract",
     "publish drafts",
   );

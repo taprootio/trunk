@@ -115,6 +115,7 @@ import {
   wirePageFields,
   wireTemplate,
 } from "../typed-pages.js";
+import { reportCanceledSchedules, reportSchedulesToCancel } from "../page-schedules-api.js";
 import { planPublishAt, publishAtBaseline, publishAtWarnings } from "../publish-at.js";
 import { legalRoleRefusal, testerTermsNonLegalPathRefusal } from "../legal-roles.js";
 import { requireDeclaredCardContext } from "../theme-validation.js";
@@ -1749,7 +1750,7 @@ export async function planPages({
       // source's front matter is already in the hash, and the entry of a page switched to Markdown is ignored.
       const keyedInEntry = freeFormPage && !markdownSource;
       const keyPerson = keyedInEntry ? declaredPerson : {};
-      const contentKeyFor = (author, inputHash = source.markdownBodyHash ?? source.sourceHash) => pageContentKey(
+      const contentKeyFor = (author, inputHash = source.markdownBodyHash ?? source.sourceHash, override) => pageContentKey(
         inputHash,
         pageEntryMetadata({
           title: sentTitle,
@@ -1757,6 +1758,7 @@ export async function planPages({
           description: sentDescription,
           author: markdownSource ? "" : author,
           ...keyPerson,
+          ...override,
         }),
         markdownDocumentHash,
       );
@@ -2029,6 +2031,15 @@ export async function planPages({
         tagIntent,
         ...(articleEndWrite === undefined ? {} : { articleEndWrite }),
         ...schedulePlan,
+        ...publishAtOnlyMark({
+          keyedInEntry,
+          publishAtWrite: schedulePlan.publishAtWrite,
+          // Anything else this push sends; `observedRecord` marks a source being reasserted over the site's version.
+          others: [tagIntent, articleEndWrite, formPresentationWrite, observedRecord, authorship.sendAuthor],
+          baseline,
+          keyWithAgreedTime: () =>
+            contentKeyFor(authorship.author, undefined, { publishAt: baseline?.publishAt }),
+        }),
         ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
         ...(formPresentationWrite === undefined ? {} : { formPresentationWrite }),
         observedAuthoringV3Values: hasRecordedAuthoringV3Values(observedRecord),
@@ -2052,11 +2063,31 @@ export async function planPages({
 }
 
 /**
+ * Marks a page whose new publishAt is all this push would change, which leaves its schedule in place (TR01623). Only a
+ * free-form .pm.json page can tell: its time is in the manifest entry, apart from the file's bytes. For any other page
+ * the mark is left off.
+ */
+function publishAtOnlyMark({ keyedInEntry, publishAtWrite, others, baseline, keyWithAgreedTime }) {
+  if (!keyedInEntry || publishAtWrite === undefined) return {};
+  return { publishAtOnly: others.every((value) => !value) && baseline?.contentKey === keyWithAgreedTime() };
+}
+
+/**
+ * A page about to lose its schedule has no schedule left to compare its file's time with. One whose file has a new time
+ * may keep it, unless something else in it is known to have changed.
+ */
+function mayKeepSchedule(page) {
+  return page.unchanged || page.action !== "updated"
+    || (page.publishAtWrite !== undefined && page.publishAtOnly !== false);
+}
+
+/**
  * The pages a path-scoped push leaves waiting for approval: those sent now, and selected pages whose earlier draft is
  * still on the site, so a retry after a partial failure names both (TR01485 F10).
  */
-function pagesWaitingForApproval(planned, applied, livePages) {
-  const sent = new Set(applied.map(({ file }) => file));
+function pagesWaitingForApproval(planned, saved, livePages) {
+  // A save that changed only a scheduled page's publishAt leaves it approved.
+  const sent = new Set(saved.filter((page) => page.hasDraft).map((page) => page.file));
   return planned.filter((page) => page.unchanged
     ? livePages.find((live) => live.pageId === page.pageId)?.hasDraft === true
     : sent.has(page.file));
@@ -2075,6 +2106,30 @@ function targetedApprovalStep(waiting) {
     named !== undefined && Buffer.byteLength(named, "utf8") > NEXT_STEP_BYTES ? BATCHED_APPROVAL_SEQUENCE : named,
     legal.length > 0 ? legalApprovalStep(legal.length) : undefined,
   ].filter(Boolean).join("; ");
+}
+
+/** The commands that schedule pages again, or where to find them when there are too many to list. */
+function rescheduleSteps(canceled, budget) {
+  if (canceled === undefined) return undefined;
+  const steps = canceled.items.map((item) => item.nextStep).join("; ");
+  return canceled.itemsTruncated || Buffer.byteLength(steps, "utf8") > budget
+    ? "schedule each page that lost its schedule again, with its command from the progress output"
+    : steps;
+}
+
+/**
+ * What follows a push: any approval, then the command that schedules each page this push took off its schedule. A
+ * bare `approve` leaves such pages alone, but naming one approves it, so a named approval drops them (TR01623).
+ */
+function pushNextStep({ targeted, planned, applied, livePages, legalFiles, imagesSet }, saved, canceled) {
+  const lost = new Set([...saved, ...livePages].filter((page) => page.canceledPublishAt).map((page) => page.pageId));
+  const waiting = pagesWaitingForApproval(planned, saved, livePages).filter((page) => !lost.has(page.pageId));
+  let approval;
+  if (waiting.length > 0 && (targeted || applied.length > 0 || imagesSet)) {
+    approval = requiresNamedApproval(targeted, applied, legalFiles) ? targetedApprovalStep(waiting) : "approve";
+  } else if (imagesSet) approval = "deploy --staging";
+  const budget = NEXT_STEP_BYTES - Buffer.byteLength(approval ?? "", "utf8");
+  return [approval, rescheduleSteps(canceled.canceledSchedules, budget)].filter(Boolean).join("; ") || undefined;
 }
 
 function missingPathError(file) {
@@ -2103,9 +2158,10 @@ export function plannedPageWriteIdentity(page) {
     page.revision ?? "",
     page.action,
     page.authoringV3 === true,
+    // The write would cancel this schedule, so one the plan did not name makes the plan stale (TR01623).
+    { cancels: page.schedule },
     ...(page.structuredData === undefined ? [] : [{ structuredData: page.structuredData }]),
-    ...(page.articleEndWrite === undefined ? [] : [page.articleEndWrite]),
-    ...(page.formPresentationWrite === undefined ? [] : [page.formPresentationWrite]),
+    ...[page.articleEndWrite, page.formPresentationWrite].filter((write) => write !== undefined),
     ...(page.tagIntent === undefined ? [] : [
       page.tagIntent.names,
       page.tagFields?.expectedAuthoredTagRevision ?? "",
@@ -2420,7 +2476,6 @@ export async function pagesPush(invocation) {
       ...descriptionWarnings(sending, onProgress),
       // The shared structure rule, so a push says what validate would about the pages it sends (TR01465).
       ...pushSiteFindings(sending, onProgress),
-      ...publishAtWarnings(planned, onProgress),
     };
     const refusalSummary = dryRun ? "pages push --dry-run found problems and sent nothing" : "pages push sent nothing";
     refuseProblems(plan.problems, refusalSummary);
@@ -2442,6 +2497,8 @@ export async function pagesPush(invocation) {
       const describedImages = invocation.describeMissingImages === true && precheck !== undefined
         ? describedImagesFor(precheck, planImageDescriptions(precheck.state, precheck.pages), undefined, onProgress)
         : undefined;
+      const toCancel = await reportSchedulesToCancel(client, siteId, planned, { now, onProgress });
+      const keptSchedules = publishAtWarnings(planned.filter(mayKeepSchedule), onProgress, { beforePush: true });
       onProgress("Dry run: nothing was sent.");
       const result = withImagePrecheck(successResult(VERB_PAGES_PUSH, siteId, {
         dryRun: true,
@@ -2457,6 +2514,8 @@ export async function pagesPush(invocation) {
           ...reportedList("items", planned.map(plannedPageItem), ITEMS_BYTES),
         },
         ...warnings,
+        ...toCancel,
+        ...keptSchedules,
         ...(describedImages === undefined ? {} : { describedImages }),
       }), precheck, onProgress);
       return appendSurfaceWarnings(appendReusablePlacementReport(result, reusablePlacements.report, onProgress), surfaceWarnings);
@@ -2469,6 +2528,9 @@ export async function pagesPush(invocation) {
     // Phase two: send. The manifest is written back even if a later page fails,
     // so a retry updates the pages this run created rather than duplicating them.
     const applied = [];
+    // Each saved page as the site answered, which says whether the save canceled its schedule (TR01623).
+    const saved = [];
+    let canceled = {};
     let manifestDirty = false;
     // The page whose request is in flight, so a failure names it and not the next one.
     let attempting;
@@ -2525,6 +2587,7 @@ export async function pagesPush(invocation) {
           if (Object.keys(manifest.pendingCreates).length === 0) delete manifest.pendingCreates;
         }
         applied.push(appliedPageEntry(page, summary, onProgress));
+        saved.push({ ...summary, file: page.file });
         // `entry?.` because a hand-edited manifest can hold a null in the list,
         // and a raw TypeError here would collapse to an opaque `site.failed`
         // *after* pages had already been created — the one place in this verb
@@ -2602,7 +2665,7 @@ export async function pagesPush(invocation) {
               : {}),
             ...(heldAuthor === "" ? {} : { author: heldAuthor }),
           },
-          pendingApproval: true,
+          pendingApproval: summary.hasDraft,
         });
         // What the source names, kept beside the site's own for a .pm.json
         // page, whose manifest entry is the only place it is written down.
@@ -2656,8 +2719,18 @@ export async function pagesPush(invocation) {
       }
       throw error;
     } finally {
-      await savePushState(manifestDirty, session, manifest, applied);
+      try {
+        await savePushState(manifestDirty, session, manifest, applied);
+      } finally {
+        // Here so that a push that fails partway still names what its saved pages lost.
+        // An unchanged page may have lost its schedule to an earlier push, and still needs a new one.
+        const unchangedIds = new Set(planned.filter((page) => page.unchanged).map((page) => page.pageId));
+        canceled = await reportCanceledSchedules(
+          client, siteId, [...saved, ...livePages.filter((page) => unchangedIds.has(page.pageId))], { now, onProgress });
+      }
     }
+    const lostFiles = new Set(saved.filter((page) => page.canceledPublishAt).map((page) => page.file));
+    const keptSchedules = publishAtWarnings(planned.filter((page) => !lostFiles.has(page.file)), onProgress);
 
     // The flag sets missing image defaults only now, after the pages are saved, so a refused push sets nothing. A
     // failure here fails the command, and the pages saved above stay saved.
@@ -2685,13 +2758,7 @@ export async function pagesPush(invocation) {
     // (sent now, or sent earlier and not approved) is approved first: deploying would stage the older approved content.
     const imagesSet = describedImages !== undefined && describedImages.set.total > 0;
     const legalFiles = new Set(planned.filter(page => isLegalTemplateType(page.templateType)).map(page => page.file));
-    const specifyPages = requiresNamedApproval(targeted, applied, legalFiles);
-    const waiting = specifyPages ? pagesWaitingForApproval(planned, applied, livePages) : [];
-    const awaitingApproval = targeted ? waiting.length > 0 : applied.length > 0 || (imagesSet && planned.some((page) =>
-      page.unchanged && livePages.find((live) => live.pageId === page.pageId)?.hasDraft === true));
-    const nextStep = awaitingApproval
-      ? (specifyPages ? targetedApprovalStep(waiting) : "approve")
-      : imagesSet ? "deploy --staging" : undefined;
+    const nextStep = pushNextStep({ targeted, planned, applied, livePages, legalFiles, imagesSet }, saved, canceled);
 
     // Pages are authorless unless a source names an author, and an owner
     // otherwise finds the missing byline only after publishing (TR01196).
@@ -2729,6 +2796,8 @@ export async function pagesPush(invocation) {
           : {}),
       },
       ...warnings,
+      ...keptSchedules,
+      ...canceled,
       // `pages push` writes drafts. Nothing reaches an audience until `approve`
       // stages them and `deploy` publishes the site.
       // Nothing to approve when every page was unchanged and nothing was sent.

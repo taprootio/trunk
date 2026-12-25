@@ -1,7 +1,7 @@
 // `approve <page…> --publish-at` (TR01623): approves and schedules each named page in one request.
 import { PAGE_STATUS_APPROVED, withRefusalGuidance } from "../api.js";
 import { CLI_BINARY_NAME, VERB_APPROVE } from "../constants.js";
-import { utcNotice } from "../page-schedules.js";
+import { selectorOf, utcNotice } from "../page-schedules.js";
 import {
   advisory,
   reportUnscheduled,
@@ -12,19 +12,28 @@ import { openSession, warnIfExternalWritesPaused } from "../session.js";
 import { displayPagePath, readManifest, writeManifest } from "../workspace.js";
 import { findTargets, forEachPage, listLivePages, pagesResult, scheduleOne } from "./schedule-run.js";
 
-/** Plain `approve` leaves a scheduled page alone: approving it for its schedule names the time. */
-export function leaveScheduled(candidates, pathOf, onProgress) {
+/**
+ * Plain `approve` leaves a scheduled page alone: approving it for its schedule names the time. With no pages named it
+ * also leaves one an edit took off its schedule, so a later deploy cannot publish it early.
+ */
+export function leaveScheduled(candidates, pathOf, onProgress, { named }) {
   const remaining = [];
   const skipped = [];
   for (const page of candidates) {
+    const path = displayPagePath(pathOf(page));
     if (page.schedule === undefined) {
-      remaining.push(page);
+      if (named || !page.canceledPublishAt) {
+        remaining.push(page);
+        continue;
+      }
+      // The command that schedules it follows, with the other canceled schedules.
+      onProgress(`Leaving ${path} as a draft, because an edit canceled its schedule.`);
+      skipped.push({ pageId: page.pageId, path, status: page.status, reason: "schedule_canceled" });
       continue;
     }
-    const path = displayPagePath(pathOf(page));
     // A held page's time has normally passed, so the reader has to choose another.
     const time = page.schedule.state === "held" ? "<date[Ttime]>" : page.schedule.localTime;
-    const nextStep = `${CLI_BINARY_NAME} approve ${path} --publish-at ${time}`;
+    const nextStep = `${CLI_BINARY_NAME} approve ${selectorOf(path)} --publish-at ${time}`;
     onProgress(`Skipping ${path}, which is scheduled. Next: ${nextStep}.`);
     skipped.push({ pageId: page.pageId, path, status: page.status, reason: "scheduled", nextStep });
   }
@@ -36,7 +45,10 @@ export function approvalUnscheduled({ client, siteId, now, onProgress }, tracked
   const published = new Set(approved.map((page) => page.pageId));
   const scope = tracked
     .filter((page) => requestedPaths === undefined || requestedPaths.has(pathOf(page)))
-    .map((page) => published.has(page.pageId) ? { ...page, status: PAGE_STATUS_APPROVED, hasDraft: false } : page);
+    // Approving clears the canceled time, which this earlier listing still holds.
+    .map((page) => published.has(page.pageId)
+      ? { ...page, status: PAGE_STATUS_APPROVED, hasDraft: false, canceledPublishAt: undefined }
+      : page);
   return advisory(onProgress, () => reportUnscheduled(client, siteId, scope, { now, onProgress }));
 }
 

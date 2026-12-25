@@ -668,6 +668,14 @@ export function boundedByBytes(values, budget) {
   return items.length === values.length ? { items } : { items, truncated: true };
 }
 
+const REPORTED_BYTES = 8 * 1024;
+
+/** A page list for the result, cut by count and by size, because paths vary in length. */
+export function reportedList(items, maximum, bytes = REPORTED_BYTES) {
+  const { items: shown } = boundedByBytes(items.slice(0, maximum), bytes);
+  return { total: items.length, items: shown, ...(shown.length < items.length ? { itemsTruncated: true } : {}) };
+}
+
 export function successResult(verb, siteId, payload = {}) {
   return {
     schemaVersion: RESULT_SCHEMA_VERSION,

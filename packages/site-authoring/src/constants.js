@@ -190,14 +190,14 @@ export function pageApprovalSequence(pagePaths) {
 }
 
 /** The step for a push too large to name every page in: approve the pages it was given, a few paths at a time. */
-export const BATCHED_APPROVAL_SEQUENCE = `approve the pages you passed to pages push, a few paths at a time, then ${DEPLOY_SELECTION_CHECK}`;
+export const BATCHED_APPROVAL_SEQUENCE = `approve the pages you passed to pages push, a few paths at a time, except pages that lost their schedule (the progress output has the command for each), then ${DEPLOY_SELECTION_CHECK}`;
 
 /**
  * The sequence after a change that moves a page. A bare `pages push` or `approve` takes the whole workspace, so each
  * step names the page.
  */
 export function pageChangeSequence(pagePath) {
-  return `pages push ${pagePath}, then ${pageApprovalSequence([pagePath])}`;
+  return `pages push ${pagePath}, then ${pageApprovalSequence([pagePath])}. If the push canceled a schedule, run the approve command it gives instead`;
 }
 
 /** `approve` refuses a legal page, so a person approves and publishes its saved draft in the app. */

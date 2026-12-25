@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdirSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import test from "node:test";
 import { runCli } from "../src/cli.js";
 import { getWorkflowReference } from "../src/reference/index.js";
 import { SCHEDULE_HOLD_REASONS, SCHEDULE_REFUSALS } from "../src/page-schedules.js";
+import { reportCanceledSchedules, unscheduledItem } from "../src/page-schedules-api.js";
 import { approve } from "../src/verbs/approve.js";
 import { deploy } from "../src/verbs/deploy.js";
 import { deploymentsShow } from "../src/verbs/deployments-show.js";
 import { pagesMetaSet } from "../src/verbs/pages-meta-set.js";
-import { pagesPush } from "../src/verbs/pages-push.js";
+import { pagesPush, plannedPageWriteIdentity } from "../src/verbs/pages-push.js";
+import { apply, plan } from "../src/verbs/plan.js";
 import { previewPage } from "../src/verbs/preview-page.js";
 import { pull } from "../src/verbs/pull.js";
 import { pulledPublishAt } from "../src/publish-at.js";
@@ -421,6 +424,251 @@ test("publishAt is sent once, not resent when unchanged, and a push names a diff
   assert.equal(wire.matching("POST", PAGE_SCHEDULE).length, 0);
 });
 
+const scheduled = (localTime, state = "SCHEDULED") => about({
+  schedule: scheduleRow({}, { localTime, state: `PAGE_SCHEDULE_STATE_${state}` }).summary,
+});
+
+async function pushEdit(context, live, { canceledPublishAt, dryRun = false, files = PUSH_FILES() } = {}) {
+  const routes = pushRoutes({ live: [live] }).map((route) => route.method !== "PATCH" ? route : {
+    ...route,
+    reply: (call) => ({ ...about({ status: "PAGE_STATUS_DRAFT", hasDraft: true }), path: call.body.path, canceledPublishAt }),
+  });
+  const prepared = await run(context, "pages push", [listRoute(), ...routes], { content: REAL_CONTENT, dryRun }, files);
+  return { ...prepared, result: await pagesPush(prepared.invocation) };
+}
+
+test("a push reports the schedule it canceled, with the command that schedules the new version", async (context) => {
+  // The file's own time differs from the old schedule, which is gone, so nothing compares the two.
+  const { result, progress } = await pushEdit(context, scheduled("2027-01-05T09:00"), {
+    canceledPublishAt: "2027-01-05T09:00", files: PUSH_FILES("publishAt: 2027-02-01\n"),
+  });
+  const command = "taproot-site approve about --publish-at 2027-01-05T09:00";
+  assert.deepEqual(result.canceledSchedules.items, [
+    { pageId: ABOUT_PAGE_ID, path: "about", scheduledFor: "2027-01-05T09:00", nextStep: command },
+  ]);
+  assert.equal(result.nextStep, command);
+  assert.equal(result.scheduledForAnotherTime, undefined);
+  assert.ok(progress.includes(
+    "about: an edit canceled its schedule for 2027-01-05 09:00, and that version is no longer approved. "
+      + `Next: ${command}`,
+  ));
+});
+
+test("a push with nothing left to send still names a page an earlier push took off its schedule", async (context) => {
+  const first = await push(context, PUSH_FILES());
+  const lost = about({ status: "PAGE_STATUS_DRAFT", hasDraft: true, canceledPublishAt: "2027-01-05T09:00" });
+  const wire = api([listRoute(), ...pushRoutes({ live: [lost] })]);
+  const again = invoke(first.workspace, wire, { verb: "pages push", content: REAL_CONTENT });
+  const result = await pagesPush(again.invocation);
+
+  assert.equal(result.pages.unchanged, 1);
+  assert.equal(result.nextStep, "taproot-site approve about --publish-at 2027-01-05T09:00");
+});
+
+test("canceled schedules are cut short in the result, and a path that looks like an id keeps its slash", async () => {
+  const lost = Array.from({ length: 21 }, (_, index) =>
+    about({ pageId: `page-${index}`, path: index === 0 ? STORY_PAGE_ID : `p${index}`, canceledPublishAt: "2027-01-05T09:00" }));
+  const progress = [];
+  const { canceledSchedules } = await reportCanceledSchedules(
+    { request: async () => ({ timeZone: "UTC" }) }, "site", lost, { now: () => 0, onProgress: (line) => progress.push(line) });
+  assert.equal(canceledSchedules.items[0].nextStep, `taproot-site approve /${STORY_PAGE_ID} --publish-at 2027-01-05T09:00`);
+  assert.deepEqual([canceledSchedules.total, canceledSchedules.items.length, canceledSchedules.itemsTruncated], [21, 20, true]);
+  assert.equal(progress.length, 21);
+});
+
+test("a bare approve of many long paths stays under the result limit", async (context) => {
+  const lost = Array.from({ length: 120 }, (_, index) => about({
+    pageId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, "0")}`, path: `${"long/".repeat(100)}${index}`,
+    status: "PAGE_STATUS_DRAFT", hasDraft: true, canceledPublishAt: "2027-01-05T09:00",
+  }));
+  const { invocation } = await run(context, "approve", [pagesRoute(...lost), listRoute()], {}, {
+    ".taproot-site-manifest.json": manifestFixture(lost.map(({ pageId, path }) => ({ pageId, path, file: `pages/${pageId}.md` }))),
+  });
+  const result = await approve(invocation);
+  assert.equal(result.skipped.total, 120);
+  assert.equal(result.skipped.itemsTruncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), "utf8") < 64 * 1024);
+});
+
+test("a dated page whose path looks like an id is named with its slash", () => {
+  assert.match(unscheduledItem({ pageId: ABOUT_PAGE_ID, path: STORY_PAGE_ID, publishAt: "2027-01-05" }).nextStep,
+    new RegExp(`schedule set /${STORY_PAGE_ID} --at`, "u"));
+});
+
+test("a push that cannot save the workspace file still names the schedule it canceled", async (context) => {
+  const routes = pushRoutes({ live: [scheduled("2027-01-05T09:00")] });
+  let workspace;
+  const patch = routes.find((route) => route.method === "PATCH");
+  patch.reply = (call) => {
+    // A folder in its place makes the save fail.
+    const manifest = workspacePath(workspace, ".taproot-site-manifest.json");
+    rmSync(manifest);
+    mkdirSync(`${manifest}/in-the-way`, { recursive: true });
+    return { ...about({ status: "PAGE_STATUS_DRAFT", hasDraft: true }), path: call.body.path, canceledPublishAt: "2027-01-05T09:00" };
+  };
+  const prepared = await run(context, "pages push", [listRoute(), ...routes], { content: REAL_CONTENT }, PUSH_FILES());
+  workspace = prepared.workspace;
+  await assert.rejects(pagesPush(prepared.invocation));
+  assert.match(prepared.progress.join("\n"), /about: an edit canceled its schedule for 2027-01-05 09:00/u);
+});
+
+test("a canceled time that has passed asks for a new one", async (context) => {
+  // The test clock is in November 2023.
+  const { result } = await pushEdit(context, about(), { canceledPublishAt: "2020-01-05T09:00" });
+  assert.equal(result.canceledSchedules.items[0].nextStep, "taproot-site approve about --publish-at <date[Ttime]>");
+});
+
+test("a dry run says which schedules the push would cancel or be refused by", async (context) => {
+  const would = await pushEdit(context, scheduled("2027-01-05T09:00"), { dryRun: true });
+  assert.equal(would.wire.matching("PATCH", /\/pages\//u).length, 0);
+  assert.equal(would.result.schedulesToCancel.items[0].nextStep,
+    "taproot-site approve about --publish-at 2027-01-05T09:00");
+  assert.match(would.progress.join("\n"), /pushing will cancel its schedule for 2027-01-05 09:00/u);
+
+  const busy = await pushEdit(context, scheduled("2027-01-05T09:00", "PUBLISHING"), { dryRun: true });
+  assert.equal(busy.result.schedulesToCancel.items[0].nextStep, "Push this page after it is live.");
+  assert.match(busy.progress.join("\n"), /is publishing now, so the push will be refused/u);
+});
+
+test("a dry run says nothing about a scheduled page the push would not update", async (context) => {
+  const first = await push(context, PUSH_FILES());
+  const again = invoke(first.workspace, api(pushRoutes({ live: [scheduled("2027-01-05T09:00")] })), {
+    verb: "pages push", content: REAL_CONTENT, dryRun: true,
+  });
+  const result = await pagesPush(again.invocation);
+  assert.equal(result.pages.unchanged, 1);
+  assert.equal(result.schedulesToCancel, undefined);
+});
+
+test("a dry run with a new publishAt says the cancel depends on other changes, and how to move the time", async (context) => {
+  const { result, progress } = await pushEdit(context, scheduled("2027-01-05T09:00"), {
+    dryRun: true, files: PUSH_FILES("publishAt: 2027-02-01\n"),
+  });
+  assert.equal(result.schedulesToCancel.items[0].onlyIfOtherChanges, true);
+  assert.match(progress.join("\n"), /if anything besides publishAt changed, pushing will cancel/u);
+  assert.match(
+    result.scheduledForAnotherTime.items[0].nextStep,
+    /^If the push keeps the schedule, nothing more is needed\..* schedule set about --at 2027-02-01/u,
+  );
+});
+
+test("a dry run of only a new publishAt set with pages meta set cancels nothing", async (context) => {
+  const workspace = await fixture(context, { ".taproot-site-manifest.json": manifestFixture([]) });
+  const state = { body: paragraphDocument("Hello."), summary: {} };
+  await pull(invoke(workspace, api(trackedRoutes(state)), { verb: "pull", content: REAL_CONTENT }).invocation);
+  const set = { verb: "pages meta set", metaPagePath: "about", metaPublishAt: "2027-02-01" };
+  await pagesMetaSet(invoke(workspace, api([]), set).invocation);
+  state.summary = { schedule: scheduleRow().summary };
+  const dry = invoke(workspace, api([listRoute(), ...trackedRoutes(state)]), {
+    verb: "pages push", content: REAL_CONTENT, dryRun: true,
+  });
+  const result = await pagesPush(dry.invocation);
+  assert.equal(result.pages.wouldUpdate, 1);
+  assert.equal(result.schedulesToCancel, undefined);
+  assert.equal(result.scheduledForAnotherTime.items[0].publishAt, "2027-02-01");
+
+  // With a new title too, the schedule is lost for certain, so nothing says how to keep it.
+  await pagesMetaSet(invoke(workspace, api([]), { ...set, metaTitle: "Another title" }).invocation);
+  const both = await pagesPush(invoke(workspace, api([listRoute(), ...trackedRoutes(state)]), {
+    verb: "pages push", content: REAL_CONTENT, dryRun: true,
+  }).invocation);
+  assert.equal(both.schedulesToCancel.items[0].onlyIfOtherChanges, undefined);
+  assert.equal(both.scheduledForAnotherTime, undefined);
+});
+
+test("plan says which schedules apply would cancel", async (context) => {
+  const { invocation, progress } = await run(
+    context, "plan", [listRoute(), ...pushRoutes({ live: [scheduled("2027-01-05T09:00")] })],
+    { content: REAL_CONTENT }, PUSH_FILES(),
+  );
+  const result = await plan(invocation);
+  assert.equal(result.schedulesToCancel.items[0].nextStep, "taproot-site approve about --publish-at 2027-01-05T09:00");
+  assert.match(progress.join("\n"), /about: pushing will cancel its schedule for 2027-01-05 09:00/u);
+});
+
+test("plan is not ready while a page it would send is publishing", async (context) => {
+  const { invocation } = await run(
+    context, "plan", [listRoute(), ...pushRoutes({ live: [scheduled("2027-01-05T09:00", "PUBLISHING")] })],
+    { content: REAL_CONTENT }, PUSH_FILES(),
+  );
+  const result = await plan(invocation);
+  assert.equal(result.ready, false);
+  assert.ok(result.problems.some(({ code }) => code === "pages.page_publishing"));
+});
+
+test("a schedule added between plan and apply makes the plan stale", async (context) => {
+  const planned = await run(
+    context, "plan", [listRoute(), ...pushRoutes({ live: [about()] })], { content: REAL_CONTENT }, PUSH_FILES(),
+  );
+  const { planHash } = await plan(planned.invocation);
+  const wire = api([listRoute(), ...pushRoutes({ live: [scheduled("2027-01-05T09:00")] })]);
+  const applied = invoke(planned.workspace, wire, { verb: "apply", content: REAL_CONTENT, planHash });
+  await assert.rejects(apply(applied.invocation), { code: "apply.plan_stale" });
+  assert.equal(wire.matching("PATCH", /\/pages\//u).length, 0);
+});
+
+test("what apply holds the page step to includes the schedule the write would cancel", () => {
+  const page = { pageId: ABOUT_PAGE_ID, revision: "r1", action: "update" };
+  const held = (schedule) => JSON.stringify(plannedPageWriteIdentity({ ...page, schedule }));
+  const schedule = { localTime: "2027-01-05T09:00", state: "publishing" };
+  assert.notEqual(held(schedule), held(undefined));
+  assert.notEqual(held(schedule), held({ ...schedule, state: "scheduled" }));
+});
+
+test("a push of only a new publishAt leaves the page approved, with nothing to approve", async (context) => {
+  const kept = scheduled("2027-01-05T09:00");
+  const routes = pushRoutes({ live: [kept] }).map((route) => route.method !== "PATCH" ? route : {
+    ...route, reply: () => ({ ...kept, requestedPublishAt: "2027-02-01" }),
+  });
+  const { invocation, workspace } = await run(
+    context, "pages push", [listRoute(), ...routes], { content: REAL_CONTENT }, PUSH_FILES("publishAt: 2027-02-01\n"));
+  const result = await pagesPush(invocation);
+  assert.equal(result.pages.updated, 1);
+  assert.equal(result.nextStep, undefined);
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  assert.equal(manifest.pages[0].pendingApproval, false);
+});
+
+test("approve with no pages leaves a page that lost its schedule, and naming it approves it", async (context) => {
+  const draft = { status: "PAGE_STATUS_DRAFT", hasDraft: true };
+  const routes = [
+    pagesRoute(about({ ...draft, canceledPublishAt: "2027-01-05T09:00" }), story(draft)),
+    listRoute(),
+    { method: "POST", pattern: PUBLISH_DRAFTS, reply: (call) => ({ pages: call.body.pageIds.map((pageId) => about({ pageId })) }) },
+  ];
+  const bare = await run(context, "approve", routes);
+  const result = await approve(bare.invocation);
+  // The server refuses the batch when an edit cancels another schedule after the listing.
+  assert.deepEqual(bare.wire.matching("POST", PUBLISH_DRAFTS)[0].body, {
+    pageIds: [STORY_PAGE_ID], refuseCanceledSchedules: true,
+  });
+  assert.equal(result.skipped.items[0].reason, "schedule_canceled");
+  assert.equal(result.canceledSchedules.items[0].nextStep, "taproot-site approve about --publish-at 2027-01-05T09:00");
+  assert.ok(bare.progress.includes("Leaving about as a draft, because an edit canceled its schedule."));
+
+  const named = await run(context, "approve", routes, { pagePaths: ["about"] });
+  const approved = await approve(named.invocation);
+  assert.deepEqual(named.wire.matching("POST", PUBLISH_DRAFTS)[0].body, { pageIds: [ABOUT_PAGE_ID] });
+  assert.equal(approved.canceledSchedules, undefined);
+});
+
+test("status lists pages an edit took off their schedule, even after the time, and only once", async (context) => {
+  const lost = (overrides) => about({ status: "PAGE_STATUS_DRAFT", hasDraft: true, ...overrides });
+  const { invocation } = await run(context, "status", [
+    pagesRoute(
+      lost({ canceledPublishAt: "2099-01-01T10:00", requestedPublishAt: "2099-01-01T10:00" }),
+      lost({ pageId: STORY_PAGE_ID, path: "news/story", canceledPublishAt: "2020-01-01T10:00" }),
+    ),
+    listRoute(), ...deployRoutes(),
+  ]);
+  const result = await status(invocation);
+  assert.deepEqual(result.canceledSchedules.items.map((item) => item.nextStep), [
+    "taproot-site approve about --publish-at 2099-01-01T10:00",
+    "taproot-site approve news/story --publish-at <date[Ttime]>",
+  ]);
+  assert.equal(result.unscheduled, undefined);
+});
+
 test("a page without publishAt sends nothing new, and a bad one is refused", async (context) => {
   const plain = await push(context, PUSH_FILES());
   assert.equal("requestedPublishAt" in plain.wire.matching("PATCH", /\/pages\//u)[0].body, false);
@@ -529,12 +777,15 @@ test("a throttled refusal stops a multi-page set and says which pages were alrea
 
 test("status and deploy --staging warn and still succeed when the schedules cannot be read", async (context) => {
   const broken = { method: "GET", pattern: PAGE_SCHEDULES, reply: () => jsonResponse({ code: 13, message: "boom" }, 500) };
-  const dated = pagesRoute(about({ requestedPublishAt: "2099-01-01" }));
+  const lost = story({ status: "PAGE_STATUS_DRAFT", hasDraft: true, canceledPublishAt: "2027-01-05T09:00" });
+  const dated = pagesRoute(about({ requestedPublishAt: "2099-01-01" }), lost);
   for (const [verb, call, extra] of [["status", status, {}], ["deploy", deploy, { deployTarget: "staging" }]]) {
     const { invocation, progress } = await run(context, verb, [dated, broken, ...deployRoutes()], extra);
     const result = await call(invocation);
     assert.equal(result.ok, true, verb);
     assert.equal(result.unscheduled, undefined, verb);
+    // A deploy already knows which pages an edit took off their schedule.
+    if (verb === "deploy") assert.equal(result.canceledSchedules.items[0].path, "news/story");
     assert.match(progress.join("\n"), /scheduled pages could not be checked/iu, verb);
   }
 });

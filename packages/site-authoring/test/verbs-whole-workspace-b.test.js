@@ -784,7 +784,7 @@ test("a path-scoped push of a large batch bounds its approval step instead of na
 
   assert.equal(result.pages.created, 60);
   assert.ok(Buffer.byteLength(result.nextStep, "utf8") <= 2 * 1024, `${result.nextStep.length} characters`);
-  assert.match(result.nextStep, /^approve the pages you passed to pages push, a few paths at a time, then check the selected pages/u);
+  assert.match(result.nextStep, /^approve the pages you passed to pages push, a few paths at a time, except pages that lost their schedule \(the progress output has the command for each\), then check/u);
   assert.ok(!result.nextStep.includes(paths[0]));
 });
 

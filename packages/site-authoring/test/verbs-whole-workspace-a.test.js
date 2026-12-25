@@ -1,4 +1,4 @@
-import { assertTimeCloseTo, CHROME_OFFLINE_PAGE_LIMITATION, assert, appendFile, readdir, readFile, rm, stat, writeFile, path, test, CHROME_UNAVAILABLE_MESSAGE, LIMITS, markdownToProseMirror, validateDocument, structuredDataCorpus, VERB_HANDLERS, navPush, pagesPush, status, pageSourceRegistry, workspaceContentHash, writeWorkspaceFile, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, DRAFT_REVISION, PRESIGNED_URL, REAL_CONTENT, png, fixture, workspacePath, readWorkspaceJson, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, AUTHORS, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, DEPLOY, SITE_IMAGES, PLACES_SEARCH, PLACES_SELECT, PLACE_CATEGORY, STRUCTURED_DATA, PLACE_CATEGORIES, REQUEST_UPLOAD, CONFIRM_UPLOAD, PRESIGNED_PUT, SITE_VIDEOS, manifestFixture, themeWorkspace, presentationReply, presentationSaveReply, FOLDER_SOURCE, draftSummary, pushRoutes, TYPED_PLACE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSource, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, redirectsDocument, VIDEO_ID, FASTSTART, unreadableMp4, formsRoute, formPage, denied, PUBLIC_ORIGIN, deliveryRoutes, HOME_ENTRY, STUDIO_MEDIA_MANIFEST, contentHashOf, wholeWorkspace, BROKEN_PAGES, siteRoutes, cliRun, writes, workspaceWithGeneratedFolder, WORKSPACE_CONTACT_FORM, aboutPlacingForm, TAGGED_ARTICLE_FILE, NEW_TAGGED_ARTICLE_BODY_REVISION, SAVED_ARTICLE_TAG_REVISION, NEW_ARTICLE_TAG_REVISION, TAGGED_ARTICLE_EXPECTATIONS, ARTICLE_TAG_WRITES_ALLOWED, articleWithTags, taggedArticleFixture, committedLostSave, routesHolding, linkedFooterWorkspace, heldImages, JANE, OWNER_MEMBER, authorsRoute, faintHeadings } from "../test-support/verbs-harness.js";
+import { assertTimeCloseTo, CHROME_OFFLINE_PAGE_LIMITATION, assert, appendFile, readdir, readFile, rm, stat, writeFile, path, test, CHROME_UNAVAILABLE_MESSAGE, LIMITS, markdownToProseMirror, validateDocument, structuredDataCorpus, VERB_HANDLERS, navPush, pagesPush, status, pageSourceRegistry, workspaceContentHash, writeWorkspaceFile, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, DRAFT_REVISION, PRESIGNED_URL, REAL_CONTENT, png, fixture, workspacePath, readWorkspaceJson, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_SCHEDULES, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, AUTHORS, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, DEPLOY, SITE_IMAGES, PLACES_SEARCH, PLACES_SELECT, PLACE_CATEGORY, STRUCTURED_DATA, PLACE_CATEGORIES, REQUEST_UPLOAD, CONFIRM_UPLOAD, PRESIGNED_PUT, SITE_VIDEOS, manifestFixture, themeWorkspace, presentationReply, presentationSaveReply, FOLDER_SOURCE, draftSummary, pushRoutes, TYPED_PLACE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSource, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, redirectsDocument, VIDEO_ID, FASTSTART, unreadableMp4, formsRoute, formPage, denied, PUBLIC_ORIGIN, deliveryRoutes, HOME_ENTRY, STUDIO_MEDIA_MANIFEST, contentHashOf, wholeWorkspace, BROKEN_PAGES, siteRoutes, cliRun, writes, workspaceWithGeneratedFolder, WORKSPACE_CONTACT_FORM, aboutPlacingForm, TAGGED_ARTICLE_FILE, NEW_TAGGED_ARTICLE_BODY_REVISION, SAVED_ARTICLE_TAG_REVISION, NEW_ARTICLE_TAG_REVISION, TAGGED_ARTICLE_EXPECTATIONS, ARTICLE_TAG_WRITES_ALLOWED, articleWithTags, taggedArticleFixture, committedLostSave, routesHolding, linkedFooterWorkspace, heldImages, JANE, OWNER_MEMBER, authorsRoute, faintHeadings } from "../test-support/verbs-harness.js";
 
 
 test("validate checks a pulled workspace with no credential or request and reports every problem at once", async (site) => {
@@ -984,6 +984,30 @@ test("an unexpected error in an apply step still reports the steps that complete
   assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
 });
 
+test("apply never suggests a bare approve when the only draft lost its schedule in an earlier push", async (site) => {
+  // Only the home page is left to send.
+  const { "pages/about.md": _about, "media/studio.png": _image, ...files } = wholeWorkspace();
+  const workspace = await fixture(site, files);
+  const home = pageSummary({
+    pageId: HOME_PAGE_ID, path: "", title: "Home", status: "PAGE_STATUS_DRAFT", hasDraft: true,
+    canceledPublishAt: "2099-01-05T09:00",
+  });
+  const routes = siteRoutes({ live: [home] }).map((route) =>
+    route.method !== "PATCH" ? route : { ...route, reply: () => home });
+  const wire = api([
+    { method: "GET", pattern: PAGE_SCHEDULES, reply: { schedules: [], timeZone: "UTC", defaultPublishTime: "08:00" } },
+    ...routes,
+  ]);
+
+  const planned = await cliRun(workspace, ["plan"], wire);
+  const applied = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
+
+  assert.equal(applied.exitCode, 0, applied.stderr);
+  const command = "taproot-site approve / --publish-at 2099-01-05T09:00";
+  assert.equal(applied.result.nextStep, command);
+  assert.ok(applied.stderr.includes(`Applied; nothing was deployed. Next: ${command}.`));
+});
+
 test("apply runs every ready step in order through the push verbs and reports what it applied", async (site) => {
   const workspace = await fixture(site, wholeWorkspace({
     navItems: [{ id: navId(1), kind: "NAV_ITEM_KIND_EXTERNAL_URL", title: "Blog", externalUrl: "https://example.com/blog" }],
@@ -1009,7 +1033,7 @@ test("apply runs every ready step in order through the push verbs and reports wh
   ]);
   assert.deepEqual(applied.result.skipped, []);
   assert.equal(applied.result.nextStep, "approve");
-  assert.deepEqual(applied.result.applied[1].result, { created: 1, updated: 1, unchanged: 0 });
+  assert.deepEqual(applied.result.applied[1].result, { created: 1, updated: 1, unchanged: 0, nextStep: "approve" });
   // The writes reached the site in the plan's order.
   const order = writes(wire).map((call) => {
     if (REQUEST_UPLOAD.test(call.pathname) || CONFIRM_UPLOAD.test(call.pathname) || PRESIGNED_PUT.test(call.pathname)) return "media";

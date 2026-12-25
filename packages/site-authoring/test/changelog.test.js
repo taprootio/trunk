@@ -219,12 +219,15 @@ test("the installed changelog keeps the 0.58.0 trial follow-ups after they outgr
   ]) assert.equal((await run([...arguments_, "--json"])).exitCode, 0, arguments_.join(" "));
 });
 
-test("changelog --since 0.59.0 is enough to find the emptied folder index fix (TR01430)", async () => {
+test("the installed changelog keeps the emptied folder index fix after it outgrows one result (TR01430)", async () => {
   const { exitCode, result } = await run(["changelog", "--since", "0.59.0"]);
+  const recorded = changelogEntriesSince("0.59.0");
   assert.equal(exitCode, 0);
-  assert.equal(result.complete, true);
-  assert.deepEqual(result.entries.map((entry) => entry.version), ["0.90.0", "0.89.0", "0.88.0", "0.87.1", "0.87.0", "0.86.0", "0.85.0", "0.84.0", "0.83.2", "0.83.1", "0.83.0", "0.82.0", "0.81.0", "0.80.0", "0.79.0", "0.78.0", "0.77.2", "0.77.1", "0.77.0", "0.76.0", "0.75.0", "0.74.0", "0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0", "0.68.0", "0.67.2", "0.67.1", "0.67.0", "0.66.0", "0.65.0", "0.64.0", "0.63.0", "0.62.0", "0.61.0", "0.60.0"]);
-  const entry = result.entries.find((candidate) => candidate.version === "0.60.0");
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.entries, recorded.slice(0, result.entries.length));
+  assert.equal(recorded.at(-1).version, "0.60.0");
+  assert.match(result.notes.join(" "), /Releases 0\.60\.0 to /u);
+  const entry = changelogEntryFor("0.60.0");
   assert.deepEqual(new Set(entry.help), new Set(["pages", "page"]));
   const text = entry.behavior.join("\n");
   for (const expected of [/deploy\.page_not_stageable/u, /help page generated/u, /folder index/u]) assert.match(text, expected);

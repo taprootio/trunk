@@ -1,28 +1,35 @@
 // Page schedules as the CLI reports them (TR01623): the server's codes with a next step, and the wire shapes.
 import { CLI_BINARY_NAME, VERB_SCHEDULE_DEFAULTS } from "./constants.js";
+import { isCanonicalUuid } from "./errors.js";
 
 export const cliCommand = (command) => `${CLI_BINARY_NAME} ${command}`;
 const run = cliCommand;
+
+/** How a command names a page. A bare id names a page by id, so a path that looks like one needs its slash. */
+export const selectorOf = (path) => isCanonicalUuid(path) ? `/${path}` : path;
+
 const RESCHEDULE = run("schedule set <page> --at <date[Ttime]>");
 
 /** Every schedule refusal the server sends, with what to do next. */
 export const SCHEDULE_REFUSALS = Object.freeze({
   PAGE_SCHEDULE_DATE_INVALID: "Write the date as YYYY-MM-DD or YYYY-MM-DDTHH:mm, and --time as HH:mm on a 24-hour clock.",
   PAGE_SCHEDULE_TIME_PAST: `Choose a later time on the site's clock (${run("schedule defaults")} shows its time zone).`,
-  PAGE_SCHEDULE_PUBLISHING: "Wait until the page is live. To take it down then, delete the page and deploy.",
+  PAGE_SCHEDULE_PUBLISHING: "Wait until the page is live, then repeat. To take it down then, delete the page and deploy.",
   PAGE_SCHEDULE_NOT_APPROVED: `Run ${run("approve <page> --publish-at <date[Ttime]>")} to approve the draft and schedule it.`,
   PAGE_SCHEDULE_VERSION_CHANGED: `Look at the page again (${run("preview page <page>")}, with --approved for the `
     + "approved version), then repeat with the versionToken a --dry-run reports, or without --expected-version.",
   PAGE_SCHEDULE_PRODUCTION_CHANGING: `Wait for the production release to finish (${run("status")}), then repeat.`,
-  PAGE_SCHEDULE_LEGAL_REQUIRES_APP: "Schedule the legal document in the app.",
+  PAGE_SCHEDULE_LEGAL_REQUIRES_APP: "Do this in the app.",
   PAGE_SCHEDULE_SITE_NOT_PUBLISHED: `Publish the site once: ${run("deploy --staging")}, review it, then `
     + `${run("deploy --production")}.`,
   PAGE_SCHEDULE_CREDENTIAL_HAS_NO_PERSON: `Run ${run("login")} again, or create a new site authoring key, then repeat.`,
   PAGE_SCHEDULE_NOT_SUPPORTED: "Only authored pages on Standard sites can be scheduled. Approve and deploy this one.",
   PAGE_SCHEDULE_NOT_SCHEDULED: `There is nothing to cancel. ${run("schedule list")} shows what is scheduled.`,
-  PAGE_SCHEDULED: `To change what publishes, run ${run("approve <page> --publish-at <its time>")} (`
-    + `${run("schedule list")} shows the time). Leave the page out of a deploy. If a staged release holds it, run `
-    + `${run("deploy --staging")} again.`,
+  PAGE_SCHEDULE_CANCELED: `Run ${run("approve")} again. It leaves the page as a draft and says how to schedule it.`,
+  PAGE_SCHEDULED: "To change what publishes, push the edit, which cancels the schedule, then run "
+    + `${run("approve <page> --publish-at <date[Ttime]>")}. To change member access, run `
+    + `${run("schedule cancel <page>")}, change it, then schedule the page again. Leave the page out of a deploy. `
+    + `If a staged release holds it, run ${run("deploy --staging")} again.`,
 });
 
 /** Why a scheduled page is on hold, with what to do next. The server's holdMessage says what happened. */

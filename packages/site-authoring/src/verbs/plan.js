@@ -36,6 +36,7 @@ import { workspaceFormKeys } from "../forms-workspace.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements } from "../reusable-placements.js";
 import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-reference-warnings.js";
 import { preflightArticleEndWrites } from "../page-article-end.js";
+import { publishingPageProblems, reportSchedulesToCancel } from "../page-schedules-api.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
 import { liveFormIndexReader } from "../form-references.js";
 import { preflightFolderCardContexts, preflightPagePresentationWrites } from "../page-form-presentation.js";
@@ -410,6 +411,9 @@ async function preflight(session, invocation) {
     appendAll(problems, (await placedFormProblems(pages.planned, readFormIndex, () => workspaceFormKeys(workspaceDir))).problems);
     const sending = pages.planned.filter((page) => !page.unchanged);
     appendAll(problems, await structuredDataWriteProblems(client, siteId, sending));
+    appendAll(problems, publishingPageProblems(sending));
+    // What `apply` would take off its schedule (TR01623).
+    const toCancel = await reportSchedulesToCancel(client, siteId, pages.planned, { now: session.now, onProgress });
     // A page that would send a field this Taproot has not rolled out is not ready (TR01465). `apply` raises the
     // same refusal itself, before it compares plan hashes.
     const pageCompatibility = pageCompatibilityRefusal(session, pages.planned);
@@ -552,6 +556,7 @@ async function preflight(session, invocation) {
       theme,
       surfaceWarnings,
       reusablePlacements: reusablePlacements.report,
+      toCancel,
       // The live state each step must still find: page revisions and the navigation tree, which the steps check
       // themselves (the theme and footer saves are fenced by the server, and the navigation save is as well).
       plannedPages: new Map(sending.map((page) => [page.file, stableJson(plannedPageWriteIdentity(page))])),
@@ -580,6 +585,7 @@ function planReport(planned, legal) {
     ...legal,
     ready: problems.length === 0,
     steps,
+    ...planned.toCancel,
     checked: [
       "every page source, against the live site's pages, revisions, video library, forms it places, and structured data rules",
       "media under media/ that pages reference and media upload has not sent",
@@ -684,17 +690,24 @@ export async function apply(invocation) {
   const stepInvocation = { ...invocation, client: session.client, resolvedConfig: session.config, release: session.release,
     ...(session.legalDrafts ? { resolvedSession: session } : {}) };
   await enforceWorkspaceReads(planned.ledger, () => runSteps(ready, completed, stepInvocation, planned, onProgress));
-  onProgress(
-    completed.length === 0
-      ? "Nothing to apply: every step was already current."
-      : "Applied. Pages are drafts until 'taproot-site approve'; nothing was deployed.",
-  );
+  const next = reportApplied(completed, onProgress);
   return successResult(VERB_APPLY, siteId, {
     planHash: planned.planHash,
     applied: completed,
     skipped: planned.steps.filter((entry) => entry.status !== READY).map((entry) => entry.step),
-    ...(completed.some((done) => done.step === PLAN_STEP.pages) ? { nextStep: "approve" } : {}),
+    ...next,
   });
+}
+
+/** Says what follows an apply, which is what its page step's push said. */
+function reportApplied(completed, onProgress) {
+  const nextStep = completed.find((done) => done.step === PLAN_STEP.pages)?.result.nextStep;
+  onProgress(
+    completed.length === 0
+      ? "Nothing to apply: every step was already current."
+      : `Applied; nothing was deployed.${nextStep === undefined ? "" : ` Next: ${nextStep}.`}`,
+  );
+  return nextStep === undefined ? {} : { nextStep };
 }
 
 /**
@@ -739,13 +752,23 @@ function unexpectedName(error) {
   return typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(name) ? ` (${name})` : "";
 }
 
+function pagesSummary({ pages, canceledSchedules, nextStep }) {
+  return {
+    created: pages?.created,
+    updated: pages?.updated,
+    unchanged: pages?.unchanged,
+    ...(canceledSchedules === undefined ? {} : { canceledSchedules }),
+    ...(nextStep === undefined ? {} : { nextStep }),
+  };
+}
+
 /** The few counts worth repeating from each verb's own result. */
 function stepSummary(name, result) {
   switch (name) {
     case PLAN_STEP.media:
       return { images: result.media?.total, videos: result.videos?.total };
     case PLAN_STEP.pages:
-      return { created: result.pages?.created, updated: result.pages?.updated, unchanged: result.pages?.unchanged };
+      return pagesSummary(result);
     case PLAN_STEP.theme:
       return { applied: result.applied, revision: result.revision };
     case PLAN_STEP.navigation:
