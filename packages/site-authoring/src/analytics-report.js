@@ -67,28 +67,55 @@ function pageViewFigure(metric) {
   return { ...(total === undefined ? {} : { total }), ...measured };
 }
 
-/** The change from the period before. A percentage appears only when the API's state gives one. */
-function comparisonOf(comparison) {
-  switch (comparison?.state) {
-    case "ANALYTICS_COMPARISON_STATE_AVAILABLE": {
-      const percent = comparison.percentChange;
-      if (!Number.isFinite(percent)) break;
+const dayWords = (day, options) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", ...options });
+
+/** "October 1 to 31, 2026". The year is always there, because January is compared with December of the year before. */
+function periodWords({ from, to }) {
+  const last = dayWords(to, { year: "numeric" });
+  if (from === to) return last;
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${dayWords(from)} to ${last.replace(/^\S+ /u, "")}`;
+  return `${dayWords(from, from.slice(0, 4) === to.slice(0, 4) ? {} : { year: "numeric" })} to ${last}`;
+}
+
+/** The change in words. The Analytics page says the same, and a contract test in ux compares the two. */
+function comparisonWords(state, { percentChange, period, pageViews }) {
+  const dates = period === undefined ? "the period before" : periodWords(period);
+  const total = pageViews === undefined ? "" : ` (${formatCount(pageViews)} ${pageViews === 1 ? "page view" : "page views"})`;
+  switch (state) {
+    case "available": {
       // Round before choosing the sign, so a tiny change reads "0%" and not "+0%" or "-0%".
-      const rounded = Math.round(percent * 10) / 10 || 0;
-      return {
-        state: "available",
-        percentChange: percent,
-        description: `${rounded > 0 ? "+" : ""}${formatOneDecimal(rounded)}% from the period before`,
-      };
+      const rounded = Math.round(percentChange * 10) / 10 || 0;
+      return `${rounded > 0 ? "+" : ""}${rounded}% from ${dates}${total}`;
     }
-    case "ANALYTICS_COMPARISON_STATE_NEW_NO_BASELINE":
-      return { state: "no_earlier_views", description: "no page views in the period before to compare with" };
-    case "ANALYTICS_COMPARISON_STATE_NO_CHANGE":
-      return { state: "no_change", description: "no change from the period before" };
-    case "ANALYTICS_COMPARISON_STATE_INCOMPATIBLE":
-      return { state: "not_comparable", description: "the period before was measured differently, so it is not comparable" };
+    case "no_earlier_views":
+      return `no percentage, because ${dates} had 0 page views`;
+    case "no_change":
+      return `no change from ${dates}${total}`;
+    case "not_comparable":
+      return `no comparison, because ${dates} was measured differently`;
   }
-  return { state: UNAVAILABLE, description: "a comparison with the period before is unavailable" };
+  return `a comparison with ${dates} is unavailable`;
+}
+
+const COMPARISON_STATES = Object.freeze({
+  ANALYTICS_COMPARISON_STATE_AVAILABLE: "available",
+  ANALYTICS_COMPARISON_STATE_NEW_NO_BASELINE: "no_earlier_views",
+  ANALYTICS_COMPARISON_STATE_NO_CHANGE: "no_change",
+  ANALYTICS_COMPARISON_STATE_INCOMPATIBLE: "not_comparable",
+});
+
+/** The change from the period before. A percentage appears only when the API's state gives one. */
+export function comparisonOf(comparison) {
+  const percentChange = comparison?.percentChange;
+  let state = COMPARISON_STATES[comparison?.state] ?? UNAVAILABLE;
+  if (state === "available" && !Number.isFinite(percentChange)) state = UNAVAILABLE;
+  const figures = given({
+    percentChange: state === "available" ? percentChange : undefined,
+    period: dayRange(comparison?.priorRange),
+    pageViews: count(comparison?.priorTotal),
+  });
+  return { state, ...figures, description: comparisonWords(state, figures) };
 }
 
 function dailyVisitorFigure(metric) {
@@ -244,7 +271,7 @@ function table(rows) {
 function listSection(title, section, label) {
   const known = section.complete && section.detailComplete;
   const lines = ["", `${title}${bracketed(caveat(section))}`, ...table(section.items.map((row) => [views(row.pageViews), label(row)]))];
-  if (section.items.length === 0) lines.push(known ? "  None in this period." : "  Unavailable.");
+  if (section.items.length === 0) return [...lines, known ? "  None in this period." : "  Unavailable."];
   if (section.truncated) lines.push(`  ${formatCount(section.items.length)} of ${formatCount(section.count)} shown.`);
   if (!section.detailComplete) {
     lines.push("  This list is incomplete: its stored detail does not cover every page view.");

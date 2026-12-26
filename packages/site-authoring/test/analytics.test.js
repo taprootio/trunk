@@ -75,13 +75,15 @@ function metric({ total, average, quality = "EXACT", observed = 30, requested = 
 const evidence = (total, valuesComplete = true) => ({ compatiblePageViews: metric({ total }), valuesComplete });
 const source = (key, displayName, viewCount, more = {}) => ({ key, displayName, viewCount: String(viewCount), ...more });
 
+const OCTOBER = { priorRange: { start: "2026-10-01T00:00:00Z", end: "2026-10-31T00:00:00Z" } };
+
 function advancedSite() {
   return {
     traffic: {
       retention: { advancedEnabled: true, dailyRetentionDays: 400 },
       pageViews: metric({ total: 1234 }),
       dailyVisitors: metric({ average: 21.44, quality: "ESTIMATED" }),
-      pageViewComparison: { state: "ANALYTICS_COMPARISON_STATE_AVAILABLE", percentChange: 12.34, direction: "ANALYTICS_TREND_DIRECTION_UP" },
+      pageViewComparison: { state: "ANALYTICS_COMPARISON_STATE_AVAILABLE", percentChange: 12.34, direction: "ANALYTICS_TREND_DIRECTION_UP", ...OCTOBER, priorTotal: "1098" },
       // Deprecated: the report must never use them.
       trend: "ANALYTICS_TREND_DIRECTION_DOWN",
       totalUniqueVisitors: "987654",
@@ -169,7 +171,7 @@ test("a site with advanced analytics gets the whole report in plain language", a
     stdout,
     `Visit report for 2026-11-01 to 2026-11-30 (30 UTC days)
 
-Page views: 1,234, +12.3% from the period before
+Page views: 1,234, +12.3% from October 1 to 31, 2026 (1,098 page views)
 Daily visitors: about 21.4 on an average day (an estimate)
 
 Top pages
@@ -278,14 +280,14 @@ test("a figure says when it is estimated, partial or unavailable, and an absent 
 test("a site with no visits says none, and does not say unavailable", async (t) => {
   const site = advancedSite();
   site.traffic.pageViews = metric({ total: 0 });
-  site.traffic.pageViewComparison = { state: "ANALYTICS_COMPARISON_STATE_NO_CHANGE" };
+  site.traffic.pageViewComparison = { state: "ANALYTICS_COMPARISON_STATE_NO_CHANGE", ...OCTOBER, priorTotal: "0" };
   site.traffic.dailyVisitors = metric({ average: 0 });
   site["top-content"] = { pageViews: metric({ total: 0 }), entries: [] };
   site.referrers = { dimensionEvidence: evidence(0), groups: [{ group: `${GROUP}DIRECT`, viewCount: "0", topDomains: [] }] };
   site.geographic = { dimensionEvidence: evidence(0), countries: [] };
   site.devices = { dimensionEvidence: evidence(0), devices: [] };
   const { stdout } = await summary(t, site, PERIOD);
-  assert.match(stdout, /Page views: 0, no change from the period before/u);
+  assert.match(stdout, /Page views: 0, no change from October 1 to 31, 2026 \(0 page views\)\n/u);
   assert.equal(stdout.match(/None in this period\./gu).length, 4);
   assert.doesNotMatch(stdout, /navailable|incomplete/u);
 
@@ -297,15 +299,49 @@ test("a site with no visits says none, and does not say unavailable", async (t) 
 test("a comparison without a percentage prints none", async (t) => {
   const site = advancedSite();
   for (const [state, words] of [
-    ["UNAVAILABLE", /comparison with the period before is unavailable/u],
-    ["INCOMPATIBLE", /not comparable/u],
-    ["NEW_NO_BASELINE", /no page views in the period before/u],
+    ["UNAVAILABLE", /a comparison with October 1 to 31, 2026 is unavailable/u],
+    ["INCOMPATIBLE", /no comparison, because October 1 to 31, 2026 was measured differently/u],
+    ["NEW_NO_BASELINE", /no percentage, because October 1 to 31, 2026 had 0 page views/u],
   ]) {
-    site.traffic.pageViewComparison = { state: `ANALYTICS_COMPARISON_STATE_${state}`, percentChange: 55 };
+    site.traffic.pageViewComparison = { state: `ANALYTICS_COMPARISON_STATE_${state}`, percentChange: 55, ...OCTOBER };
     const { stdout } = await summary(t, site, PERIOD);
     assert.match(stdout, words);
     assert.doesNotMatch(stdout, /%/u);
   }
+});
+
+test("the JSON gives the compared dates, and their page views only when the API measured them", async (t) => {
+  const site = advancedSite();
+  const comparison = async (value) => {
+    site.traffic.pageViewComparison = value;
+    return (await report(t, site, PERIOD)).report.pageViews.comparison;
+  };
+  const period = { from: "2026-10-01", to: "2026-10-31" };
+  assert.deepEqual(await comparison({ state: "ANALYTICS_COMPARISON_STATE_NEW_NO_BASELINE", ...OCTOBER, priorTotal: "0" }), {
+    state: "no_earlier_views",
+    period,
+    pageViews: 0,
+    description: "no percentage, because October 1 to 31, 2026 had 0 page views",
+  });
+  assert.deepEqual(await comparison({ state: "ANALYTICS_COMPARISON_STATE_UNAVAILABLE", ...OCTOBER }), {
+    state: "unavailable",
+    period,
+    description: "a comparison with October 1 to 31, 2026 is unavailable",
+  });
+});
+
+test("--month asks for the same report as the first and last day of that month", async (t) => {
+  const month = await summary(t, advancedSite(), ["--month", "2026-11"]);
+  const dates = await summary(t, advancedSite(), PERIOD);
+  assert.equal(month.stdout, dates.stdout);
+  assert.deepEqual(month.calls, dates.calls);
+});
+
+test("an unavailable list prints one line", async (t) => {
+  const site = advancedSite();
+  site.geographic = { dimensionEvidence: evidence(1234, false), countries: [] };
+  const { stdout } = await summary(t, site, PERIOD);
+  assert.match(stdout, /Top countries\n {2}Unavailable\.\n\nDevices/u);
 });
 
 test("a partly measured period with complete detail says only how many days were measured", async (t) => {
@@ -347,7 +383,7 @@ test("the JSON keeps small averages and changes that the text rounds away", asyn
   const { report: result } = await report(t, site, PERIOD);
   assert.equal(result.dailyVisitors.averagePerDay, 1 / 30);
   assert.equal(result.pageViews.comparison.percentChange, 0.04);
-  assert.equal(result.pageViews.comparison.description, "0% from the period before");
+  assert.equal(result.pageViews.comparison.description, "0% from October 1 to 31, 2026 (1,098 page views)");
 });
 
 test("a source list says it is incomplete beside a complete total, and carries each coverage note", async (t) => {

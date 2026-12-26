@@ -11,7 +11,13 @@ export const ANALYTICS_REFERENCE = Object.freeze({
     + "visitors on an average day. Do not add the days together or call the result people.",
     "Top pages, top sources and top countries each show 10 rows. Each source has its channel: Direct/unknown, Search, Social, AI tools, "
     + "Email, Shares, Tagged traffic, Internal navigation or Other. Direct/unknown is a page view whose source Taproot does not know. "
-    + "Many AI tools and apps send no address and no tag, so their page views count there.",
+    + "Many AI tools and apps send no address and no tag, so their page views count there. 'Tagged link, source not known' is a "
+    + "page view from a link with a tag that does not name a source Taproot can report. Internal navigation is a page view that came from another page of the site. "
+    + "Shares is a page view from a link tagged for sharing: utm_medium=share, or utm_source=reader for a link that a reader shared. 'Source unspecified' is a page view "
+    + "from a link that names its channel but no source Taproot can report.",
+    "The change compares the page views with an earlier period and names its dates. One whole calendar month is compared with the "
+    + "calendar month before it. Any other period is compared with the same number of days just before it.",
+    "Top pages lists each page once under its present address, also when the page moved in the period.",
     "Read the words beside a figure before you use it. 'estimated' is a calculated figure. '28 of 30 days measured' means that "
     + "two days were not fully measured, so the total can be too low. 'unavailable' means that Taproot has no figure, which is not zero. A list that is incomplete "
     + "(detailComplete is false in the JSON) does not account for every page view, even when the total is complete.",
@@ -23,10 +29,11 @@ export const ANALYTICS_REFERENCE = Object.freeze({
     "It needs the Content capability and a Standard site. It needs no pulled workspace. The other reports, such as campaigns "
     + "and one page's detail, are in the app. For the text of a privacy policy, use 'legal facts', which says what analytics collects.",
     "The output is plain language. With --json the result is { report: { period, advancedAnalytics, pageViews, dailyVisitors?, "
-    + "topPages, topSources, topCountries, devices?, notes } }. A figure that is unavailable is left out. Each figure and list "
+    + "topPages, topSources, topCountries, devices?, notes } }. The compared dates are in pageViews.comparison.period and their page views in "
+    + "pageViews.comparison.pageViews. A figure that is unavailable is left out. Each figure and list "
     + "has a quality and a complete field.",
   ]),
   example: Object.freeze({
-    command: `${CLI_BINARY_NAME} analytics summary --month 2026-11 --json`,
+    command: `${CLI_BINARY_NAME} analytics summary --month 2026-11`,
   }),
 });

@@ -1258,12 +1258,24 @@ taproot-site analytics summary --month 2026-11    # one completed month
 taproot-site analytics summary --from 2026-11-10 --to 2026-11-24 --json
 ```
 
+The change names the dates it uses: `+22.8% from October 1 to 31, 2026 (2,004 page
+views)`. One whole calendar month is compared with the calendar month before it.
+Any other period is compared with the same number of days just before it.
+
 It prints page views, the 10 top pages, the 10 top sources with their channel, the
 10 top countries, devices and daily visitors. Days are UTC, and today is never
 included. Page views is every counted view and not a number of people. Daily
 visitors is an estimate for an average day. A figure that is estimated,
 unavailable or covers part of the period says so, and an unavailable figure is
 never shown as zero.
+
+Direct/unknown is a page view whose source Taproot does not know. Tagged link,
+source not known is a page view from a link with a tag that does not name a source
+Taproot can report. Internal navigation is a page view that came from another page
+of the site. Shares is a page view from a link tagged for
+sharing: `utm_medium=share`, or `utm_source=reader` for a link that a reader shared.
+Source unspecified is a page view from a link that names its channel but no source
+Taproot can report.
 
 Use it for a monthly report to the site's owner, or to choose what to write next
 from the pages and sources that already bring visitors. Devices, daily visitors

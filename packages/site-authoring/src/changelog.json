@@ -1,6 +1,19 @@
 {
   "entries": [
     {
+      "version": "0.95.0",
+      "note": "analytics summary shows each page once with its title and says which dates a comparison uses.",
+      "behavior": [
+        "One whole calendar month is compared with the calendar month before it. Any other period is still compared with the same number of days just before it. percentChange changes for a whole month.",
+        "The comparison gives its dates and their page views, such as +22.8% from October 1 to 31, 2026 (2,004 page views). The JSON has them as pageViews.comparison.period and pageViews.comparison.pageViews. pageViews is absent when that whole period was not measured.",
+        "topPages joins the rows of one page, so a moved page is listed once with its page views added. There can be fewer items, and path, pageViews and the order can change. title is the page's title where it was the path.",
+        "In topSources, 'Source unknown' is now 'Tagged link, source not known', and Baidu is in the Search channel.",
+        "A list that is unavailable prints only 'Unavailable.'.",
+        "The help reference version is 119."
+      ],
+      "help": ["analytics"]
+    },
+    {
       "version": "0.94.0",
       "note": "A site credential can carry a new capability, delegation.social.",
       "behavior": [
