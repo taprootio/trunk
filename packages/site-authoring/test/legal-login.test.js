@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { claimCliAuthorization, startCliAuthorization } from "../src/api.js";
 import { legalMap } from "../src/verbs/legal-map.js";
-import { CAPABILITY_LEGAL_DRAFTS, CAPABILITY_LEGAL_MAP, SITE_AUTHORING_CAPABILITIES } from "../src/capabilities.js";
+import { CAPABILITY_LEGAL_MAP, legalGrantCapabilities, SITE_AUTHORING_CAPABILITIES } from "../src/capabilities.js";
 import { runCli } from "../src/cli.js";
 import { SiteAuthoringError } from "../src/errors.js";
 import { ApiError } from "../src/transport.js";
@@ -25,7 +25,8 @@ const ORIGIN = "https://app.taproot.test";
 const NOW = Date.parse("2026-10-28T12:00:00.000Z");
 const SECRET = "tr_live_legal_secret_never_display_this_value";
 const DEVICE = "D".repeat(43);
-const CAPS = [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS];
+// Literals: a sign-in saved by an earlier release holds exactly this list (TR01626).
+const CAPS = ["delegation.content", "delegation.design", "delegation.deployments", "delegation.legal-drafts"];
 const issued = {
   status: "CLI_AUTHORIZATION_CLAIM_STATUS_ISSUED", rawKey: SECRET, keyId: KEY_ID,
   keyPrefix: "tr_live_test...", accountId: ACCOUNT, keyExpiresAt: "2026-10-29T12:00:00.000Z",
@@ -147,6 +148,11 @@ test("old servers and mis-scoped or malformed claims fail closed", async () => {
   ]) {
     await assert.rejects(claimCliAuthorization(clientFor({ ...issued, ...change }), DEVICE, {}, { legalDraftSiteId: SITE, now: () => NOW }), { code: "login.claim_unusable" });
   }
+});
+
+test("a legal grant keeps the list saved by earlier releases", () => {
+  assert.deepEqual(legalGrantCapabilities([]), CAPS);
+  assert.deepEqual(legalGrantCapabilities([CAPABILITY_LEGAL_MAP]), [...CAPS, CAPABILITY_LEGAL_MAP]);
 });
 
 test("stored grants require a parseable expiry and exact scope", async (t) => {

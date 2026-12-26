@@ -14,12 +14,24 @@
 export const CAPABILITY_CONTENT = "delegation.content";
 export const CAPABILITY_DESIGN = "delegation.design";
 export const CAPABILITY_DEPLOYMENTS = "delegation.deployments";
+export const CAPABILITY_SOCIAL = "delegation.social";
 export const CAPABILITY_MANAGED_STRUCTURED_DATA = "delegation.managed-structured-data";
 export const CAPABILITY_LEGAL_DRAFTS = "delegation.legal-drafts";
 export const CAPABILITY_LEGAL_MAP = "delegation.legal-map";
 
+/**
+ * A legal draft sign-in holds these, whatever else a site credential can carry.
+ * A saved sign-in must match its list exactly, so a longer list here would make
+ * the credentials saved by an earlier release unreadable (TR01626).
+ */
+const LEGAL_GRANT_AUTHORING_CAPABILITIES = Object.freeze([
+  CAPABILITY_CONTENT,
+  CAPABILITY_DESIGN,
+  CAPABILITY_DEPLOYMENTS,
+]);
+
 export function legalGrantCapabilities(granted) {
-  const capabilities = [...SITE_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS];
+  const capabilities = [...LEGAL_GRANT_AUTHORING_CAPABILITIES, CAPABILITY_LEGAL_DRAFTS];
   if (Array.isArray(granted) && granted.includes(CAPABILITY_LEGAL_MAP)) capabilities.push(CAPABILITY_LEGAL_MAP);
   return capabilities;
 }
@@ -28,6 +40,7 @@ export const SITE_AUTHORING_CAPABILITIES = Object.freeze([
   CAPABILITY_CONTENT,
   CAPABILITY_DESIGN,
   CAPABILITY_DEPLOYMENTS,
+  CAPABILITY_SOCIAL,
 ]);
 
 /** What each capability lets an exchanged credential do, for help and `whoami`. */
@@ -35,4 +48,5 @@ export const SITE_AUTHORING_CAPABILITY_SUMMARIES = Object.freeze({
   "delegation.content": "write pages, media, form definitions, campaigns, and placements, and read visit reports",
   "delegation.design": "set the theme, navigation, and footer",
   "delegation.deployments": "stage and deploy",
+  "delegation.social": "submit social posts for the owner's approval, read them, and cancel them",
 });

@@ -2114,10 +2114,11 @@ test("the verb table declares every capability the verb's own routes need", asyn
   // re-authorizes the promoted candidate's stored settings and navigation.
   await testContext.test("deploy and deployments show declare Design for frozen settings and navigation", () => {
     assert.ok(VERB_CAPABILITIES["deploy"].includes(CAPABILITY_DESIGN));
-    // Only these two verbs need all three capabilities.
+    // Only these two verbs need all three authoring capabilities.
+    const authoring = [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS];
     assert.deepEqual(
       Object.entries(VERB_CAPABILITIES)
-        .filter(([, capabilities]) => capabilities.length === SITE_AUTHORING_CAPABILITIES.length)
+        .filter(([, capabilities]) => authoring.every((capability) => capabilities.includes(capability)))
         .map(([verb]) => verb),
       ["deploy", "deployments show"],
     );

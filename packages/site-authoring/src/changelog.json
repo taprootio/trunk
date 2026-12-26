@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.94.0",
+      "note": "A site credential can carry a new capability, delegation.social.",
+      "behavior": [
+        "delegation.social lets a credential submit social posts for the owner's approval, read them and cancel them. Only Standard sites offer it.",
+        "This release adds no verbs. No command asks for the capability yet.",
+        "A legal draft sign-in holds the same capabilities as before, and a saved one stays valid.",
+        "The help reference version is 118."
+      ],
+      "help": []
+    },
+    {
       "version": "0.93.0",
       "note": "analytics summary reads a site's visit report.",
       "behavior": [

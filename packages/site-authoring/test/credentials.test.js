@@ -19,7 +19,7 @@ import {
 } from "../src/constants.js";
 import { readCredentialStore, saveCredential } from "../src/credentials.js";
 import { SiteAuthoringError } from "../src/errors.js";
-import { warnIfExternalWritesPaused } from "../src/session.js";
+import { openSession, warnIfExternalWritesPaused } from "../src/session.js";
 import { linkBuild } from "../src/verbs/link-build.js";
 import { login } from "../src/verbs/login.js";
 import { logout } from "../src/verbs/logout.js";
@@ -2173,6 +2173,27 @@ test("use with a leading --config rewrites the file it names, which must exist (
     (error) => error?.code === "config.not_found",
   );
   await assert.rejects(readFile(missing, "utf8"), { code: "ENOENT" });
+});
+
+test("a signed-in run may ask a Standard site for the Social capability", async (testContext) => {
+  const site = await fixture(testContext);
+  await writeFile(
+    site.configPath,
+    `${JSON.stringify({ configVersion: 1, siteId: SITE_ID, authoringSurface: "standard", workspaceDir: "site" })}\n`,
+  );
+  await seedCredential(site);
+  const wire = api([
+    exchangeRoute({
+      reply: {
+        ...exchangeRoute().reply,
+        capabilities: ["delegation.social"],
+        authoringSurface: "SITE_AUTHORING_SURFACE_STANDARD",
+      },
+    }),
+  ]);
+  await openSession(invoke(site, wire, { verb: "status", capabilities: ["delegation.social"] }).invocation);
+
+  assert.deepEqual(wire.calls.find((call) => call.pathname === EXCHANGE_PATH).body.capabilities, ["delegation.social"]);
 });
 
 test("a Docs-presentation exchange asks only for the capabilities the surface offers", async (testContext) => {
