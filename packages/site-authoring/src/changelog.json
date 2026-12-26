@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.96.0",
+      "note": "A site credential can carry a new capability, delegation.tasks.",
+      "behavior": [
+        "delegation.tasks lets a credential write, start and complete the site's tasks for AI tools. A task gives no other access. Only Standard sites offer it.",
+        "This release adds no verbs. No command asks for the capability yet.",
+        "A legal draft sign-in holds the same capabilities as before, and a saved one stays valid.",
+        "The help reference version is 120."
+      ],
+      "help": []
+    },
+    {
       "version": "0.95.1",
       "note": "The token list names the link color as the source of the Taproot Lab glass glow, and its Lab title entries name the titles they paint.",
       "behavior": [

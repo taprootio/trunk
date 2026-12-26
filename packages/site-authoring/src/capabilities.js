@@ -15,6 +15,7 @@ export const CAPABILITY_CONTENT = "delegation.content";
 export const CAPABILITY_DESIGN = "delegation.design";
 export const CAPABILITY_DEPLOYMENTS = "delegation.deployments";
 export const CAPABILITY_SOCIAL = "delegation.social";
+export const CAPABILITY_TASKS = "delegation.tasks";
 export const CAPABILITY_MANAGED_STRUCTURED_DATA = "delegation.managed-structured-data";
 export const CAPABILITY_LEGAL_DRAFTS = "delegation.legal-drafts";
 export const CAPABILITY_LEGAL_MAP = "delegation.legal-map";
@@ -41,6 +42,7 @@ export const SITE_AUTHORING_CAPABILITIES = Object.freeze([
   CAPABILITY_DESIGN,
   CAPABILITY_DEPLOYMENTS,
   CAPABILITY_SOCIAL,
+  CAPABILITY_TASKS,
 ]);
 
 /** What each capability lets an exchanged credential do, for help and `whoami`. */
@@ -49,4 +51,5 @@ export const SITE_AUTHORING_CAPABILITY_SUMMARIES = Object.freeze({
   "delegation.design": "set the theme, navigation, and footer",
   "delegation.deployments": "stage and deploy",
   "delegation.social": "submit social posts for the owner's approval, read them, and cancel them",
+  "delegation.tasks": "write, start, and complete the site's tasks for AI tools",
 });

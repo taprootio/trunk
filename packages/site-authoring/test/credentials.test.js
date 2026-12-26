@@ -2175,26 +2175,28 @@ test("use with a leading --config rewrites the file it names, which must exist (
   await assert.rejects(readFile(missing, "utf8"), { code: "ENOENT" });
 });
 
-test("a signed-in run may ask a Standard site for the Social capability", async (testContext) => {
-  const site = await fixture(testContext);
-  await writeFile(
-    site.configPath,
-    `${JSON.stringify({ configVersion: 1, siteId: SITE_ID, authoringSurface: "standard", workspaceDir: "site" })}\n`,
-  );
-  await seedCredential(site);
-  const wire = api([
-    exchangeRoute({
-      reply: {
-        ...exchangeRoute().reply,
-        capabilities: ["delegation.social"],
-        authoringSurface: "SITE_AUTHORING_SURFACE_STANDARD",
-      },
-    }),
-  ]);
-  await openSession(invoke(site, wire, { verb: "status", capabilities: ["delegation.social"] }).invocation);
+for (const capability of ["delegation.social", "delegation.tasks"]) {
+  test(`a signed-in run may ask a Standard site for ${capability}`, async (testContext) => {
+    const site = await fixture(testContext);
+    await writeFile(
+      site.configPath,
+      `${JSON.stringify({ configVersion: 1, siteId: SITE_ID, authoringSurface: "standard", workspaceDir: "site" })}\n`,
+    );
+    await seedCredential(site);
+    const wire = api([
+      exchangeRoute({
+        reply: {
+          ...exchangeRoute().reply,
+          capabilities: [capability],
+          authoringSurface: "SITE_AUTHORING_SURFACE_STANDARD",
+        },
+      }),
+    ]);
+    await openSession(invoke(site, wire, { verb: "status", capabilities: [capability] }).invocation);
 
-  assert.deepEqual(wire.calls.find((call) => call.pathname === EXCHANGE_PATH).body.capabilities, ["delegation.social"]);
-});
+    assert.deepEqual(wire.calls.find((call) => call.pathname === EXCHANGE_PATH).body.capabilities, [capability]);
+  });
+}
 
 test("a Docs-presentation exchange asks only for the capabilities the surface offers", async (testContext) => {
   const site = await fixture(testContext, { siteId: MANAGED_DOCS_SITE_ID });
