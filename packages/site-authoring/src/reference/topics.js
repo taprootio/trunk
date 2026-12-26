@@ -75,6 +75,16 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "Publish pages at a set time: time zone, approve and schedule, reschedule, cancel, and every code.",
   }),
   Object.freeze({
+    name: "social",
+    usage: `${CLI_BINARY_NAME} help social`,
+    summary: "Submit posts to a social network for a manager to approve: times, images, states and every refusal.",
+  }),
+  Object.freeze({
+    name: "tasks",
+    usage: `${CLI_BINARY_NAME} help tasks`,
+    summary: "Short tasks that AI tools pick up at a set time: the working loop, repeats, and every refusal.",
+  }),
+  Object.freeze({
     name: "delivery",
     usage: `${CLI_BINARY_NAME} help delivery`,
     summary: "Verify visitor-facing delivery after a deployment: routes, assets, runtime, browser.",

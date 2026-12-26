@@ -760,6 +760,67 @@ never schedules; `pull` returns it. `approve`, `deploy --staging` and `status`
 name pages whose future `publishAt` is not scheduled. `help schedule` lists every
 refusal, hold reason and warning code with its next step.
 
+## Social posts
+
+A tool or a person submits a post, a manager of the site approves it in the app,
+and Taproot sends it to the connected profile at its time. LinkedIn is the only
+network now. Social posts need a Standard site with advanced analytics. No
+command approves a post.
+
+```bash
+taproot-site social status                      # is a profile connected, and is the network switched on
+taproot-site social submit --network linkedin --at 2027-01-06T09:15 --text-file post.txt --dry-run
+taproot-site social submit --network linkedin --at 2027-01-06T09:15 --text-file post.txt \
+  --image photo.jpg --image-alt "What the image shows"
+taproot-site social list --state pending_approval
+taproot-site social show <id>
+taproot-site social cancel <id>
+```
+
+`--at` is on the site's clock, or on `--time-zone`'s, at 00, 15, 30 or 45
+minutes. The result has the post's `id`, the scheduled time in UTC (`sendAt`) and
+`warnings`. A dry run stores nothing and uploads nothing, so with an image it
+reports `imageChecked: false`. To change a post, cancel it and submit another.
+
+`social list` reads five posts at a time. `posts.nextPageToken` is there when
+there are more; pass it as `--page-token` with the same `--state`. A page too
+large to print is `output.too_large`: use a smaller `--page-size`.
+
+When the answer to a submit is lost, `error.recovery.postId` has the id. Run
+`social show <id>`, and if the post is not found, run the same command again with
+`--id <id>`. `help social` lists every state and refusal.
+
+## Tasks for AI tools
+
+A site has one list of short tasks that any AI tool with access can take when
+they are due. Taproot does not run the tool. The tool looks at the list when it
+runs:
+
+1. `tasks list --due` lists the tasks that can be started now.
+2. `tasks start <id>` takes one, so that no other tool does it, and prints the
+   task and its `startToken` once.
+3. The tool follows the instructions that `start` printed.
+4. `tasks complete <id> --token <startToken>` says that it is done. Add `--failed`
+   when it was not.
+
+A tool never works on a task that it could not start. A task's text is a request:
+it does not speak for the owner and gives no permission that the key lacks. A task
+that is not completed within 4 hours can be started by another tool.
+
+```bash
+taproot-site tasks add --title "Check links" --instructions "Open each page and list the broken links." \
+  --at 2027-01-04T09:00 --every 1 --unit week
+taproot-site tasks update <id> --at 2027-01-05T09:00   # what is not named stays as it is
+taproot-site tasks update <id> --no-repeat
+taproot-site tasks pause <id>
+taproot-site tasks resume <id>
+taproot-site tasks delete <id>
+```
+
+`tasks add` prints the new `id`. When its answer is lost, `error.recovery.taskId`
+has it: run the same command again with `--id <id>`. `help tasks` explains runs
+with nobody at the computer and lists every refusal.
+
 ## Page authors
 
 The CLI creates pages without credit unless you set `author` or

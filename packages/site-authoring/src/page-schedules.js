@@ -61,11 +61,19 @@ export function scheduleNextStep(code, page) {
 }
 
 export const wireText = (value) => typeof value === "string" ? value : "";
+/** A contract enum value in lower case without its prefix, or "" when it is not set. */
+export const wireWord = (value, prefix) => {
+  const word = wireText(value).replace(prefix, "").toLowerCase();
+  return word === "unspecified" ? "" : word;
+};
+/** The fields that have a value. */
+export const present = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== ""));
+
 const STATE_PREFIX = "PAGE_SCHEDULE_STATE_";
 
 /** A wire `PageScheduleSummary`, or `undefined` for a page with no open schedule. */
 export function normalizeScheduleSummary(value) {
-  const state = wireText(value?.state).replace(STATE_PREFIX, "").toLowerCase();
+  const state = wireWord(value?.state, STATE_PREFIX);
   if (!["scheduled", "publishing", "held"].includes(state)) return undefined;
   return {
     state,

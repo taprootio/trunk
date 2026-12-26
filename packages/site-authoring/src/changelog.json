@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.98.0",
+      "note": "New commands submit social posts for approval, and list, add, start and complete tasks for AI tools.",
+      "behavior": [
+        "social status, submit, list, show and cancel work with a Standard site's social posts. A manager approves each post in the app before it is sent. social submit can upload one image, and --dry-run stores nothing.",
+        "tasks list, show, add, update, start, complete, pause, resume and delete work with a Standard site's tasks for AI tools.",
+        "When an answer is lost, or the GitHub Actions output file cannot be written, error.recovery has the id of the new post or task. When the output file cannot be written, it also has the start token.",
+        "media upload now reports deduplicated: true when the library turns out to have the image only after the upload.",
+        "A sign-in asks for delegation.social or delegation.tasks when one of these commands runs.",
+        "Taproot refuses older authoring clients at sign-in and token exchange once this release deploys. Automation that signs in with TAPROOT_SITE_KEY skips that exchange, so upgrade it explicitly. Upgrade with npm install -g @taprootio/site-authoring@latest.",
+        "The help reference version is 122."
+      ],
+      "help": ["social", "tasks"]
+    },
+    {
       "version": "0.97.0",
       "note": "A hero no longer needs a button.",
       "behavior": [

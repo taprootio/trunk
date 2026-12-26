@@ -12,7 +12,9 @@ import { NAV_REFERENCE } from "./workflow-nav.js";
 import { PREVIEW_REFERENCE } from "./workflow-preview.js";
 import { REDIRECTS_REFERENCE } from "./workflow-redirects.js";
 import { SCHEDULE_REFERENCE } from "./workflow-schedule.js";
+import { SOCIAL_REFERENCE } from "./workflow-social.js";
 import { STRUCTURED_DATA_REFERENCE } from "./workflow-structured-data.js";
+import { TASKS_REFERENCE } from "./workflow-tasks.js";
 import { WALKTHROUGH_REFERENCE } from "./workflow-walkthrough.js";
 
 const WORKFLOW_REFERENCES = Object.freeze({
@@ -30,6 +32,8 @@ const WORKFLOW_REFERENCES = Object.freeze({
   media: MEDIA_REFERENCE,
   preview: PREVIEW_REFERENCE,
   schedule: SCHEDULE_REFERENCE,
+  social: SOCIAL_REFERENCE,
+  tasks: TASKS_REFERENCE,
   fixture: FIXTURE_REFERENCE,
 });
 

@@ -32,7 +32,8 @@ function projectFieldFailure(error, fields) {
   if (error.code === "theme.setting_invalid" || error.code === "forms.file_invalid") fields.message = sanitizeDiagnostic(error.message);
 }
 
-function projectPreviewFailure(error, fields) {
+function projectRecovery(error, fields) {
+  if (error.recovery) fields.recovery = error.recovery;
   const previewDiagnostic = normalizePreviewDiagnostic(error.previewDiagnostic);
   if (previewDiagnostic) fields.diagnostic = previewDiagnostic;
   const previewRecovery = normalizePreviewRecovery(error.previewRecovery);
@@ -83,7 +84,7 @@ export function failureResult(error) {
     result.error.problemCount = count;
     if (problems.length < count) result.error.problemsTruncated = true;
   }
-  projectPreviewFailure(error, result.error);
+  projectRecovery(error, result.error);
   const refusal = typeof error.refusalKind === "function" ? error.refusalKind() : undefined;
   if (typeof refusal === "string" && refusal !== REFUSAL_UNCLASSIFIED) result.error.refusal = refusal;
   if (refusal === REFUSAL_CLI_OUTDATED) {
@@ -147,7 +148,8 @@ export async function appendInspectedGithubOutput(outputPath, stats, contents) {
   }
 }
 
-function removePreviewHandoffs(safeResult) {
+function removePrivateAddresses(safeResult) {
+  if (safeResult.post) delete safeResult.post.imageUrl;
   if (safeResult.verb === "preview page") {
     delete safeResult.url;
     for (const preview of safeResult.previews ?? []) delete preview.url;
@@ -185,7 +187,7 @@ export async function writeGithubActionsOutput(outputPath, result) {
   }
   // Browser handoffs are bearer capabilities, never workflow outputs.
   const safeResult = structuredClone(result);
-  removePreviewHandoffs(safeResult);
+  removePrivateAddresses(safeResult);
   if (safeResult.stagingPreview) delete safeResult.stagingPreview.url;
   if (["media images list", "media images get", "media images describe"].includes(safeResult.verb)) {
     const images = safeResult.image ? [safeResult.image] : safeResult.images?.items ?? [];
@@ -233,6 +235,21 @@ export function humanFailure(error) {
   return `${CLI_BINARY_NAME} failed [${error.code}]${field}${status}${refusal}: ${sanitizeDiagnostic(error.message)}`
     + (details ? `\n${details}` : "")
     + (problems ? `\n${problems}` : "");
+}
+
+/** Reads one page of a list, and says how to read a smaller one when this one is too large to print (TR01631). */
+export async function readFittingPage(readPage) {
+  try {
+    const result = await readPage();
+    serializeResult(result);
+    return result;
+  } catch (error) {
+    if (!["output.too_large", "transport.response_too_large"].includes(error?.code)) throw error;
+    throw new SiteAuthoringError("output.too_large", "This page of the list is too large to print.", {
+      field: "pageSize",
+      nextStep: "Run the same command with a smaller --page-size. Keep the same --page-token and filter.",
+    });
+  }
 }
 
 export function serializeResult(result, maximumBytes) {

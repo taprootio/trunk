@@ -3,7 +3,13 @@ import { formatLegalFacts } from "./legal-privacy-facts.js";
 import { deploymentOptions } from "./verbs/deployments-show.js";
 import { normalizeStagingReviewPath } from "./api.js";
 import { parseCliVersion } from "./cli-release.js";
-import { CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN } from "./capabilities.js";
+import {
+  CAPABILITY_CONTENT,
+  CAPABILITY_DEPLOYMENTS,
+  CAPABILITY_DESIGN,
+  CAPABILITY_SOCIAL,
+  CAPABILITY_TASKS,
+} from "./capabilities.js";
 import { capabilitiesForSurface } from "./surface.js";
 import {
   CLI_BINARY_NAME,
@@ -80,6 +86,20 @@ import {
   VERB_REDIRECTS_PULL,
   VERB_REDIRECTS_PUSH,
   VERB_SITES,
+  VERB_SOCIAL_CANCEL,
+  VERB_SOCIAL_LIST,
+  VERB_SOCIAL_SHOW,
+  VERB_SOCIAL_STATUS,
+  VERB_SOCIAL_SUBMIT,
+  VERB_TASKS_ADD,
+  VERB_TASKS_COMPLETE,
+  VERB_TASKS_DELETE,
+  VERB_TASKS_LIST,
+  VERB_TASKS_PAUSE,
+  VERB_TASKS_RESUME,
+  VERB_TASKS_SHOW,
+  VERB_TASKS_START,
+  VERB_TASKS_UPDATE,
   VERB_STATUS,
   VERB_THEME_PUSH,
   VERB_THEME_RESOLVE,
@@ -95,8 +115,6 @@ import {
   asSiteAuthoringError,
   hasAsciiControl,
   isCanonicalUuid,
-  normalizePreviewRecoveries,
-  normalizePreviewRecovery,
   SiteAuthoringError,
 } from "./errors.js";
 import { DESIGN_FILE_OPTIONS, DESIGN_HELP_ROWS, DESIGN_VERB_NAMES, runDesignCli } from "./design-cli.js";
@@ -137,7 +155,7 @@ import { imageDescriptionOptions, imageListOptions, requireImageId } from "./ima
 import { parseOutFileArgument } from "./out-file.js";
 import { formatThemeResolve } from "./theme-resolve.js";
 import { encodePageTokenReach } from "./token-reach.js";
-import { applyScheduleOptions, scheduleOptionHelp, takeScheduleOptions } from "./schedule-options.js";
+import { applyVerbOptions, takeVerbOptions, verbOptionHelp } from "./verb-options.js";
 import { VERB_HANDLERS } from "./verbs/index.js";
 import { siteNeedsWorkspaceError } from "./verbs/validate.js";
 
@@ -1082,6 +1100,124 @@ const VERBS = Object.freeze([
       + " no page this workspace tracks refuses the whole call.",
   },
   {
+    name: VERB_SOCIAL_STATUS,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_SOCIAL],
+    tokens: ["social", "status"],
+    summary: "List the site's connections to social networks.",
+    note: "configured says whether Taproot posts to the network now. state is disconnected, connected or reconnect_required. "
+      + "A manager connects a profile in the app, in Settings, Connections.",
+  },
+  {
+    name: VERB_SOCIAL_SUBMIT,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_SOCIAL],
+    tokens: ["social", "submit"],
+    summary: "Submit one social post, with an image if you like, for a manager to approve in the app.",
+    dryRun: true,
+    note: "Nothing is posted until a manager approves it. --dry-run makes every check except the image's and stores nothing. "
+      + "The result has the post with its id, sendAt (the scheduled time in UTC), timeZone and warnings. To change a post, "
+      + "cancel it and submit another. 'taproot-site help social' explains times, images, states and every refusal.",
+  },
+  {
+    name: VERB_SOCIAL_LIST,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_SOCIAL],
+    tokens: ["social", "list"],
+    summary: "List the site's social posts, latest send time first, one page at a time.",
+    note: "posts.nextPageToken is there when there are more. 'social show <id>' also gives the image's address and alt text.",
+  },
+  {
+    name: VERB_SOCIAL_SHOW,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_SOCIAL],
+    tokens: ["social", "show"],
+    summary: "Show one social post in full.",
+    positionals: "postId",
+  },
+  {
+    name: VERB_SOCIAL_CANCEL,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_SOCIAL],
+    tokens: ["social", "cancel"],
+    summary: "Cancel a social post that waits for approval or is approved.",
+    positionals: "postId",
+  },
+  {
+    name: VERB_TASKS_LIST,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "list"],
+    summary: "List the site's tasks for AI tools, first due first, one page at a time.",
+    note: "tasks.nextPageToken is there when there are more. Do not work from this list: start a task and follow what "
+      + "'tasks start' prints. 'taproot-site help tasks' explains the whole loop.",
+  },
+  {
+    name: VERB_TASKS_SHOW,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "show"],
+    summary: "Show one task.",
+    positionals: "taskId",
+  },
+  {
+    name: VERB_TASKS_ADD,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "add"],
+    summary: "Add a task for an AI tool to do at a time, once or again and again.",
+  },
+  {
+    name: VERB_TASKS_UPDATE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "update"],
+    summary: "Change a task. What you do not name stays as it is.",
+    positionals: "taskId",
+    note: "Refused while a tool works on the task, once it is completed, and when it changed after this command read it.",
+  },
+  {
+    name: VERB_TASKS_START,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "start"],
+    summary: "Take a due task, so that no other tool does it, and print its startToken once.",
+    positionals: "taskId",
+    note: "Follow the instructions this prints. Keep startToken until 'tasks complete'. 'taproot-site help tasks' explains the whole loop.",
+  },
+  {
+    name: VERB_TASKS_COMPLETE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "complete"],
+    summary: "Say that a started task is done, or with --failed that it was not.",
+    positionals: "taskId",
+  },
+  {
+    name: VERB_TASKS_PAUSE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "pause"],
+    summary: "Pause a task, so that no tool can start it.",
+    positionals: "taskId",
+  },
+  {
+    name: VERB_TASKS_RESUME,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "resume"],
+    summary: "Resume a paused task.",
+    positionals: "taskId",
+  },
+  {
+    name: VERB_TASKS_DELETE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "delete"],
+    summary: "Delete a task.",
+    positionals: "taskId",
+  },
+  {
     name: VERB_SCHEDULE_LIST,
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_CONTENT],
@@ -1566,6 +1702,8 @@ const POSITIONAL_USAGE = Object.freeze({
   legalMapArguments: " [<purpose> <page-path|clear>]",
   deploymentId: " <id> [--page-size <n>] [--page-token <cursor>]",
   imageId: " <image-id>",
+  postId: " <id>",
+  taskId: " <id>",
   paths: " [path...]",
 });
 
@@ -1799,7 +1937,7 @@ function verbHelp(verb) {
 ${verb.summary}
 ${boundary}
 
-${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${scheduleOptionHelp(verb.name)}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${analyticsOptionHelp(verb)}${planOption}${nameOption}${note}${patchReference}
+${options}${targetOption}${handoffOption}${reviewPathOption}${sinceOption}${deliveryTargetOption}${metaOptions}${verbOptionHelp(verb.name)}${authorOptions}${imageOptions}${starterOption}${jsonOption}${resolveOptions}${dryRunOption}${structuredDataOptions}${settingsOnlyOption}${describeOption}${archiveOption}${linkOptions}${analyticsOptionHelp(verb)}${planOption}${nameOption}${note}${patchReference}
 `;
 }
 
@@ -1902,7 +2040,7 @@ function usageError(code, message, options = {}) {
 const REFERENCE_TOPICS_WITHOUT_SUBJECTS = new Set([
   "pages", "sections", "components", "designs", "nav", "media", "preview", "structured-data", "tokens", "appearance",
   "artwork", "footer", "fixture", "redirects", "forms", "marketing", "link", "analytics", "walkthrough", "delivery",
-  "import",
+  "import", "schedule", "social", "tasks",
 ]);
 const REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS = new Map([["theme", "component"], ["fonts", "category"], ["settings", "subject"]]);
 
@@ -2402,8 +2540,8 @@ function parseArguments(arguments_) {
   if (rest.length === 1 && rest[0] === "--help") return { mode: "verb_help", verb };
   if (rest.length === 1 && rest[0] === "--version") return { mode: "version" };
 
-  const scheduled = takeScheduleOptions(verb.name, rest);
-  rest = scheduled.rest;
+  const own = takeVerbOptions(verb.name, rest);
+  rest = own.rest;
   let init = false;
   let quiet = false;
   let deployTarget;
@@ -2851,7 +2989,7 @@ function parseArguments(arguments_) {
   if (
     verb.metaOptions
     && [metaTitle, metaDescription, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson, metaCardContext,
-      scheduled.values.metaPublishAt]
+      own.values.metaPublishAt]
       .every(value => value === undefined)
   ) {
     throw usageError(
@@ -2902,7 +3040,7 @@ function parseArguments(arguments_) {
       { field: "quiet" },
     );
   }
-  return applyScheduleOptions(verb.name, scheduled.values, {
+  return applyVerbOptions(verb.name, own.values, {
     mode: "run",
     verb: verb.name,
     // The smallest capability set this verb's requests need — every permission
@@ -2959,7 +3097,7 @@ function parseArguments(arguments_) {
         values: positionals,
         scalar: verb.positionals === "fixturePath" || verb.positionals === "metaPagePath"
           || verb.positionals === "deletePagePath" || verb.positionals === "siteSelector" || verb.positionals === "environmentSelector"
-          || ["deploymentId", "authorHandle", "imageId", "legalType"].includes(verb.positionals),
+          || ["deploymentId", "authorHandle", "imageId", "legalType", "postId", "taskId"].includes(verb.positionals),
       }
       : undefined,
   });
@@ -2969,12 +3107,21 @@ function presentOptions(options) {
   return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
 }
 
-function previewRecoveryForOutput(verb, result) {
-  if (verb !== VERB_PREVIEW_PAGE || result?.ok !== true) return undefined;
+/**
+ * Attaches what a finished command made to a failure that came after it, such as an Actions output file that could not
+ * be written. Without it the only copy of an id or a start token is lost.
+ */
+function attachRecovery(error, verb, result) {
+  if (result?.ok !== true) return;
+  const done = "The command itself worked, and error.recovery has what it made. Only its output failed.";
+  if (verb === VERB_SOCIAL_SUBMIT && !result.dryRun) error.withRecovery({ postId: result.post.id }, done);
+  if (verb === VERB_TASKS_ADD) error.withRecovery({ taskId: result.task.id }, done);
+  if (verb === VERB_TASKS_START) error.withRecovery({ task: result.task, startToken: result.startToken }, done);
+  if (verb !== VERB_PREVIEW_PAGE) return;
   // A failed output write after the previews exist must still name every snapshot, never a URL (TR01477).
-  return Array.isArray(result.previews)
-    ? { batch: normalizePreviewRecoveries(result.previews.map((preview) => ({ siteId: result.siteId, ...preview }))) }
-    : { single: normalizePreviewRecovery(result) };
+  if (Array.isArray(result.previews)) {
+    error.withPreviewRecoveries(result.previews.map((preview) => ({ siteId: result.siteId, ...preview })));
+  } else error.withPreviewRecovery(result);
 }
 
 function fileValueBeforeCommand(arguments_, index) {
@@ -3035,7 +3182,7 @@ export async function runCli({
   }
   let parsed;
   let progress;
-  let completedPreviewRecovery;
+  let completed;
   const isReferenceInvocation = Array.isArray(arguments_)
     && (
       arguments_[0] === "help"
@@ -3094,7 +3241,7 @@ export async function runCli({
         .filter((field) => parsed[field] !== undefined).map((field) => [field, parsed[field]])),
       ...(parsed.placeInteractive ? { promptOutput: stderr } : {}),
       deployTarget: parsed.deployTarget,
-      ...parsed.scheduleFields,
+      ...parsed.optionFields,
       ...(parsed.stagingDeploymentId === undefined ? {} : { stagingDeploymentId: parsed.stagingDeploymentId }),
       allowFailedPreview: parsed.allowFailedPreview,
       ...(parsed.handoff === undefined ? {} : { handoff: parsed.handoff }),
@@ -3151,7 +3298,7 @@ export async function runCli({
       // The seam the local-certificate probe dials through; a test points it at a loopback server (TR01477).
       ...(connectTls === undefined ? {} : { connectTls }),
     }));
-    completedPreviewRecovery = previewRecoveryForOutput(parsed.verb, result);
+    completed = result;
     progress.stop();
     const maximumResultBytes = parsed.structuredDataGraph ? LIMITS.graphPreviewOutputBytes : LIMITS.githubOutputBytes;
     const json = serializeResult(result, maximumResultBytes);
@@ -3174,8 +3321,7 @@ export async function runCli({
       stderr.write(`The legal draft grant was rejected. Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.\n`);
     }
     const error = asSiteAuthoringError(unknownError);
-    if (completedPreviewRecovery?.batch) error.withPreviewRecoveries(completedPreviewRecovery.batch);
-    else if (completedPreviewRecovery?.single) error.withPreviewRecovery(completedPreviewRecovery.single);
+    attachRecovery(error, parsed?.verb, completed);
     const result = failureResult(error);
     stdout.write(`${serializeResult(result)}\n`);
     stderr.write(`${humanFailure(error)}\n`);

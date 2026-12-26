@@ -54,6 +54,20 @@ import {
   VERB_SCHEDULE_LIST,
   VERB_SCHEDULE_SET,
   VERB_SITES,
+  VERB_SOCIAL_CANCEL,
+  VERB_SOCIAL_LIST,
+  VERB_SOCIAL_SHOW,
+  VERB_SOCIAL_STATUS,
+  VERB_SOCIAL_SUBMIT,
+  VERB_TASKS_ADD,
+  VERB_TASKS_COMPLETE,
+  VERB_TASKS_DELETE,
+  VERB_TASKS_LIST,
+  VERB_TASKS_PAUSE,
+  VERB_TASKS_RESUME,
+  VERB_TASKS_SHOW,
+  VERB_TASKS_START,
+  VERB_TASKS_UPDATE,
   VERB_LEGAL_MAP,
   VERB_DEPLOYMENTS_SHOW,
   VERB_STAGING_REVIEW,
@@ -101,7 +115,19 @@ import { sites } from "./sites.js";
 import { legalMap } from "./legal-map.js";
 import { deploymentsShow } from "./deployments-show.js";
 import { stagingReview } from "./staging-review.js";
+import { socialCancel, socialList, socialShow, socialStatus, socialSubmit } from "./social.js";
 import { status } from "./status.js";
+import {
+  tasksAdd,
+  tasksComplete,
+  tasksDelete,
+  tasksList,
+  tasksPause,
+  tasksResume,
+  tasksShow,
+  tasksStart,
+  tasksUpdate,
+} from "./tasks.js";
 import { legalFacts, legalNew } from "./legal.js";
 import { structuredDataCommand } from "./structured-data.js";
 import { themePush } from "./theme-push.js";
@@ -166,6 +192,8 @@ import { whoami } from "./whoami.js";
  *   deletePagePath, // pages delete: the one tracked page to delete
  *   pageId,        // preview page: the one persisted draft UUID to render
  *   previewIds,    // preview revoke: [page UUID, snapshot UUID]
+ *   postId,        // social show / cancel: one post
+ *   taskId,        // tasks show / update / start / complete / pause / resume / delete: one task
  * }
  * ```
  *
@@ -192,6 +220,20 @@ import { whoami } from "./whoami.js";
  */
 export const VERB_HANDLERS = Object.freeze({
   [VERB_VALIDATE]: validateFixture,
+  [VERB_SOCIAL_CANCEL]: socialCancel,
+  [VERB_SOCIAL_LIST]: socialList,
+  [VERB_SOCIAL_SHOW]: socialShow,
+  [VERB_SOCIAL_STATUS]: socialStatus,
+  [VERB_SOCIAL_SUBMIT]: socialSubmit,
+  [VERB_TASKS_ADD]: tasksAdd,
+  [VERB_TASKS_COMPLETE]: tasksComplete,
+  [VERB_TASKS_DELETE]: tasksDelete,
+  [VERB_TASKS_LIST]: tasksList,
+  [VERB_TASKS_PAUSE]: tasksPause,
+  [VERB_TASKS_RESUME]: tasksResume,
+  [VERB_TASKS_SHOW]: tasksShow,
+  [VERB_TASKS_START]: tasksStart,
+  [VERB_TASKS_UPDATE]: tasksUpdate,
   [VERB_LOGIN]: login,
   [VERB_LOGOUT]: logout,
   [VERB_PULL]: pull,

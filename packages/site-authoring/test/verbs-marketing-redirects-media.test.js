@@ -698,6 +698,14 @@ test("media upload short-circuits a dedup hit without uploading or confirming", 
   assert.ok(progress.some((line) => line.includes("matched an existing image")));
 });
 
+test("media upload reports a duplicate that only the confirm finds", async (site) => {
+  const workspace = await fixture(site, { "media/hero.png": png(1200, 800) });
+  const wire = api(uploadRoutes({ uploadId: "56565656-5555-4555-8555-555555555555" }));
+  const { invocation } = invoke(workspace, wire, { verb: "media upload" });
+  const { media } = await mediaUpload(invocation);
+  assert.deepEqual([media.deduplicated, media.items[0].deduplicated, media.items[0].imageId], [1, true, IMAGE_ID]);
+});
+
 test("media upload refuses a file that is not one of the accepted raster containers", async (site) => {
   const workspace = await fixture(site, {
     "media/hero.png": Buffer.from("<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>"),

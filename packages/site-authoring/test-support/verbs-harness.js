@@ -48,6 +48,8 @@ import {
   CAPABILITY_DEPLOYMENTS,
   CAPABILITY_DESIGN,
   CAPABILITY_LEGAL_DRAFTS,
+  CAPABILITY_SOCIAL,
+  CAPABILITY_TASKS,
   SITE_AUTHORING_CAPABILITIES,
 } from "../src/capabilities.js";
 
@@ -360,6 +362,11 @@ export function violation(field, description = "rejected") {
  */
 export const PAGE_SCHEDULES = /^\/api\/v1\/sites\/[^/]+\/page-schedules$/u;
 export const PAGE_SCHEDULE = /^\/api\/v1\/sites\/[^/]+\/page-schedules\/[^/]+$/u;
+export const SOCIAL_CONNECTIONS = /^\/api\/v1\/sites\/[^/]+\/social-connections$/u;
+export const SOCIAL_POSTS = /^\/api\/v1\/sites\/[^/]+\/social-posts$/u;
+export const SOCIAL_POST = /^\/api\/v1\/sites\/[^/]+\/social-posts\/[^/]+(?:\/cancel)?$/u;
+export const AGENT_TASKS = /^\/api\/v1\/sites\/[^/]+\/agent-tasks$/u;
+export const AGENT_TASK = /^\/api\/v1\/sites\/[^/]+\/agent-tasks\/[^/]+(?:\/(?:start|complete|paused))?$/u;
 export const DEFAULT_PUBLISH_TIME = /^\/api\/v1\/sites\/[^/]+\/default-publish-time$/u;
 export const PUBLISHING_PREFERENCES = /^\/api\/v1\/settings\/SETTING_TYPE_SITE_PUBLISHING_PREFERENCES$/u;
 
@@ -829,7 +836,9 @@ export const PERMISSION_CAPABILITIES = Object.freeze({
   "site.pages.delete_any": [CAPABILITY_CONTENT],
   "site.pages.publish_any": [CAPABILITY_CONTENT],
   "site.theme.manage": [CAPABILITY_DESIGN],
-  "site.media.manage": [CAPABILITY_CONTENT, CAPABILITY_DESIGN],
+  "site.media.manage": [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_SOCIAL],
+  "site.social.posts.submit": [CAPABILITY_SOCIAL],
+  "site.agent_tasks.manage": [CAPABILITY_TASKS],
   "site.forms.manage": [CAPABILITY_CONTENT],
   "site.analytics.view": [CAPABILITY_CONTENT],
   "site.staging.view": [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS],
@@ -846,6 +855,10 @@ export const PERMISSION_CAPABILITIES = Object.freeze({
  * further ones on a promotion, which `promotionPermissions` below covers.
  */
 export const ROUTE_PERMISSIONS = Object.freeze([
+  ...[["GET", SOCIAL_CONNECTIONS], ["GET", SOCIAL_POSTS], ["POST", SOCIAL_POSTS], ["GET", SOCIAL_POST], ["POST", SOCIAL_POST]]
+    .map(([method, pattern]) => ({ method, pattern, permission: "site.social.posts.submit" })),
+  ...[["GET", AGENT_TASKS], ["POST", AGENT_TASKS], ["GET", AGENT_TASK], ["POST", AGENT_TASK], ["DELETE", AGENT_TASK]]
+    .map(([method, pattern]) => ({ method, pattern, permission: "site.agent_tasks.manage" })),
   { method: "GET", pattern: PAGE_SCHEDULES, permission: "site.pages.edit_any", alternate: "site.theme.manage" },
   { method: "POST", pattern: PAGE_SCHEDULE, permission: "site.pages.publish_any", alsoRequires: ["site.deploy"] },
   { method: "DELETE", pattern: PAGE_SCHEDULE, permission: "site.pages.publish_any", alsoRequires: ["site.deploy"] },
@@ -2206,7 +2219,7 @@ export function redirectsDocument(entries, revision = REDIRECT_REVISION) {
 }
 
 
-export function uploadRoutes({ duplicate = false, states = ["IMAGE_PROCESSING_STATE_COMPLETE"] } = {}) {
+export function uploadRoutes({ duplicate = false, uploadId = IMAGE_ID, states = ["IMAGE_PROCESSING_STATE_COMPLETE"] } = {}) {
   let read = 0;
   return [
     {
@@ -2226,7 +2239,7 @@ export function uploadRoutes({ duplicate = false, states = ["IMAGE_PROCESSING_ST
         }
         : {
           presignedUrl: PRESIGNED_URL,
-          uploadId: IMAGE_ID,
+          uploadId,
           isDuplicate: false,
           requiredHeaders: {
             "Content-Type": call.body.contentType,
@@ -4222,7 +4235,7 @@ export async function signIn(workspace) {
 
 
 /** The exchange, naming the latest CLI release Taproot reports, or none for a Taproot that predates the field. */
-export function exchangeReporting(latestCliVersion) {
+export function exchangeReporting(latestCliVersion, reported = {}) {
   return {
     method: "POST",
     pattern: TOKEN_EXCHANGE,
@@ -4234,6 +4247,7 @@ export function exchangeReporting(latestCliVersion) {
       expiresAt: "2026-12-31T23:59:59.000Z",
       capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS],
       ...(latestCliVersion === undefined ? {} : { latestCliVersion }),
+      ...reported,
     },
   };
 }
@@ -4481,3 +4495,44 @@ export function formWidthFence(type, data) {
 }
 
 export { assertTimeAtLeast, assertTimeBetween, assertTimeCloseTo, closedPort, createCertificates, forbiddenConnect, loopbackConnect, startSilentServer, startTlsServer, requireManifestRoom, CHROME_OFFLINE_PAGE_LIMITATION, openSession, encodeTheme, parseTheme, assert, createHash, readFileSync, appendFile, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, writeFile, os, path, test, APPEARANCE_SCALAR_FIELDS, normalizeImage, normalizeStagingReviewPath, getSitePageBlockCatalog, ApiError, HEADING_SPACING_FIELDS, readHeadingSpacing, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, CAPABILITY_LEGAL_DRAFTS, SITE_AUTHORING_CAPABILITIES, CHROME_UNAVAILABLE_MESSAGE, runCli, VERB_CAPABILITIES, VERB_SURFACES, verbCapabilitiesForSurface, CLI_VERSION, CAPABILITY_REFUSAL_REASON, EXTERNAL_WRITES_SETTING_KEY, LIMITS, STAGING_REVIEW_SESSION_NOTE, markdownToProseMirror, validateDocument, saveCredential, BADGE_FOCUS_RING, supportsBadgeFocusRing, FOOTER_EXAMPLE, projectFooterSettingsForWorkspace, HEADER_CONTROLS_EXAMPLE, computeFooterContentHash, computeFooterDraftHash, appearanceManifestEntry, footerManifestEntry, presentationManifestEntry, failureResult, serializeResult, writeGithubActionsOutput, REDIRECT_LIMITS, SETTINGS_GROUPS, structuredDataCorpus, approve, deliveryCheck, deploy, fitStagingReport, isLocalStackApi, localCertificateWarning, parseServedStagingRelease, readServedStagingRelease, footerPush, health, VERB_HANDLERS, mediaUpload, navPush, validateNavigationWorkspaceDocument, pagesPush, previewPage, projectPulledTheme, loadFitReport, MAXIMUM_THEME_WARNINGS, missingThemeFields, validateAndLintThemePair, previewRevoke, linkBuild, marketingPull, marketingPush, pull, pagesBlocksPull, redirectsPull, redirectsPush, deploymentsShow, stagingReview, status, themePush, validateThemeWorkspace, internalPageObservedRevisionFile, MANIFEST_VERSION, pageContentKey, pageSourceRegistry, readWorkspaceFile, WORKSPACE_LIMITS, workspaceContentHash, workspacePageSourceBodyHash, writeWorkspaceFile, writeWorkspaceJson, INSIDE_MONOREPO, MONOREPO_ONLY };
+
+
+// ── The command line over a fake API that stores posts and tasks (TR01631) ──
+
+/** Runs real arguments with a fake clock, and returns the exit code, the result and what reached the output file. */
+export async function runCommand(site, wire, arguments_, { githubOutput, environment } = {}) {
+  const verb = arguments_.slice(0, 2).join(" ");
+  const timing = clock();
+  let printed = "";
+  let progress = "";
+  const seams = { sleep: timing.sleep, now: timing.now, timeoutSignal: () => new AbortController().signal };
+  const exitCode = await runCli({
+    arguments_,
+    cwd: site.project,
+    environment: {
+      TAPROOT_SITE_KEY: TOKEN,
+      XDG_CONFIG_HOME: site.configHome,
+      ...(githubOutput === undefined ? {} : { GITHUB_OUTPUT: githubOutput }),
+      ...environment,
+    },
+    stdout: { write: (text) => (printed += text) },
+    stderr: { write: (text) => (progress += text) },
+    fetch: capabilityGatedFetch(verb, wire.fetch),
+    handlers: { [verb]: (invocation) => VERB_HANDLERS[verb]({ ...invocation, ...seams }) },
+  });
+  return { exitCode, result: JSON.parse(printed), printed, progress };
+}
+
+/** Pages `rows` the way the API does. A token holds the place and the filter it was made for. */
+export function pageOf(rows, query, filter) {
+  const token = query.get("pageToken");
+  const [start, made] = token === null ? [0, filter] : JSON.parse(token);
+  assert.equal(made, filter, "a page token belongs to the filter it was made for");
+  const end = start + Number(query.get("pageSize"));
+  return { rows: rows.slice(start, end), nextPageToken: end < rows.length ? JSON.stringify([end, filter]) : "" };
+}
+
+/** An answer that never arrives, after the API did the work. */
+export const lostAnswer = () => {
+  throw new Error("socket hang up");
+};

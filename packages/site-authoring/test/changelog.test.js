@@ -37,6 +37,14 @@ async function run(arguments_) {
   return { exitCode, result: JSON.parse(stdout.read()), stderr: stderr.read() };
 }
 
+test("release 0.98.0 names the social and tasks topics, and help opens both (TR01631)", async () => {
+  assert.deepEqual(changelogEntryFor("0.98.0").help, ["social", "tasks"]);
+  for (const topic of ["social", "tasks"]) {
+    const { exitCode, result } = await run(["help", topic, "--json"]);
+    assert.deepEqual([exitCode, result.referenceKind], [0, topic]);
+  }
+});
+
 test("the changelog record is well formed and covers the installed release", () => {
   assert.ok(CHANGELOG.length > 0);
   const topics = new Set(REFERENCE_TOPICS.map((topic) => topic.name));

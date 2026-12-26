@@ -1,23 +1,19 @@
-import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 
 import {
-  confirmImageUpload,
   confirmVideoUpload,
-  IMAGE_OWNERSHIP_SCOPE_SITE,
   IMAGE_PROCESSING_STATE_COMPLETE,
   IMAGE_PROCESSING_STATE_FAILED,
   listSiteImages,
   listVideos,
-  normalizeImage,
   poll,
-  requestImageUpload,
   requestVideoUpload,
   withRefusalGuidance,
 } from "../api.js";
 import { LIMITS, VERB_MEDIA_UPLOAD } from "../constants.js";
 import { SiteAuthoringError, sanitizeDiagnostic } from "../errors.js";
 import { contentHash, inspectImageBytes } from "../image-metadata.js";
+import { requireUploadCapability, uploadImage } from "../image-upload.js";
 import { CHECK_AREA, collectProblems, problemsOf } from "../problems.js";
 import { ApiError } from "../transport.js";
 import { sniffVideoContentType, VIDEO_EXTENSIONS, videoTooLarge } from "../video-metadata.js";
@@ -194,22 +190,6 @@ function tooManyFiles(count) {
     `This run would upload ${count} files, more than the bounded maximum of ${MAXIMUM_FILES}.`,
     { field: MEDIA_DIRECTORY },
   );
-}
-
-function requireUploadCapability(response, fileName) {
-  if (
-    typeof response.presignedUrl !== "string"
-    || response.presignedUrl === ""
-    || typeof response.uploadId !== "string"
-    || response.uploadId === ""
-  ) {
-    throw new SiteAuthoringError(
-      "media.upload_capability_invalid",
-      `Taproot did not return a usable upload capability for '${fileName}'.`,
-      { field: fileName },
-    );
-  }
-  return { url: response.presignedUrl, requiredHeaders: response.requiredHeaders };
 }
 
 function videoComponent(videoId) {
@@ -617,35 +597,12 @@ export async function mediaUpload(invocation) {
           continue;
         }
         const bytes = await readWorkspaceFile(config.workspaceDir, file, WORKSPACE_LIMITS.mediaBytes);
-        const { contentType, width, height } = inspectImageBytes(bytes, file);
-        const hash = contentHash(bytes);
-        onProgress(`Requesting an upload for '${file}' (${contentType}, ${width}x${height}).`);
-        const response = await requestImageUpload(client, {
+        const { image, deduplicated, contentType, width, height, contentHash: hash } = await uploadImage(client, siteId, {
+          bytes,
           fileName,
-          contentType,
-          fileSize: bytes.byteLength,
-          contentHash: hash,
-          operationKey: randomUUID(),
-          width,
-          height,
-          ownershipScope: IMAGE_OWNERSHIP_SCOPE_SITE,
-          siteId,
+          label: file,
+          onProgress,
         });
-
-        let image;
-        let deduplicated = false;
-        if (response.isDuplicate === true) {
-          // The dedup hit *is* the existing image. There is nothing to PUT and
-          // nothing to confirm.
-          deduplicated = true;
-          image = normalizeImage(response.image);
-          onProgress(`'${file}' matched an existing image by content hash; skipping the upload.`);
-        } else {
-          await client.upload(requireUploadCapability(response, file), bytes);
-          const confirmation = await confirmImageUpload(client, response.uploadId);
-          image = normalizeImage(confirmation.image);
-          onProgress(`Uploaded and confirmed '${file}'.`);
-        }
 
         mediaManifest.media[file] = {
           imageId: image.imageId,

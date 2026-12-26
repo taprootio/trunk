@@ -1,4 +1,6 @@
+import { AGENT_TASK_REFUSALS } from "./agent-tasks.js";
 import { scheduleNextStep } from "./page-schedules.js";
+import { SOCIAL_POST_REFUSALS } from "./social-posts.js";
 import {
   BANDWIDTH_ALLOWANCE_REFUSAL_REASON,
   CAPABILITY_REFUSAL_FIELD,
@@ -548,6 +550,8 @@ function readableFieldReason(description) {
     : "";
 }
 
+const refusalNextStep = (field) => scheduleNextStep(field) ?? SOCIAL_POST_REFUSALS[field] ?? AGENT_TASK_REFUSALS[field];
+
 export class ApiError extends SiteAuthoringError {
   constructor(httpStatus, body, headers) {
     const grpcCode = Number.isSafeInteger(body?.code) ? body.code : undefined;
@@ -589,7 +593,7 @@ export class ApiError extends SiteAuthoringError {
         // that `hasField()` classifies on.
         field: fields[0] ?? (capability === undefined ? undefined : CAPABILITY_REFUSAL_FIELD),
         status: grpcCode === undefined ? `http:${httpStatus}` : `grpc:${grpcCode}`,
-        nextStep: scheduleNextStep(fields[0]),
+        nextStep: refusalNextStep(fields[0]),
       },
     );
     this.httpStatus = httpStatus;

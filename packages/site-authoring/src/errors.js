@@ -219,6 +219,13 @@ export class SiteAuthoringError extends Error {
     return this;
   }
 
+  /** Attach what a finished or possibly finished command made, such as the id to look for (TR01631). */
+  withRecovery(recovery, nextStep) {
+    this.recovery = recovery;
+    this.nextStep ??= nextStep;
+    return this;
+  }
+
   /** Attach the non-secret identity needed to inspect or revoke a created preview. */
   withPreviewRecovery(preview) {
     const recovery = normalizePreviewRecovery(preview);
