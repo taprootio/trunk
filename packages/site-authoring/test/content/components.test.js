@@ -465,16 +465,14 @@ test("accepts omitted optional fields but enforces the hero's required content",
   // initial values separately from renderer omission behavior and marks the
   // refined hero's required fields invalid when absent.
   await testContext.test("absent", () => {
-    assert.deepEqual(validate("hero-section", {
-      title: "Only a title",
-      primaryAction: { label: "Learn more", url: "/about" },
-    }), []);
+    assert.deepEqual(validate("hero-section", { title: "Only a title" }), []);
+    assert.deepEqual(validate("hero-section", { title: "Only a title", primaryAction: null }), []);
     assert.deepEqual(validate("card-grid", { cards: [{ title: "No crop state" }] }), []);
   });
   await testContext.test("required hero fields", () => {
     assert.deepEqual(
       validate("hero-section", {}).map((error) => error.path),
-      ["/attrs/componentData/title", "/attrs/componentData/primaryAction"],
+      ["/attrs/componentData/title"],
     );
     assert.deepEqual(
       validate("hero-section", { title: " \t", primaryAction: { label: " ", url: "" } })

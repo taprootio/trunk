@@ -62,7 +62,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 120);
+  assert.equal(REFERENCE_VERSION, 121);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -641,7 +641,7 @@ test("the hero reference is the closed refined content contract with exact defau
   ]);
   assert.deepEqual(
     hero.properties.filter((property) => property.required).map((property) => property.name),
-    ["title", "primaryAction"],
+    ["title"],
   );
   assert.deepEqual(hero.properties.find((property) => property.name === "secondaryAction").schema.type, [
     "object",
@@ -655,7 +655,7 @@ test("the hero reference is the closed refined content contract with exact defau
       titleSize: { kind: "value", value: "normal" },
       lead: { kind: "value", value: "" },
       leadSize: { kind: "value", value: "normal" },
-      primaryAction: { kind: "invalid" },
+      primaryAction: { kind: "value", value: null },
       primaryActionStyle: { kind: "unspecified" },
       secondaryAction: { kind: "value", value: null },
       secondaryActionStyle: { kind: "unspecified" },

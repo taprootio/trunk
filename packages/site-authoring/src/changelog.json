@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.97.0",
+      "note": "A hero no longer needs a button.",
+      "behavior": [
+        "In a hero-section, primaryAction is optional and can be null. Only title is required.",
+        "The app's hero dialog now saves the same fields as the CLI. A hero the app saved in its old shape changes when someone applies it in the app; until then pages push still refuses its old fields.",
+        "Taproot refuses older authoring clients at sign-in and token exchange once this release deploys. Automation that signs in with TAPROOT_SITE_KEY skips that exchange, so upgrade it explicitly. Upgrade with npm install -g @taprootio/site-authoring@latest.",
+        "The help reference version is 121."
+      ],
+      "help": ["component hero-section"]
+    },
+    {
       "version": "0.96.0",
       "note": "A site credential can carry a new capability, delegation.tasks.",
       "behavior": [

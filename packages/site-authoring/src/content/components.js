@@ -63,8 +63,7 @@ import {
  *
  * - **Absent optional fields are accepted.** The component registry supplies
  *   their initial/default values. Fields explicitly marked required (the hero
- *   title and primary action, plus required nested image/action keys) fail when
- *   absent.
+ *   title, plus required nested image/action keys) fail when absent.
  * - **A present field is checked strictly**, including nested objects and array
  *   items, because a present-but-wrong value is exactly what renders wrong.
  *
@@ -197,7 +196,7 @@ const HERO_SECTION = Object.freeze({
     normal: "The theme's lead size (its medium type step).",
     compact: "Body-sized lead copy (the theme's normal type step).",
   }),
-  primaryAction: Object.freeze({ ...HERO_ACTION, required: true }),
+  primaryAction: Object.freeze({ ...HERO_ACTION, nullable: true }),
   primaryActionStyle: buttonStyleValues(HERO_PRIMARY_ACTION_STYLE_DEFAULT),
   secondaryAction: Object.freeze({ ...HERO_ACTION, nullable: true }),
   secondaryActionStyle: buttonStyleValues(HERO_SECONDARY_ACTION_STYLE_DEFAULT),
@@ -751,7 +750,7 @@ const COMPONENT_DEFINITIONS = Object.freeze({
       titleSize: "normal",
       lead: "",
       leadSize: "normal",
-      primaryAction: { label: "Learn more", url: "/" },
+      primaryAction: null,
       secondaryAction: null,
       alignment: "start",
       media: null,
