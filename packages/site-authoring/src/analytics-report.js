@@ -1,4 +1,5 @@
 import { sanitizeDiagnostic } from "./errors.js";
+import { isCalendarDate } from "./marketing-contract.js";
 
 /**
  * Turns the analytics responses into the report `analytics summary` prints (TR01229). Nothing here reads the
@@ -207,6 +208,12 @@ function pageRows(entries) {
   });
 }
 
+/** The day the current count began, for a period that starts before it. Such a period has no figure for its first days. */
+function countingStartedOn(retention, { from }) {
+  const since = retention?.countedSince;
+  return isCalendarDate(since) && from < since ? since : undefined;
+}
+
 /**
  * The whole report. `bound(rows, maximumBytes, maximumRows)` cuts a list for the result and says when it did; the
  * caller supplies it because the limit belongs to the command's output.
@@ -220,6 +227,7 @@ export function buildAnalyticsReport({ period, overview, pages, sources, countri
     : ["Devices, daily visitors and the comparison with the period before need advanced analytics."];
   return {
     period,
+    ...given({ countingStartedOn: countingStartedOn(overview.retention, period) }),
     advancedAnalytics: advanced,
     pageViews: {
       ...pageViewFigure(overview.pageViews),
@@ -309,6 +317,9 @@ export function formatAnalyticsReport({ report }) {
     "",
     `Page views: ${views(pageViews.total)}${bracketed(caveat(pageViews))}${comparison}`,
   ];
+  if (report.countingStartedOn !== undefined) {
+    lines.push(`Counting started on ${dayWords(report.countingStartedOn, { year: "numeric" })}.`);
+  }
   if (pageViews.availablePeriod !== undefined) {
     lines.push(`The site has figures only for ${pageViews.availablePeriod.from} to ${pageViews.availablePeriod.to}.`);
   }

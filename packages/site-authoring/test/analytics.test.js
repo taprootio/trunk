@@ -277,6 +277,18 @@ test("a figure says when it is estimated, partial or unavailable, and an absent 
   assert.match((await summary(t, site, PERIOD)).stdout, /Page views: unavailable.*\nDaily visitors: unavailable\n/u);
 });
 
+test("a period that starts before the current count says when counting started", async (t) => {
+  const site = advancedSite();
+  site.traffic.retention.countedSince = "2026-11-03";
+  site.traffic.pageViews = metric({ total: 7, observed: 28, complete: false });
+  assert.match((await summary(t, site, PERIOD)).stdout, /28 of 30 days measured.*\nCounting started on November 3, 2026\.\n/u);
+  assert.equal((await report(t, site, PERIOD)).report.countingStartedOn, "2026-11-03");
+
+  site.traffic.retention.countedSince = "2026-11-01";
+  assert.doesNotMatch((await summary(t, site, PERIOD)).stdout, /Counting started/u);
+  assert.equal("countingStartedOn" in (await report(t, site, PERIOD)).report, false);
+});
+
 test("a site with no visits says none, and does not say unavailable", async (t) => {
   const site = advancedSite();
   site.traffic.pageViews = metric({ total: 0 });

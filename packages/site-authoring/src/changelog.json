@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.99.0",
+      "note": "analytics summary uses a new count of page views that starts on December 27, 2026.",
+      "behavior": [
+        "A page view now counts after the page was visible for five seconds, or when the visitor selects a link. A script on the page reports it, so most automated traffic is no longer counted.",
+        "The figures start on December 27, 2026. A report for an earlier period is unavailable, and a period that starts earlier covers only the days from that date. Such a period has no comparison.",
+        "The report prints 'Counting started on' and the date when the period starts before it. The JSON has the date as countingStartedOn, and leaves it out for other periods. No other field changes its name or meaning.",
+        "The help reference version is 123."
+      ],
+      "help": ["analytics"]
+    },
+    {
       "version": "0.98.0",
       "note": "New commands submit social posts for approval, and list, add, start and complete tasks for AI tools.",
       "behavior": [
