@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "0.100.0",
+      "note": "Saves use one route for each kind of change, and refusals no longer ask you to wait for a publishing update.",
+      "behavior": [
+        "authoring.v3_writes_unavailable is gone. A site that is not a Standard site now refuses a changed surface style with theme.surface_styles_unsupported, form width with theme.form_width_unsupported, form border color with theme.form_border_unsupported, and footer link to an assigned legal document with footer.legal_references_unsupported.",
+        "pages push and plan read each changed page once more before they write. When the page changed after the run listed it, the run stops with pages.push_conflict and writes nothing.",
+        "footer push reads the live footer before every save.",
+        "Taproot refuses older authoring clients at sign-in and token exchange once this release deploys. Automation that signs in with TAPROOT_SITE_KEY skips that exchange, so upgrade it explicitly. Upgrade with npm install -g @taprootio/site-authoring@latest.",
+        "The help reference version is 123."
+      ],
+      "help": []
+    },
+    {
       "version": "0.99.0",
       "note": "analytics summary uses a new count of page views that starts on December 27, 2026.",
       "behavior": [

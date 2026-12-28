@@ -1987,7 +1987,7 @@ test("no verb ever emits the credential, upload capability, or page contents", a
     { method: "GET", pattern: PAGE_BY_ID, reply: freeFormPageDetail(HOME_PAGE_ID, BODY_MARKER) },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "PUT", pattern: NAVIGATION, reply: (call) => ({ navItems: call.body.navItems }) },
-    { method: "GET", pattern: SETTINGS, reply: {} },
+    { method: "GET", pattern: SETTINGS, reply: { sitePublishingPreferences: { footerSettings: {} } } },
     { method: "POST", pattern: FOOTER_SETTINGS, reply: (call) => ({ footerSettings: call.body.footerSettings }) },
     { method: "POST", pattern: SETTING, reply: {} },
     { method: "POST", pattern: PRESENTATION, reply: (call) => presentationSaveReply(call) },

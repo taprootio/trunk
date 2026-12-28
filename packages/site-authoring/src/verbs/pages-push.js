@@ -19,7 +19,6 @@ import {
 } from "../cli-release.js";
 import {
   createPage,
-  getPage,
   PAGE_STATUS_DRAFT,
   importVideoEmbedPoster,
   isGonePage,
@@ -50,7 +49,6 @@ import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-refere
 import { missingThemeSettings, readBoundSettingsDocument } from "./theme-push.js";
 import { autolinkWarnings } from "../content/link-warnings.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements, normalizeReusablePlacements, requireSupportedReusablePlacements } from "../reusable-placements.js";
-import { authoringV3PageBaseline, hasRecordedAuthoringV3Values } from "../authoring-v3.js";
 import { formPresentationHash, liveFormIndexReader, placedFormKeys, withFormIds } from "../form-references.js";
 import { workspaceFormKeys } from "../forms-workspace.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
@@ -64,7 +62,14 @@ import { stableJson } from "../footer-draft-hash.js";
 import { readArticleEndWorkspace } from "../article-end-settings.js";
 import { articleEndBaselineAfterWrite, articleEndWriteIntent, preflightArticleEndWrites, translateArticleEndRefusal } from "../page-article-end.js";
 import { outgoingTagIntent, preflightPageTagWrites, tagBaselineAfterWrite, translatePageTagRefusal } from "../page-tag-writes.js";
-import { formPresentationWriteIntent, preflightFolderCardContexts, preflightPagePresentationWrites, translateFormPresentationRefusal } from "../page-form-presentation.js";
+import {
+  editablePageReader,
+  formPresentationWriteIntent,
+  preflightFolderCardContexts,
+  preflightFormPresentationWrites,
+  preflightPageBodyRevisions,
+  translateFormPresentationRefusal,
+} from "../page-form-presentation.js";
 import { CHECK_AREA, appendAll, attachProblemsFile, collectProblems, planStale, problemsOf, refuseProblems, withFullProblems } from "../problems.js";
 import { RUNTIME_MIRROR_PATH_REASON, isRuntimeMirrorPath } from "../reserved-paths.js";
 import { boundedByBytes, openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
@@ -2042,7 +2047,6 @@ export async function planPages({
         }),
         ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
         ...(formPresentationWrite === undefined ? {} : { formPresentationWrite }),
-        observedAuthoringV3Values: hasRecordedAuthoringV3Values(observedRecord),
         ...(tagIntent === undefined || target === undefined ? {} : {
           tagUpdate: { target, tagBaseline, bodyRevision: baseline?.revision },
         }),
@@ -2157,7 +2161,6 @@ export function plannedPageWriteIdentity(page) {
     page.pageId ?? "",
     page.revision ?? "",
     page.action,
-    page.authoringV3 === true,
     // The write would cancel this schedule, so one the plan did not name makes the plan stale (TR01623).
     { cancels: page.schedule },
     ...(page.structuredData === undefined ? [] : [{ structuredData: page.structuredData }]),
@@ -2410,7 +2413,7 @@ export async function pagesPush(invocation) {
         { field: PAGES_DIRECTORY },
       );
     }
-    const readEditablePage = (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status);
+    const readEditablePage = editablePageReader(client);
     const readFormIndex = liveFormIndexReader(client, siteId);
     const plan = await planPages({
       workspaceDir: config.workspaceDir,
@@ -2443,8 +2446,9 @@ export async function pagesPush(invocation) {
     appendAll(plan.problems, reusablePlacements.problems);
     const tagCapabilities = await preflightPageTagWrites(client, siteId, plan, invocation.pageTagCapabilities);
     const articleEndCapabilities = await preflightArticleEndWrites(client, siteId, plan, invocation.pageArticleEndCapabilities ?? tagCapabilities);
-    await preflightPagePresentationWrites(client, siteId, plan, manifest, readFormIndex,
+    await preflightFormPresentationWrites(client, siteId, plan,
       invocation.pageFormPresentationCapabilities ?? articleEndCapabilities ?? tagCapabilities);
+    await preflightPageBodyRevisions(plan, readEditablePage);
     await preflightFolderCardContexts(client, siteId, plan);
     appendAll(plan.problems, latestPostsTagProblems(planned, manifest, { sendingOnly: true }));
     // A page that places a video names it by id, and only the library knows
@@ -2571,8 +2575,8 @@ export async function pagesPush(invocation) {
         let summary;
         try {
           summary = page.action === "created"
-            ? await createPage(client, { siteId, ...fields }, page.authoringV3)
-            : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields }, page.authoringV3);
+            ? await createPage(client, { siteId, ...fields })
+            : await updatePage(client, page.pageId, { pageId: page.pageId, ...fields });
         } catch (error) {
           const formError = translateFormPresentationRefusal(translateStructuredDataRefusal(error), page);
           throw translateCardContextRefusal(
@@ -2651,7 +2655,6 @@ export async function pagesPush(invocation) {
             ...tagBaselineAfterWrite(record.baseline, page, summary),
             ...bodyBaseline,
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
-            ...authoringV3PageBaseline(page.document),
             // Recorded for the pages whose push sends a date, so the next push
             // can tell a date the site changed from one it already holds.
             ...(sentDisplayDate(page.templateType) ? { displayDate: summary.displayDate } : {}),

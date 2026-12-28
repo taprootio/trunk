@@ -226,7 +226,7 @@ test("a reusable key keeps its block type in an online presentation comparison",
     error.field === "settings/reusable-blocks.json:/blocks" && /new key/u.test(error.message));
 });
 
-test("a reusable block save uses the structured route even when clearing, with no older fallback", async () => {
+test("a reusable block save uses the presentation route even when clearing, and reports a refusal once", async () => {
   const requested = [];
   for (const httpStatus of [404, 405, 501]) {
     const client = { replaceablePost: async (path, { body }) => {
@@ -236,7 +236,7 @@ test("a reusable block save uses the structured route even when clearing, with n
     await assert.rejects(saveSitePresentation(client, ACTIVE_ID, { reusableBlockDefinitions: { blocks: [] } }),
       (error) => error.httpStatus === httpStatus);
     assert.deepEqual(requested.pop(), [
-      `v1/sites/${ACTIVE_ID}/structured-presentation`,
+      `v1/sites/${ACTIVE_ID}/presentation`,
       { siteId: ACTIVE_ID, reusableBlockDefinitions: { blocks: [] } },
     ]);
     assert.equal(requested.length, 0);

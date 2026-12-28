@@ -6,6 +6,7 @@ import {
   isSafeFormPlacementLink,
   readFormPlacementPresentation,
 } from "../src/_shared/form-placement-presentation.js";
+import { formPresentationHash } from "../src/form-references.js";
 
 test("form presentation text counts scalars and refuses unstorable values", () => {
   const fields = [
@@ -46,4 +47,16 @@ test("fine print admits complete root-relative or HTTPS links and keeps usable t
   assert.deepEqual(readFormPlacementPresentation({ finePrint: {} }), {});
   assert.deepEqual(formPlacementPresentationIssues({ context: "newsletter" }, new Set(["newsletter"])), []);
   assert.deepEqual(formPlacementPresentationIssues({ context: "newsletter\n" }).map(issue => issue.field), ["context"]);
+});
+
+test("the saved form presentation follows each form's identity rather than the order of the blocks", () => {
+  const placed = (data) => ({ type: "componentBlock", attrs: { componentType: "form", componentData: JSON.stringify(data) } });
+  const body = (...content) => ({ type: "doc", content });
+  assert.equal(formPresentationHash(body(placed({ reusableKey: "mail" }))), undefined);
+
+  const previous = formPresentationHash(body(placed({ formKey: "mail", width: "47.50" }), placed({ reusableKey: "mail", width: "content" })));
+  const reordered = body(placed({ reusableKey: "mail", width: "content" }), placed({ formKey: "mail", width: "47.5" }));
+  const swapped = body(placed({ formKey: "mail", width: "content" }), placed({ reusableKey: "mail", width: "47.5" }));
+  assert.equal(formPresentationHash(reordered), previous);
+  assert.notEqual(formPresentationHash(swapped), previous);
 });

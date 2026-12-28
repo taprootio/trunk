@@ -271,7 +271,6 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     ...(parsed.formPresentationHash === null ||
       (typeof parsed.formPresentationHash === "string" && WORKSPACE_CONTENT_HASH.test(parsed.formPresentationHash))
       ? { formPresentationHash: parsed.formPresentationHash } : {}),
-    hasAuthoringV3Values: parsed.hasAuthoringV3Values,
     differences: normalizeObservedDifferences(parsed.differences),
   };
 }

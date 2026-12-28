@@ -1,10 +1,15 @@
-import { preflightFooterAuthoringV3 } from "../authoring-v3.js";
-import { getSettingsGroup, PRESENTATION_REVISION, saveSiteFooterSettings, withRefusalGuidance } from "../api.js";
+import {
+  getSettingsGroup,
+  getSiteAuthoringCapabilities,
+  PRESENTATION_REVISION,
+  saveSiteFooterSettings,
+  withRefusalGuidance,
+} from "../api.js";
 import { VERB_FOOTER_PUSH } from "../constants.js";
 import { SiteAuthoringError } from "../errors.js";
-import { FOOTER_PRESENTATION_FIELDS, projectFooterContent } from "../_shared/footer-content.js";
+import { FOOTER_PRESENTATION_FIELDS, isLegalPurposeReference, projectFooterContent } from "../_shared/footer-content.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
-import { computeFooterDraftHash } from "../footer-draft-hash.js";
+import { computeFooterDraftHash, stableJson } from "../footer-draft-hash.js";
 import { readFooterFitInput } from "../footer-brand-inputs.js";
 import { evaluateOfflineSiteChecks } from "../site-check-findings.js";
 import {
@@ -107,6 +112,24 @@ async function readLiveFooter(client, siteId) {
   return projectFooterSettingsForWorkspace(current);
 }
 
+function legalReferences(settings = {}) {
+  const grouped = (settings.linkColumns ?? []).flatMap((column) => (column.groups ?? []).flatMap((group) => group.links ?? []));
+  const links = [...grouped, ...(settings.bottomLinks ?? []), settings.asideCta]
+    .map((link) => [link?.id, link?.externalUrl]);
+  const inline = ["asideHeadingContent", "asideBodyContent", "bottomContent"].flatMap((region) =>
+    (settings[region]?.paragraphs ?? []).flatMap((paragraph) => paragraph.runs.map((run) => [region, run.link?.externalUrl])));
+  return [...links, ...inline].filter(([, url]) => isLegalPurposeReference(url)).map(stableJson).sort();
+}
+
+/** The API saves a legal document link on any site, but only a Standard site can resolve one (TR01641). */
+export async function requireStandardSiteForLegalReferences(client, siteId, current, proposed) {
+  if (stableJson(legalReferences(current)) === stableJson(legalReferences(proposed))) return;
+  const capabilities = await getSiteAuthoringCapabilities(client, siteId);
+  if (capabilities?.formPlacementPresentationWritesEnabled === true) return;
+  throw new SiteAuthoringError("footer.legal_references_unsupported",
+    "Footer links to assigned legal documents are available on Standard sites.", { field: FOOTER_SETTINGS_FILE });
+}
+
 export async function footerPush(invocation) {
   const session = await openSession(invocation);
   const { client, config, siteId, onProgress } = session;
@@ -138,13 +161,13 @@ export async function footerPush(invocation) {
     ...(context.manifest.settingsOnly === true ? {} : footerLinkWarnings(context.manifest.pages, footerSettings, onProgress)),
   };
 
-  let current;
-  const readCurrent = () => current ??= withRefusalGuidance(onProgress, VERB_FOOTER_PUSH, () => readLiveFooter(client, siteId));
-  const authoringV3 = await preflightFooterAuthoringV3(client, siteId, {
-    proposed: footerSettings, current: readCurrent, footer: context.footer, field: FOOTER_SETTINGS_FILE,
+  const current = await withRefusalGuidance(onProgress, VERB_FOOTER_PUSH, async () => {
+    const live = await readLiveFooter(client, siteId);
+    await requireStandardSiteForLegalReferences(client, siteId, live, footerSettings);
+    return live;
   });
   if (dryRun) {
-    const preview = compareFooterContent(context.footer, await readCurrent(), footerSettings);
+    const preview = compareFooterContent(context.footer, current, footerSettings);
     reportFooterPreview(preview, onProgress);
     onProgress("Dry run: nothing was written.");
     return successResult(VERB_FOOTER_PUSH, siteId, {
@@ -163,7 +186,6 @@ export async function footerPush(invocation) {
         siteId,
         projectFooterContent(footerSettings),
         context.footer.expectedDraftHash,
-        authoringV3,
       ));
   } catch (error) {
     throw translateConcurrency(error);

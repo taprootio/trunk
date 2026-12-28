@@ -12,12 +12,6 @@ document fails silently at render time. Every push therefore validates every
 document it will send before sending any of them, and refuses anything the
 renderer would drop.
 
-During an upgrade, wait for the server to enable reusable sections, compact
-panels and legal links before pushing those edits. If a push reports
-`authoring.v3_writes_unavailable`, keep your local changes and retry after
-the upgrade. Older servers may accept unfamiliar editor fields and omit them
-from the published page. The CLI selects the appropriate route automatically.
-
 ## Availability, as of September 2026
 
 Taproot cannot yet deliver sign-in email to people outside the team, so no
@@ -993,8 +987,8 @@ place review to omit the site's article-end call to action. Use `true` or omit
 the field to follow the site's rules. Markdown front matter and the `.pm.json`
 wrapper accept only booleans (`pages.article_end_invalid`). Before changing an
 existing page's preference, pull its current revision. A stale baseline is
-refused with `pages.push_conflict`. A server that cannot save the change yet
-reports `pages.article_end_unsupported`.
+refused with `pages.push_conflict`. A site that is not a Standard site refuses
+the field with `pages.article_end_unsupported`.
 
 The CLI only fills a page that has no author: a page that already has a
 different one is refused (`pages.author_conflict`), by the CLI from what the

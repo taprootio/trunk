@@ -697,7 +697,6 @@ function optionalSiteLicense(response) {
 const OPTIONAL_AUTHORING_WRITE_CAPABILITIES = [
   "articleEndOptOutWritesEnabled",
   "formPlacementPresentationWritesEnabled",
-  "authoringV3WritesEnabled",
 ];
 
 export async function getSiteAuthoringCapabilities(client, siteId) {
@@ -855,36 +854,15 @@ export async function getPage(client, pageId, status) {
   return { ...page, ...structuredDataPersonOf(page), ...articleEndOf(page) };
 }
 
-const HTTP_METHOD_NOT_ALLOWED = 405;
-const HTTP_NOT_IMPLEMENTED = 501;
-
 async function writePage(client, path, method, body) {
-  const explicit = typeof body.articleEnd === "boolean";
-  let response;
-  try {
-    response = await client.request(explicit ? `${path}/with-article-end-preference` : path, {
-      method,
-      body: pageMutationBody(body, method === "PATCH"),
-    });
-  } catch (error) {
-    // Older replicas match the create route's suffix as a page ID, but have no POST for that path.
-    if (explicit && error instanceof ApiError && error.grpcCode === undefined &&
-      [HTTP_NOT_FOUND, HTTP_METHOD_NOT_ALLOWED, HTTP_NOT_IMPLEMENTED].includes(error.httpStatus)) {
-      throw new SiteAuthoringError(
-        "pages.article_end_unsupported",
-        "This Taproot instance cannot save the article-end preference yet. Retry after the site upgrades.",
-        { field: "articleEnd" },
-      );
-    }
-    throw error;
-  }
+  const response = await client.request(path, { method, body: pageMutationBody(body, method === "PATCH") });
   const summary = normalizePageMutation(response, body.authoredTags !== undefined);
   if (body.formPlacementPresentationEdit === true && summary.bodyRevision === undefined) {
     throw new SiteAuthoringError("api.page_contract",
       "Taproot did not confirm the editable body revision. Pull the page to check the Form presentation write.",
       { field: "bodyRevision" });
   }
-  if (explicit && summary.articleEnd !== body.articleEnd) {
+  if (typeof body.articleEnd === "boolean" && summary.articleEnd !== body.articleEnd) {
     throw new SiteAuthoringError(
       "api.page_contract",
       "Taproot did not confirm the article-end preference. Pull the page to check the write.",
@@ -894,8 +872,8 @@ async function writePage(client, path, method, body) {
   return summary;
 }
 
-export async function createPage(client, body, authoringV3 = false) {
-  return await writePage(client, authoringV3Path("v1/pages", authoringV3), "POST", body);
+export async function createPage(client, body) {
+  return await writePage(client, "v1/pages", "POST", body);
 }
 
 /**
@@ -907,12 +885,8 @@ export async function deletePage(client, pageId) {
   return normalizePageSummary(await client.request(`v1/pages/${encodeURIComponent(pageId)}`, { method: "DELETE" }));
 }
 
-export async function updatePage(client, pageId, body, authoringV3 = false) {
-  return await writePage(client, authoringV3Path(`v1/pages/${encodeURIComponent(pageId)}`, authoringV3), "PATCH", body);
-}
-
-function authoringV3Path(path, enabled) {
-  return enabled ? `${path}/authoring-v3` : path;
+export async function updatePage(client, pageId, body) {
+  return await writePage(client, `v1/pages/${encodeURIComponent(pageId)}`, "PATCH", body);
 }
 
 /**
@@ -1247,10 +1221,9 @@ export async function setSetting(client, siteId, settingsType, setting, value) {
   });
 }
 
-export async function saveSiteFooterSettings(client, siteId, footerSettings, expectedFooterDraftHash, authoringV3 = false) {
-  const path = authoringV3 ? "authoring-v3/footer-settings" : "footer-settings";
+export async function saveSiteFooterSettings(client, siteId, footerSettings, expectedFooterDraftHash) {
   return requireObject(
-    await client.request(sitePath(siteId, path), {
+    await client.request(sitePath(siteId, "footer-settings"), {
       method: "POST",
       body: { siteId, footerSettings, expectedFooterDraftHash },
     }),
@@ -1284,15 +1257,9 @@ export async function getSitePresentation(client, siteId) {
  * replayable POST answers a lost response as already current when the save
  * committed, and applies it when it did not.
  */
-export async function saveSitePresentation(client, siteId, body, authoringV3 = false) {
-  // Older servers accept unknown JSON fields on the scalar save. A structured
-  // change needs its own binding so an older server refuses the whole request.
-  const legacyPath = body.reusableBlockDefinitions !== undefined || body.articleEnd !== undefined
-    ? "structured-presentation"
-    : "presentation";
-  const path = authoringV3 ? "authoring-v3/presentation" : legacyPath;
+export async function saveSitePresentation(client, siteId, body) {
   const response = requireObject(
-    await client.replaceablePost(sitePath(siteId, path), { body: { siteId, ...body } }),
+    await client.replaceablePost(sitePath(siteId, "presentation"), { body: { siteId, ...body } }),
     "api.presentation_contract",
     "presentation save",
   );

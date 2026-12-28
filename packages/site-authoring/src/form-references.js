@@ -1,7 +1,7 @@
 import { surfacePlacementChoices } from "./_shared/surface-styles.js";
 import { isCompactFormEligible } from "./_shared/field-validation.js";
 import { stableJson } from "./footer-draft-hash.js";
-import { isFormWidth, readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
+import { readFormPlacementPresentation } from "./_shared/form-placement-presentation.js";
 import { recordedForm } from "./forms-workspace.js";
 import { listSiteForms } from "./forms-api.js";
 import { contentDocuments, parseComponentData } from "./typed-pages.js";
@@ -40,10 +40,6 @@ function formBlocks(document_) {
   };
   for (const { doc } of contentDocuments(document_)) visit(doc);
   return found;
-}
-
-export function hasPlacedFormWidth(document_) {
-  return formBlocks(document_).some(({ data }) => isFormWidth(data.width));
 }
 
 export function surfacePlacementRows(document_) {

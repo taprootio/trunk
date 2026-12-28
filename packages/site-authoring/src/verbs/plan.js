@@ -6,8 +6,6 @@ import { footerImageIds } from "../footer-contract.js";
 import { SETTINGS_TYPE_BRAND, SETTINGS_TYPE_SITE_HEADER, SETTINGS_TYPE_TAPROOT_STYLES } from "../settings-catalog.js";
 import {
   getNavigation,
-  getPage,
-  PAGE_STATUS_DRAFT,
   IMAGE_PROCESSING_STATE_COMPLETE,
   IMAGE_TYPE_PNG,
   IMAGE_TYPE_WEBP,
@@ -39,7 +37,12 @@ import { preflightArticleEndWrites } from "../page-article-end.js";
 import { publishingPageProblems, reportSchedulesToCancel } from "../page-schedules-api.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
 import { liveFormIndexReader } from "../form-references.js";
-import { preflightFolderCardContexts, preflightPagePresentationWrites } from "../page-form-presentation.js";
+import {
+  editablePageReader,
+  preflightFolderCardContexts,
+  preflightFormPresentationWrites,
+  preflightPageBodyRevisions,
+} from "../page-form-presentation.js";
 import { latestPostsTagProblems } from "../latest-posts-tags.js";
 import { reusableWorkspaceReport } from "../reusable-blocks.js";
 import { CHECK_AREA, appendAll, collectProblems, omittedAreas, omittedProblemDigest, problemTotal, problemsError, problemsOf, problemsWithinBudget, withFullProblems, withinByteBudget } from "../problems.js";
@@ -55,8 +58,7 @@ import {
   readMediaManifest,
   walkWorkspaceFiles,
 } from "../workspace.js";
-import { preflightFooterAuthoringV3 } from "../authoring-v3.js";
-import { footerPush } from "./footer-push.js";
+import { footerPush, requireStandardSiteForLegalReferences } from "./footer-push.js";
 import { planLegalMap } from "./legal-map.js";
 import { mediaUpload, pendingMediaFiles } from "./media-upload.js";
 import { navigationMovedRefusal, requireNavigationBaseline } from "../navigation-workspace.js";
@@ -73,7 +75,7 @@ import {
   staleGeneratedSourcesField,
   structuredDataWriteProblems,
 } from "./pages-push.js";
-import { comparePresentation, preflightPresentationAuthoringV3, presentationMovedRefusal, presentationPullRequired, themePush } from "./theme-push.js";
+import { comparePresentation, presentationMovedRefusal, presentationPullRequired, requireStandardSiteForStyles, themePush } from "./theme-push.js";
 
 /**
  * `plan` and `apply` — the whole workspace at once (TR00823).
@@ -231,9 +233,7 @@ async function checkPlanFooter(presentation, theme, manifest, session, problems)
   if (footerChanged) {
     checkPlanFooterConcurrency(liveFooterDraftHash, manifest.footer?.expectedDraftHash, problems);
     await collectProblems(problems, { area: CHECK_AREA.footer, file: FOOTER_SETTINGS_FILE }, () =>
-      preflightFooterAuthoringV3(session.client, session.siteId, {
-        proposed: workspaceFooter, current: theme?.currentFooter, footer: manifest.footer, field: FOOTER_SETTINGS_FILE,
-      }));
+      requireStandardSiteForLegalReferences(session.client, session.siteId, theme?.currentFooter, workspaceFooter));
   }
   return { workspaceFooter, footerChanged, liveFooterDraftHash };
 }
@@ -248,8 +248,7 @@ async function readPlanPresentation({ client, siteId, presentation, manifest, su
       onProgress, plannedPages, workspaceDir, artworkProblems,
     });
     for (const refusal of artworkProblems) appendAll(problems, problemsOf(refusal, { area: CHECK_AREA.presentation }));
-    await collectProblems(problems, { area: CHECK_AREA.presentation }, () =>
-      preflightPresentationAuthoringV3(client, siteId, theme));
+    await collectProblems(problems, { area: CHECK_AREA.presentation }, () => requireStandardSiteForStyles(theme));
     await reusableWorkspaceReport(presentation.reusableBlocks, presentation.style, theme.reusableTargets, onProgress);
     // Only a theme step that would run can be refused.
     if (theme.changed && theme.baseline === undefined) {
@@ -373,7 +372,7 @@ async function preflight(session, invocation) {
       },
     };
 
-    const readEditablePage = (target) => getPage(client, target.pageId, target.hasDraft ? PAGE_STATUS_DRAFT : target.status);
+    const readEditablePage = editablePageReader(client);
     const readFormIndex = liveFormIndexReader(client, siteId);
     const pages = await planPages({
       workspaceDir,
@@ -400,8 +399,9 @@ async function preflight(session, invocation) {
     });
     const pageTagCapabilities = await preflightPageTagWrites(client, siteId, pages);
     const pageArticleEndCapabilities = await preflightArticleEndWrites(client, siteId, pages, pageTagCapabilities);
-    const pageFormPresentationCapabilities = await preflightPagePresentationWrites(client, siteId, pages, manifest, readFormIndex,
+    const pageFormPresentationCapabilities = await preflightFormPresentationWrites(client, siteId, pages,
       pageArticleEndCapabilities ?? pageTagCapabilities);
+    await preflightPageBodyRevisions(pages, readEditablePage);
     await preflightFolderCardContexts(client, siteId, pages);
     appendAll(problems, pages.problems);
     const reusablePlacements = await checkLiveReusablePlacements(client, siteId, pages.planned, onProgress);

@@ -423,7 +423,15 @@ export function api(routes) {
   if (!routes.some((route) => route.method === "GET" && route.pattern === STRUCTURED_DATA)) {
     effectiveRoutes.push({ method: "GET", pattern: STRUCTURED_DATA, reply: { patchJson: "{}", effectivePlaceCategory: "Other" } });
   }
-  effectiveRoutes.push({ method: "GET", pattern: PUBLISHING_PREFERENCES, reply: { sitePublishingPreferences: {} } });
+  effectiveRoutes.push({ method: "GET", pattern: PUBLISHING_PREFERENCES, reply: { sitePublishingPreferences: { footerSettings: {} } } });
+  // Every push reads each changed page again before it writes (TR01641). Unless a test says otherwise, the page is
+  // still the one its list answered.
+  const listedPages = new Map();
+  effectiveRoutes.push({
+    method: "GET",
+    pattern: PAGE_BY_ID,
+    reply: ({ pathname }) => listedPages.get(pathname.split("/").at(-1)) ?? jsonResponse({ code: 5, message: "not found" }, 404),
+  });
   // Likewise the presentation snapshot `pull` projects the four settings
   // groups from, with the revision it records as the baseline (TR00807): a
   // test about something else gets a stable baseline, and the snapshot is
@@ -528,6 +536,7 @@ export function api(routes) {
       }
       const value = typeof route.reply === "function" ? await route.reply(call, calls) : route.reply;
       if (value instanceof Response) return value;
+      if (route.pattern === PAGES_LIST) for (const page of value?.pages ?? []) listedPages.set(page.pageId, page);
       // The site states the revision of every navigation tree it answers with.
       const isNavigation = NAVIGATION.test(target.pathname) && (method === "GET" || method === "PUT");
       return jsonResponse(
@@ -672,33 +681,16 @@ export const PUBLISH_DRAFTS = /^\/api\/v1\/pages\/publish_drafts$/u;
 
 export const PAGES_COLLECTION = /^\/api\/v1\/pages$/u;
 
-export const AUTHORING_V3_PAGES = /^\/api\/v1\/pages\/authoring-v3$/u;
 
-export const AUTHORING_V3_PAGE_UPDATE = /^\/api\/v1\/pages\/[^/]+\/authoring-v3$/u;
-
-export const AUTHORING_V3_EXPLICIT_PAGE_CREATE = /^\/api\/v1\/pages\/authoring-v3\/with-article-end-preference$/u;
-
-export const AUTHORING_V3_EXPLICIT_PAGE_UPDATE = /^\/api\/v1\/pages\/[^/]+\/authoring-v3\/with-article-end-preference$/u;
-
-export const AUTHORING_V3_PRESENTATION = /\/authoring-v3\/presentation$/u;
-
-export const AUTHORING_V3_FOOTER = /\/authoring-v3\/footer-settings$/u;
-
-
-export function authoringV3Capabilities(enabled) {
+export function presentationCapabilities(enabled) {
   return {
     authoredTagWritesEnabled: false,
     authoredTagWritesPermitted: false,
     articleEndOptOutWritesEnabled: true,
-    formPlacementPresentationWritesEnabled: true,
-    authoringV3WritesEnabled: enabled,
+    formPlacementPresentationWritesEnabled: enabled,
   };
 }
 
-
-export const ARTICLE_END_CREATE = /^\/api\/v1\/pages\/with-article-end-preference$/u;
-
-export const ARTICLE_END_UPDATE = /^\/api\/v1\/pages\/[^/]+\/with-article-end-preference$/u;
 
 export const NAVIGATION = /\/navigation$/u;
 
@@ -734,8 +726,6 @@ export const SETTING = /^\/api\/v1\/setting$/u;
 export const FOOTER_SETTINGS = /\/footer-settings$/u;
 
 export const PRESENTATION = /\/presentation$/u;
-
-export const STRUCTURED_PRESENTATION = /\/structured-presentation$/u;
 
 // Two stand-ins for the server's presentation revision (TR00807): 64 lowercase
 // hex characters because that is what the CLI accepts; stable across a test's
@@ -868,14 +858,8 @@ export const ROUTE_PERMISSIONS = Object.freeze([
   { method: "GET", pattern: TAG_CAPABILITIES_PATH, permission: "site.pages.edit_any", alternate: "site.theme.manage" },
   { method: "POST", pattern: PUBLISH_DRAFTS, permission: "site.pages.publish_any" },
   { method: "POST", pattern: PAGES_COLLECTION, permission: "site.pages.create" },
-  { method: "POST", pattern: ARTICLE_END_CREATE, permission: "site.pages.create" },
-  { method: "POST", pattern: AUTHORING_V3_PAGES, permission: "site.pages.create" },
-  { method: "POST", pattern: AUTHORING_V3_EXPLICIT_PAGE_CREATE, permission: "site.pages.create" },
   { method: "GET", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
   { method: "PATCH", pattern: PAGE_BY_ID, permission: "site.pages.edit_any" },
-  { method: "PATCH", pattern: ARTICLE_END_UPDATE, permission: "site.pages.edit_any" },
-  { method: "PATCH", pattern: AUTHORING_V3_PAGE_UPDATE, permission: "site.pages.edit_any" },
-  { method: "PATCH", pattern: AUTHORING_V3_EXPLICIT_PAGE_UPDATE, permission: "site.pages.edit_any" },
   { method: "DELETE", pattern: PAGE_BY_ID, permission: "site.pages.delete_any" },
   { method: "GET", pattern: NAVIGATION, permission: "site.theme.manage" },
   { method: "PUT", pattern: NAVIGATION, permission: "site.theme.manage" },
@@ -895,7 +879,6 @@ export const ROUTE_PERMISSIONS = Object.freeze([
   { method: "POST", pattern: FOOTER_SETTINGS, permission: "site.theme.manage" },
   { method: "GET", pattern: PRESENTATION, permission: "site.theme.manage" },
   { method: "POST", pattern: PRESENTATION, permission: "site.theme.manage" },
-  { method: "POST", pattern: STRUCTURED_PRESENTATION, permission: "site.theme.manage" },
   { method: "GET", pattern: DEPLOY_REVIEW, permission: "site.deploy" },
   { method: "POST", pattern: STAGING_MINT, permission: "site.staging.view" },
   { method: "POST", pattern: READINESS, permission: "site.deploy" },
@@ -1975,6 +1958,7 @@ export function displayAuthorSite(state) {
     displayAuthor: state.displayAuthor,
     // Left out when the test never sets it, the way an older Taproot omits the field (TR01465).
     omitStructuredDataPerson: state.omitStructuredDataPerson,
+    bodyRevision: `v2:${(state.revisionMark ?? "a").repeat(64)}`,
     ...overrides,
   });
   const store = (body) => {
@@ -2057,19 +2041,17 @@ export function articleEndSite(state) {
       ...(state.withHome ? [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" })] : []),
       ...(state.created ? [pageSummary({ ...details, ...values() })] : []),
     ] }) },
-    { method: "GET", pattern: PAGE_BY_ID, reply: () => ({
+    { method: "GET", pattern: new RegExp(`/pages/${STORY_PAGE_ID}$`, "u"), reply: () => ({
       ...details, ...values(),
       authoredTagSnapshot: { revision: SAVED_ARTICLE_TAG_REVISION, entries: [] },
       template: { templateType: details.templateType, articleData: { body: paragraphDocument("Once.") } },
     }) },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "GET", pattern: SETTINGS, reply: { sitePublishingPreferences: {} } },
-    { method: "POST", pattern: ARTICLE_END_CREATE, reply: (call) => state.createRefusal ?? write(call) },
-    { method: "POST", pattern: PAGES_COLLECTION, reply: write },
-    { method: "PATCH", pattern: ARTICLE_END_UPDATE, reply: (call) => state.updateRefusal ?? (state.staleWrite
+    { method: "POST", pattern: PAGES_COLLECTION, reply: (call) => state.createRefusal ?? write(call) },
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: (call) => state.updateRefusal ?? (state.staleWrite
       ? jsonResponse(violation("ExpectedBodyRevision"), 400)
       : write(call)) },
-    { method: "PATCH", pattern: PAGE_BY_ID, reply: write },
   ];
 }
 
@@ -3782,7 +3764,7 @@ export async function taggedArticleFixture(site, { tags = ["Wildlife"], baseline
     },
     {
       method: "GET",
-      pattern: PAGE_BY_ID,
+      pattern: new RegExp(`/pages/${STORY_PAGE_ID}$`, "u"),
       expectQuery: { status: "PAGE_STATUS_DRAFT" },
       reply: () => ({
         pageId: STORY_PAGE_ID,

@@ -1,4 +1,4 @@
-import { assert, mkdir, readFile, rm, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, runCli, EXTERNAL_WRITES_SETTING_KEY, LIMITS, saveCredential, approve, VERB_HANDLERS, navPush, validateNavigationWorkspaceDocument, pagesPush, pull, status, internalPageObservedRevisionFile, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, TOKEN, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, ARTICLE_END_CREATE, ARTICLE_END_UPDATE, NAVIGATION, NAVIGATION_VALIDATION, AUTHORS, NAVIGATION_REVISION, SETTINGS, DEPLOY, TOKEN_EXCHANGE, EXCHANGED_KEY, manifestFixture, settingsDocument, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, STALE_WORKSPACE, staleDocumentContent, aboutLiveRoutes, TYPED_PLACE_ID, TYPED_COVER_ID, TYPED_ALBUM_IMAGE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSite, displayAuthorSource, articleEndRevision, articleEndSite, pulledArticleEndEdit, REPLACED_FILE_WORKSPACE, NAV_ROOT, NAV_PAGE_CHILD, NAV_BROWSER_ONLY, NAV_TREE, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, withPrintedNavigationDefaults, deployRoutes, runSite, plantedWorkspace, wholeWorkspace, siteRoutes, cliRun, writes, NEW_ARTICLE_TAG_REVISION, ARTICLE_TAG_WRITES_ALLOWED, authorsRoute } from "../test-support/verbs-harness.js";
+import { assert, mkdir, readFile, rm, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, runCli, EXTERNAL_WRITES_SETTING_KEY, LIMITS, saveCredential, approve, VERB_HANDLERS, navPush, validateNavigationWorkspaceDocument, pagesPush, pull, status, internalPageObservedRevisionFile, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, TOKEN, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, NAVIGATION_VALIDATION, AUTHORS, NAVIGATION_REVISION, SETTINGS, DEPLOY, TOKEN_EXCHANGE, EXCHANGED_KEY, manifestFixture, settingsDocument, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, STALE_WORKSPACE, staleDocumentContent, aboutLiveRoutes, TYPED_PLACE_ID, TYPED_COVER_ID, TYPED_ALBUM_IMAGE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSite, displayAuthorSource, articleEndRevision, articleEndSite, pulledArticleEndEdit, REPLACED_FILE_WORKSPACE, NAV_ROOT, NAV_PAGE_CHILD, NAV_BROWSER_ONLY, NAV_TREE, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, withPrintedNavigationDefaults, deployRoutes, runSite, plantedWorkspace, wholeWorkspace, siteRoutes, cliRun, writes, NEW_ARTICLE_TAG_REVISION, ARTICLE_TAG_WRITES_ALLOWED, authorsRoute, PRESENTATION, formWidthPresentation } from "../test-support/verbs-harness.js";
 
 
 test("pages push creates and updates from the workspace and round-trips the manifest", async (site) => {
@@ -1003,7 +1003,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   // Only the edited page is sent; the other three are unchanged since the pull.
   assert.deepEqual([...sent.keys()], ["blog/story"]);
   assert.equal(pushWire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
-  assert.equal(pushWire.matching("GET", PAGE_BY_ID).length, 0);
+  assert.equal(pushWire.matching("GET", PAGE_BY_ID).length, 1);
   assert.equal(sent.get("blog/story").template.articleData.body.content[0].content[0].text, "Twice upon a time.");
   assert.equal(sent.get("blog/story").displayDate, "2019-02-03");
   assert.equal(sent.get("blog/story").coverImageId, TYPED_COVER_ID);
@@ -1024,7 +1024,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   const every = new Map(everyWire.matching("PATCH", PAGE_BY_ID).map((call) => [call.body.path, call.body]));
   assert.equal(every.size, 4);
   assert.equal(everyWire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
-  assert.equal(everyWire.matching("GET", PAGE_BY_ID).length, 0);
+  assert.equal(everyWire.matching("GET", PAGE_BY_ID).length, 4);
   const saved = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   for (const { summary, templateType, data, tagSnapshot } of pages) {
     const body = every.get(summary.path);
@@ -1046,7 +1046,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
 test("a display date changed on the site is not overwritten by a stale local copy", async (site) => {
   const workspace = await fixture(site, {});
   const state = { displayDate: "2019-02-03" };
-  const summary = () => pageSummary({ pageId: STORY_PAGE_ID, path: "blog/story", title: "Story", templateType: "TEMPLATE_TYPE_ARTICLE", displayDate: state.displayDate });
+  const summary = () => pageSummary({ pageId: STORY_PAGE_ID, path: "blog/story", title: "Story", templateType: "TEMPLATE_TYPE_ARTICLE", displayDate: state.displayDate, bodyRevision: `v2:${"a".repeat(64)}` });
   const routes = [
     { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: [summary()], nextPageToken: "" }) },
     {
@@ -1119,6 +1119,7 @@ test("after a refused pull, a push overrides only the display date that pull sho
           title: "Story",
           templateType: "TEMPLATE_TYPE_ARTICLE",
           displayDate: state.displayDate,
+          bodyRevision: `v2:${"a".repeat(64)}`,
         })],
         nextPageToken: "",
       }),
@@ -1346,7 +1347,7 @@ test("a place review with a display author raises no missing-reviewer warning of
   assert.deepEqual(findings.map(({ file }) => file), ["pages/cafe.md"]);
 });
 
-test("articleEnd Markdown can opt out and clear by omission using fenced routes", async (site) => {
+test("articleEnd Markdown can opt out and clear by omission, naming the revision it saw", async (site) => {
   const input = "pages/story.md";
   const workspace = await fixture(site, {
     ".taproot-site-manifest.json": manifestFixture([]),
@@ -1358,20 +1359,20 @@ test("articleEnd Markdown can opt out and clear by omission using fenced routes"
   const baseline = async () => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0].baseline;
 
   await push();
-  const [created] = wire.matching("POST", ARTICLE_END_CREATE);
+  const [created] = wire.matching("POST", PAGES_COLLECTION);
   assert.equal(created.body.suppressArticleEnd, true);
   assert.equal(Object.hasOwn(created.body, "articleEnd"), false);
   assert.equal((await baseline()).articleEnd, false);
 
   await writeWorkspaceFile(workspace.workspaceDir, input, Buffer.from(displayAuthorSource("")));
   await push();
-  const [updated] = wire.matching("PATCH", ARTICLE_END_UPDATE);
+  const [updated] = wire.matching("PATCH", PAGE_BY_ID);
   assert.equal(updated.body.suppressArticleEnd, false);
   assert.equal(updated.body.expectedBodyRevision, articleEndRevision("b"));
   assert.equal(Object.hasOwn(updated.body, "authoredTags"), false);
   assert.equal((await baseline()).articleEnd, true);
-  assert.deepEqual(wire.matching("POST", PAGES_COLLECTION), []);
-  assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 1);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
 });
 
 test("articleEnd ProseMirror pulls the saved preference and refuses a legacy baseline toggle", async (site) => {
@@ -1394,22 +1395,19 @@ test("articleEnd ProseMirror pulls the saved preference and refuses a legacy bas
       .then(() => undefined, (caught) => caught);
     assert.equal(error?.code, "pages.push_conflict");
   }
-  assert.deepEqual(wire.matching("PATCH", ARTICLE_END_UPDATE), []);
+  assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
 
   baseline.articleEnd = false;
   await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify(manifest)));
   state.staleWrite = true;
   const lateRefusal = await cliRun(workspace, ["pages", "push"], wire);
   assert.equal(lateRefusal.result.error?.code, "pages.push_conflict", lateRefusal.stderr);
-  assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE)[0].body.expectedBodyRevision, articleEndRevision("a"));
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID)[0].body.expectedBodyRevision, articleEndRevision("a"));
 });
 
-test("articleEnd explicit creates distinguish old servers from gRPC refusals and never fall back", async (site) => {
+test("articleEnd creates are refused before a write on an unsupported site, and gRPC refusals pass through", async (site) => {
   for (const [createRefusal, code, status] of [
     [undefined, "pages.article_end_unsupported"],
-    [new Response(null, { status: 404 }), "pages.article_end_unsupported"],
-    [new Response(null, { status: 405, headers: { allow: "GET, PATCH, DELETE" } }), "pages.article_end_unsupported"],
-    [new Response(null, { status: 501 }), "pages.article_end_unsupported"],
     [jsonResponse({ code: 5 }, 404), "api.request_rejected", "grpc:5"],
     [jsonResponse({ code: 12 }, 501), "api.request_rejected", "grpc:12"],
   ]) {
@@ -1422,8 +1420,7 @@ test("articleEnd explicit creates distinguish old servers from gRPC refusals and
     const refused = await cliRun(workspace, ["pages", "push"], wire);
     assert.equal(refused.result.error?.code, code, refused.stderr);
     assert.equal(refused.result.error?.status, status, refused.stderr);
-    assert.equal(wire.matching("POST", ARTICLE_END_CREATE).length, createRefusal === undefined ? 0 : 1);
-    assert.deepEqual(wire.matching("POST", PAGES_COLLECTION), []);
+    assert.equal(wire.matching("POST", PAGES_COLLECTION).length, createRefusal === undefined ? 0 : 1);
   }
 });
 
@@ -1447,21 +1444,13 @@ test("articleEnd capability is required before plan or apply can write", async (
   assert.deepEqual(writes(wire), []);
 });
 
-test("articleEnd explicit updates distinguish old servers from gRPC refusals and never fall back", async (site) => {
-  for (const [updateRefusal, code, status] of [
-    [new Response(null, { status: 404 }), "pages.article_end_unsupported"],
-    [new Response(null, { status: 405 }), "pages.article_end_unsupported"],
-    [new Response(null, { status: 501 }), "pages.article_end_unsupported"],
-    [jsonResponse({ code: 5 }, 404), "api.request_rejected", "grpc:5"],
-  ]) {
-    const { workspace, wire, state } = await pulledArticleEndEdit(site);
-    state.updateRefusal = updateRefusal;
-    const refused = await cliRun(workspace, ["pages", "push", "blog/story"], wire);
-    assert.equal(refused.result.error?.code, code, refused.stderr);
-    assert.equal(refused.result.error?.status, status, refused.stderr);
-    assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE).length, 1);
-    assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
-  }
+test("articleEnd updates pass a gRPC refusal through and are not sent again", async (site) => {
+  const { workspace, wire, state } = await pulledArticleEndEdit(site);
+  state.updateRefusal = jsonResponse({ code: 5 }, 404);
+  const refused = await cliRun(workspace, ["pages", "push", "blog/story"], wire);
+  assert.equal(refused.result.error?.code, "api.request_rejected", refused.stderr);
+  assert.equal(refused.result.error?.status, "grpc:5", refused.stderr);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
 });
 
 test("articleEnd change from another writer blocks dry-run, plan and apply before a write", async (site) => {
@@ -1487,7 +1476,7 @@ test("articleEnd change from another writer blocks dry-run, plan and apply befor
   assert.deepEqual(writes(wire), []);
 });
 
-test("articleEnd plan and apply send the pulled revision on the dedicated update", async (site) => {
+test("articleEnd plan and apply send the pulled revision with the update", async (site) => {
   const { workspace, wire } = await pulledArticleEndEdit(site);
   const planned = await cliRun(workspace, ["plan"], wire);
   assert.equal(planned.result.ready, true, planned.stderr);
@@ -1496,12 +1485,11 @@ test("articleEnd plan and apply send the pulled revision on the dedicated update
 
   const applied = await cliRun(workspace, ["apply", "--plan", planned.result.planHash], wire);
   assert.equal(applied.exitCode, 0, applied.stderr);
-  const updates = wire.matching("PATCH", ARTICLE_END_UPDATE);
+  const updates = wire.matching("PATCH", PAGE_BY_ID);
   assert.equal(updates.length, 1);
   assert.equal(updates[0].body.pageId, STORY_PAGE_ID);
   assert.equal(updates[0].body.suppressArticleEnd, true);
   assert.equal(updates[0].body.expectedBodyRevision, articleEndRevision("a"));
-  assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID), []);
   assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, capabilitiesBeforeApply + 1);
 });
 
@@ -1522,7 +1510,7 @@ test("articleEnd ordinary PATCH does not adopt a concurrent opt-out as the sourc
   assert.equal((await manifest()).pages[0].baseline.revision, articleEndRevision("a"));
   const followUp = await cliRun(workspace, ["pages", "push"], wire);
   assert.equal(followUp.result.error?.code, "pages.push_conflict", followUp.stderr);
-  assert.deepEqual(wire.matching("PATCH", ARTICLE_END_UPDATE), []);
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
 });
 
 test("articleEnd Markdown pull preserves the source and records the observed remote choice", async (site) => {
@@ -3198,4 +3186,58 @@ test("nav push refuses a workspace with no navigation file", async (site) => {
     navPush(invocation),
     (error) => error?.code === "nav.file_missing" && /pull/u.test(error.message),
   );
+});
+test("pages push and plan refuse a page whose body changed after the run listed it", async (context) => {
+  const cta = { type: "componentBlock", attrs: { componentType: "cta", componentData: '{"heading":"Join","compact":{"borderWidth":0}}' } };
+  const text = (value) => paragraphDocument(value).content[0];
+  const about = "---\ntitle: About\npath: about\ndescription: Who we are.\n---\n\nA local edit.\n";
+  for (const [name, change] of [
+    ["an edit", (document) => document.content.push(text("More."))],
+    ["removal of the last compact CTA", (document) => document.content.pop()],
+    ["a source matched only by its path", undefined],
+  ]) {
+    await context.test(name, async (site) => {
+      const body = { type: "doc", content: [text("Hello."), cta] };
+      const summary = pageSummary({ bodyRevision: articleEndRevision("a") });
+      let editable = summary.bodyRevision;
+      const wire = api([
+        { method: "GET", pattern: PAGES_LIST, reply: { pages: [summary], nextPageToken: "" } },
+        { method: "GET", pattern: PAGE_BY_ID, reply: () => ({ ...summary, bodyRevision: editable,
+          template: { templateType: summary.templateType, freeFormData: { body } } }) },
+        { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+        { method: "GET", pattern: PRESENTATION, reply: formWidthPresentation() },
+        { method: "PATCH", pattern: PAGE_BY_ID, reply: () => ({ ...summary, bodyRevision: articleEndRevision("c") }) },
+      ]);
+      const workspace = await fixture(site);
+      await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+      const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+      let { file } = manifest.pages[0];
+      if (change === undefined) {
+        await rm(workspacePath(workspace, file));
+        await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify({ ...manifest, pages: [] })));
+        file = "pages/about.md";
+        await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(about));
+      } else {
+        const document = await readWorkspaceJson(workspace, file);
+        change(document);
+        await writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(JSON.stringify(document)));
+      }
+      const reads = () => wire.matching("GET", PAGE_BY_ID).length;
+
+      editable = articleEndRevision("b");
+      const before = reads();
+      const refused = await cliRun(workspace, ["pages", "push"], wire);
+      assert.equal(refused.result.error?.code, "pages.push_conflict", refused.stderr);
+      assert.equal(refused.result.error?.field, file);
+      assert.equal(reads(), before + 1);
+      const planned = await cliRun(workspace, ["plan"], wire);
+      assert.ok(planned.result.problems.some((problem) => problem.file === file && problem.code === "pages.push_conflict"), planned.stderr);
+      assert.deepEqual(writes(wire), []);
+
+      editable = summary.bodyRevision;
+      const pushed = await cliRun(workspace, ["pages", "push"], wire);
+      assert.equal(pushed.exitCode, 0, pushed.stderr);
+      assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
+    });
+  }
 });

@@ -1414,7 +1414,9 @@ test("direct Form presentation writes require the observed body revision and lea
   assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
 
   enabled = true;
+  const readsBefore = wire.matching("GET", PAGE_BY_ID).length;
   assert.equal((await push()).ok, true);
+  assert.equal(wire.matching("GET", PAGE_BY_ID).length, readsBefore + 1);
   const first = wire.matching("PATCH", PAGE_BY_ID)[0].body;
   assert.equal(first.formPlacementPresentationEdit, true);
   assert.equal(first.expectedBodyRevision, articleEndRevision("a"));
@@ -1597,7 +1599,7 @@ test("pages push and plan refuse missing or type-mismatched reusable draft refer
   }
 });
 
-test("bulk push and plan refuse new reusable placements while paused or when their Form is unavailable", async (site) => {
+test("bulk push and plan refuse new reusable placements on a site that is not Standard or when their Form is unavailable", async (site) => {
   const workspace = await fixture(site, wholeWorkspace({ uploaded: true, files: {
     "pages/reusable.md": REUSABLE_ARTICLE,
     "pages/first.md": "---\ntitle: First\npath: first\n---\n\nFirst.\n",
@@ -1637,7 +1639,7 @@ test("pull canonicalizes a reusable Form object and keeps it by key without read
   assert.equal(wire.matching("GET", SITE_FORMS).length, 0);
 });
 
-test("paused writes preserve a placed archived reusable Form at its stored path and refuse a move", async (site) => {
+test("a site that is not Standard keeps a placed archived reusable Form at its stored path and refuses a move", async (site) => {
   const workspace = await fixture(site);
   const stored = formBodyPage(ABOUT_PAGE_ID, CONTACT_FORM_ID);
   const body = stored.template.freeFormData.body;

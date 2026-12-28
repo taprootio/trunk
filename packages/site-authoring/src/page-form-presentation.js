@@ -1,5 +1,4 @@
-import { preflightPageAuthoringV3Writes } from "./authoring-v3.js";
-import { getSiteAuthoringCapabilities } from "./api.js";
+import { getPage, getSiteAuthoringCapabilities, PAGE_STATUS_DRAFT } from "./api.js";
 import { SiteAuthoringError } from "./errors.js";
 import { formPlacementContexts, formPresentationHash, withFormKeys } from "./form-references.js";
 import { getSitePageBlockCatalog } from "./page-block-catalog.js";
@@ -16,7 +15,7 @@ function formPresentationPullRequired(file) {
 
 function formPresentationUnavailable(file) {
   return new SiteAuthoringError("pages.form_presentation_writes_unavailable",
-    `This site is not ready to change form or surface presentation in '${file}'. Retry after its publishing update finishes.`,
+    `'${file}' changes form or surface presentation, which is available on Standard sites.`,
     { field: file });
 }
 
@@ -94,10 +93,34 @@ export async function preflightFormPresentationWrites(client, siteId, plan, conf
   return capabilities;
 }
 
-export async function preflightPagePresentationWrites(client, siteId, plan, manifest, readFormIndex, confirmedCapabilities) {
-  const formCapabilities = await preflightFormPresentationWrites(client, siteId, plan, confirmedCapabilities);
-  await preflightPageAuthoringV3Writes(client, siteId, plan, manifest, readFormIndex, formCapabilities ?? confirmedCapabilities);
-  return formCapabilities;
+/** Reads the version of a page an edit replaces, once per run however many checks ask for it. */
+export function editablePageReader(client) {
+  const reads = new Map();
+  return ({ pageId, hasDraft, status }) => {
+    const stored = hasDraft ? PAGE_STATUS_DRAFT : status;
+    const key = `${pageId} ${stored}`;
+    if (!reads.has(key)) reads.set(key, getPage(client, pageId, stored));
+    return reads.get(key);
+  };
+}
+
+/**
+ * Refuses an edit whose page changed after this run listed it. The API ignores `expected_body_revision` on a plain
+ * content update, so this read is what stops the edit from replacing a body its author never saw (TR01641).
+ * `preflightPageTagWrites` makes the same check for a page whose tags change.
+ */
+export async function preflightPageBodyRevisions(plan, readEditablePage) {
+  for (const page of plan.planned) {
+    if (page.unchanged || page.pageId === undefined || page.tagUpdate !== undefined) continue;
+    await collectProblems(plan.problems, { area: CHECK_AREA.pages, file: page.file }, async () => {
+      const stored = await readEditablePage({ pageId: page.pageId, status: page.storedStatus });
+      if (normalizePageBodyRevision(stored.bodyRevision) !== page.revision) {
+        throw new SiteAuthoringError("pages.push_conflict",
+          `Pull and reconcile '${page.file}' before changing it. The site's copy changed during this run.`,
+          { field: page.file });
+      }
+    });
+  }
 }
 
 /**
@@ -130,7 +153,5 @@ export function translateFormPresentationRefusal(error, page) {
   if (page.formPresentationWrite === undefined) {
     return error.hasField("FormPlacement") ? formPresentationPullRequired(page.file) : error;
   }
-  if (error.hasField("ExpectedBodyRevision")) return formPresentationPullRequired(page.file);
-  if (error.hasField("FormPlacement")) return formPresentationUnavailable(page.file);
-  return error;
+  return error.hasField("ExpectedBodyRevision") ? formPresentationPullRequired(page.file) : error;
 }

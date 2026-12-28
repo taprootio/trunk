@@ -27,7 +27,7 @@ import {
 import { isReadingLayoutField } from "../_shared/article-appearance.js";
 import { FOOTER_ARTWORK_FIELD } from "../_shared/footer-artwork.js";
 import { reportPageArtworkWarnings } from "../page-artwork-warnings.js";
-import { formWidthChanged, surfaceStylesChanged, presentationAuthoringV3Routing, requireAuthoringV3Writes } from "../authoring-v3.js";
+import { normalizeFormWidth } from "../_shared/form-placement-presentation.js";
 import { getSitePresentation, saveSitePresentation, withRefusalGuidance } from "../api.js";
 import {
   APPEARANCE_FOOTER_FIELDS,
@@ -222,12 +222,16 @@ export function requireNoMissingSettings(missing) {
   );
 }
 
+function formWidthUnsupported() {
+  return new SiteAuthoringError("theme.form_width_unsupported", "Form width is available on Standard sites.", {
+    field: "site-publishing-preferences.formBoxWidth",
+  });
+}
+
 function requireStandardPublishingSurface(publishing, surface) {
   if (surface === undefined || surface === SURFACE_STANDARD) return;
   if (Object.hasOwn(publishing, "formBoxWidth")) {
-    throw new SiteAuthoringError("theme.form_width_unsupported", "Form width is available on Standard sites.", {
-      field: "site-publishing-preferences.formBoxWidth",
-    });
+    throw formWidthUnsupported();
   }
   if (publishing.codeCopyEnabled === true) {
     throw new SiteAuthoringError("theme.code_copy_unsupported", "Code copy is available on Standard sites.", {
@@ -655,7 +659,7 @@ export async function comparePresentation(
     requireKnownReusableFormPresentation(reusableBlocks, reusable.blocks, manifest.reusableBlocks?.formReferences);
     if (current.formPlacementPresentationWritesEnabled !== true) {
       throw new SiteAuthoringError("theme.form_presentation_writes_unavailable",
-        "This site is not ready to save reusable Form presentation. Retry after its publishing update finishes.", {
+        "Reusable form presentation is available on Standard sites.", {
           field: REUSABLE_BLOCKS_FILE,
         });
     }
@@ -701,9 +705,6 @@ export async function comparePresentation(
     pending,
     replayable,
     replaying: stale && replayable,
-    ...presentationAuthoringV3Routing(changeSet.settings, current, {
-      reusableBlocks, previousBlocks: reusable.blocks, articleEnd, previousArticleEnd,
-    }, { replayable, pending }),
     differences,
     reusableChanges,
     reusableTargets,
@@ -714,9 +715,37 @@ export async function comparePresentation(
   };
 }
 
-export async function preflightPresentationAuthoringV3(client, siteId, comparison) {
-  if (comparison.authoringV3Field !== undefined) {
-    await requireAuthoringV3Writes(client, siteId, comparison.authoringV3Field);
+function formBorderChanged(settings, current) {
+  const operation = settings.find(({ setting }) => setting === "formBoxBorderColor");
+  return operation !== undefined && operation.value !== (current.sitePublishingPreferences?.formBoxBorderColor ?? "");
+}
+
+function formWidthChanged(settings, current) {
+  const operation = settings.find(({ setting }) => setting === "formBoxWidth");
+  return operation !== undefined && operation.value !== normalizeFormWidth(current.sitePublishingPreferences?.formBoxWidth);
+}
+
+function surfaceStylesChanged(settings, current) {
+  const operation = settings.find(({ setting }) => setting === "surfaceStyles");
+  return operation !== undefined && operation.value !== (current.styleSettings?.surfaceStyles ?? "");
+}
+
+/**
+ * Refuses a changed form or surface style on a site that is not Standard. A session made from `TAPROOT_SITE_KEY` may
+ * not know the site's surface, so the site's own answer decides (TR01641).
+ */
+export function requireStandardSiteForStyles({ changeSet: { settings }, current }) {
+  if (current.formPlacementPresentationWritesEnabled === true) return;
+  if (surfaceStylesChanged(settings, current)) {
+    throw new SiteAuthoringError("theme.surface_styles_unsupported", "Surface styles are available on Standard sites.", {
+      field: "taproot-styles.surfaceStyles",
+    });
+  }
+  if (formWidthChanged(settings, current)) throw formWidthUnsupported();
+  if (formBorderChanged(settings, current)) {
+    throw new SiteAuthoringError("theme.form_border_unsupported", "Form border color is available on Standard sites.", {
+      field: "site-publishing-preferences.formBoxBorderColor",
+    });
   }
 }
 
@@ -758,9 +787,8 @@ async function completePushWarnings(appearance, resources, onProgress, chromeDep
   };
 }
 
-function matchesPendingSave(pending, { expectedRevision, changeSetHash, authoringV3 }) {
-  return pending?.expectedRevision === expectedRevision && pending.changeSetHash === changeSetHash
-    && pending.authoringV3 === authoringV3;
+function matchesPendingSave(pending, { expectedRevision, changeSetHash }) {
+  return pending?.expectedRevision === expectedRevision && pending.changeSetHash === changeSetHash;
 }
 
 async function saveComparedPresentation(session, comparison) {
@@ -776,8 +804,7 @@ async function saveComparedPresentation(session, comparison) {
   }
   // Recorded before the request so a lost response leaves a record the next
   // run can replay; the manifest write that follows an answer replaces it.
-  const { authoringV3 } = comparison;
-  const pendingSave = { expectedRevision, changeSetHash, authoringV3 };
+  const pendingSave = { expectedRevision, changeSetHash };
   if (!matchesPendingSave(pending, pendingSave)) {
     await recordPendingPresentationSave(config.workspaceDir, siteId, {
       ...pendingSave,
@@ -791,7 +818,7 @@ async function saveComparedPresentation(session, comparison) {
       await saveSitePresentation(client, siteId, {
         expectedRevision,
         ...changeSet,
-      }, authoringV3));
+      }));
   } catch (error) {
     if (error instanceof SiteAuthoringError && error.code === "transport.mutation_ambiguous") {
       onProgress(
@@ -1007,7 +1034,7 @@ export async function themePush(invocation, chromeDependencies) {
           workspaceDir: config.workspaceDir,
         }),
     );
-    await preflightPresentationAuthoringV3(client, siteId, comparison);
+    requireStandardSiteForStyles(comparison);
     if (!dryRun) requireCurrentPresentation(comparison, onProgress);
 
     // Keep the optional snapshot on this side of the save. Report completion

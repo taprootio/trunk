@@ -61,7 +61,6 @@ import {
 } from "../reusable-blocks.js";
 import { normalizeReusablePlacements } from "../reusable-placements.js";
 import { getSitePageBlockCatalog } from "../page-block-catalog.js";
-import { authoringV3PageBaseline } from "../authoring-v3.js";
 import { formPresentationHash, placesFormIds, readFormIndex, withFormKeys } from "../form-references.js";
 import { MARKETING_MANIFEST_KEY } from "../marketing-workspace.js";
 import {
@@ -1279,7 +1278,6 @@ export async function pull(invocation) {
             ...(sourceBodyHash === undefined ? {} : { sourceBodyHash }),
             ...(revision === undefined ? {} : { revision }),
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
-            ...authoringV3PageBaseline(body),
             ...(displayDate === undefined ? {} : { displayDate }),
             ...sitePublishAt(page),
             ...(displayAuthor === undefined ? {} : { displayAuthor }),
@@ -1733,7 +1731,6 @@ export async function pull(invocation) {
             ...(revision === undefined ? {} : { revision }),
             // A kept source saw the remote copy only if its previous baseline recorded it.
             ...(formHash === undefined || formHash !== source.baseline?.formPresentationHash ? {} : { formPresentationHash: formHash }),
-            ...authoringV3PageBaseline(body),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...agreedPublishAt,
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
@@ -1749,7 +1746,6 @@ export async function pull(invocation) {
             ...reconciled.baseline,
             ...(revision === undefined ? {} : { revision }),
             ...(formHash === undefined ? {} : { formPresentationHash: formHash }),
-            ...authoringV3PageBaseline(body),
             ...(remoteDisplayDate === undefined ? {} : { displayDate: remoteDisplayDate }),
             ...agreedPublishAt,
             ...(remoteDisplayAuthor === undefined ? {} : { displayAuthor: remoteDisplayAuthor }),
@@ -1834,7 +1830,6 @@ export async function pull(invocation) {
             changedPersonValues,
             observedArticleEnd: remoteArticleEnd,
             observedFormPresentationHash: revision === undefined ? undefined : formHash ?? null,
-            ...authoringV3PageBaseline(body),
             observedRevisionFile: internalPageObservedRevisionFile(summary.pageId),
           });
         }
@@ -1908,7 +1903,6 @@ export async function pull(invocation) {
             : { structuredDataPerson: conflict.observedStructuredDataPerson }),
           ...(conflict.observedArticleEnd === undefined ? {} : { articleEnd: conflict.observedArticleEnd }),
           ...(conflict.observedFormPresentationHash === undefined ? {} : { formPresentationHash: conflict.observedFormPresentationHash }),
-          hasAuthoringV3Values: conflict.hasAuthoringV3Values,
           ...(conflict.differences === undefined ? {} : { differences: conflict.differences }),
         });
       }

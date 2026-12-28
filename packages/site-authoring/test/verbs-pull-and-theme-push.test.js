@@ -1,4 +1,4 @@
-import { assertTimeCloseTo, encodeTheme, parseTheme, assert, readdir, readFile, writeFile, path, test, APPEARANCE_SCALAR_FIELDS, readHeadingSpacing, CAPABILITY_CONTENT, CAPABILITY_DESIGN, CHROME_UNAVAILABLE_MESSAGE, runCli, LIMITS, saveCredential, BADGE_FOCUS_RING, supportsBadgeFocusRing, projectFooterSettingsForWorkspace, HEADER_CONTROLS_EXAMPLE, computeFooterContentHash, computeFooterDraftHash, footerManifestEntry, failureResult, footerPush, projectPulledTheme, loadFitReport, MAXIMUM_THEME_WARNINGS, missingThemeFields, validateAndLintThemePair, pull, status, themePush, validateThemeWorkspace, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, NAVIGATION, SETTINGS, SETTING, FOOTER_SETTINGS, PRESENTATION, STRUCTURED_PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, capabilityDenied, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, appearanceChoiceCases, STATUS_COLLISION_INTENTS, assertStatusPaintRecords, declareCollidingContexts, sectionIn, ctaIn, assertContextUsage, countingContent, breadcrumbFrameWorkspace, fontWeightWorkspace, YOUNG_SERIF_HEADINGS, SINGLE_FACE_WEIGHT_CASES, refuseSeveralThemeProblems, trackedAboutEntry, FOLDER_PAGE_ID, CONTACT_FORM_ID, runSite, HOME_ENTRY, wholeWorkspace, cliRun, writes, ARTWORK_STORED_LIBRARY, artworkWorkspace, ARTWORK_FILES_LIBRARY, artworkSiteRoutes, FOOTER_LAYERS_TEXT, faintHeadings } from "../test-support/verbs-harness.js";
+import { assertTimeCloseTo, encodeTheme, parseTheme, assert, readdir, readFile, writeFile, path, test, APPEARANCE_SCALAR_FIELDS, readHeadingSpacing, CAPABILITY_CONTENT, CAPABILITY_DESIGN, CHROME_UNAVAILABLE_MESSAGE, runCli, LIMITS, saveCredential, BADGE_FOCUS_RING, supportsBadgeFocusRing, projectFooterSettingsForWorkspace, HEADER_CONTROLS_EXAMPLE, computeFooterContentHash, computeFooterDraftHash, footerManifestEntry, failureResult, footerPush, projectPulledTheme, loadFitReport, MAXIMUM_THEME_WARNINGS, missingThemeFields, validateAndLintThemePair, pull, status, themePush, validateThemeWorkspace, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, NAVIGATION, SETTINGS, SETTING, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, capabilityDenied, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, appearanceChoiceCases, STATUS_COLLISION_INTENTS, assertStatusPaintRecords, declareCollidingContexts, sectionIn, ctaIn, assertContextUsage, countingContent, breadcrumbFrameWorkspace, fontWeightWorkspace, YOUNG_SERIF_HEADINGS, SINGLE_FACE_WEIGHT_CASES, refuseSeveralThemeProblems, trackedAboutEntry, FOLDER_PAGE_ID, CONTACT_FORM_ID, runSite, HOME_ENTRY, wholeWorkspace, cliRun, writes, ARTWORK_STORED_LIBRARY, artworkWorkspace, ARTWORK_FILES_LIBRARY, artworkSiteRoutes, FOOTER_LAYERS_TEXT, faintHeadings } from "../test-support/verbs-harness.js";
 import { houseTheme } from "../src/_shared/theme-checks.js";
 import { validateAppearanceScalarGroup } from "../src/appearance-contract.js";
 
@@ -2397,7 +2397,7 @@ test("theme push pins a saved article-end rule before another tag can reuse its 
   };
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "POST", pattern: STRUCTURED_PRESENTATION, reply: async (call) => {
+    { method: "POST", pattern: PRESENTATION, reply: async (call) => {
       await writeFile(workspacePath(workspace, file), JSON.stringify({ defaultCtaKey: "welcome", rules: [rule] }));
       const saved = presentationSaveReply(call);
       current = { ...current, ...saved.presentation, articleEnd: call.body.articleEnd };
@@ -2417,7 +2417,7 @@ test("theme push pins a saved article-end rule before another tag can reuse its 
 
   await assert.rejects(run(), (error) =>
     error.code === "theme.article_end_invalid" && error.field === "settings/article-end.json:/rules/0/tag");
-  assert.equal(wire.matching("POST", STRUCTURED_PRESENTATION).length, 1);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
 });
 
 test("article-end bands survive settings pull and structured push, with a readable dry run", async (site) => {
@@ -2443,7 +2443,7 @@ test("article-end bands survive settings pull and structured push, with a readab
   const workspace = await fixture(site);
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "POST", pattern: STRUCTURED_PRESENTATION, reply: (call) => {
+    { method: "POST", pattern: PRESENTATION, reply: (call) => {
       const saved = presentationSaveReply(call);
       if (confirmBand) current = { ...current, revision: saved.presentation.revision, articleEnd: call.body.articleEnd };
       return { ...saved, presentation: current };
@@ -2460,7 +2460,7 @@ test("article-end bands survive settings pull and structured push, with a readab
 
   const dryRun = invoke(workspace, wire, { verb: "theme push", dryRun: true });
   const dry = await themePush(dryRun.invocation);
-  assert.equal(wire.matching("POST", STRUCTURED_PRESENTATION).length, 0);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 0);
   assert.match(dry.articleEndChanges.current.defaultBand, /6px top border/u);
   assert.match(dry.articleEndChanges.proposed.defaultBand, /12px top border/u);
   assert.deepEqual(dry.differences.find((entry) => entry.file === file).paths, ["defaultBand"]);
@@ -2471,7 +2471,7 @@ test("article-end bands survive settings pull and structured push, with a readab
   assert.equal((await readManifest()).presentation.revision, PRESENTATION_REVISION);
   confirmBand = true;
   assert.equal((await apply()).ok, true);
-  const saves = wire.matching("POST", STRUCTURED_PRESENTATION);
+  const saves = wire.matching("POST", PRESENTATION);
   assert.equal(saves.length, 2);
   assert.equal(saves[1].body.articleEndBandEdit, true);
   assert.deepEqual(saves[1].body.articleEnd, { defaultCtaKey: "welcome", defaultBand: { ...defaultBand, borderBlockStartWidth: 12 }, rules });
@@ -2520,7 +2520,7 @@ test("reusable newsletter copy reports its definition edit and deliberately conf
   const workspace = await fixture(site, files);
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: () => ({ ...current, formPlacementPresentationWritesEnabled: enabled }) },
-    { method: "POST", pattern: STRUCTURED_PRESENTATION, reply: ({ body }) => {
+    { method: "POST", pattern: PRESENTATION, reply: ({ body }) => {
       if (confirm) current = { ...current, revision: NEXT_PRESENTATION_REVISION, reusableBlockDefinitions: body.reusableBlockDefinitions };
       return { applied: true, presentation: current };
     } },
@@ -2536,14 +2536,14 @@ test("reusable newsletter copy reports its definition edit and deliberately conf
   await writeFile(workspacePath(workspace, file), JSON.stringify(local));
   const apply = (dryRun = false) => themePush(invoke(workspace, wire, { verb: "theme push", dryRun }).invocation);
   await assert.rejects(() => apply(), { code: "theme.form_presentation_writes_unavailable" });
-  assert.equal(wire.matching("POST", STRUCTURED_PRESENTATION).length, 0);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 0);
   enabled = true;
   const dry = await apply(true);
   assert.equal(dry.reusableBlocks.changes.edited.count, 1);
   assert.deepEqual(dry.reusableBlocks.workspace.unresolvedLinks.items, [{ key: "signup", path: "/privacy", type: "form" }]);
   await assert.rejects(() => apply(), { code: "api.reusable_blocks_contract" });
   assert.equal((await readWorkspaceJson(workspace, manifestFile)).presentation.revision, PRESENTATION_REVISION);
-  const first = wire.matching("POST", STRUCTURED_PRESENTATION)[0].body;
+  const first = wire.matching("POST", PRESENTATION)[0].body;
   current = {
     ...current,
     revision: NEXT_PRESENTATION_REVISION,
@@ -2553,7 +2553,7 @@ test("reusable newsletter copy reports its definition edit and deliberately conf
   enabled = false;
   confirm = true;
   assert.equal((await apply()).ok, true);
-  const posted = wire.matching("POST", STRUCTURED_PRESENTATION).at(-1).body;
+  const posted = wire.matching("POST", PRESENTATION).at(-1).body;
   assert.equal(posted.expectedRevision, PRESENTATION_REVISION);
   assert.equal(posted.reusableFormPresentationEdit, true);
   assert.deepEqual(posted.settings.filter(({ setting }) => setting === "footerArtwork"), [

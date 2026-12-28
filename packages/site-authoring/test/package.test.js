@@ -263,7 +263,6 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // The one durable single-file write (TR00645), shared by the workspace and
     // the credential store so the fsync/rename discipline exists once.
     "src/atomic-file.js",
-    "src/authoring-v3.js",
     "src/authors-contract.js",
     "src/bounded-file.js",
     "src/capabilities.js",

@@ -609,7 +609,7 @@ test("existing tags with only local spelling or order edits need no tag probe, e
         assert.equal(Object.hasOwn(call.body, field), false);
       }
       assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
-      assert.equal(wire.matching("GET", PAGE_BY_ID).length, 0);
+      assert.equal(wire.matching("GET", PAGE_BY_ID).length, 1);
       assert.equal((await storedBaseline()).authoredTagRevision, SAVED_ARTICLE_TAG_REVISION);
       assert.deepEqual((await storedBaseline()).authoredTagSlugs, ["cafe", "trails"]);
       assert.equal(state.tagRevision, NEW_ARTICLE_TAG_REVISION);
@@ -663,7 +663,7 @@ test("unavailable authored tag writes block push and plan, and invalidate replay
       assert.deepEqual(replay.result.error.alternatives, [blocked.result.planHash]);
       assert.ok(replay.result.error.problems.some((problem) => problem.code === expected && remedy.test(problem.message)));
       assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 4);
-      assert.equal(wire.matching("GET", PAGE_BY_ID).length, 1);
+      assert.equal(wire.matching("GET", PAGE_BY_ID).filter(({ pathname }) => pathname.endsWith(STORY_PAGE_ID)).length, 1);
       assert.deepEqual(writes(wire), []);
     });
   }

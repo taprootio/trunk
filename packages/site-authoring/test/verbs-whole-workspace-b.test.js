@@ -1,4 +1,4 @@
-import { requireManifestRoom, openSession, encodeTheme, assert, readFile, rm, stat, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, CAPABILITY_LEGAL_DRAFTS, VERB_CAPABILITIES, LIMITS, saveCredential, computeFooterContentHash, computeFooterDraftHash, presentationManifestEntry, approve, footerPush, VERB_HANDLERS, pagesPush, validateAndLintThemePair, pull, status, themePush, internalPageObservedRevisionFile, MANIFEST_VERSION, pageContentKey, WORKSPACE_LIMITS, workspaceContentHash, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, AUTHORING_V3_PAGES, authoringV3Capabilities, NAVIGATION, AUTHORS, PRIVACY_FACTS, AUTHOR_BY_HANDLE, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, REQUEST_UPLOAD, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, sectionIn, ctaIn, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, TYPED_SOURCES, typedCreateRoutes, DISPLAY_AUTHORS, displayAuthorSite, displayAuthorSource, REPLACED_FILE_WORKSPACE, CONTACT_FORM_ID, runSite, wholeWorkspace, siteRoutes, cliRun, writes, WORKSPACE_CONTACT_FORM, committedLostSave, routesHolding, JANE, OWNER_MEMBER, authorsRoute, ABOUT_RESOURCE_ID, OTHER_RESOURCE_ID, BYLINE_WORKSPACE, authorsSite, LEGAL_SOURCE, legalDocument, PRIVATE_FACTS, legalRoutes, legalPush, failureCodes, newPagesFixture, legalApprovalFixture, FRONT_MATTER_FIVE, LINE_TWELVE_PAGE, pageRuns, plainSection, USAGE_ABOUT, BAD_DECORATION_PAGE, USAGE_PAGE_ENTRY, usageWorkspace, usageRuns, recordFor, personRoutes, pulledPersonPage, metaSet, LINKEDIN, GITHUB, signIn, exchangeReporting, sentToSite, wideAuthor } from "../test-support/verbs-harness.js";
+import { requireManifestRoom, openSession, encodeTheme, assert, readFile, rm, stat, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, CAPABILITY_LEGAL_DRAFTS, VERB_CAPABILITIES, LIMITS, saveCredential, computeFooterContentHash, computeFooterDraftHash, presentationManifestEntry, approve, footerPush, VERB_HANDLERS, pagesPush, validateAndLintThemePair, pull, status, themePush, internalPageObservedRevisionFile, MANIFEST_VERSION, pageContentKey, WORKSPACE_LIMITS, workspaceContentHash, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, presentationCapabilities, NAVIGATION, AUTHORS, PRIVACY_FACTS, AUTHOR_BY_HANDLE, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, REQUEST_UPLOAD, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, sectionIn, ctaIn, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, TYPED_SOURCES, typedCreateRoutes, DISPLAY_AUTHORS, displayAuthorSite, displayAuthorSource, REPLACED_FILE_WORKSPACE, CONTACT_FORM_ID, runSite, wholeWorkspace, siteRoutes, cliRun, writes, WORKSPACE_CONTACT_FORM, committedLostSave, routesHolding, JANE, OWNER_MEMBER, authorsRoute, ABOUT_RESOURCE_ID, OTHER_RESOURCE_ID, BYLINE_WORKSPACE, authorsSite, LEGAL_SOURCE, legalDocument, PRIVATE_FACTS, legalRoutes, legalPush, failureCodes, newPagesFixture, legalApprovalFixture, FRONT_MATTER_FIVE, LINE_TWELVE_PAGE, pageRuns, plainSection, USAGE_ABOUT, BAD_DECORATION_PAGE, USAGE_PAGE_ENTRY, usageWorkspace, usageRuns, recordFor, personRoutes, pulledPersonPage, metaSet, LINKEDIN, GITHUB, signIn, exchangeReporting, sentToSite, wideAuthor, linkedFooterWorkspace, heldImages } from "../test-support/verbs-harness.js";
 
 
 test("authors list and add ask for the content capability; set also asks for deployments", () => {
@@ -723,13 +723,9 @@ test("privacy starters only group newsletter practices as active when sending is
 test("a legal starter records the site facts and preserves the reviewed stamp through the granted draft round trip", async (site) => {
   const workspace = await fixture(site, wholeWorkspace({ uploaded: true }));
   const state = { exists: false, path: "terms", document: legalDocument(), revision: "v1:1111111111111111" };
-  let enabled;
-  const create = legalRoutes(state).find(route => route.method === "POST" && route.pattern === PAGES_COLLECTION);
   const wire = api([
     authorsRoute(),
     { method: "GET", pattern: PRIVACY_FACTS, reply: PRIVATE_FACTS },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(enabled) },
-    { ...create, pattern: AUTHORING_V3_PAGES },
     ...legalRoutes(state),
   ]);
   const facts = await cliRun(workspace, ["legal", "facts", "--json"], wire);
@@ -755,17 +751,10 @@ test("a legal starter records the site facts and preserves the reviewed stamp th
 
   await assert.rejects(legalPush(workspace, wire, false, { pagePaths: ["terms"] }),
     (error) => failureCodes(error).includes("pages.legal_grant_required"));
-  for (enabled of [undefined, false]) {
-    await assert.rejects(legalPush(workspace, wire, true, { pagePaths: ["terms"] }),
-      { code: "authoring.v3_writes_unavailable" });
-  }
   assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
-  assert.equal(wire.matching("POST", AUTHORING_V3_PAGES).length, 0);
-  enabled = true;
   const saved = await legalPush(workspace, wire, true, { pagePaths: ["terms"] });
   assert.equal(saved.pages.created, 1);
-  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 0);
-  const sent = wire.matching("POST", AUTHORING_V3_PAGES)[0].body;
+  const sent = wire.matching("POST", PAGES_COLLECTION)[0].body;
   assert.equal(sent.author, "jane-doe");
   assert.equal(sent.displayAuthor, undefined);
   assert.equal(sent.template.legalDocumentData.factsHash, PRIVATE_FACTS.factsHash);
@@ -846,7 +835,9 @@ test("legal pull, edit and push preserves identity and the revision baseline", a
   await writeFile(workspacePath(workspace, LEGAL_SOURCE), `${JSON.stringify(legalDocument("Edited"), undefined, 2)}\n`);
   await assert.rejects(legalPush(workspace, wire, false), (error) => failureCodes(error).includes("pages.legal_grant_required"));
   assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+  const readsBefore = wire.matching("GET", PAGE_BY_ID).length;
   assert.equal((await legalPush(workspace, wire, true)).pages.updated, 1);
+  assert.equal(wire.matching("GET", PAGE_BY_ID).length, readsBefore + 1);
   assert.deepEqual(wire.matching("PATCH", PAGE_BY_ID)[0].body.template.legalDocumentData, legalDocument("Edited").data);
   assert.equal("displayDate" in wire.matching("PATCH", PAGE_BY_ID)[0].body, false);
 });
@@ -2817,4 +2808,38 @@ test("authors list stays under the result bound with every author's profile link
   assert.equal(run.result.sameAsFile, "authors.json");
   const file = await readWorkspaceJson(workspace, "authors.json");
   assert.deepEqual(file.authors.map((author) => author.sameAs.length), Array(200).fill(4));
+});
+test("plan names every Standard-only setting a direct key would change on a Docs site", async (site) => {
+  const { files, featureImageId, live, pulled } = linkedFooterWorkspace({ liveAbout: true });
+  const { settings } = files["settings/site-publishing-preferences.json"];
+  settings.formBoxWidth = "30";
+  settings.footerSettings = structuredClone(settings.footerSettings);
+  settings.footerSettings.bottomLinks[0].externalUrl = "taproot-legal:privacy";
+  const workspace = await fixture(site, files);
+  const wire = api([
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: presentationCapabilities(false) },
+    heldImages([IMAGE_ID, featureImageId]),
+    ...siteRoutes({ live, footerSettings: pulled }),
+  ]);
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.deepEqual((planned.result.problems ?? []).map(({ code }) => code), [
+    "theme.form_width_unsupported", "footer.legal_references_unsupported",
+  ]);
+  assert.deepEqual(writes(wire), []);
+});
+
+test("a workspace that records fields an earlier CLI wrote still plans and pushes", async (site) => {
+  const files = wholeWorkspace({ uploaded: true });
+  const manifest = files[".taproot-site-manifest.json"];
+  manifest.footer.hasAuthoringV3Values = true;
+  for (const page of manifest.pages) page.baseline = { ...page.baseline, hasAuthoringV3Values: true };
+  manifest.presentation.pending = {
+    expectedRevision: PRESENTATION_REVISION, changeSetHash: `sha256:${"a".repeat(64)}`, authoringV3: true,
+  };
+  const workspace = await fixture(site, files);
+  const wire = api(siteRoutes());
+  const planned = await cliRun(workspace, ["plan"], wire);
+  assert.equal(planned.result.ready, true, planned.stderr);
+  const pushed = await cliRun(workspace, ["theme", "push"], wire);
+  assert.equal(pushed.exitCode, 0, pushed.stderr);
 });

@@ -1,4 +1,4 @@
-import { closedPort, forbiddenConnect, loopbackConnect, startSilentServer, encodeTheme, parseTheme, assert, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DESIGN, failureResult, deploy, isLocalStackApi, localCertificateWarning, footerPush, pagesPush, pull, status, themePush, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, API_BASE_URL, HOME_PAGE_ID, ABOUT_PAGE_ID, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, jsonResponse, api, invoke, paragraphDocument, pageSummary, PAGES_LIST, PAGE_BLOCK_CATALOG, PAGE_BY_ID, TAG_CAPABILITIES_PATH, AUTHORING_V3_PAGES, AUTHORING_V3_PAGE_UPDATE, AUTHORING_V3_EXPLICIT_PAGE_UPDATE, AUTHORING_V3_PRESENTATION, AUTHORING_V3_FOOTER, authoringV3Capabilities, ARTICLE_END_UPDATE, NAVIGATION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, STAGING_PREVIEW_STATUS, SITE_IMAGES, capabilityDenied, manifestFixture, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, ABOUT_MARKDOWN, draftSummary, displayAuthorSite, displayAuthorSource, articleEndRevision, articleEndSite, CONTACT_FORM_ID, formsRoute, REUSABLE_CATALOG, deployRoutes, HOME_ENTRY, wholeWorkspace, siteRoutes, cliRun, writes, failureCodes, LOCAL_STAGING_HOST, LOCAL_CERTIFICATE_WARNING_CODE, PRODUCTION_API_BASE_URL, certificates, certificateServer, stagingStatusRoute, readyStatusRoutes, useProductionApi, certificateWarningLines, ARTWORK_PNG_ID, ARTWORK_WEBP_ID, ARTWORK_PNG_BYTES, ARTWORK_WEBP_BYTES, ARTWORK_STYLES_FILE, artworkUpload, ARTWORK_STORED_LIBRARY, artworkFiles, artworkWorkspace, ARTWORK_FILES_LIBRARY, artworkSiteRoutes, artworkWrites, artworkPullSite, RETIRED_CORNER, FOOTER_LAYERS, FOOTER_LAYERS_TEXT, footerArtworkWorkspace, footerArtworkWrites, WIDTH_PREFERENCES_FILE, formWidthPresentation, formWidthFence } from "../test-support/verbs-harness.js";
+import { closedPort, forbiddenConnect, loopbackConnect, startSilentServer, encodeTheme, parseTheme, assert, writeFile, path, test, CAPABILITY_DESIGN, failureResult, deploy, isLocalStackApi, localCertificateWarning, footerPush, pagesPush, pull, status, themePush, writeWorkspaceJson, SITE_ID, API_BASE_URL, HOME_PAGE_ID, ABOUT_PAGE_ID, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, api, invoke, paragraphDocument, pageSummary, PAGES_LIST, PAGE_BLOCK_CATALOG, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PAGES_COLLECTION, PRESENTATION, FOOTER_SETTINGS, presentationCapabilities, NAVIGATION, SETTINGS, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, STAGING_PREVIEW_STATUS, SITE_IMAGES, manifestFixture, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, ABOUT_MARKDOWN, draftSummary, displayAuthorSite, displayAuthorSource, articleEndRevision, CONTACT_FORM_ID, formsRoute, REUSABLE_CATALOG, deployRoutes, HOME_ENTRY, wholeWorkspace, siteRoutes, cliRun, writes, failureCodes, LOCAL_STAGING_HOST, LOCAL_CERTIFICATE_WARNING_CODE, PRODUCTION_API_BASE_URL, certificates, certificateServer, stagingStatusRoute, readyStatusRoutes, useProductionApi, certificateWarningLines, ARTWORK_PNG_ID, ARTWORK_WEBP_ID, ARTWORK_PNG_BYTES, ARTWORK_WEBP_BYTES, ARTWORK_STYLES_FILE, artworkUpload, ARTWORK_STORED_LIBRARY, artworkFiles, artworkWorkspace, ARTWORK_FILES_LIBRARY, artworkSiteRoutes, artworkWrites, artworkPullSite, RETIRED_CORNER, FOOTER_LAYERS, FOOTER_LAYERS_TEXT, footerArtworkWorkspace, footerArtworkWrites, WIDTH_PREFERENCES_FILE, formWidthPresentation, formWidthFence } from "../test-support/verbs-harness.js";
 
 
 test("status names a staging host the local certificate does not cover, once, with the command that fixes it", async (site) => {
@@ -1041,39 +1041,7 @@ test("theme push carries all six footer border properties at scheme and footer-c
 });
 
 
-test("a mixed-release Article end update uses the v3 binding and never retries the older route", async (site) => {
-  const input = "pages/story.md";
-  const workspace = await fixture(site, {
-    ".taproot-site-manifest.json": manifestFixture([]),
-    [input]: displayAuthorSource(""),
-  });
-  const state = { created: false, suppressed: false, mark: "a" };
-  const routes = articleEndSite(state);
-  const explicit = routes.find(route => route.method === "PATCH" && route.pattern === ARTICLE_END_UPDATE);
-  let bindingAvailable = false;
-  const wire = api([
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(true) },
-    { ...explicit, pattern: AUTHORING_V3_EXPLICIT_PAGE_UPDATE,
-      reply: call => bindingAvailable ? explicit.reply(call) : jsonResponse({}, 404) },
-    ...routes,
-  ]);
-  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
-  await push();
-  await writeWorkspaceFile(workspace.workspaceDir, input, Buffer.from(displayAuthorSource("articleEnd: false\n")
-    + '\n```component:cta\n{"heading":"Read more","compact":{"borderWidth":0}}\n```\n'));
-
-  await assert.rejects(push);
-  assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE).length, 0);
-  bindingAvailable = true;
-  assert.equal((await push()).pages.updated, 1);
-  const [first, second] = wire.matching("PATCH", AUTHORING_V3_EXPLICIT_PAGE_UPDATE);
-  assert.deepEqual(first.body, second.body);
-  assert.equal(second.body.suppressArticleEnd, true);
-  assert.equal(wire.matching("PATCH", ARTICLE_END_UPDATE).length, 0);
-  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
-});
-
-test("footer push preflights new purpose links and uses the versioned write after activation", async (site) => {
+test("footer push refuses to add, change or remove a legal document link unless the site is Standard", async (site) => {
   const footer = authorableFooter();
   const files = footerWorkspace(footer);
   const proposed = structuredClone(footer);
@@ -1084,46 +1052,63 @@ test("footer push preflights new purpose links and uses the versioned write afte
   let current = footer;
   const wire = api([
     { method: "GET", pattern: SETTINGS, reply: () => ({ sitePublishingPreferences: { footerSettings: current } }) },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => enabled === undefined
-      ? capabilityDenied("site.pages.edit_any", [CAPABILITY_DESIGN], [CAPABILITY_CONTENT])
-      : authoringV3Capabilities(enabled) },
-    { method: "POST", pattern: AUTHORING_V3_FOOTER, reply: ({ body }) => ({ footerSettings: current = body.footerSettings }) },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => presentationCapabilities(enabled) },
     { method: "POST", pattern: FOOTER_SETTINGS, reply: ({ body }) => ({ footerSettings: current = body.footerSettings }) },
   ]);
-  const push = () => footerPush(invoke(workspace, wire, { verb: "footer push", capabilities: [CAPABILITY_DESIGN] }).invocation);
-  for (enabled of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  const push = (dryRun = false) =>
+    footerPush(invoke(workspace, wire, { verb: "footer push", capabilities: [CAPABILITY_DESIGN], dryRun }).invocation);
+  const refused = { code: "footer.legal_references_unsupported" };
+  for (enabled of [undefined, false]) {
+    await assert.rejects(push(), refused);
+    await assert.rejects(push(true), refused);
+  }
   assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 0);
   enabled = true;
   assert.equal((await push()).ok, true);
-  assert.equal(wire.matching("POST", AUTHORING_V3_FOOTER).length, 1);
+  assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 1);
   enabled = false;
   const document = await readWorkspaceJson(workspace, "settings/site-publishing-preferences.json");
   document.settings.footerSettings.bottomLinks[0].label = "Privacy statement";
   await writeWorkspaceJson(workspace.workspaceDir, "settings/site-publishing-preferences.json", document);
   assert.equal((await push()).ok, true);
-  assert.equal(wire.matching("POST", AUTHORING_V3_FOOTER).length, 1);
+  assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 2);
   assert.equal(wire.matching("POST", FOOTER_SETTINGS).at(-1).body.footerSettings.bottomLinks[0].label, "Privacy statement");
+  for (const externalUrl of ["taproot-legal:terms", "https://example.com/privacy"]) {
+    document.settings.footerSettings.bottomLinks[0].externalUrl = externalUrl;
+    await writeWorkspaceJson(workspace.workspaceDir, "settings/site-publishing-preferences.json", document);
+    await assert.rejects(push(), refused);
+  }
+  assert.equal(wire.matching("POST", FOOTER_SETTINGS).length, 2);
 });
 
-test("theme push fences the form border color and can save it through the v3 presentation binding", async (site) => {
+test("theme push changes or clears the form border color only on a Standard site", async (site) => {
   const files = themeWorkspace();
   const publishing = files["settings/site-publishing-preferences.json"].settings;
-  const current = presentationReply({ publishing, footerSettings: publishing.footerSettings });
+  let current = presentationReply({ publishing, footerSettings: publishing.footerSettings });
   publishing.formBoxBorderColor = "#112233";
   const workspace = await fixture(site, files);
   let enabled;
   const wire = api([
-    { method: "GET", pattern: PRESENTATION, reply: current },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(enabled) },
-    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: presentationSaveReply },
+    { method: "GET", pattern: PRESENTATION, reply: () => ({ ...current, formPlacementPresentationWritesEnabled: enabled }) },
+    { method: "POST", pattern: PRESENTATION, reply: presentationSaveReply },
   ]);
   const push = () => themePush(invoke(workspace, wire, { verb: "theme push", capabilities: [CAPABILITY_DESIGN] }).invocation);
-  for (enabled of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  for (enabled of [undefined, false]) await assert.rejects(push(), { code: "theme.form_border_unsupported" });
   assert.equal(wire.matching("POST", PRESENTATION).length, 0);
   enabled = true;
   assert.equal((await push()).ok, true);
-  const [save] = wire.matching("POST", AUTHORING_V3_PRESENTATION);
+  const [save] = wire.matching("POST", PRESENTATION);
   assert.equal(save.body.settings.find(({ setting }) => setting === "formBoxBorderColor").value, "#112233");
+
+  // The site holds the color now, and clearing it is refused the same way.
+  enabled = false;
+  current = { ...current, sitePublishingPreferences: { ...current.sitePublishingPreferences, formBoxBorderColor: "#112233" } };
+  const file = "settings/site-publishing-preferences.json";
+  const document = await readWorkspaceJson(workspace, file);
+  document.settings.formBoxBorderColor = "";
+  await writeWorkspaceJson(workspace.workspaceDir, file, document);
+  await assert.rejects(push(), { code: "theme.form_border_unsupported" });
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
 });
 
 test("theme push preserves width omission, round-trips a custom width and sends explicit Content", async (site) => {
@@ -1139,10 +1124,8 @@ test("theme push preserves width omission, round-trips a custom width and sends 
     return { applied: true, presentation: current };
   };
   const wire = api([
-    { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "GET", pattern: PRESENTATION, reply: () => ({ ...current, formPlacementPresentationWritesEnabled: activation }) },
     { method: "POST", pattern: PRESENTATION, reply: save },
-    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: save },
   ]);
   const options = { verb: "theme push", capabilities: [CAPABILITY_DESIGN] };
   const workspace = await fixture(site, files);
@@ -1180,14 +1163,15 @@ test("theme push preserves width omission, round-trips a custom width and sends 
   });
   assert.deepEqual(docsWire.calls, []);
 
-  for (activation of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
-  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 0);
+  for (activation of [undefined, false]) await assert.rejects(push(), { code: "theme.form_width_unsupported" });
+  await assert.rejects(push(true), { code: "theme.form_width_unsupported" });
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
   activation = true;
   assert.equal((await push(true)).ok, true);
-  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 0);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
   const widthField = "SETTING_TYPE_SITE_PUBLISHING_PREFERENCES.formBoxWidth";
   assert.ok((await push()).written.items.includes(widthField));
-  assert.equal(widthOperation(wire.matching("POST", AUTHORING_V3_PRESENTATION)[0]).value, "47.5");
+  assert.equal(widthOperation(wire.matching("POST", PRESENTATION)[1]).value, "47.5");
   await pullSettings();
   assert.equal((await read()).settings.formBoxWidth, "47.5");
 
@@ -1197,7 +1181,7 @@ test("theme push preserves width omission, round-trips a custom width and sends 
   brand.settings.brandText = "New brand name";
   await writeWorkspaceJson(workspace.workspaceDir, brandFile, brand);
   assert.equal((await push()).written.items.includes(widthField), false);
-  const retained = wire.matching("POST", AUTHORING_V3_PRESENTATION).at(-1);
+  const retained = wire.matching("POST", PRESENTATION).at(-1);
   assert.equal(widthOperation(retained).value, "47.5");
   assert.ok(retained.body.settings.some(({ setting, value }) => setting === "brandText" && value === "New brand name"));
 
@@ -1207,14 +1191,14 @@ test("theme push preserves width omission, round-trips a custom width and sends 
   assert.equal(current.sitePublishingPreferences.formBoxWidth, "47.5");
 
   await writeWidth("content");
-  await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  await assert.rejects(push(), { code: "theme.form_width_unsupported" });
   activation = true;
   assert.equal((await push()).ok, true);
   await pullSettings();
   assert.equal((await read()).settings.formBoxWidth, "content");
 });
 
-test("an Article end newsletter retains its width during an unrelated paused theme edit", async (site) => {
+test("an Article end newsletter retains its width during an unrelated theme edit", async (site) => {
   const block = { key: "newsletter", name: "Newsletter", form: { formId: CONTACT_FORM_ID, width: "reading" } };
   const current = {
     ...formWidthPresentation(),
@@ -1225,8 +1209,7 @@ test("an Article end newsletter retains its width during an unrelated paused the
   const workspace = await fixture(site);
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: authoringV3Capabilities(false) },
-    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: ({ body }) => {
+    { method: "POST", pattern: PRESENTATION, reply: ({ body }) => {
       assert.deepEqual(body.reusableBlockDefinitions.blocks, [block]);
       assert.equal(body.articleEnd.defaultCtaKey, block.key);
       current.headerSettings.brandText = "Garden notes";
@@ -1240,7 +1223,7 @@ test("an Article end newsletter retains its width during an unrelated paused the
   header.settings.brandText = "Garden notes";
   await writeWorkspaceJson(workspace.workspaceDir, "settings/site-header.json", header);
   assert.equal((await themePush(request("theme push"))).ok, true);
-  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 1);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
   await pull(request("pull"));
   const { blocks } = await readWorkspaceJson(workspace, "settings/reusable-blocks.json");
   assert.deepEqual(blocks[0].data, { formKey: "signup", width: "reading" });
@@ -1271,7 +1254,7 @@ test("pages validate and push refuse invalid form widths and excess reference fi
   assert.deepEqual(writes(wire), []);
 });
 
-test("page writes round-trip direct and reusable widths and keep the compatible binding on pause", async (site) => {
+test("page writes round-trip direct and reusable widths and refuse a change unless the site is Standard", async (site) => {
   const placements = [
     { formKey: "contact", width: "47.50" },
     { reusableKey: "signup", width: "reading" },
@@ -1295,15 +1278,15 @@ test("page writes round-trip direct and reusable widths and keep the compatible 
   };
   const wire = api([
     { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: catalog },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => presentationCapabilities(activation) },
     { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: current === undefined
       ? [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" })] : [current], nextPageToken: "" }) },
     { method: "GET", pattern: PAGE_BY_ID, reply: () => current },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "GET", pattern: SETTINGS, reply: {} },
     formsRoute(),
-    { method: "POST", pattern: AUTHORING_V3_PAGES, reply: save },
-    { method: "PATCH", pattern: AUTHORING_V3_PAGE_UPDATE, reply: save },
+    { method: "POST", pattern: PAGES_COLLECTION, reply: save },
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: save },
   ]);
   const push = (workspace) => pagesPush(invoke(workspace, wire, {
     verb: "pages push", content: REAL_CONTENT, pagePaths: ["about"],
@@ -1312,12 +1295,12 @@ test("page writes round-trip direct and reusable widths and keep the compatible 
   const formData = (doc) => formNodes(doc).map(node => JSON.parse(node.attrs.componentData));
   assert.equal((await cliRun(initial, ["validate"])).exitCode, 0);
   for (activation of [undefined, false]) {
-    await assert.rejects(() => push(initial), { code: "authoring.v3_writes_unavailable" });
+    await assert.rejects(() => push(initial), { code: "pages.form_presentation_writes_unavailable" });
   }
   assert.deepEqual(writes(wire), []);
   activation = true;
   assert.equal((await push(initial)).pages.created, 1);
-  const [created] = wire.matching("POST", AUTHORING_V3_PAGES);
+  const [created] = wire.matching("POST", PAGES_COLLECTION);
   assert.equal(created.body.formPlacementPresentationEdit, true);
   assert.deepEqual(formData(current.template.freeFormData.body), [
     { formId: CONTACT_FORM_ID, width: "47.5" }, ...placements.slice(1),
@@ -1334,7 +1317,7 @@ test("page writes round-trip direct and reusable widths and keep the compatible 
 
   activation = false;
   assert.equal((await push(workspace)).pages.updated, 1);
-  const [retained] = wire.matching("PATCH", AUTHORING_V3_PAGE_UPDATE);
+  const [retained] = wire.matching("PATCH", PAGE_BY_ID);
   assert.equal(retained.body.formPlacementPresentationEdit, undefined);
   assert.deepEqual(formData(retained.body.template.freeFormData.body), [
     { formId: CONTACT_FORM_ID, width: "47.5" }, ...placements.slice(1),
@@ -1344,12 +1327,11 @@ test("page writes round-trip direct and reusable widths and keep the compatible 
   signup.attrs.componentData = JSON.stringify({ reusableKey: "signup", width: "content" });
   weeklySignup.attrs.componentData = JSON.stringify({ reusableKey: "weekly", width: "reading" });
   await write();
-  await assert.rejects(() => push(workspace), { code: "authoring.v3_writes_unavailable" });
-  assert.equal(wire.matching("PATCH", AUTHORING_V3_PAGE_UPDATE).length, 1);
-  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 0);
+  await assert.rejects(() => push(workspace), { code: "pages.form_presentation_writes_unavailable" });
+  assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1);
 });
 
-test("surface styles round-trip, preserve omission and gate changes and resets", async (site) => {
+test("surface styles round-trip, preserve omission and refuse changes and resets unless the site is Standard", async (site) => {
   const file = "settings/taproot-styles.json";
   const workspace = await fixture(site, themeWorkspace());
   const current = formWidthPresentation();
@@ -1362,10 +1344,8 @@ test("surface styles round-trip, preserve omission and gate changes and resets",
     return { applied: true, presentation: current };
   };
   const wire = api([
-    { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "GET", pattern: PRESENTATION, reply: () => ({ ...current, formPlacementPresentationWritesEnabled: activation }) },
     { method: "POST", pattern: PRESENTATION, reply: save },
-    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: save },
   ]);
   const capabilities = [CAPABILITY_DESIGN];
   const refresh = async () => {
@@ -1383,7 +1363,8 @@ test("surface styles round-trip, preserve omission and gate changes and resets",
   await write({ defaults: { form: "bad" } });
   await assert.rejects(push(), { code: "theme.setting_invalid" });
   await write(value);
-  for (activation of [undefined, false]) await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  for (activation of [undefined, false]) await assert.rejects(push(), { code: "theme.surface_styles_unsupported" });
+  await assert.rejects(push(true), { code: "theme.surface_styles_unsupported" });
   activation = true;
   const preview = await push(true);
   assert.equal(preview.ok, true);
@@ -1392,20 +1373,20 @@ test("surface styles round-trip, preserve omission and gate changes and resets",
   ]);
   assert.equal(saves, 0);
   assert.equal((await push()).ok, true);
-  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 1);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
   assert.deepEqual(await refresh(), value);
   activation = false;
   await write(undefined);
   await push();
   assert.deepEqual(await refresh(), value);
   await write({});
-  await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  await assert.rejects(push(), { code: "theme.surface_styles_unsupported" });
   activation = true;
   await push();
   assert.equal(await refresh(), undefined);
 });
 
-test("surface choices on page placements pull, require revision-fenced edits and gate final removal", async (site) => {
+test("surface choices on page placements pull, require revision-fenced edits and refuse removal unless the site is Standard", async (site) => {
   const revision = articleEndRevision("a");
   const body = { type: "doc", content: [
     { type: "section", attrs: { surfaceStyle: "paper" }, content: [
@@ -1417,12 +1398,12 @@ test("surface choices on page placements pull, require revision-fenced edits and
   const current = { ...draftSummary(ABOUT_PAGE_ID, "about", { bodyRevision: revision }), template: { freeFormData: { body } } };
   const wire = api([
     { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: REUSABLE_CATALOG },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => authoringV3Capabilities(activation) },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => presentationCapabilities(activation) },
     { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: [current], nextPageToken: "" }) },
     { method: "GET", pattern: PAGE_BY_ID, reply: () => current },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "GET", pattern: SETTINGS, reply: {} },
-    { method: "PATCH", pattern: AUTHORING_V3_PAGE_UPDATE, reply: ({ body: request }) => {
+    { method: "PATCH", pattern: PAGE_BY_ID, reply: ({ body: request }) => {
       current.bodyRevision = articleEndRevision(current.bodyRevision === revision ? "b" : "c");
       current.template = request.template;
       return current;
@@ -1457,10 +1438,10 @@ test("surface choices on page placements pull, require revision-fenced edits and
   }
   assert.equal(wire.matching("GET", PRESENTATION).length, 1);
   for (const node of nodes) delete node.attrs.surfaceStyle;
-  await assert.rejects(push(), { code: "authoring.v3_writes_unavailable" });
+  await assert.rejects(push(), { code: "pages.form_presentation_writes_unavailable" });
   activation = true;
   assert.equal((await push()).pages.updated, 1);
-  const [retained, removal] = wire.matching("PATCH", AUTHORING_V3_PAGE_UPDATE);
+  const [retained, removal] = wire.matching("PATCH", PAGE_BY_ID);
   assert.equal(retained.body.template.freeFormData.body.content[0].attrs.surfaceStyle, "paper");
   assert.equal(removal.body.formPlacementPresentationEdit, true);
   assert.equal(removal.body.expectedBodyRevision, articleEndRevision("b"));
@@ -1474,18 +1455,18 @@ test("surface references use effective draft settings and name affected pages be
   const page = {
     ...draftSummary(ABOUT_PAGE_ID, "about", { bodyRevision: articleEndRevision("a") }), template: { freeFormData: { body } },
   };
-  const current = formWidthPresentation();
+  const current = { ...formWidthPresentation(), formPlacementPresentationWritesEnabled: true };
   current.reusableBlockDefinitions = { blocks: [{ key: "news", name: "News", section: { data: section } }] };
   const wire = api([
     { method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: {
       placementWritesEnabled: true, definitions: { rows: [{ key: "news", label: "News", section }] },
     } },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: authoringV3Capabilities(true) },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: presentationCapabilities(true) },
     { method: "GET", pattern: PAGES_LIST, reply: { pages: [page], nextPageToken: "" } },
     { method: "GET", pattern: PAGE_BY_ID, reply: page },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "POST", pattern: AUTHORING_V3_PRESENTATION, reply: presentationSaveReply },
+    { method: "POST", pattern: PRESENTATION, reply: presentationSaveReply },
   ]);
   const workspace = await fixture(site);
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
@@ -1529,7 +1510,7 @@ test("surface references use effective draft settings and name affected pages be
     assert.ok(affected.every(item => item.via === "news" && item.removed === (args[0] !== "validate")));
     assert.ok(warnings.some(item => item.file === entry.file && item.name === "ghost" && !item.removed));
   }
-  assert.equal(wire.matching("POST", AUTHORING_V3_PRESENTATION).length, 1);
+  assert.equal(wire.matching("POST", PRESENTATION).length, 1);
 });
 
 test("theme push checks a new surface placement even when the pull recorded no styles or placements", async (site) => {
@@ -1548,7 +1529,7 @@ test("theme push checks a new surface placement even when the pull recorded no s
 
 test("surface removal follows automatic Article end defaults, first matching rules and opt-outs", async (site) => {
   const files = themeWorkspace({ style: { surfaceStyles: {} } });
-  const current = formWidthPresentation();
+  const current = { ...formWidthPresentation(), formPlacementPresentationWritesEnabled: true };
   current.styleSettings.surfaceStyles = JSON.stringify({ styles: { paper: {} } });
   current.reusableBlockDefinitions = { blocks: [
     { key: "news", name: "News", section: { data: {
@@ -1566,7 +1547,7 @@ test("surface removal follows automatic Article end defaults, first matching rul
   });
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: () => current },
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: authoringV3Capabilities(true) },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: presentationCapabilities(true) },
   ]);
   const run = async () => (await themePush(invoke(workspace, wire, { verb: "theme push", dryRun: true }).invocation))
     .surfaceStyleWarnings.items.filter(item => item.field === "articleEnd");

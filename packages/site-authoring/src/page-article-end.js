@@ -15,7 +15,7 @@ function articleEndConflict(file) {
 function articleEndUnavailable() {
   return new SiteAuthoringError(
     "pages.article_end_unsupported",
-    "This site does not support writing the article-end preference. Use an updated Standard site.",
+    "The article-end preference is available on Standard sites.",
     { field: "articleEnd" },
   );
 }

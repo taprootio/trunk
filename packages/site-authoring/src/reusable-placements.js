@@ -310,7 +310,7 @@ export async function checkLiveReusablePlacements(client, siteId, planned, onPro
       if (placements.length !== existing.length || placements.some((item, index) =>
         placementIdentity(item) !== placementIdentity(existing[index]))) {
         appendAll(checked.problems, siteError(page, placements[0], "pages.reusable_block_writes_unavailable",
-          `'${page.file}' changes reusable placements. Retry when the site's publishing update finishes.`));
+          `'${page.file}' changes reusable placements. They are available on Standard sites.`));
       }
     }
     const held = current === undefined || unavailable.length === 0 ? new Set() : storedFormIds(current, definitions);

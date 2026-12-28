@@ -130,7 +130,7 @@ test("article-end bands round-trip without inheriting the default or adding miss
     evidence, "/defaultBand/decoration/image");
 });
 
-test("explicit Off uses the structured save while omission keeps the ordinary route", async () => {
+test("explicit Off sends empty rules while omission sends no Article end value", async () => {
   const posted = [];
   const client = { replaceablePost: async (path, { body }) => {
     posted.push([path, body]);
@@ -139,7 +139,7 @@ test("explicit Off uses the structured save while omission keeps the ordinary ro
   await saveSitePresentation(client, SITE_ID, { articleEnd: { rules: [] } });
   await saveSitePresentation(client, SITE_ID, {});
   assert.deepEqual(posted, [
-    ["v1/sites/" + SITE_ID + "/structured-presentation", { siteId: SITE_ID, articleEnd: { rules: [] } }],
+    ["v1/sites/" + SITE_ID + "/presentation", { siteId: SITE_ID, articleEnd: { rules: [] } }],
     ["v1/sites/" + SITE_ID + "/presentation", { siteId: SITE_ID }],
   ]);
 });

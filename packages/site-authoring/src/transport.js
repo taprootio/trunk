@@ -189,7 +189,7 @@ const REPLACEABLE_POST_PATHS = Object.freeze([
     "u",
   ),
   /^v1\/site-authoring\/cli-authorizations\/claim$/u,
-  new RegExp(`^v1/sites/${UUID_PATH}/(?:structured-|authoring-v3/)?presentation$`, "u"),
+  new RegExp(`^v1/sites/${UUID_PATH}/presentation$`, "u"),
 ]);
 
 /**
@@ -489,7 +489,6 @@ const STAGING_RESET_REFUSALS = Object.freeze({
   STAGING_RESET_UNSUPPORTED: "deploy.reset_unsupported",
   STAGING_RESET_NO_PRODUCTION: "deploy.reset_no_production",
   STAGING_RESET_NOT_PROMOTABLE: "deploy.reset_not_promotable",
-  STAGING_RESET_ROLLOUT: "deploy.reset_unavailable",
 });
 
 function stagingResetRefusal(value) {

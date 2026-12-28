@@ -1,4 +1,3 @@
-import { authoringV3FooterBaseline } from "./authoring-v3.js";
 import { HEX_DIGEST } from "./constants.js";
 import { isCanonicalUuid, SiteAuthoringError } from "./errors.js";
 import { appearanceImageIds } from "./appearance-contract.js";
@@ -114,7 +113,6 @@ export async function advanceFooterManifest(
     file: FOOTER_SETTINGS_FILE,
     expectedDraftHash: hash,
     expectedContentHash: computeFooterContentHash(footerSettings),
-    ...authoringV3FooterBaseline(footerSettings),
     imageIds: [...new Set([...prior.imageIds, ...footerImageIds(footerSettings)])].sort(),
   };
   // Update both baselines in one manifest write. The caller only supplies a
@@ -190,11 +188,10 @@ export function readPendingPresentationSave(manifest) {
     expectedRevision: pending.expectedRevision,
     changeSetHash: pending.changeSetHash,
     startedAt: typeof pending.startedAt === "string" ? pending.startedAt : undefined,
-    authoringV3: pending.authoringV3 === true,
   };
 }
 
-export async function recordPendingPresentationSave(workspaceDir, siteId, { expectedRevision, changeSetHash, startedAt, authoringV3 }) {
+export async function recordPendingPresentationSave(workspaceDir, siteId, { expectedRevision, changeSetHash, startedAt }) {
   const manifest = await readManifest(workspaceDir, siteId);
   const baseline = readPresentationBaseline(manifest);
   if (baseline === undefined) {
@@ -206,7 +203,7 @@ export async function recordPendingPresentationSave(workspaceDir, siteId, { expe
   }
   manifest.presentation = {
     ...manifest.presentation,
-    pending: { expectedRevision, changeSetHash, startedAt, ...(authoringV3 ? { authoringV3 } : {}) },
+    pending: { expectedRevision, changeSetHash, startedAt },
   };
   await writeManifest(workspaceDir, manifest);
 }
@@ -225,7 +222,6 @@ export function footerManifestEntry(footerSettings) {
     file: FOOTER_SETTINGS_FILE,
     expectedDraftHash: computeFooterDraftHash(footerSettings),
     expectedContentHash: computeFooterContentHash(footerSettings),
-    ...authoringV3FooterBaseline(footerSettings),
     imageIds: footerImageIds(footerSettings),
   };
 }

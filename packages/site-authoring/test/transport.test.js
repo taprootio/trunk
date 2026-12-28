@@ -522,8 +522,9 @@ test("replays only the operation-scoped replaceable POSTs", async (testContext) 
     for (
       const path of [
         `v1/sites/${siteId}/deploy`,
-        `v1/sites/${siteId}/authoring-v3/footer-settings`,
-        "v1/pages/authoring-v3",
+        `v1/sites/${siteId}/footer-settings`,
+        `v1/sites/${siteId}/structured-presentation`,
+        "v1/pages",
         // Adjacent to the allowlisted claim, and deliberately not on it.
         "v1/site-authoring/cli-authorizations",
         "v1/site-authoring/cli-authorizations/claim/extra",
@@ -537,23 +538,19 @@ test("replays only the operation-scoped replaceable POSTs", async (testContext) 
   });
 });
 
-test("replays each fenced presentation save on the identical binding", async (testContext) => {
+test("replays a fenced presentation save with the same request", async () => {
   const siteId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   const body = { siteId, expectedRevision: "pulled-revision", reusableBlockDefinitions: { blocks: [] } };
-  for (const binding of ["presentation", "structured-presentation", "authoring-v3/presentation"]) {
-    await testContext.test(binding, async () => {
-      const path = `v1/sites/${siteId}/${binding}`;
-      const writes = [];
-      const client = makeClient(async (url, init) => {
-        writes.push({ path: new URL(url).pathname, method: init.method, body: init.body });
-        if (writes.length === 1) throw new Error("connection reset after save");
-        return jsonResponse({ applied: false });
-      });
+  const path = `v1/sites/${siteId}/presentation`;
+  const writes = [];
+  const client = makeClient(async (url, init) => {
+    writes.push({ path: new URL(url).pathname, method: init.method, body: init.body });
+    if (writes.length === 1) throw new Error("connection reset after save");
+    return jsonResponse({ applied: false });
+  });
 
-      assert.deepEqual(await client.replaceablePost(path, { body }), { applied: false });
-      assert.deepEqual(writes, Array(2).fill({ path: `/api/${path}`, method: "POST", body: JSON.stringify(body) }));
-    });
-  }
+  assert.deepEqual(await client.replaceablePost(path, { body }), { applied: false });
+  assert.deepEqual(writes, Array(2).fill({ path: `/api/${path}`, method: "POST", body: JSON.stringify(body) }));
 });
 
 test("an anonymous client is identical except that it can never carry a bearer", async (testContext) => {

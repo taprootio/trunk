@@ -1115,7 +1115,6 @@ test("deploy reports reset-specific refusals for only the deployment error domai
     ["STAGING_RESET_UNSUPPORTED", "deploy.reset_unsupported", "--reset-staging"],
     ["STAGING_RESET_NO_PRODUCTION", "deploy.reset_no_production", "--reset-staging"],
     ["STAGING_RESET_NOT_PROMOTABLE", "deploy.reset_not_promotable", "--production"],
-    ["STAGING_RESET_ROLLOUT", "deploy.reset_unavailable", "--reset-staging"],
     ["STAGING_RESET_NO_PRODUCTION", "api.request_rejected", "--reset-staging", "other.taproot.io"],
   ]) {
     await site.test(expected, async (scenario) => {

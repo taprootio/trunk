@@ -6,7 +6,7 @@ import { parseSurfaceStyles, resolveSurfaceStyle } from "../src/_shared/surface-
 import { requireArtworkReferences } from "../src/appearance-contract.js";
 import { validateDocument } from "../src/content/validate-document.js";
 import { getSettingsReference } from "../src/setting-reference.js";
-import { pageAuthoringV3Values } from "../src/authoring-v3.js";
+import { surfacePlacementRows } from "../src/form-references.js";
 
 test("surface styles match the wire vectors and preserve false and zero", () => {
   for (const { input, canonical, invalid } of cases) {
@@ -53,7 +53,7 @@ test("surface diagnostics distinguish reserved names and missing assignments", (
 
 test("surface choices follow reusable keys and direct form identities independently of block order", () => {
   const block = data => ({ type: "componentBlock", attrs: { componentType: "form", componentData: JSON.stringify(data), surfaceStyle: "paper" } });
-  const rows = (...forms) => pageAuthoringV3Values({ type: "doc", content: forms.map(block) });
+  const rows = (...forms) => surfacePlacementRows({ type: "doc", content: forms.map(block) });
   const a = { reusableKey: "first" };
   const b = { formKey: "newsletter" };
   assert.deepEqual(rows(a, b), rows(b, a));
@@ -115,9 +115,9 @@ test("surface choices survive on sections and quotes and reject unsupported bloc
   const section = { type: "section", attrs: { surfaceStyle: "none" }, content: [quote] };
   const doc = { type: "doc", content: [section] };
   assert.deepEqual(validateDocument(doc).errors, []);
-  assert.equal(pageAuthoringV3Values(doc).length, 2);
+  assert.equal(surfacePlacementRows(doc).length, 2);
   delete quote.attrs.surfaceStyle;
-  assert.equal(pageAuthoringV3Values(doc).length, 1);
+  assert.equal(surfacePlacementRows(doc).length, 1);
   for (const block of [
     { ...quote, attrs: { surfaceStyle: "BAD" } },
     { type: "componentBlock", attrs: { componentType: "spacer", componentData: "{}", surfaceStyle: "paper" } },
