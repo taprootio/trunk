@@ -207,6 +207,7 @@ export const SETTINGS_GROUPS = Object.freeze([
             // Asks readers before the visit cookie is set (TR01263). Off is what an omitted value means, so a snapshot of
             // an untouched site reads the same as the site behaves.
             { name: "analyticsConsentPrompt", wireType: "boolean" },
+            { name: "googleAnalyticsMeasurementId", wireType: "string", optional: true },
             { name: "formBoxBackground", wireType: "boolean", zero: true },
             { name: "formBoxBorder", wireType: "boolean" },
             { name: "formBoxBorderColor", wireType: "string", optional: true },

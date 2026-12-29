@@ -553,12 +553,20 @@ const PREFERENCES_ENTRIES = {
   ),
   analyticsConsentPrompt: entry(
     `${FEATURES} > Ask to count visits`,
-    "Whether published pages ask readers to accept one short-lived cookie before Taproot counts their visits. Off, "
-      + "the cookie is set without asking; on, readers who decline or ignore the prompt are counted by the estimate "
-      + "only.",
+    "Whether published pages ask readers to accept one short-lived cookie before Taproot sets it. Off, the cookie is "
+      + "set without asking. On, page views still count for readers who decline or ignore the prompt, but Taproot does "
+      + "not connect the pages of their visit. A site with a googleAnalyticsMeasurementId always asks, whatever this value is.",
     "Every page of a published Standard site, as a small prompt at the bottom of the screen. A change applies after "
       + "a deployment.",
     false,
+  ),
+  googleAnalyticsMeasurementId: entry(
+    `${FEATURES} > Google Analytics measurement ID`,
+    "The site's Google Analytics 4 measurement ID, such as G-ABC123DEF4. Empty means the site does not use Google "
+      + "Analytics. Pages ask each reader first, and load Google Analytics only after the reader accepts.",
+    "Every page of a published Standard site except legal pages and the not found page. A change applies after a "
+      + "deployment.",
+    "",
   ),
   formBoxBackground: entry(
     ADVANCED,

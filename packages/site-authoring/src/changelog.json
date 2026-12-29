@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.103.0",
+      "note": "The publishing preferences gain googleAnalyticsMeasurementId, which is read-only in the CLI.",
+      "behavior": [
+        "A pulled settings snapshot has the site's Google Analytics measurement ID, or an empty value. The owner sets it in the app, and no push command writes it.",
+        "A site with an ID always asks readers before it sets a cookie, whatever analyticsConsentPrompt says.",
+        "legal facts has analytics.google-analytics when the live release uses Google Analytics. The site's privacy policy must then say so.",
+        "The help reference version is 126."
+      ],
+      "help": ["settings"]
+    },
+    {
       "version": "0.102.0",
       "note": "notify sends the site owner a short message from an AI tool. help notify says when to send one and every refusal.",
       "behavior": [

@@ -456,6 +456,7 @@ const RESPONSE_CONVERSIONS = {
     saveButtonContext: 'sitePrefs.SaveButtonContext ?? ""',
     commentsMode: "MapSiteCommentsMode(sitePrefs.CommentsMode)",
     timeZone: "SiteTimeZone.Resolve(sitePrefs.TimeZone)",
+    googleAnalyticsMeasurementId: "Taproot.Domain.Entities.GoogleAnalyticsMeasurementId.Resolve(sitePrefs.GoogleAnalyticsMeasurementId)",
     tiptapImageMaxHeightVh: "TiptapImageMaxHeight.Resolve(sitePrefs.TiptapImageMaxHeightVh)",
     tiptapImageMaxImagesPerRow: "TiptapImageRowLayout.ResolveMaxImagesPerRow(sitePrefs.TiptapImageMaxImagesPerRow)",
     tiptapImageBorderWidth: "TiptapImageBorder.Resolve(sitePrefs.TiptapImageBorderWidth)",

@@ -62,7 +62,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 125);
+  assert.equal(REFERENCE_VERSION, 126);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -988,9 +988,11 @@ test("the preview topic tells a reader how long a staging review lasts, from the
   assert.ok(details.some((line) => line.includes(STAGING_REVIEW_SESSION_NOTE)));
 });
 
-test("help settings lists analyticsConsentPrompt as read-only, because no push verb writes it", () => {
-  const field = getSettingsReference().groups.flatMap((group) => group.fields).find((entry) => entry.path === "settings.analyticsConsentPrompt");
-  assert.match(field.write, /^read-only/u);
+test("help settings lists the owner's analytics choices as read-only, because no push verb writes them", () => {
+  const fields = getSettingsReference().groups.flatMap((group) => group.fields);
+  for (const name of ["analyticsConsentPrompt", "googleAnalyticsMeasurementId"]) {
+    assert.match(fields.find((entry) => entry.path === `settings.${name}`).write, /^read-only/u, name);
+  }
 });
 
 test("the product-grid reference prints the registry's bounds, the button pair and the price-note rule (TR01323)", () => {
