@@ -366,7 +366,7 @@ export const SOCIAL_CONNECTIONS = /^\/api\/v1\/sites\/[^/]+\/social-connections$
 export const SOCIAL_POSTS = /^\/api\/v1\/sites\/[^/]+\/social-posts$/u;
 export const SOCIAL_POST = /^\/api\/v1\/sites\/[^/]+\/social-posts\/[^/]+(?:\/cancel)?$/u;
 export const AGENT_TASKS = /^\/api\/v1\/sites\/[^/]+\/agent-tasks$/u;
-export const AGENT_TASK = /^\/api\/v1\/sites\/[^/]+\/agent-tasks\/[^/]+(?:\/(?:start|complete|paused))?$/u;
+export const AGENT_TASK = /^\/api\/v1\/sites\/[^/]+\/agent-tasks\/[^/]+(?:\/(?:start|complete|postpone|paused))?$/u;
 export const DEFAULT_PUBLISH_TIME = /^\/api\/v1\/sites\/[^/]+\/default-publish-time$/u;
 export const PUBLISHING_PREFERENCES = /^\/api\/v1\/settings\/SETTING_TYPE_SITE_PUBLISHING_PREFERENCES$/u;
 

@@ -4,11 +4,13 @@ import {
   VERB_SOCIAL_LIST,
   VERB_SOCIAL_SHOW,
   VERB_SOCIAL_SUBMIT,
+  VERB_SOCIAL_UPDATE,
   VERB_TASKS_ADD,
   VERB_TASKS_COMPLETE,
   VERB_TASKS_DELETE,
   VERB_TASKS_LIST,
   VERB_TASKS_PAUSE,
+  VERB_TASKS_POSTPONE,
   VERB_TASKS_RESUME,
   VERB_TASKS_SHOW,
   VERB_TASKS_START,
@@ -53,6 +55,12 @@ const pageToken = {
   value: "<token>",
   help: "The nextPageToken of the page before, with the same filter.",
 };
+const startToken = {
+  ...plain,
+  field: "startToken",
+  value: "<token>",
+  help: "Required. The startToken that 'tasks start' printed.",
+};
 const taskText = {
   "--title": { ...plain, field: "title", value: "<text>", help: "A short name." },
   "--instructions": { ...longText, field: "instructions", value: "<text>", help: "What to do." },
@@ -77,6 +85,27 @@ export const SOCIAL_TASK_VERB_OPTIONS = Object.freeze({
     "--image-alt": { ...longText, field: "imageAlt", value: "<text>", help: "Describe the image for people who cannot see it." },
     "--id": id,
   },
+  [VERB_SOCIAL_UPDATE]: {
+    "--text": { ...longText, field: "text", value: "<text>", help: "The new text. Give this or --text-file, not both." },
+    "--text-file": { ...plain, field: "textFile", value: "<path>", help: "Read the new text from a UTF-8 text file." },
+    "--at": { ...at, help: `The new time. ${at.help} The minutes are 00, 15, 30 or 45.` },
+    "--time-zone": { ...timeZone, help: "The IANA time zone of the post's time. The post keeps its own when left out." },
+    "--image": {
+      ...plain, field: "imageFile", value: "<path>",
+      help: "Upload this image, and add it or put it in place of the old one. Another image starts without a description. A dry run "
+        + "does not upload it, so the command itself can still find that it is the same image.",
+    },
+    "--image-alt": {
+      ...longText, allowEmpty: true, field: "imageAlt", value: "<text>",
+      help: "The new description of the image. An empty value removes it.",
+    },
+    "--remove-image": { field: "removeImage", help: "Remove the image and its description. Not with --image or --image-alt." },
+    "--expected-version": {
+      ...plain, field: "expectedVersion", value: "<token>",
+      help: "Refuse the change if the post is not this version now, unless it already has the values that you ask for. It is the version that 'social show' prints. Always give it: "
+        + "then the same command can be run again when its answer was lost.",
+    },
+  },
   [VERB_SOCIAL_LIST]: {
     "--state": { ...plain, field: "state", value: "<state>", help: `Only posts in this state: ${STATES.join(", ")}.` },
     "--page-size": {
@@ -100,8 +129,20 @@ export const SOCIAL_TASK_VERB_OPTIONS = Object.freeze({
     "--no-repeat": { field: "noRepeat", help: "Make it a one-time task, at its next time or at --at. Not with --every or --unit." },
   },
   [VERB_TASKS_COMPLETE]: {
-    "--token": { ...plain, field: "startToken", value: "<token>", help: "Required. The startToken that 'tasks start' printed." },
-    "--failed": { field: "failed", help: "Say that the task was not done." },
+    "--token": startToken,
+    "--failed": {
+      field: "failed",
+      help: "Say that the task cannot be done. It ends a one-time task for good, and moves a repeating task to its next time. "
+        + "When the work can be done later, use 'tasks postpone'.",
+    },
+  },
+  [VERB_TASKS_POSTPONE]: {
+    "--token": startToken,
+    "--until": {
+      ...plain, field: "until", value: at.value,
+      help: "When the task is due again, on the clock of the task's timeZone: 15 minutes to 30 days from now. With neither this nor --tomorrow, 15 minutes.",
+    },
+    "--tomorrow": { field: "tomorrow", help: "Make it due at its own time of day on the next day. Not with --until." },
   },
 });
 
@@ -126,9 +167,9 @@ function requireOneSource(text, file, option, needed) {
   }
 }
 
-function checkTime(value) {
+function checkTime(value, option) {
   if (value !== undefined && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(value)) {
-    throw usage("cli.option_value", "--at needs a date and a time, as YYYY-MM-DDTHH:mm.", "at");
+    throw usage("cli.option_value", `--${option} needs a date and a time, as YYYY-MM-DDTHH:mm.`, option);
   }
 }
 
@@ -161,16 +202,31 @@ const requireId = (_values, ids) => {
   if (ids.length !== 1 || !isUuid(ids[0])) throw usage("cli.id_invalid", "Name exactly one id, a UUID in lower case.", "id");
 };
 
+const POST_CHANGES = ["text", "textFile", "at", "timeZone", "imageFile", "imageAlt", "removeImage"];
+
+function checkPostChange(values, ids) {
+  requireId(values, ids);
+  if (POST_CHANGES.every((field) => values[field] === undefined)) {
+    throw usage("cli.option_required", "Say what to change. See 'social update --help'.");
+  }
+  checkTime(values.at, "at");
+  requireOneSource(values.text, values.textFile, "text", false);
+  if (values.removeImage && (values.imageFile !== undefined || values.imageAlt !== undefined)) {
+    throw usage("cli.option_conflict", "Give --remove-image, or --image and --image-alt, not both.", "remove-image");
+  }
+}
+
 /** What each verb requires of its options, before any request. */
 export const SOCIAL_TASK_CHECKS = Object.freeze({
   [VERB_SOCIAL_SUBMIT]: (values) => {
     requireOption(values.network, "network");
     requireOption(values.at, "at");
-    checkTime(values.at);
+    checkTime(values.at, "at");
     requireOneSource(values.text, values.textFile, "text", true);
     if (values.imageAlt !== undefined) requireOption(values.imageFile, "image");
     checkCreateId(values);
   },
+  [VERB_SOCIAL_UPDATE]: checkPostChange,
   [VERB_SOCIAL_LIST]: (values) => {
     requireOneOf(values.state, STATES, "state");
     toNumber(values, "pageSize", "page-size", MAXIMUM_POST_PAGE_SIZE);
@@ -179,7 +235,7 @@ export const SOCIAL_TASK_CHECKS = Object.freeze({
   [VERB_TASKS_ADD]: (values) => {
     requireOption(values.title, "title");
     requireOption(values.at, "at");
-    checkTime(values.at);
+    checkTime(values.at, "at");
     requireOneSource(values.instructions, values.instructionsFile, "instructions", true);
     checkRepeat(values);
     checkCreateId(values);
@@ -187,7 +243,7 @@ export const SOCIAL_TASK_CHECKS = Object.freeze({
   [VERB_TASKS_UPDATE]: (values, ids) => {
     requireId(values, ids);
     if (Object.keys(values).length === 0) throw usage("cli.option_required", "Say what to change. See 'tasks update --help'.");
-    checkTime(values.at);
+    checkTime(values.at, "at");
     requireOneSource(values.instructions, values.instructionsFile, "instructions", false);
     if (values.noRepeat && (values.every !== undefined || values.unit !== undefined)) {
       throw usage("cli.option_conflict", "Give --no-repeat, or --every with --unit, not both.", "no-repeat");
@@ -197,6 +253,14 @@ export const SOCIAL_TASK_CHECKS = Object.freeze({
   [VERB_TASKS_COMPLETE]: (values, ids) => {
     requireId(values, ids);
     requireOption(values.startToken, "token");
+  },
+  [VERB_TASKS_POSTPONE]: (values, ids) => {
+    requireId(values, ids);
+    requireOption(values.startToken, "token");
+    if (values.tomorrow && values.until !== undefined) {
+      throw usage("cli.option_conflict", "Give --until or --tomorrow, not both.", "tomorrow");
+    }
+    checkTime(values.until, "until");
   },
   ...Object.fromEntries(
     [VERB_SOCIAL_SHOW, VERB_SOCIAL_CANCEL, VERB_TASKS_SHOW, VERB_TASKS_START, VERB_TASKS_PAUSE, VERB_TASKS_RESUME, VERB_TASKS_DELETE]

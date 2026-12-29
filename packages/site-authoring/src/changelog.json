@@ -1,6 +1,25 @@
 {
   "entries": [
     {
+      "version": "0.101.0",
+      "note": "social update changes a social post after it was submitted. tasks postpone puts a started task back for later. help social says how to find posts that did not go out, and what each reason means.",
+      "behavior": [
+        "social update changes the text, the time, the time zone, the image or its description of a post that is pending_approval, approved, rejected or expired. The post keeps its id, and a manager must approve the new version.",
+        "social update --dry-run stores and uploads nothing, and says what would change. --expected-version refuses the change when another person changed the post since you read it.",
+        "Every printed post has its version, and changedAt after a change.",
+        "SOCIAL_POST_ID_USED can now mean that the post was changed after it was submitted. Read the post before you submit another one.",
+        "help social says to repair a post that is expired or rejected, or that is approved with profile_changed or key_revoked, with social update and not with a new post.",
+        "help social gives the app's word for each state of a post, and lists every waitReason and failureCode with its meaning and what the owner can do.",
+        "help social says what to check on each run: the posts that are failed, unknown, expired or approved, on every page.",
+        "An approved post can now have a waitReason before its time, as soon as a manager approves it.",
+        "tasks postpone puts a started task back, so that it is due again in 15 minutes, at --until, or at its own time of day with --tomorrow. Before, a tool could only complete the task or leave it for 4 hours.",
+        "After 5 runs in a row that did not finish, Taproot pauses the task. It starts again when a person resumes it or gives it a new time. Every printed task has the count as unfinishedRuns, and pausedByTaproot.",
+        "help tasks says to use tasks complete --failed only when the work cannot be done, because it ends a one-time task for good. It also says what to do when an answer is lost.",
+        "The help reference version is 124."
+      ],
+      "help": ["social", "tasks"]
+    },
+    {
       "version": "0.100.0",
       "note": "Saves use one route for each kind of change, and refusals no longer ask you to wait for a publishing update.",
       "behavior": [

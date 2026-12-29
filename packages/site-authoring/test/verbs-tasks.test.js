@@ -4,6 +4,7 @@ import { truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { AGENT_TASK_REFUSALS } from "../src/agent-tasks.js";
+import { runCli } from "../src/cli.js";
 import { UNATTENDED_RUN } from "../src/reference/unattended-run.js";
 import {
   AGENT_TASK,
@@ -25,6 +26,7 @@ const START_TOKEN = "--due-Yk3v_token";
 // More digits than a JavaScript date holds: the CLI must send the text back as it came.
 const UPDATED_AT = "2026-12-26T10:00:00.123456Z";
 const ADD = ["tasks", "add", "--title", "Check links", "--instructions", "Open each page.", "--at", "2027-01-04T09:00"];
+const LATER = "2027-01-05T17:00:00Z";
 // Version 7 UUIDs, because the API takes any version and other tools may make them.
 const idOf = (number) => `13131313-3434-7656-8787-${String(number).padStart(12, "0")}`;
 
@@ -37,6 +39,8 @@ const storedTask = (overrides = {}) => ({
   state: "AGENT_TASK_STATE_SCHEDULED",
   due: true,
   paused: false,
+  pausedByTaproot: false,
+  unfinishedRuns: 0,
   dueAt: "2027-01-04T17:00:00Z",
   localTime: "2027-01-04T09:00",
   timeZone: "America/Los_Angeles",
@@ -48,7 +52,7 @@ const storedTask = (overrides = {}) => ({
 
 const refused = (name) => jsonResponse(violation(`AGENT_TASK_${name}`), 400);
 
-/** The tasks API over a map, with the start and complete rules that the loop depends on. */
+/** The tasks API over a map, with the rules of a run that the loop depends on. */
 function tasksApi({ tasks = [], create = [] } = {}) {
   const stored = new Map(tasks.map((task) => [task.id, task]));
   const save = (task, changes) => {
@@ -65,6 +69,13 @@ function tasksApi({ tasks = [], create = [] } = {}) {
       startToken !== START_TOKEN || task.state !== "AGENT_TASK_STATE_IN_PROGRESS"
         ? refused("WRONG_TOKEN")
         : save(task, { state: "AGENT_TASK_STATE_COMPLETED", lastOutcome: outcome }),
+    postpone: (task, { startToken }) => {
+      if (startToken !== START_TOKEN || task.state !== "AGENT_TASK_STATE_IN_PROGRESS") return refused("WRONG_TOKEN");
+      const unfinishedRuns = task.unfinishedRuns + 1;
+      const stopped = unfinishedRuns === 5;
+      const back = { state: "AGENT_TASK_STATE_SCHEDULED", dueAt: LATER, unfinishedRuns, paused: stopped, pausedByTaproot: stopped };
+      return { ...save(task, back), runSkipped: task.repeatCount > 0 };
+    },
     paused: (task, { paused }) => save(task, { paused }),
   };
   const wire = api([
@@ -140,6 +151,53 @@ test("--failed reports the failed outcome", async (context) => {
   const wire = tasksApi({ tasks: [storedTask({ state: "AGENT_TASK_STATE_IN_PROGRESS" })] });
   const { result } = await runCommand(await site(context), wire, ["tasks", "complete", TASK_ID, "--failed", "--token", START_TOKEN]);
   assert.equal(result.task.lastOutcome, "failed");
+});
+
+test("tasks postpone sends the time that was chosen, and says when the task is due again", async (context) => {
+  const workspace = await site(context);
+  for (
+    const [options, choice] of [
+      [[], {}],
+      [["--until", "2027-01-05T09:00"], { localTime: "2027-01-05T09:00" }],
+      [["--tomorrow"], { nextDay: true }],
+    ]
+  ) {
+    const wire = tasksApi({ tasks: [storedTask({ state: "AGENT_TASK_STATE_IN_PROGRESS" })] });
+    const command = ["tasks", "postpone", TASK_ID, "--token", START_TOKEN, ...options];
+    const { exitCode, result } = await runCommand(workspace, wire, command);
+    assert.deepEqual([exitCode, result.task.state, result.task.dueAt, result.runSkipped], [0, "scheduled", LATER, false]);
+    assert.deepEqual([result.task.unfinishedRuns, result.task.pausedByTaproot], [1, false]);
+    assert.deepEqual(wire.matching("POST", AGENT_TASK)[0].body, { startToken: START_TOKEN, ...choice });
+    const again = await runCommand(workspace, wire, command);
+    assert.deepEqual([again.exitCode, again.result.error.nextStep], [1, AGENT_TASK_REFUSALS.AGENT_TASK_WRONG_TOKEN]);
+  }
+});
+
+test("the fifth run that is put back prints that Taproot paused the task", async (context) => {
+  const workspace = await site(context);
+  const repeated = { repeatCount: 1, repeatUnit: "AGENT_TASK_REPEAT_UNIT_DAY" };
+  const wire = tasksApi({ tasks: [storedTask({ ...repeated, state: "AGENT_TASK_STATE_IN_PROGRESS", unfinishedRuns: 4 })] });
+  const { result } = await runCommand(workspace, wire, ["tasks", "postpone", TASK_ID, "--token", START_TOKEN, "--tomorrow"]);
+  assert.equal(result.runSkipped, true);
+  const shown = await runCommand(workspace, wire, ["tasks", "show", TASK_ID]);
+  for (const { task } of [result, shown.result]) assert.deepEqual([task.unfinishedRuns, task.paused, task.pausedByTaproot], [5, true, true]);
+});
+
+test("the help says when to put a task back, and what to do about a lost answer", async () => {
+  const help = async (...arguments_) => {
+    let printed = "";
+    await runCli({ arguments_, stdout: { write: (text) => (printed += text) }, stderr: { write: () => {} } });
+    return printed.replace(/\s+/gu, " ");
+  };
+  const topic = await help("help", "tasks");
+  for (const text of [topic, await help("tasks", "complete", "--help")]) {
+    assert.match(text, /ends a one-time task for good/u);
+    assert.match(text, /tasks postpone/u);
+  }
+  for (const text of [topic, await help("tasks", "start", "--help")]) assert.match(text, /until '?tasks complete'? or '?tasks postpone'? succeeds/u);
+  assert.match(topic, /A lost answer to tasks start: .*pausedByTaproot/u);
+  assert.match(topic, /A lost answer to tasks postpone: .*startedAt/u);
+  assert.match(AGENT_TASK_REFUSALS.AGENT_TASK_PAUSED, /tasks show.*pausedByTaproot/u);
 });
 
 test("the start token and the added id survive an output file that cannot be written", async (context) => {
@@ -224,6 +282,7 @@ test("a task is shown, paused, resumed and deleted", async (context) => {
   const run = async (verb) => (await runCommand(workspace, wire, ["tasks", verb, TASK_ID])).result;
   const { task } = await run("show");
   assert.deepEqual([task.repeat, task.writtenBy, task.writtenWithKey], [{ every: 1, unit: "day" }, "Ada", false]);
+  assert.deepEqual([task.unfinishedRuns, task.pausedByTaproot], [0, false]);
   assert.equal((await run("pause")).task.paused, true);
   assert.equal((await run("resume")).task.paused, false);
   assert.equal((await run("delete")).deletedTaskId, TASK_ID);
@@ -261,11 +320,12 @@ test("a due page too large to print is read again smaller, with the same token a
   assert.deepEqual(ids, tasks.filter((task) => task.due).map((task) => task.id));
 });
 
-test("not due and paused tasks are refused with their next step", async (context) => {
+test("each refusal of a run prints its next step", async (context) => {
   const workspace = await site(context);
-  for (const name of ["NOT_DUE", "PAUSED"]) {
+  const until = ["postpone", TASK_ID, "--token", START_TOKEN, "--until", "2027-01-05T09:00"];
+  for (const [name, command] of [["NOT_DUE", ["start", TASK_ID]], ["PAUSED", ["start", TASK_ID]], ["POSTPONE_TIME_RANGE", until]]) {
     const wire = api([{ method: "POST", pattern: AGENT_TASK, reply: () => refused(name) }]);
-    const { exitCode, result } = await runCommand(workspace, wire, ["tasks", "start", TASK_ID]);
+    const { exitCode, result } = await runCommand(workspace, wire, ["tasks", ...command]);
     assert.deepEqual([exitCode, result.error.nextStep], [1, AGENT_TASK_REFUSALS[`AGENT_TASK_${name}`]]);
   }
 });
@@ -317,9 +377,14 @@ test("a wrong tasks command exits 2 before any request", async (context) => {
       ["update", TASK_ID, "--no-repeat", "--unit", "day"],
       ["update", TASK_ID, "--no-repeat", "--every", "1", "--unit", "day"],
       ["complete", TASK_ID],
+      ["postpone", TASK_ID],
+      ["postpone", TASK_ID, "--token", "x", "--until", "2027-01-05T09:00", "--tomorrow"],
       ["start"],
       ["list", "--page-size", "101"],
     ]
   ) assert.equal((await runCommand(workspace, wire, ["tasks", ...arguments_])).exitCode, 2, arguments_.join(" "));
+  const badTime = await runCommand(workspace, wire, ["tasks", "postpone", TASK_ID, "--token", "x", "--until", "2027-01-05"]);
+  assert.deepEqual([badTime.exitCode, badTime.result.error.field], [2, "until"]);
+  assert.match(badTime.progress, /--until needs a date and a time/u);
   assert.equal(wire.calls.length, 0);
 });

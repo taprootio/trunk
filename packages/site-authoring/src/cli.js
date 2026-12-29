@@ -91,11 +91,13 @@ import {
   VERB_SOCIAL_SHOW,
   VERB_SOCIAL_STATUS,
   VERB_SOCIAL_SUBMIT,
+  VERB_SOCIAL_UPDATE,
   VERB_TASKS_ADD,
   VERB_TASKS_COMPLETE,
   VERB_TASKS_DELETE,
   VERB_TASKS_LIST,
   VERB_TASKS_PAUSE,
+  VERB_TASKS_POSTPONE,
   VERB_TASKS_RESUME,
   VERB_TASKS_SHOW,
   VERB_TASKS_START,
@@ -1116,8 +1118,20 @@ const VERBS = Object.freeze([
     summary: "Submit one social post, with an image if you like, for a manager to approve in the app.",
     dryRun: true,
     note: "Nothing is posted until a manager approves it. --dry-run makes every check except the image's and stores nothing. "
-      + "The result has the post with its id, sendAt (the scheduled time in UTC), timeZone and warnings. To change a post, "
-      + "cancel it and submit another. 'taproot-site help social' explains times, images, states and every refusal.",
+      + "The result has the post with its id, version, sendAt (the scheduled time in UTC), timeZone and warnings. "
+      + "'social update' changes the post later. 'taproot-site help social' explains times, images, states and every refusal.",
+  },
+  {
+    name: VERB_SOCIAL_UPDATE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_SOCIAL],
+    tokens: ["social", "update"],
+    summary: "Change a social post that waits for approval, or is approved, rejected or expired.",
+    positionals: "postId",
+    dryRun: true,
+    note: "Only what you name changes. The post keeps its id, and a manager must approve the new version. A change that changes "
+      + "nothing keeps the approval. The result has post, previous, changed, removesApproval and warnings. --dry-run makes every "
+      + "check except the image's, and stores and uploads nothing.",
   },
   {
     name: VERB_SOCIAL_LIST,
@@ -1183,15 +1197,26 @@ const VERBS = Object.freeze([
     tokens: ["tasks", "start"],
     summary: "Take a due task, so that no other tool does it, and print its startToken once.",
     positionals: "taskId",
-    note: "Follow the instructions this prints. Keep startToken until 'tasks complete'. 'taproot-site help tasks' explains the whole loop.",
+    note: "Follow the instructions this prints. Keep startToken until 'tasks complete' or 'tasks postpone' succeeds. "
+      + "'taproot-site help tasks' explains the whole loop.",
   },
   {
     name: VERB_TASKS_COMPLETE,
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_TASKS],
     tokens: ["tasks", "complete"],
-    summary: "Say that a started task is done, or with --failed that it was not.",
+    summary: "Complete a task. --failed ends a one-time task for good. Use tasks postpone when the work can wait.",
     positionals: "taskId",
+  },
+  {
+    name: VERB_TASKS_POSTPONE,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["tasks", "postpone"],
+    summary: "Put a started task back, so that it is due again later: in 15 minutes, or at the time you choose.",
+    positionals: "taskId",
+    note: "Choose the time when the work should be possible. After 5 runs in a row that did not finish, Taproot pauses the task: "
+      + "when the answer has pausedByTaproot true, tell the owner. runSkipped is true when a repeating task waits for its next normal time.",
   },
   {
     name: VERB_TASKS_PAUSE,
@@ -3107,14 +3132,18 @@ function presentOptions(options) {
   return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
 }
 
+/** The ids of a social post write. The image is named only when the command gave one, as for a lost answer (TR01659). */
+const socialRecovery = ({ post }, { imageFile }) => ({ postId: post.id, ...(imageFile === undefined ? {} : { imageId: post.imageId }) });
+
 /**
  * Attaches what a finished command made to a failure that came after it, such as an Actions output file that could not
  * be written. Without it the only copy of an id or a start token is lost.
  */
-function attachRecovery(error, verb, result) {
+function attachRecovery(error, parsed, result) {
   if (result?.ok !== true) return;
+  const { verb, optionFields } = parsed;
   const done = "The command itself worked, and error.recovery has what it made. Only its output failed.";
-  if (verb === VERB_SOCIAL_SUBMIT && !result.dryRun) error.withRecovery({ postId: result.post.id }, done);
+  if ([VERB_SOCIAL_SUBMIT, VERB_SOCIAL_UPDATE].includes(verb) && !result.dryRun) error.withRecovery(socialRecovery(result, optionFields), done);
   if (verb === VERB_TASKS_ADD) error.withRecovery({ taskId: result.task.id }, done);
   if (verb === VERB_TASKS_START) error.withRecovery({ task: result.task, startToken: result.startToken }, done);
   if (verb !== VERB_PREVIEW_PAGE) return;
@@ -3321,7 +3350,7 @@ export async function runCli({
       stderr.write(`The legal draft grant was rejected. Run '${CLI_BINARY_NAME} ${VERB_LOGIN} --legal-drafts' again.\n`);
     }
     const error = asSiteAuthoringError(unknownError);
-    attachRecovery(error, parsed?.verb, completed);
+    attachRecovery(error, parsed, completed);
     const result = failureResult(error);
     stdout.write(`${serializeResult(result)}\n`);
     stderr.write(`${humanFailure(error)}\n`);

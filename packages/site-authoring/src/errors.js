@@ -253,13 +253,14 @@ export function asSiteAuthoringError(error) {
     : new SiteAuthoringError("site.failed", "The Taproot site authoring command failed.");
 }
 
-// A send that ended this way may still have written the page.
+// A send that ended this way may still have written the page or the social post.
 const OUTCOME_UNKNOWN_CODES = new Set([
   "transport.mutation_ambiguous",
   "transport.response_read",
   "transport.response_too_large",
   "transport.invalid_json",
   "api.page_contract",
+  "api.social_contract",
 ]);
 
 export function outcomeUnknown(error) {

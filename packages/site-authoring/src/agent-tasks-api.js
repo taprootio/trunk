@@ -18,6 +18,8 @@ function agentTask(value) {
     state: wireWord(task.state, "AGENT_TASK_STATE_"),
     due: task.due === true,
     paused: task.paused === true,
+    pausedByTaproot: task.pausedByTaproot === true,
+    unfinishedRuns: task.unfinishedRuns ?? 0,
     dueAt: wireText(task.dueAt),
     localTime: wireText(task.localTime),
     timeZone: wireText(task.timeZone),
@@ -75,6 +77,13 @@ export async function startAgentTask(client, siteId, taskId) {
 export async function completeAgentTask(client, siteId, taskId, { startToken, failed }) {
   const outcome = `${OUTCOME_PREFIX}${failed ? "FAILED" : "COMPLETED"}`;
   return agentTask((await post(client, taskPath(siteId, taskId, "/complete"), { startToken, outcome }))?.task);
+}
+
+/** With no choice, Taproot picks the time. */
+export async function postponeAgentTask(client, siteId, taskId, { startToken, until, tomorrow }) {
+  const choice = { ...(until === undefined ? {} : { localTime: until }), ...(tomorrow ? { nextDay: true } : {}) };
+  const response = await post(client, taskPath(siteId, taskId, "/postpone"), { startToken, ...choice });
+  return { task: agentTask(response?.task), runSkipped: response?.runSkipped === true };
 }
 
 export async function setAgentTaskPaused(client, siteId, taskId, paused) {

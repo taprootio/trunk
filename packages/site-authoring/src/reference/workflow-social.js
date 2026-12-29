@@ -1,5 +1,5 @@
 import { CLI_BINARY_NAME } from "../constants.js";
-import { SOCIAL_POST_REFUSALS, SOCIAL_POST_STATES } from "../social-posts.js";
+import { SOCIAL_POST_REASONS, SOCIAL_POST_REFUSALS, SOCIAL_POST_STATES } from "../social-posts.js";
 import { UNATTENDED_RUN } from "./unattended-run.js";
 
 const run = (command) => `${CLI_BINARY_NAME} ${command}`;
@@ -7,7 +7,7 @@ const codes = (heading, table) => `${heading}: ${Object.entries(table).map(([cod
 
 export const SOCIAL_REFERENCE = Object.freeze({
   title: "Social posts",
-  summary: "Submit posts to a social network for a manager to approve: times, images, states and every refusal.",
+  summary: "Submit and change posts for a social network, which a manager approves: times, images, states and every refusal.",
   usage: run("social submit --network linkedin --at <YYYY-MM-DDTHH:mm> --text <text>"),
   details: Object.freeze([
     "A post goes to the profile that a manager of the site connected in the app. You submit it, a manager approves or "
@@ -15,21 +15,45 @@ export const SOCIAL_REFERENCE = Object.freeze({
     `Look first: ${run("social status")} shows each network. Submit only when configured is true, state is connected and `
     + "paused is false. dailyLimit is the most posts for one day on the site's clock.",
     `Check, then submit: run ${run("social submit --network linkedin --at 2027-01-06T09:15 --text-file post.txt")} with `
-    + "--dry-run, which stores nothing, then without it. --at is on the site's clock, or on --time-zone's, and its minutes "
-    + "are 00, 15, 30 or 45. sendAt in the result is the scheduled time in UTC. sentAt is the time it was sent, when that is known. warnings says when the clocks change at that time.",
+    + "--dry-run, which stores nothing, then without it. --at is on the clock of --time-zone, or of the site when it is left out, "
+    + "and its minutes are 00, 15, 30 or 45. sendAt in the result is the scheduled time in UTC. sentAt is the time it was sent, when that is known. warnings says when the clocks change at that time.",
     "Text: the network's own limit applies, and symbols such as ( ) and _ count as two characters. Use --text-file for a "
     + "post with lines. The one line break at the end of the file is dropped.",
     "An image: add --image photo.jpg --image-alt \"What the image shows\". The command uploads it to the site's library and "
     + "waits until it is processed. A dry run does not upload, so it reports imageChecked: false. When the image was uploaded "
     + "and the post was then refused, error.completedWrites names the image. Running the command again uses the same image.",
-    `A lost answer: when the result has error.recovery.postId, run ${run("social show <postId>")} first, because the post may `
+    `A lost answer to social submit: when the result has error.recovery.postId, run ${run("social show <postId>")} first, because the post may `
     + "be stored. If it is not found, run the same command again with --id <postId>, which never makes two posts.",
     `Later: ${run("social list --state pending_approval")} shows what waits, and ${run("social show <id>")} shows one post `
-    + "in full. The commands do not wait for approval, so look again in your next run. To change a post, cancel it with "
-    + `${run("social cancel <id>")} and submit a new one. Do not submit a rejected post again without a change that answers `
-    + "rejectionReason.",
+    + "in full. The commands do not wait for approval, so look again in your next run.",
+    `Change a post: ${run("social update <id> --at 2027-01-07T09:15 --expected-version <version>")} changes only what you name. `
+    + "Without --time-zone, --at is on the clock of the time zone that the post already has, not of the site. "
+    + "A post can change while it is pending_approval, approved, rejected or expired. It keeps its id. A manager must always approve "
+    + "the new version, also when the old one was approved, and the owner gets an email with the whole post. First run it with "
+    + "--dry-run, which stores nothing and says what would change and whether the post would lose its approval. A change that "
+    + "changes nothing keeps the approval.",
+    "Always give --expected-version with the version that social show printed. If another person changed the post since, the command is refused "
+    + "and changes nothing, unless the post already has the values that you ask for. When the answer is lost, run the same command again. When you did not give a version and the "
+    + `answer is lost, run ${run("social show <id>")} first. If the post has your values, the change is done. If a value differs, `
+    + "do not simply repeat the command, because your change may have been stored and then changed again by another person. Read each value "
+    + "that differs, decide which one is right, and only then run the command, with the version that social show gives. For an "
+    + "image, compare imageId with error.recovery.imageId.",
+    "What to do with a post that did not go out: change a rejected post so that it answers rejectionReason. Change an expired post "
+    + "to a later time. A canceled post cannot change, so submit a new one. For a failed post, read failureCode first. With "
+    + "duplicate, the profile already has the post, so do not submit the same text again. With any other code, do what the list of reasons "
+    + "says, and submit a new post only if the owner wants it. Do each of these only if the owner agrees.",
+    "To repair a post that is approved, expired or rejected and has profile_changed or key_revoked, ask the owner, then use "
+    + "social update with the same id. Do not submit it again. The update must change something, such as the time, because an "
+    + "update that changes nothing repairs nothing.",
+    `On each run, look for posts that did not go out: run ${run("social list --state <state>")} for failed, unknown, expired and `
+    + "approved. A page has five posts, latest send time first, so read every page: while posts.nextPageToken is there, run the "
+    + "command again with --page-token and the same --state. Tell the owner about each failed, unknown or expired post that you did "
+    + "not report before. A post counts as reported when its siteId, id, state and sendAt are all the same. Tell the owner also "
+    + "about each approved post that has a waitReason. Use the words in the lists below. Never submit an unknown post again, because it may be on "
+    + "the network.",
     UNATTENDED_RUN,
     codes("States", SOCIAL_POST_STATES),
+    codes("Reasons, by waitReason or failureCode (words while the post waits / words after it was not sent)", SOCIAL_POST_REASONS),
     codes("Refusals", SOCIAL_POST_REFUSALS),
   ]),
 });

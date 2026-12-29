@@ -1,5 +1,6 @@
 // Requests for social posts (TR01631), and what the CLI prints of each answer.
 import { query, requireObject, sitePath } from "./api.js";
+import { SiteAuthoringError } from "./errors.js";
 import { safeImagePreviewUrl } from "./image-description-contract.js";
 import { present, wireText, wireWord } from "./page-schedules.js";
 
@@ -11,6 +12,7 @@ function socialPost(value) {
     id: wireText(post.id),
     network: wireText(post.network),
     state: wireText(post.state),
+    ...present({ version: wireText(post.version), changedAt: wireText(post.changedAt) }),
     text: wireText(post.text),
     localTime: wireText(post.localTime),
     timeZone: wireText(post.timeZone),
@@ -44,14 +46,62 @@ export async function getSocialConnections(client, siteId) {
   }));
 }
 
-export async function submitSocialPost(client, siteId, body) {
-  const response = requireObject(await client.request(sitePath(siteId, "social-posts"), { method: "POST", body }), CONTRACT, "social post");
-  return {
-    post: socialPost(response.post),
-    warnings: (response.warnings ?? []).map((warning) => ({
-      code: wireText(warning.code), message: wireText(warning.message), sendAt: wireText(warning.sendAt),
-    })),
-  };
+const warningsOf = (response) =>
+  (response.warnings ?? []).map((value) => {
+    const warning = requireObject(value, CONTRACT, "social post");
+    return { code: wireText(warning.code), message: wireText(warning.message), sendAt: wireText(warning.sendAt) };
+  });
+
+const invalidAnswer = () => new SiteAuthoringError(CONTRACT, "Taproot returned an invalid social post response.");
+
+/**
+ * Sends a write and reads its answer. The write may be stored by then, so whatever goes wrong while reading is one
+ * error, which the commands treat as a lost answer (TR01659).
+ */
+async function writePost(client, path, body, read) {
+  const response = await client.request(path, { method: "POST", body });
+  try {
+    return read(response);
+  } catch {
+    throw invalidAnswer();
+  }
+}
+
+export function submitSocialPost(client, siteId, body) {
+  return writePost(client, sitePath(siteId, "social-posts"), body, (response) => ({
+    post: socialPost(response.post), warnings: warningsOf(response),
+  }));
+}
+
+const PART_PREFIX = "SOCIAL_POST_PART_";
+const PARTS = ["TEXT", "TIME", "IMAGE"].map((part) => PART_PREFIX + part);
+
+function changedPart(part) {
+  if (!PARTS.includes(part)) throw invalidAnswer();
+  return wireWord(part, PART_PREFIX);
+}
+
+/** An answer that contradicts itself does not say what is stored, so it is not a success (TR01659). */
+function requireConsistentChange({ post, previous, changed }, dryRun) {
+  const differs = changed.length > 0;
+  // A dry run stores nothing, so the post that it proposes has no version yet.
+  const hasVersions = previous.version && (post.version || (dryRun && differs));
+  if (!hasVersions || differs !== (post.version !== previous.version)) throw invalidAnswer();
+}
+
+/** Changes a post, and gives it as it was and as it is now (TR01659). `changed` is empty when nothing changed. */
+export function updateSocialPost(client, siteId, postId, body) {
+  return writePost(client, sitePath(siteId, `social-posts/${postId}`), body, (response) => {
+    const update = {
+      post: socialPost(response.post),
+      previous: socialPost(response.previous),
+      changed: response.changedParts.map(changedPart),
+      removesApproval: response.removesApproval === true,
+      warnings: warningsOf(response),
+    };
+    requireConsistentChange(update, body.dryRun === true);
+    return update;
+  });
 }
 
 /** One page. It leaves out each image's address and alt text, which `social show` prints. */
@@ -71,6 +121,6 @@ export async function getSocialPost(client, siteId, postId) {
   return socialPost((await client.request(sitePath(siteId, `social-posts/${postId}`)))?.post);
 }
 
-export async function cancelSocialPost(client, siteId, postId) {
-  return socialPost((await client.request(sitePath(siteId, `social-posts/${postId}/cancel`), { method: "POST", body: {} }))?.post);
+export function cancelSocialPost(client, siteId, postId) {
+  return writePost(client, sitePath(siteId, `social-posts/${postId}/cancel`), {}, (response) => socialPost(response.post));
 }

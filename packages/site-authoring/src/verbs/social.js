@@ -1,4 +1,4 @@
-// `social status|submit|list|show|cancel` (TR01631). The API owns every rule. A manager approves each post in the app.
+// `social status|submit|update|list|show|cancel` (TR01631). The API owns every rule. A manager approves each post in the app.
 import { randomUUID } from "node:crypto";
 
 import { IMAGE_PROCESSING_STATE_COMPLETE, withRefusalGuidance } from "../api.js";
@@ -9,6 +9,7 @@ import {
   VERB_SOCIAL_SHOW,
   VERB_SOCIAL_STATUS,
   VERB_SOCIAL_SUBMIT,
+  VERB_SOCIAL_UPDATE,
 } from "../constants.js";
 import { asSiteAuthoringError, outcomeUnknown, SiteAuthoringError } from "../errors.js";
 import { inspectImageBytes } from "../image-metadata.js";
@@ -16,8 +17,15 @@ import { uploadImage } from "../image-upload.js";
 import { readImageFile, readTextFile } from "../option-files.js";
 import { readFittingPage } from "../output.js";
 import { openSession, successResult, warnIfExternalWritesPaused } from "../session.js";
-import { cancelSocialPost, getSocialConnections, getSocialPost, listSocialPosts, submitSocialPost } from "../social-posts-api.js";
-import { SOCIAL_POST_REFUSALS } from "../social-posts.js";
+import {
+  cancelSocialPost,
+  getSocialConnections,
+  getSocialPost,
+  listSocialPosts,
+  submitSocialPost,
+  updateSocialPost,
+} from "../social-posts-api.js";
+import { SOCIAL_POST_REFUSALS, SOCIAL_POST_STATES } from "../social-posts.js";
 import { DEFAULT_POST_PAGE_SIZE } from "../social-task-options.js";
 import { waitForProcessing } from "./media-upload.js";
 
@@ -78,21 +86,42 @@ async function withUploadedImage({ client, siteId, now, onProgress }, image, lab
   }
 }
 
-/** Sends the post. When the answer is lost, the error carries the id, because the post may be stored. */
-async function send(client, siteId, body) {
+/** Makes a write. When its answer is lost, the error says what may be stored and what to do. */
+async function sendWrite(write, { dryRun }, recovery, nextStep) {
   try {
-    return await submitSocialPost(client, siteId, body);
+    return await write();
   } catch (error) {
-    if (body.dryRun !== true && error instanceof SiteAuthoringError && outcomeUnknown(error)) {
-      error.withRecovery(
-        { postId: body.postId },
-        `The post may be stored. Run '${CLI_BINARY_NAME} social show ${body.postId}'. If it is not found, run the same `
-          + `command again with --id ${body.postId}.`,
-      );
-    }
+    if (dryRun !== true && error instanceof SiteAuthoringError && outcomeUnknown(error)) error.withRecovery(recovery, nextStep);
     throw error;
   }
 }
+
+const send = (client, siteId, body) =>
+  sendWrite(
+    () => submitSocialPost(client, siteId, body),
+    body,
+    { postId: body.postId },
+    `The post may be stored. Run '${CLI_BINARY_NAME} social show ${body.postId}'. If it is not found, run the same `
+      + `command again with --id ${body.postId}.`,
+  );
+
+/** Without a version, a repeat could undo what another person changed meanwhile (TR01659). */
+function lostChange(postId, { expectedVersion, imageId }) {
+  if (expectedVersion !== undefined) return "The change may be stored. Run the same command again, with the same --expected-version.";
+  return `The change may be stored. Run '${CLI_BINARY_NAME} social show ${postId}' first. If the post has your values, the change is done. `
+    + (imageId === undefined ? "" : "For the image, compare its imageId with error.recovery.imageId. ")
+    + "If a value differs, do not simply repeat the command, because your change may have been stored and then changed again by "
+    + "another person. Read each value that differs, decide which one is right, and only then run the command, with the version from "
+    + "'social show' as --expected-version.";
+}
+
+const sendChange = (client, siteId, postId, body) =>
+  sendWrite(
+    () => updateSocialPost(client, siteId, postId, body),
+    body,
+    { postId, ...(body.imageId === undefined ? {} : { imageId: body.imageId }) },
+    lostChange(postId, body),
+  );
 
 const postBody = ({ network, at, timeZone, imageAlt, dryRun, createId }, text) => ({
   postId: createId ?? randomUUID(),
@@ -123,6 +152,52 @@ export async function socialSubmit(invocation) {
     ...(dryRun && image !== undefined ? { imageChecked: false } : {}),
     post,
     warnings,
+  });
+}
+
+const changeBody = ({ at, timeZone, imageAlt, removeImage, expectedVersion, dryRun }, text) => ({
+  ...(text === undefined ? {} : { text }),
+  ...(at === undefined ? {} : { localTime: at }),
+  ...(timeZone === undefined ? {} : { timeZone }),
+  ...(imageAlt === undefined ? {} : { altText: imageAlt }),
+  ...(removeImage ? { removeImage } : {}),
+  ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  ...(dryRun ? { dryRun: true } : {}),
+});
+
+const listed = (parts) => parts.map((part) => `the ${part}`).join(", ").replace(/, ([^,]*)$/u, " and $1");
+
+/** The result in words. A dry run never says that something changed. */
+function changeWords({ post, changed, removesApproval }, dryRun) {
+  if (dryRun) {
+    const would = changed.length === 0 ? "Nothing would change." : `Would change ${listed(changed)}.`;
+    return `${would} Nothing was stored.${removesApproval ? " A manager would have to approve it again." : ""}`;
+  }
+  if (changed.length === 0) {
+    return `Nothing changed. ${post.state === "approved" ? "The post is still approved" : SOCIAL_POST_STATES[post.state] ?? post.state}.`;
+  }
+  return `Changed ${listed(changed)}. A manager must approve the post${removesApproval ? " again" : ""} before its time, ${post.sendAt}.`;
+}
+
+/** Changes a post that was submitted (TR01659). */
+export async function socialUpdate(invocation) {
+  const { postId, imageFile, dryRun } = invocation;
+  const { text, image } = await readPost(invocation);
+  const session = await openSession(invocation);
+  if (!dryRun) warnIfExternalWritesPaused(session, VERB_SOCIAL_UPDATE);
+  const { client, siteId, onProgress } = session;
+  const body = changeBody(invocation, text);
+  const change = (withImage) => sendChange(client, siteId, postId, { ...body, ...withImage });
+  const update = await withRefusalGuidance(onProgress, VERB_SOCIAL_UPDATE, () => {
+    if (image === undefined) return change({});
+    return dryRun ? change({ imageNotUploaded: true }) : withUploadedImage(session, image, imageFile, (imageId) => change({ imageId }));
+  });
+  onProgress(changeWords(update, dryRun));
+  for (const warning of update.warnings) onProgress(`warning [${warning.code}] ${warning.message}`);
+  return successResult(VERB_SOCIAL_UPDATE, siteId, {
+    ...(dryRun ? { dryRun: true } : {}),
+    ...(dryRun && image !== undefined ? { imageChecked: false } : {}),
+    ...update,
   });
 }
 

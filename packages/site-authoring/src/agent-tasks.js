@@ -6,15 +6,17 @@ const run = (command) => `'${CLI_BINARY_NAME} ${command}'`;
 /** The next step for each refusal, by the API's error field. */
 export const AGENT_TASK_REFUSALS = Object.freeze({
   AGENT_TASK_NOT_DUE: `Do not do the task yet. dueAt in ${run("tasks show <id>")} says when it can be started.`,
-  AGENT_TASK_PAUSED: `Do not do the task. It can be started after someone resumes it (${run("tasks resume <id>")}).`,
+  AGENT_TASK_PAUSED: `Do not do the task. Run ${run("tasks show <id>")} and read task.pausedByTaproot. When it is true, tell the owner, `
+    + "and do not resume the task or change its time unless the owner asks.",
   AGENT_TASK_ALREADY_STARTED: "Another tool has this task. Do not do it. Start another task that is due.",
   AGENT_TASK_WRONG_TOKEN: "Use the token that your last start of this task printed. If you did, this run is over: the task was "
-    + "completed, reset, changed or started again. Do not start it only to complete it.",
+    + "completed, put back, reset, changed or started again. Do not start it only to complete it.",
   AGENT_TASK_CHANGED: `Read the task with ${run("tasks show <id>")}, then decide again what to change.`,
-  AGENT_TASK_IN_PROGRESS: "Wait until the tool that started the task completes it, or ask a manager to reset the task in the app.",
+  AGENT_TASK_IN_PROGRESS: "Wait until the tool that started the task completes it or puts it back, or ask a manager to reset the task in the app.",
   AGENT_TASK_COMPLETED: `This one-time task is done. Add a new one with ${run("tasks add")} to do it again.`,
   AGENT_TASK_TIME_PAST: "Give --at a later time.",
-  AGENT_TASK_TIME_INVALID: "Give --at a real date and time as YYYY-MM-DDTHH:mm.",
+  AGENT_TASK_TIME_INVALID: "Give --at or --until a real date and time as YYYY-MM-DDTHH:mm.",
+  AGENT_TASK_POSTPONE_TIME_RANGE: "Give --until a time from 15 minutes to 30 days from now, on the clock of the task's timeZone.",
   AGENT_TASK_TIME_ZONE_INVALID: "Give --time-zone a name such as America/New_York, or leave it out: a new task uses the site's "
     + "time zone, and a changed task keeps its own.",
   AGENT_TASK_REPEAT_INVALID: "Give --every a smaller number.",

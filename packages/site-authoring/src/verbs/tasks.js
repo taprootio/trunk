@@ -1,4 +1,4 @@
-// `tasks list|show|add|update|start|complete|pause|resume|delete` (TR01631). The API owns every rule.
+// `tasks list|show|add|update|start|complete|postpone|pause|resume|delete` (TR01631). The API owns every rule.
 import { randomUUID } from "node:crypto";
 
 import {
@@ -7,6 +7,7 @@ import {
   deleteAgentTask,
   getAgentTask,
   listAgentTasks,
+  postponeAgentTask,
   setAgentTaskPaused,
   startAgentTask,
   updateAgentTask,
@@ -18,6 +19,7 @@ import {
   VERB_TASKS_DELETE,
   VERB_TASKS_LIST,
   VERB_TASKS_PAUSE,
+  VERB_TASKS_POSTPONE,
   VERB_TASKS_RESUME,
   VERB_TASKS_SHOW,
   VERB_TASKS_START,
@@ -102,6 +104,11 @@ export async function tasksComplete(invocation) {
   return await change(invocation, VERB_TASKS_COMPLETE, async (client, siteId) => ({
     task: await completeAgentTask(client, siteId, taskId, { startToken, failed }),
   }));
+}
+
+export async function tasksPostpone(invocation) {
+  const { taskId, startToken, until, tomorrow } = invocation;
+  return await change(invocation, VERB_TASKS_POSTPONE, (client, siteId) => postponeAgentTask(client, siteId, taskId, { startToken, until, tomorrow }));
 }
 
 const setPaused = (verb, paused) => async (invocation) =>

@@ -77,7 +77,7 @@ export const REFERENCE_TOPICS = Object.freeze([
   Object.freeze({
     name: "social",
     usage: `${CLI_BINARY_NAME} help social`,
-    summary: "Submit posts to a social network for a manager to approve: times, images, states and every refusal.",
+    summary: "Submit and change posts for a social network, which a manager approves: times, images, states and every refusal.",
   }),
   Object.freeze({
     name: "tasks",

@@ -59,11 +59,13 @@ import {
   VERB_SOCIAL_SHOW,
   VERB_SOCIAL_STATUS,
   VERB_SOCIAL_SUBMIT,
+  VERB_SOCIAL_UPDATE,
   VERB_TASKS_ADD,
   VERB_TASKS_COMPLETE,
   VERB_TASKS_DELETE,
   VERB_TASKS_LIST,
   VERB_TASKS_PAUSE,
+  VERB_TASKS_POSTPONE,
   VERB_TASKS_RESUME,
   VERB_TASKS_SHOW,
   VERB_TASKS_START,
@@ -115,7 +117,7 @@ import { sites } from "./sites.js";
 import { legalMap } from "./legal-map.js";
 import { deploymentsShow } from "./deployments-show.js";
 import { stagingReview } from "./staging-review.js";
-import { socialCancel, socialList, socialShow, socialStatus, socialSubmit } from "./social.js";
+import { socialCancel, socialList, socialShow, socialStatus, socialSubmit, socialUpdate } from "./social.js";
 import { status } from "./status.js";
 import {
   tasksAdd,
@@ -123,6 +125,7 @@ import {
   tasksDelete,
   tasksList,
   tasksPause,
+  tasksPostpone,
   tasksResume,
   tasksShow,
   tasksStart,
@@ -192,8 +195,8 @@ import { whoami } from "./whoami.js";
  *   deletePagePath, // pages delete: the one tracked page to delete
  *   pageId,        // preview page: the one persisted draft UUID to render
  *   previewIds,    // preview revoke: [page UUID, snapshot UUID]
- *   postId,        // social show / cancel: one post
- *   taskId,        // tasks show / update / start / complete / pause / resume / delete: one task
+ *   postId,        // social show / update / cancel: one post
+ *   taskId,        // tasks show / update / start / complete / postpone / pause / resume / delete: one task
  * }
  * ```
  *
@@ -225,11 +228,13 @@ export const VERB_HANDLERS = Object.freeze({
   [VERB_SOCIAL_SHOW]: socialShow,
   [VERB_SOCIAL_STATUS]: socialStatus,
   [VERB_SOCIAL_SUBMIT]: socialSubmit,
+  [VERB_SOCIAL_UPDATE]: socialUpdate,
   [VERB_TASKS_ADD]: tasksAdd,
   [VERB_TASKS_COMPLETE]: tasksComplete,
   [VERB_TASKS_DELETE]: tasksDelete,
   [VERB_TASKS_LIST]: tasksList,
   [VERB_TASKS_PAUSE]: tasksPause,
+  [VERB_TASKS_POSTPONE]: tasksPostpone,
   [VERB_TASKS_RESUME]: tasksResume,
   [VERB_TASKS_SHOW]: tasksShow,
   [VERB_TASKS_START]: tasksStart,
