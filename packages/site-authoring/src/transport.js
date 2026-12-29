@@ -1,4 +1,5 @@
 import { AGENT_TASK_REFUSALS } from "./agent-tasks.js";
+import { AI_MESSAGE_REFUSALS } from "./ai-messages.js";
 import { scheduleNextStep } from "./page-schedules.js";
 import { SOCIAL_POST_REFUSALS } from "./social-posts.js";
 import {
@@ -549,7 +550,8 @@ function readableFieldReason(description) {
     : "";
 }
 
-const refusalNextStep = (field) => scheduleNextStep(field) ?? SOCIAL_POST_REFUSALS[field] ?? AGENT_TASK_REFUSALS[field];
+const refusalNextStep = (field) =>
+  scheduleNextStep(field) ?? SOCIAL_POST_REFUSALS[field] ?? AGENT_TASK_REFUSALS[field] ?? AI_MESSAGE_REFUSALS[field];
 
 export class ApiError extends SiteAuthoringError {
   constructor(httpStatus, body, headers) {

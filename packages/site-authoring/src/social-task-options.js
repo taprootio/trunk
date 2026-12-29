@@ -1,5 +1,6 @@
-// The options of `social` and `tasks` (TR01631). src/verb-options.js parses them.
+// The options of `social`, `tasks` and `notify` (TR01631, TR01660). src/verb-options.js parses them.
 import {
+  VERB_NOTIFY,
   VERB_SOCIAL_CANCEL,
   VERB_SOCIAL_LIST,
   VERB_SOCIAL_SHOW,
@@ -114,6 +115,11 @@ export const SOCIAL_TASK_VERB_OPTIONS = Object.freeze({
     },
     "--page-token": pageToken,
   },
+  [VERB_NOTIFY]: {
+    "--title": { ...plain, field: "title", value: "<text>", help: "Required. The title, on one line." },
+    "--text": { ...longText, field: "text", value: "<text>", help: "The message. Give this or --text-file." },
+    "--text-file": { ...plain, field: "textFile", value: "<path>", help: "Read the message from a UTF-8 text file." },
+  },
   [VERB_TASKS_LIST]: {
     "--due": { field: "due", help: "Only tasks that can be started now." },
     "--page-size": {
@@ -227,6 +233,10 @@ export const SOCIAL_TASK_CHECKS = Object.freeze({
     checkCreateId(values);
   },
   [VERB_SOCIAL_UPDATE]: checkPostChange,
+  [VERB_NOTIFY]: (values) => {
+    requireOption(values.title, "title");
+    requireOneSource(values.text, values.textFile, "text", true);
+  },
   [VERB_SOCIAL_LIST]: (values) => {
     requireOneOf(values.state, STATES, "state");
     toNumber(values, "pageSize", "page-size", MAXIMUM_POST_PAGE_SIZE);

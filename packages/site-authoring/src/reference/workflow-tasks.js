@@ -1,6 +1,7 @@
 import { AGENT_TASK_REFUSALS } from "../agent-tasks.js";
 import { CLI_BINARY_NAME } from "../constants.js";
 import { UNATTENDED_RUN } from "./unattended-run.js";
+import { TELL_THE_OWNER } from "./workflow-notify.js";
 
 const run = (command) => `${CLI_BINARY_NAME} ${command}`;
 
@@ -39,8 +40,8 @@ export const TASKS_REFERENCE = Object.freeze({
     + "and when task.pausedByTaproot is true, tell the owner.",
     `Add one: ${run("tasks add --title \"Check links\" --instructions \"Open each page and list the broken links.\" --at 2027-01-04T09:00")}. `
     + "The time is on the site's clock, or on --time-zone's. Add --every 1 --unit week to repeat it. Keep instructions "
-    + "short: a title has up to 80 characters and instructions up to 500. A task holds no report, so write results where the "
-    + "owner reads them.",
+    + "short: a title has up to 80 characters and instructions up to 500. A task holds no report. To give the owner a result, "
+    + `send it with ${run("notify")} ('${run("help notify")}').`,
     "A repeated task becomes due again at its next time after you complete it, and it does not make up for times that passed. "
     + "A one-time task is over when it is completed, also with --failed.",
     `Change one: ${run("tasks update <id>")} with only what changes. --no-repeat makes it a one-time task at its next time; if that time has passed, give --at too. `
@@ -48,6 +49,7 @@ export const TASKS_REFERENCE = Object.freeze({
     + `${run("tasks delete <id>")} removes the task.`,
     "A lost answer to tasks add: the result has error.recovery.taskId. Run the same command again with --id <taskId>, which "
     + "does not add the task twice.",
+    TELL_THE_OWNER,
     UNATTENDED_RUN,
     `Refusals: ${Object.entries(AGENT_TASK_REFUSALS).map(([code, text]) => `${code}: ${text}`).join(" | ")}`,
   ]),

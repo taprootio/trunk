@@ -9,6 +9,7 @@ import { LINK_REFERENCE } from "./workflow-link.js";
 import { MARKETING_REFERENCE } from "./workflow-marketing.js";
 import { MEDIA_REFERENCE } from "./workflow-media.js";
 import { NAV_REFERENCE } from "./workflow-nav.js";
+import { NOTIFY_REFERENCE } from "./workflow-notify.js";
 import { PREVIEW_REFERENCE } from "./workflow-preview.js";
 import { REDIRECTS_REFERENCE } from "./workflow-redirects.js";
 import { SCHEDULE_REFERENCE } from "./workflow-schedule.js";
@@ -34,6 +35,7 @@ const WORKFLOW_REFERENCES = Object.freeze({
   schedule: SCHEDULE_REFERENCE,
   social: SOCIAL_REFERENCE,
   tasks: TASKS_REFERENCE,
+  notify: NOTIFY_REFERENCE,
   fixture: FIXTURE_REFERENCE,
 });
 

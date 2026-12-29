@@ -1,6 +1,7 @@
 import { CLI_BINARY_NAME } from "../constants.js";
 import { SOCIAL_POST_REASONS, SOCIAL_POST_REFUSALS, SOCIAL_POST_STATES } from "../social-posts.js";
 import { UNATTENDED_RUN } from "./unattended-run.js";
+import { TELL_THE_OWNER } from "./workflow-notify.js";
 
 const run = (command) => `${CLI_BINARY_NAME} ${command}`;
 const codes = (heading, table) => `${heading}: ${Object.entries(table).map(([code, text]) => `${code}: ${text}`).join(" | ")}`;
@@ -51,6 +52,7 @@ export const SOCIAL_REFERENCE = Object.freeze({
     + "not report before. A post counts as reported when its siteId, id, state and sendAt are all the same. Tell the owner also "
     + "about each approved post that has a waitReason. Use the words in the lists below. Never submit an unknown post again, because it may be on "
     + "the network.",
+    TELL_THE_OWNER,
     UNATTENDED_RUN,
     codes("States", SOCIAL_POST_STATES),
     codes("Reasons, by waitReason or failureCode (words while the post waits / words after it was not sent)", SOCIAL_POST_REASONS),

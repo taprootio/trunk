@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "version": "0.102.0",
+      "note": "notify sends the site owner a short message from an AI tool. help notify says when to send one and every refusal.",
+      "behavior": [
+        "notify --title <text> with --text <text> or --text-file <path> sends a plain-text message to the site owner. It shows in the notification bell, and arrives by email when the owner has not turned that off and the site can send email.",
+        "The result has remainingToday, the messages the site can still send today. After a lost answer, do not send the message again.",
+        "A key or sign-in that can use the site's tasks or social posts may send.",
+        "help tasks, help social and the pause message say to send the owner a message with notify when nobody is at the computer.",
+        "The help reference version is 125."
+      ],
+      "help": ["notify", "tasks", "social"]
+    },
+    {
       "version": "0.101.0",
       "note": "social update changes a social post after it was submitted. tasks postpone puts a started task back for later. help social says how to find posts that did not go out, and what each reason means.",
       "behavior": [

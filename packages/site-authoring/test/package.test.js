@@ -253,6 +253,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     // covered settings catalog, and the workspace and its manifests.
     "src/agent-tasks-api.js",
     "src/agent-tasks.js",
+    "src/ai-messages.js",
     "src/analytics-api.js",
     "src/analytics-report.js",
     "src/api.js",
@@ -382,6 +383,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/reference/workflow-marketing.js",
     "src/reference/workflow-media.js",
     "src/reference/workflow-nav.js",
+    "src/reference/workflow-notify.js",
     "src/reference/workflow-preview.js",
     "src/reference/workflow-redirects.js",
     "src/reference/workflow-schedule.js",
@@ -449,6 +451,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/verbs/media-images.js",
     "src/verbs/media-upload.js",
     "src/verbs/nav-push.js",
+    "src/verbs/notify.js",
     "src/verbs/pages-blocks-pull.js",
     "src/verbs/pages-delete.js",
     "src/verbs/pages-meta-set.js",

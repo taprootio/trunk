@@ -63,6 +63,7 @@ import {
   VERB_MEDIA_IMAGES_GET,
   VERB_MEDIA_IMAGES_DESCRIBE,
   VERB_NAV_PUSH,
+  VERB_NOTIFY,
   VERB_PAGES_BLOCKS_PULL,
   VERB_PAGES_DELETE,
   VERB_PAGES_META_SET,
@@ -1216,7 +1217,7 @@ const VERBS = Object.freeze([
     summary: "Put a started task back, so that it is due again later: in 15 minutes, or at the time you choose.",
     positionals: "taskId",
     note: "Choose the time when the work should be possible. After 5 runs in a row that did not finish, Taproot pauses the task: "
-      + "when the answer has pausedByTaproot true, tell the owner. runSkipped is true when a repeating task waits for its next normal time.",
+      + "when the answer has pausedByTaproot true, tell the owner, with 'taproot-site notify' when nobody is at the computer. runSkipped is true when a repeating task waits for its next normal time.",
   },
   {
     name: VERB_TASKS_PAUSE,
@@ -1241,6 +1242,15 @@ const VERBS = Object.freeze([
     tokens: ["tasks", "delete"],
     summary: "Delete a task.",
     positionals: "taskId",
+  },
+  {
+    name: VERB_NOTIFY,
+    surface: SURFACE_STANDARD,
+    capabilities: [CAPABILITY_TASKS],
+    tokens: ["notify"],
+    summary: "Send the site owner a short message: a notification in the app, and an email when one can be sent.",
+    note: "The result has remainingToday, the messages the site can still send today. Do not send again after a lost answer. "
+      + "'taproot-site help notify' explains the limits and every refusal.",
   },
   {
     name: VERB_SCHEDULE_LIST,
@@ -2065,7 +2075,7 @@ function usageError(code, message, options = {}) {
 const REFERENCE_TOPICS_WITHOUT_SUBJECTS = new Set([
   "pages", "sections", "components", "designs", "nav", "media", "preview", "structured-data", "tokens", "appearance",
   "artwork", "footer", "fixture", "redirects", "forms", "marketing", "link", "analytics", "walkthrough", "delivery",
-  "import", "schedule", "social", "tasks",
+  "import", "schedule", "social", "tasks", "notify",
 ]);
 const REFERENCE_TOPICS_WITH_OPTIONAL_SUBJECTS = new Map([["theme", "component"], ["fonts", "category"], ["settings", "subject"]]);
 
@@ -3135,6 +3145,20 @@ function presentOptions(options) {
 /** The ids of a social post write. The image is named only when the command gave one, as for a lost answer (TR01659). */
 const socialRecovery = ({ post }, { imageFile }) => ({ postId: post.id, ...(imageFile === undefined ? {} : { imageId: post.imageId }) });
 
+/** What each command made that a failed output must not lose: the fields of error.recovery, or nothing. */
+const RECOVERIES = Object.freeze({
+  [VERB_SOCIAL_SUBMIT]: (result, options) => result.dryRun ? undefined : socialRecovery(result, options),
+  [VERB_SOCIAL_UPDATE]: (result, options) => result.dryRun ? undefined : socialRecovery(result, options),
+  [VERB_TASKS_ADD]: ({ task }) => ({ taskId: task.id }),
+  [VERB_TASKS_START]: ({ task, startToken }) => ({ task, startToken }),
+  [VERB_NOTIFY]: ({ remainingToday }) => ({ remainingToday }),
+});
+
+/** A message that was sent must not be sent again, so its words differ (TR01660). */
+const RECOVERY_WORDS = Object.freeze({
+  [VERB_NOTIFY]: "The message was sent. Do not send it again. Only the output of the command failed.",
+});
+
 /**
  * Attaches what a finished command made to a failure that came after it, such as an Actions output file that could not
  * be written. Without it the only copy of an id or a start token is lost.
@@ -3143,9 +3167,8 @@ function attachRecovery(error, parsed, result) {
   if (result?.ok !== true) return;
   const { verb, optionFields } = parsed;
   const done = "The command itself worked, and error.recovery has what it made. Only its output failed.";
-  if ([VERB_SOCIAL_SUBMIT, VERB_SOCIAL_UPDATE].includes(verb) && !result.dryRun) error.withRecovery(socialRecovery(result, optionFields), done);
-  if (verb === VERB_TASKS_ADD) error.withRecovery({ taskId: result.task.id }, done);
-  if (verb === VERB_TASKS_START) error.withRecovery({ task: result.task, startToken: result.startToken }, done);
+  const recovery = RECOVERIES[verb]?.(result, optionFields);
+  if (recovery !== undefined) error.withRecovery(recovery, RECOVERY_WORDS[verb] ?? done);
   if (verb !== VERB_PREVIEW_PAGE) return;
   // A failed output write after the previews exist must still name every snapshot, never a URL (TR01477).
   if (Array.isArray(result.previews)) {

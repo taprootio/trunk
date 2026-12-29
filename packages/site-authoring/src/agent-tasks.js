@@ -7,7 +7,7 @@ const run = (command) => `'${CLI_BINARY_NAME} ${command}'`;
 export const AGENT_TASK_REFUSALS = Object.freeze({
   AGENT_TASK_NOT_DUE: `Do not do the task yet. dueAt in ${run("tasks show <id>")} says when it can be started.`,
   AGENT_TASK_PAUSED: `Do not do the task. Run ${run("tasks show <id>")} and read task.pausedByTaproot. When it is true, tell the owner, `
-    + "and do not resume the task or change its time unless the owner asks.",
+    + `with ${run("notify")} when nobody is at the computer, ` + "and do not resume the task or change its time unless the owner asks.",
   AGENT_TASK_ALREADY_STARTED: "Another tool has this task. Do not do it. Start another task that is due.",
   AGENT_TASK_WRONG_TOKEN: "Use the token that your last start of this task printed. If you did, this run is over: the task was "
     + "completed, put back, reset, changed or started again. Do not start it only to complete it.",

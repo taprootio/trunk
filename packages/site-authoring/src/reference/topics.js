@@ -85,6 +85,11 @@ export const REFERENCE_TOPICS = Object.freeze([
     summary: "Short tasks that AI tools pick up at a set time: the working loop, repeats, and every refusal.",
   }),
   Object.freeze({
+    name: "notify",
+    usage: `${CLI_BINARY_NAME} help notify`,
+    summary: "Send the site owner a short message from an AI tool: the limits, lost answers and every refusal.",
+  }),
+  Object.freeze({
     name: "delivery",
     usage: `${CLI_BINARY_NAME} help delivery`,
     summary: "Verify visitor-facing delivery after a deployment: routes, assets, runtime, browser.",

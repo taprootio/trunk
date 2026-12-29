@@ -1,4 +1,4 @@
-// What `social` and `tasks` send, compared with the API's own document (TR01657).
+// What `social`, `tasks` and `notify` send, compared with the API's own document (TR01657).
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -8,6 +8,7 @@ import { VERB_HANDLERS } from "../src/verbs/index.js";
 import {
   AGENT_TASK,
   AGENT_TASKS,
+  AI_TOOL_MESSAGES,
   api,
   fixture,
   png,
@@ -65,6 +66,8 @@ const COMMANDS = [
   ["tasks", "pause", ID],
   ["tasks", "resume", ID],
   ["tasks", "delete", ID],
+  ["notify", "--title", "Check", "--text", "Line one"],
+  ["notify", "--title", "Check", "--text-file", "report.txt"],
 ];
 
 const routes = () => [
@@ -82,6 +85,7 @@ const routes = () => [
   { method: "GET", pattern: AGENT_TASK, reply: { task } },
   { method: "POST", pattern: AGENT_TASK, reply: { task, startToken: "token" } },
   { method: "DELETE", pattern: AGENT_TASK, reply: {} },
+  { method: "POST", pattern: AI_TOOL_MESSAGES, reply: { remainingToday: 1 } },
 ];
 
 const readDocument = async () => JSON.parse(await readFile(monorepoPath("ux", "openapi", "v1.json"), "utf8"));
@@ -110,16 +114,17 @@ function assertDeclared(document, sent, declared, where) {
   }
 }
 
-test("every social and tasks request is one that the API declares", { skip: MONOREPO_ONLY }, async (context) => {
+test("every social, tasks and notify request is one that the API declares", { skip: MONOREPO_ONLY }, async (context) => {
   const document = await readDocument();
   const workspace = await fixture(context);
   await writeFile(path.join(workspace.project, "photo.png"), png(1200, 800));
+  await writeFile(path.join(workspace.project, "report.txt"), "Line one\n");
   for (const command of COMMANDS) {
     const wire = api(routes());
     const { exitCode, printed } = await runCommand(workspace, wire, command);
     const where = command.join(" ");
     assert.equal(exitCode, 0, `${where}: ${printed}`);
-    const requests = wire.calls.filter(({ pathname }) => /\/(?:social-connections|social-posts|agent-tasks)(?:\/|$)/u.test(pathname));
+    const requests = wire.calls.filter(({ pathname }) => /\/(?:social-connections|social-posts|agent-tasks|ai-tool-messages)(?:\/|$)/u.test(pathname));
     assert.notEqual(requests.length, 0, where);
     for (const request of requests) {
       const operation = operationFor(document, request);
@@ -129,9 +134,10 @@ test("every social and tasks request is one that the API declares", { skip: MONO
   }
 });
 
-test("the commands above are every social and tasks command", () => {
-  const verbs = Object.keys(VERB_HANDLERS).filter((verb) => /^(?:social|tasks) /u.test(verb));
-  assert.deepEqual([...new Set(COMMANDS.map((command) => command.slice(0, 2).join(" ")))].sort(), verbs.sort());
+test("the commands above are every social, tasks and notify command", () => {
+  const verbs = Object.keys(VERB_HANDLERS).filter((verb) => /^(?:social|tasks) |^notify$/u.test(verb));
+  const used = COMMANDS.map(([first, second]) => first === "notify" ? first : `${first} ${second}`);
+  assert.deepEqual([...new Set(used)].sort(), verbs.sort());
 });
 
 test("the help explains every wait reason and failure code", { skip: MONOREPO_ONLY }, async () => {

@@ -50,6 +50,6 @@ export const SITE_AUTHORING_CAPABILITY_SUMMARIES = Object.freeze({
   "delegation.content": "write pages, media, form definitions, campaigns, and placements, and read visit reports",
   "delegation.design": "set the theme, navigation, and footer",
   "delegation.deployments": "stage and deploy",
-  "delegation.social": "submit social posts for the owner's approval, read them, change them, and cancel them",
-  "delegation.tasks": "write, change, start, complete, postpone, pause, resume, and delete the site's tasks for AI tools",
+  "delegation.social": "submit social posts for the owner's approval, read them, change them, cancel them, and send the site owner a message",
+  "delegation.tasks": "write, change, start, complete, postpone, pause, resume, and delete the site's tasks for AI tools, and send the site owner a message",
 });

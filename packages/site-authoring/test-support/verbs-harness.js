@@ -365,6 +365,7 @@ export const PAGE_SCHEDULE = /^\/api\/v1\/sites\/[^/]+\/page-schedules\/[^/]+$/u
 export const SOCIAL_CONNECTIONS = /^\/api\/v1\/sites\/[^/]+\/social-connections$/u;
 export const SOCIAL_POSTS = /^\/api\/v1\/sites\/[^/]+\/social-posts$/u;
 export const SOCIAL_POST = /^\/api\/v1\/sites\/[^/]+\/social-posts\/[^/]+(?:\/cancel)?$/u;
+export const AI_TOOL_MESSAGES = /^\/api\/v1\/sites\/[^/]+\/ai-tool-messages$/u;
 export const AGENT_TASKS = /^\/api\/v1\/sites\/[^/]+\/agent-tasks$/u;
 export const AGENT_TASK = /^\/api\/v1\/sites\/[^/]+\/agent-tasks\/[^/]+(?:\/(?:start|complete|postpone|paused))?$/u;
 export const DEFAULT_PUBLISH_TIME = /^\/api\/v1\/sites\/[^/]+\/default-publish-time$/u;
@@ -849,6 +850,7 @@ export const ROUTE_PERMISSIONS = Object.freeze([
     .map(([method, pattern]) => ({ method, pattern, permission: "site.social.posts.submit" })),
   ...[["GET", AGENT_TASKS], ["POST", AGENT_TASKS], ["GET", AGENT_TASK], ["POST", AGENT_TASK], ["DELETE", AGENT_TASK]]
     .map(([method, pattern]) => ({ method, pattern, permission: "site.agent_tasks.manage" })),
+  { method: "POST", pattern: AI_TOOL_MESSAGES, permission: "site.agent_tasks.manage", alternate: "site.social.posts.submit" },
   { method: "GET", pattern: PAGE_SCHEDULES, permission: "site.pages.edit_any", alternate: "site.theme.manage" },
   { method: "POST", pattern: PAGE_SCHEDULE, permission: "site.pages.publish_any", alsoRequires: ["site.deploy"] },
   { method: "DELETE", pattern: PAGE_SCHEDULE, permission: "site.pages.publish_any", alsoRequires: ["site.deploy"] },
@@ -4483,7 +4485,8 @@ export { assertTimeAtLeast, assertTimeBetween, assertTimeCloseTo, closedPort, cr
 
 /** Runs real arguments with a fake clock, and returns the exit code, the result and what reached the output file. */
 export async function runCommand(site, wire, arguments_, { githubOutput, environment } = {}) {
-  const verb = arguments_.slice(0, 2).join(" ");
+  const candidate = arguments_.slice(0, 2).join(" ");
+  const verb = Object.hasOwn(VERB_HANDLERS, candidate) ? candidate : arguments_[0];
   const timing = clock();
   let printed = "";
   let progress = "";

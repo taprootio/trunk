@@ -27,6 +27,7 @@ import {
   VERB_MEDIA_IMAGES_GET,
   VERB_MEDIA_IMAGES_DESCRIBE,
   VERB_NAV_PUSH,
+  VERB_NOTIFY,
   VERB_PAGES_BLOCKS_PULL,
   VERB_PAGES_DELETE,
   VERB_PAGES_META_SET,
@@ -117,6 +118,7 @@ import { sites } from "./sites.js";
 import { legalMap } from "./legal-map.js";
 import { deploymentsShow } from "./deployments-show.js";
 import { stagingReview } from "./staging-review.js";
+import { notify } from "./notify.js";
 import { socialCancel, socialList, socialShow, socialStatus, socialSubmit, socialUpdate } from "./social.js";
 import { status } from "./status.js";
 import {
@@ -223,6 +225,7 @@ import { whoami } from "./whoami.js";
  */
 export const VERB_HANDLERS = Object.freeze({
   [VERB_VALIDATE]: validateFixture,
+  [VERB_NOTIFY]: notify,
   [VERB_SOCIAL_CANCEL]: socialCancel,
   [VERB_SOCIAL_LIST]: socialList,
   [VERB_SOCIAL_SHOW]: socialShow,

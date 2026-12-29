@@ -4,11 +4,13 @@ import { truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { AGENT_TASK_REFUSALS } from "../src/agent-tasks.js";
+import { AI_MESSAGE_REFUSALS } from "../src/ai-messages.js";
 import { runCli } from "../src/cli.js";
 import { UNATTENDED_RUN } from "../src/reference/unattended-run.js";
 import {
   AGENT_TASK,
   AGENT_TASKS,
+  AI_TOOL_MESSAGES,
   api,
   exchangeReporting,
   fixture,
@@ -386,5 +388,76 @@ test("a wrong tasks command exits 2 before any request", async (context) => {
   const badTime = await runCommand(workspace, wire, ["tasks", "postpone", TASK_ID, "--token", "x", "--until", "2027-01-05"]);
   assert.deepEqual([badTime.exitCode, badTime.result.error.field], [2, "until"]);
   assert.match(badTime.progress, /--until needs a date and a time/u);
+  assert.equal(wire.calls.length, 0);
+});
+
+const NOTIFY = ["notify", "--title", "Check", "--text", "- Line one"];
+const messageApi = (reply) => api([{ method: "POST", pattern: AI_TOOL_MESSAGES, reply }]);
+
+test("notify sends the title and the text, and reads a missing remainingToday as none left", async (context) => {
+  const workspace = await site(context);
+  await writeFile(path.join(workspace.project, "report.txt"), "Line one\nLine two\n");
+  const wire = messageApi({ remainingToday: 9 });
+  const sent = await runCommand(workspace, wire, NOTIFY);
+  assert.deepEqual([sent.exitCode, sent.result.remainingToday], [0, 9]);
+  const last = messageApi({});
+  const tenth = await runCommand(workspace, last, ["notify", "--title", "Check", "--text-file", "report.txt"]);
+  assert.deepEqual([tenth.exitCode, tenth.result.remainingToday], [0, 0]);
+  assert.deepEqual([wire.calls.at(-1).body, last.calls.at(-1).body], [
+    { title: "Check", text: "- Line one" },
+    { title: "Check", text: "Line one\nLine two" },
+  ]);
+});
+
+test("each refusal of a message prints its next step", async (context) => {
+  const workspace = await site(context);
+  for (const [field, nextStep] of Object.entries(AI_MESSAGE_REFUSALS)) {
+    const { exitCode, result } = await runCommand(workspace, messageApi(() => jsonResponse(violation(field), 400)), NOTIFY);
+    assert.deepEqual([exitCode, result.error.nextStep], [1, nextStep], field);
+  }
+});
+
+test("a lost answer says not to send again, and an output that fails after a send says it was sent", async (context) => {
+  const workspace = await site(context);
+  const lost = messageApi(lostAnswer);
+  const { exitCode, result } = await runCommand(workspace, lost, NOTIFY);
+  assert.deepEqual([exitCode, lost.matching("POST", AI_TOOL_MESSAGES).length], [1, 1]);
+  assert.match(result.error.nextStep, /may have been sent\. Do not send it again/u);
+
+  for (const answer of [[], { remainingToday: -1 }, { remainingToday: "9" }, { remainingToday: null }]) {
+    const unread = await runCommand(workspace, messageApi(() => jsonResponse(answer)), NOTIFY);
+    assert.deepEqual([unread.exitCode, unread.result.error.nextStep], [1, result.error.nextStep]);
+  }
+
+  const githubOutput = path.join(workspace.project, "missing");
+  const unwritten = await runCommand(workspace, messageApi({ remainingToday: 4 }), NOTIFY, { githubOutput });
+  assert.deepEqual([unwritten.exitCode, unwritten.result.error.recovery], [1, { remainingToday: 4 }]);
+  assert.match(unwritten.result.error.nextStep, /was sent\. Do not send it again/u);
+});
+
+test("a sign-in asks for the Tasks capability to send a message", async (context) => {
+  const workspace = await site(context);
+  const signedIn = await signIn(workspace);
+  const exchange = exchangeReporting(undefined, { capabilities: ["delegation.tasks"] });
+  const wire = api([exchange, { method: "POST", pattern: AI_TOOL_MESSAGES, reply: { remainingToday: 9 } }]);
+  const { exitCode, printed } = await runCommand(workspace, wire, NOTIFY, {
+    environment: { ...signedIn.environment, TAPROOT_SITE_KEY: undefined },
+  });
+  assert.equal(exitCode, 0, printed);
+  assert.deepEqual(wire.calls[0].body.capabilities, ["delegation.tasks"]);
+});
+
+test("a wrong notify command exits 2 before any request", async (context) => {
+  const workspace = await site(context);
+  const wire = api([]);
+  for (
+    const arguments_ of [
+      ["--text", "x"],
+      ["--title", "x"],
+      ["--title", "x", "--text", "x", "--text-file", "report.txt"],
+      ["--title", "x", "--text", "x", "extra"],
+      ["--title", "x", "--text", "x", "--dry-run"],
+    ]
+  ) assert.equal((await runCommand(workspace, wire, ["notify", ...arguments_])).exitCode, 2, arguments_.join(" "));
   assert.equal(wire.calls.length, 0);
 });

@@ -248,6 +248,7 @@ export const VERB_TASKS_POSTPONE = "tasks postpone";
 export const VERB_TASKS_PAUSE = "tasks pause";
 export const VERB_TASKS_RESUME = "tasks resume";
 export const VERB_TASKS_DELETE = "tasks delete";
+export const VERB_NOTIFY = "notify";
 export const VERB_SCHEDULE_LIST = "schedule list";
 export const VERB_SCHEDULE_SET = "schedule set";
 export const VERB_SCHEDULE_CANCEL = "schedule cancel";
