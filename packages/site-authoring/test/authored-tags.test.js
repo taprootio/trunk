@@ -62,8 +62,7 @@ test("an explicit false capability is distinct from an older route and a malform
     { code: "api.authoring_capabilities_contract", field: "authoredTagWritesPermitted" },
   );
   const refusing = (error) => ({ request: async () => { throw error; } });
-  assert.equal(await getSiteAuthoringCapabilities(refusing(new ApiError(404, {}, {})), siteId), undefined);
-  for (const refusal of [new ApiError(404, { code: 5 }, {}), new ApiError(403, { code: 7 }, {})]) {
+  for (const refusal of [new ApiError(404, {}, {}), new ApiError(404, { code: 5 }, {}), new ApiError(403, { code: 7 }, {})]) {
     await assert.rejects(getSiteAuthoringCapabilities(refusing(refusal), siteId), (error) => error === refusal);
   }
 });

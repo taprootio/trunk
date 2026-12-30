@@ -63,7 +63,7 @@ export async function preflightFormPresentationWrites(client, siteId, plan, conf
   if (write !== undefined) {
     capabilities = await collectProblems(plan.problems, { area: CHECK_AREA.pages, file: write.file }, async () => {
       const current = confirmedCapabilities ?? await getSiteAuthoringCapabilities(client, siteId);
-      if (current?.formPlacementPresentationWritesEnabled !== true) throw formPresentationUnavailable(write.file);
+      if (current.formPlacementPresentationWritesEnabled !== true) throw formPresentationUnavailable(write.file);
       return current;
     });
     if (capabilities === undefined) return undefined;
@@ -135,7 +135,7 @@ export async function preflightFolderCardContexts(client, siteId, plan) {
   if (named.length === 0) return;
   const catalog = await collectProblems(plan.problems, { area: CHECK_AREA.pages, file: named[0].file }, () =>
     getSitePageBlockCatalog(client, siteId));
-  // An older Taproot reports no names, and the server's own refusal still guards the write.
+  // A site that is not Standard reports no names, and the server's own refusal still guards the write.
   if (catalog?.formPlacementContextNames === undefined) return;
   const saved = new Set(catalog.formPlacementContextNames);
   for (const { file, context } of named) {

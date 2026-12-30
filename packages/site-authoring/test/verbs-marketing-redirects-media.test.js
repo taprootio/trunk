@@ -92,15 +92,13 @@ test("link build asks the live site when the workspace has no marketing file, un
   assert.equal(wire.matching("GET", SITE_CAMPAIGNS).length, 1);
 });
 
-test("redirects pull names a Taproot that serves no redirect map yet", async (site) => {
-  // The missing-baseline refusal sends the operator here, so a bare 404 from a
-  // site that predates the map must become a refusal that says what to wait for.
+test("redirects pull reports a failed map read and writes no file", async (site) => {
   const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture([]) });
   const wire = api([{ method: "GET", pattern: REDIRECT_MAP, reply: () => new Response("", { status: 404 }) }]);
 
   await assert.rejects(
     redirectsPull(invoke(workspace, wire, { verb: "redirects pull" }).invocation),
-    (error) => error?.code === "redirects.not_served",
+    (error) => error?.httpStatus === 404,
   );
   assert.equal(await workspaceHas(workspace, "redirects.json"), false);
 });
@@ -1705,7 +1703,7 @@ test("validate checks reusable CTA artwork and links from temporary workspace da
   assert.match(await readWorkspaceText(workspace, "pages/reusable.md"), /"reusableKey":"welcome"/u);
 });
 
-test("pages blocks pull refreshes known, empty and unavailable choices within the same workspace", async (site) => {
+test("pages blocks pull refreshes known and empty choices and keeps them when the read fails", async (site) => {
   const manifestFile = ".taproot-site-manifest.json";
   const original = themeWorkspace()[manifestFile];
   const row = { key: "call-us", label: "Call us", cta: { buttonText: "Call", buttonUrl: "only the Design projection contains URLs" } };
@@ -1729,10 +1727,10 @@ test("pages blocks pull refreshes known, empty and unavailable choices within th
   });
   assert.deepEqual((await readWorkspaceJson(workspace, manifestFile)).pageBlockCatalog, { definitions: [] });
 
+  const held = await readWorkspaceText(workspace, manifestFile);
   response = jsonResponse({}, 404);
-  const unavailable = await pagesBlocksPull(invocation);
-  assert.deepEqual(unavailable.pageBlockCatalog.definitions, { status: "unavailable" });
-  assert.deepEqual(await readWorkspaceJson(workspace, manifestFile), original);
+  await assert.rejects(pagesBlocksPull(invocation), (error) => error?.httpStatus === 404);
+  assert.equal(await readWorkspaceText(workspace, manifestFile), held);
 
   const foreign = await fixture(site, { [manifestFile]: { ...original, siteId: OTHER_SITE_ID } });
   const before = wire.matching("GET", PAGE_BLOCK_CATALOG).length;
@@ -1832,15 +1830,11 @@ test("compact form pull uses the site block catalog and preserves its layout and
   assert.equal(wire.matching("GET", SITE_FORMS).length, 0);
 });
 
-test("page block catalog distinguishes legacy routes from classified refusals", async () => {
-  for (const [status, body] of [[404, {}], [405, {}], [501, {}], [501, { code: 12 }]]) {
-    const oldServer = { request: async () => { throw new ApiError(status, body); } };
-    assert.equal(await getSitePageBlockCatalog(oldServer, SITE_ID), undefined);
-  }
-  for (const body of [{ code: 5 }, violation("siteId")]) {
-    const refused = new ApiError(404, body);
-    const currentServer = { request: async () => { throw refused; } };
-    await assert.rejects(getSitePageBlockCatalog(currentServer, SITE_ID), (error) => error === refused);
+test("page block catalog passes every refused read on to the caller", async () => {
+  for (const [status, body] of [[404, {}], [405, {}], [501, {}], [501, { code: 12 }], [404, { code: 5 }], [404, violation("siteId")]]) {
+    const refused = new ApiError(status, body);
+    const server = { request: async () => { throw refused; } };
+    await assert.rejects(getSitePageBlockCatalog(server, SITE_ID), (error) => error === refused);
   }
 });
 

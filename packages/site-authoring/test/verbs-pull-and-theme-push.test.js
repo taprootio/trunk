@@ -265,9 +265,9 @@ test("the draft reads name their environment, which has no default", async (site
       expectQuery: { entityId: SITE_ID, environment: "SITE_ENVIRONMENT_DRAFT" },
       reply: {},
     },
-    // The per-group reads are made only against a Taproot without the
-    // presentation snapshot (TR00807); this is that Taproot.
-    { method: "GET", pattern: PRESENTATION, reply: () => jsonResponse({ code: 5, message: "not found" }, 404) },
+    // The per-group reads are made only for a credential that cannot read the
+    // presentation snapshot (TR00807); this is that credential.
+    { method: "GET", pattern: PRESENTATION, reply: () => jsonResponse({ code: 7, message: "forbidden" }, 403) },
   ]);
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
 
@@ -514,22 +514,21 @@ test("the settings catalog materializes only real enum members", async (site) =>
   }
 });
 
-test("pull records no presentation baseline against a Taproot without the atomic save", async (site) => {
+test("a pull whose presentation snapshot read answers 404 fails and writes nothing", async (site) => {
   const workspace = await fixture(site);
+  const files = async () => (await readdir(workspace.workspaceDir, { recursive: true })).sort();
+  const before = await files();
   const wire = api([
     { method: "GET", pattern: PAGES_LIST, reply: { pages: [], nextPageToken: "" } },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
     { method: "GET", pattern: SETTINGS, reply: {} },
     { method: "GET", pattern: PRESENTATION, reply: () => jsonResponse({ code: 5, message: "not found" }, 404) },
   ]);
-  const { invocation, progress } = invoke(workspace, wire, { verb: "pull" });
-  const result = await pull(invocation);
 
-  assert.equal(result.ok, true);
-  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-  assert.equal(manifest.presentation, undefined);
-  assert.ok(manifest.appearance !== undefined);
-  assert.ok(progress.some((line) => line.includes("does not serve the atomic presentation save")));
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation), (error) => error?.httpStatus === 404);
+
+  assert.equal(wire.matching("GET", SETTINGS).length, 0);
+  assert.deepEqual(await files(), before);
 });
 
 test("pull falls back to per-group reads and records no baseline when the snapshot is refused", async (site) => {
@@ -1914,7 +1913,7 @@ test("theme push refuses a workspace whose manifest records no presentation base
   assert.equal(wire.calls.length, 0);
 });
 
-test("theme push refuses truthfully against a Taproot without the atomic save instead of writing sequentially", async (site) => {
+test("theme push sends no sequential writes when the presentation read fails", async (site) => {
   const workspace = await fixture(site, themeWorkspace());
   const wire = api([
     { method: "GET", pattern: PRESENTATION, reply: () => jsonResponse({ code: 5, message: "not found" }, 404) },
@@ -1925,10 +1924,7 @@ test("theme push refuses truthfully against a Taproot without the atomic save in
 
   await assert.rejects(
     themePush(invoke(workspace, wire, { verb: "theme push" }).invocation),
-    (error) =>
-      error?.code === "theme.server_unsupported"
-      && error?.field === "presentation"
-      && error?.message.includes("does not fall back"),
+    (error) => error?.httpStatus === 404,
   );
   assert.equal(wire.calls.filter((call) => call.method === "POST").length, 0);
 });

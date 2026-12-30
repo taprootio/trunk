@@ -686,10 +686,6 @@ export async function listSitePages(client, siteId, { onProgress = () => {} } = 
   return { pages, truncated: true };
 }
 
-/**
- * A bare 404 is the compatibility path for a server from before the capability
- * route existed. A classified refusal or a bad response still fails the read.
- */
 function optionalSiteLicense(response) {
   return response.siteLicense === undefined ? {} : { siteLicense: normalizeSiteAuthoringLicense(response.siteLicense) };
 }
@@ -700,17 +696,7 @@ const OPTIONAL_AUTHORING_WRITE_CAPABILITIES = [
 ];
 
 export async function getSiteAuthoringCapabilities(client, siteId) {
-  let value;
-  try {
-    value = await client.request(sitePath(siteId, "authoring-capabilities"));
-  } catch (error) {
-    if (
-      error instanceof ApiError && error.httpStatus === HTTP_NOT_FOUND && error.grpcCode === undefined
-      && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.fields.length === 0
-    ) return undefined;
-    throw error;
-  }
-
+  const value = await client.request(sitePath(siteId, "authoring-capabilities"));
   const code = "api.authoring_capabilities_contract";
   const response = requireObject(value, code, "site authoring capabilities");
   for (const field of ["authoredTagWritesEnabled", "authoredTagWritesPermitted"]) {

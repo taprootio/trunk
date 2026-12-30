@@ -64,9 +64,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
         + "link, image or profile links, sending only what is passed; --no-link, --no-image, --no-email and "
         + "--no-same-as clear, and --same-as replaces the whole list. It asks for the deployments capability "
         + "because changing the byline or profile links of an author on published pages queues a deployment "
-        + "(authors.deployment_refused when that is not allowed). When the sign-in exchange reports a Taproot that "
-        + "has not rolled out profile links, --same-as and --no-same-as are refused before anything is sent "
-        + "(cli.taproot_outdated); a TAPROOT_SITE_KEY run has no exchange to check. authors.json records "
+        + "(authors.deployment_refused when that is not allowed). authors.json records "
         + "each author's link, image and sameAs list; authors list leaves the lists out of its result. "
         + "Reusing a handle and name returns existing: true; a link, image or --same-as list is compared only when its "
         + "option is passed. A difference triggers authors.handle_taken and points at authors set. "
@@ -97,7 +95,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
       pushConflict:
         "pages push compares recorded and live revisions when both are known. A mismatch stops all writes and lists "
         + "the recorded revision first in error.alternatives. A refused pull records the revision it showed for a recovery push. "
-        + "A later site edit invalidates that recovery. Workspaces without a reconciled revision and older servers leave the guard unarmed.",
+        + "A later site edit invalidates that recovery. Workspaces without a reconciled revision leave the guard unarmed.",
       pushConflictError: "pages.push_conflict",
       revisionSource:
         "The manifest's baseline.revision comes from bodyRevision on page reads, listings, creates and updates. "

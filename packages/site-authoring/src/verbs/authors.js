@@ -10,7 +10,6 @@ import {
   requireConsistentAuthorOptions,
   requireSameAsList,
 } from "../authors-contract.js";
-import { taprootLacksPagePersonFields, taprootOutdatedError } from "../cli-release.js";
 import { VERB_AUTHORS_ADD, VERB_AUTHORS_DELETE, VERB_AUTHORS_LIST, VERB_AUTHORS_SET } from "../constants.js";
 import { isCanonicalUuid, sanitizeDiagnostic, SiteAuthoringError } from "../errors.js";
 import { boundedByBytes, openSession, resolveSiteSession, successResult } from "../session.js";
@@ -208,17 +207,6 @@ function authorResult(author) {
 }
 
 /**
- * Refuses a run that would send profile links to a Taproot that has not rolled out the release that stores them
- * (TR01465). Called before the first write; the site's own exchange is the evidence, and a run that reported
- * nothing sends as before.
- */
-function requireSameAsRolledOut(session, command) {
-  const reported = session.release?.latestVersion;
-  if (!taprootLacksPagePersonFields(reported)) return;
-  throw taprootOutdatedError(["sameAs"], `'${command}' would send a site author's profile links.`, reported);
-}
-
-/**
  * `authors add` — creates an added site author, such as a pen name or one of
  * an imported blog's authors. The author may carry a byline link and image (TR01401).
  */
@@ -233,7 +221,6 @@ export async function authorsAdd(invocation) {
   const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
   const opened = await session.open();
   const { client, siteId, onProgress } = opened;
-  if (sameAs !== undefined) requireSameAsRolledOut(opened, "authors add --same-as");
   // A handle that is already taken by the same person is a repeat of this
   // command, not a mistake: a script that adds its authors again succeeds.
   let existing = false;
@@ -297,9 +284,6 @@ export async function authorsSet(invocation) {
   const byline = await resolveBylineOptions(invocation, session.config, session.siteId);
   const opened = await session.open();
   const { client, config, siteId, onProgress } = opened;
-  if (sameAs !== undefined || invocation.authorNoSameAs) {
-    requireSameAsRolledOut(opened, sameAs === undefined ? "authors set --no-same-as" : "authors set --same-as");
-  }
   const changes = {
     ...(displayName === undefined ? {} : { displayName }),
     ...(email === undefined ? {} : { email }),

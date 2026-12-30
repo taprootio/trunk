@@ -151,9 +151,9 @@ export function presentationManifestEntry(revision, tagDestinations, authoredTag
 
 /**
  * The recorded presentation baseline, or `undefined` when the manifest holds
- * none — a workspace pulled before the atomic save existed, or against a
- * Taproot that does not serve it. Absent is a fact `theme push` refuses on,
- * not a value to guess.
+ * none — a workspace pulled before the atomic save existed, or with a
+ * credential that cannot read the snapshot. Absent is a fact `theme push`
+ * refuses on, not a value to guess.
  */
 export function readPresentationBaseline(manifest) {
   const presentation = manifest.presentation;

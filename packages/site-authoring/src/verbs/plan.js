@@ -65,7 +65,6 @@ import { navigationMovedRefusal, requireNavigationBaseline } from "../navigation
 import { navPush, validateNavigationWorkspaceDocument } from "./nav-push.js";
 import {
   liveAuthorsRefresher,
-  pageCompatibilityRefusal,
   pagesPush,
   placedFormProblems,
   placedVideoProblems,
@@ -414,10 +413,6 @@ async function preflight(session, invocation) {
     appendAll(problems, publishingPageProblems(sending));
     // What `apply` would take off its schedule (TR01623).
     const toCancel = await reportSchedulesToCancel(client, siteId, pages.planned, { now: session.now, onProgress });
-    // A page that would send a field this Taproot has not rolled out is not ready (TR01465). `apply` raises the
-    // same refusal itself, before it compares plan hashes.
-    const pageCompatibility = pageCompatibilityRefusal(session, pages.planned);
-    if (pageCompatibility !== undefined) appendAll(problems, problemsOf(pageCompatibility, { area: CHECK_AREA.pages }));
 
     // An image a page names must be one the site holds; an image this plan
     // uploads is the media step's to supply.
@@ -550,7 +545,6 @@ async function preflight(session, invocation) {
     return {
       steps,
       problems,
-      compatibility: pageCompatibility,
       pendingMedia,
       planHash,
       theme,
@@ -669,9 +663,6 @@ export async function apply(invocation) {
   const { siteId, onProgress } = session;
   onProgress("Re-planning to confirm the workspace and the site still match the plan.");
   const planned = await recordedPlan(session, invocation);
-  // Before the plan hash is compared: a plan made against a compatible Taproot and applied against an older one
-  // reports the compatibility refusal, not a stale plan, and no media is uploaded first (TR01465).
-  if (planned.compatibility !== undefined) throw planned.compatibility;
   if (planned.planHash !== invocation.planHash) {
     const stale = new SiteAuthoringError(
       "apply.plan_stale",
@@ -686,8 +677,7 @@ export async function apply(invocation) {
 
   const ready = planned.steps.filter((entry) => entry.status === READY);
   const completed = [];
-  // The client carries the exchange's reported release, so a step's own gate sees it without exchanging again.
-  const stepInvocation = { ...invocation, client: session.client, resolvedConfig: session.config, release: session.release,
+  const stepInvocation = { ...invocation, client: session.client, resolvedConfig: session.config,
     ...(session.legalDrafts ? { resolvedSession: session } : {}) };
   await enforceWorkspaceReads(planned.ledger, () => runSteps(ready, completed, stepInvocation, planned, onProgress));
   const next = reportApplied(completed, onProgress);

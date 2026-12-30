@@ -105,10 +105,10 @@ test("a folder's card context must be in the saved themes before its page is sen
   await preflightFolderCardContexts(catalogClient({ formPlacementContextNames: ["band"] }).client, SITE_ID, saved);
   assert.deepEqual(saved.problems, []);
 
-  // An older Taproot names no contexts; the site's own refusal still guards the write.
-  const older = plan();
-  await preflightFolderCardContexts(catalogClient({}).client, SITE_ID, older);
-  assert.deepEqual(older.problems, []);
+  // A site that is not Standard reports no names; the site's own refusal still guards the write.
+  const unnamed = plan();
+  await preflightFolderCardContexts(catalogClient({}).client, SITE_ID, unnamed);
+  assert.deepEqual(unnamed.problems, []);
 
   const none = { planned: [folder("pages/news.pm.json", "")], problems: [] };
   const quiet = catalogClient({ formPlacementContextNames: [] });

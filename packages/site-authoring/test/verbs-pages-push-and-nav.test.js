@@ -1,4 +1,4 @@
-import { assert, mkdir, readFile, rm, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, runCli, EXTERNAL_WRITES_SETTING_KEY, LIMITS, saveCredential, approve, VERB_HANDLERS, navPush, validateNavigationWorkspaceDocument, pagesPush, pull, status, internalPageObservedRevisionFile, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, TOKEN, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, NAVIGATION_VALIDATION, AUTHORS, NAVIGATION_REVISION, SETTINGS, DEPLOY, TOKEN_EXCHANGE, EXCHANGED_KEY, manifestFixture, settingsDocument, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, STALE_WORKSPACE, staleDocumentContent, aboutLiveRoutes, TYPED_PLACE_ID, TYPED_COVER_ID, TYPED_ALBUM_IMAGE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSite, displayAuthorSource, articleEndRevision, articleEndSite, pulledArticleEndEdit, REPLACED_FILE_WORKSPACE, NAV_ROOT, NAV_PAGE_CHILD, NAV_BROWSER_ONLY, NAV_TREE, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, withPrintedNavigationDefaults, deployRoutes, runSite, plantedWorkspace, wholeWorkspace, siteRoutes, cliRun, writes, NEW_ARTICLE_TAG_REVISION, ARTICLE_TAG_WRITES_ALLOWED, authorsRoute, PRESENTATION, formWidthPresentation } from "../test-support/verbs-harness.js";
+import { assert, mkdir, readFile, rm, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, runCli, EXTERNAL_WRITES_SETTING_KEY, LIMITS, saveCredential, approve, VERB_HANDLERS, navPush, validateNavigationWorkspaceDocument, pagesPush, pull, status, internalPageObservedRevisionFile, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, TOKEN, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, NAVIGATION_VALIDATION, AUTHORS, NAVIGATION_REVISION, SETTINGS, DEPLOY, TOKEN_EXCHANGE, EXCHANGED_KEY, manifestFixture, settingsDocument, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, STALE_WORKSPACE, staleDocumentContent, aboutLiveRoutes, TYPED_PLACE_ID, TYPED_COVER_ID, TYPED_ALBUM_IMAGE_ID, TYPED_SOURCES, TYPED_MEDIA_MANIFEST, typedCreateRoutes, displayAuthorSite, displayAuthorSource, articleEndRevision, articleEndSite, pulledArticleEndEdit, REPLACED_FILE_WORKSPACE, NAV_ROOT, NAV_PAGE_CHILD, NAV_BROWSER_ONLY, NAV_TREE, NAV_PAGES_ROUTE, NAVIGATION_REVISION_AFTER_SAVE, withPrintedNavigationDefaults, deployRoutes, runSite, plantedWorkspace, wholeWorkspace, siteRoutes, cliRun, writes, NEW_ARTICLE_TAG_REVISION, ARTICLE_TAG_WRITES_ALLOWED, EMPTY_TAG_SNAPSHOT, authorsRoute, PRESENTATION, formWidthPresentation } from "../test-support/verbs-harness.js";
 
 
 test("pages push creates and updates from the workspace and round-trips the manifest", async (site) => {
@@ -960,7 +960,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   const wire = api(routes);
   const pulled = await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
   assert.equal(pulled.pages.bodies, 4);
-  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 1);
+  assert.equal(wire.matching("GET", TAG_CAPABILITIES_PATH).length, 0);
 
   const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
   assert.deepEqual(
@@ -1060,6 +1060,7 @@ test("a display date changed on the site is not overwritten by a stale local cop
         path: "blog/story",
         bodyRevision: `v2:${"a".repeat(64)}`,
         displayDate: state.displayDate,
+        authoredTagSnapshot: EMPTY_TAG_SNAPSHOT,
         template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument("Once.") } },
       }),
     },
@@ -1133,6 +1134,7 @@ test("after a refused pull, a push overrides only the display date that pull sho
         path: "blog/story",
         bodyRevision: `v2:${"a".repeat(64)}`,
         displayDate: state.displayDate,
+        authoredTagSnapshot: EMPTY_TAG_SNAPSHOT,
         template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument("Once.") } },
       }),
     },

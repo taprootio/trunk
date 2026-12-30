@@ -588,7 +588,6 @@ test("existing tags with only local spelling or order edits need no tag probe, e
   for (const [name, capabilities] of [
     ["missing grant", { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesPermitted: false }],
     ["paused rollout", { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesEnabled: false }],
-    ["older server", undefined],
   ]) {
     await context.test(name, async (site) => {
       const equivalent = ["TRAILS", "CAFE"];
@@ -641,7 +640,6 @@ test("unavailable authored tag writes block push and plan, and invalidate replay
     ["replacement without grant", ["Wildlife"], { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesPermitted: false }, "pages.tag_grant_required", /site\.tags\.manage/u],
     ["clear without grant", [], { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesPermitted: false }, "pages.tag_grant_required", /site\.tags\.manage/u],
     ["paused rollout", ["Wildlife"], { ...ARTICLE_TAG_WRITES_ALLOWED, authoredTagWritesEnabled: false }, "pages.tag_writes_paused", /administrator/u],
-    ["older server", ["Wildlife"], undefined, "pages.tag_writes_unsupported", /upgrade the server/u],
   ]) {
     await context.test(label, async (site) => {
       const { workspace, state, wire, push } = await taggedArticleFixture(site, { tags });

@@ -125,7 +125,7 @@ function legalReferences(settings = {}) {
 export async function requireStandardSiteForLegalReferences(client, siteId, current, proposed) {
   if (stableJson(legalReferences(current)) === stableJson(legalReferences(proposed))) return;
   const capabilities = await getSiteAuthoringCapabilities(client, siteId);
-  if (capabilities?.formPlacementPresentationWritesEnabled === true) return;
+  if (capabilities.formPlacementPresentationWritesEnabled === true) return;
   throw new SiteAuthoringError("footer.legal_references_unsupported",
     "Footer links to assigned legal documents are available on Standard sites.", { field: FOOTER_SETTINGS_FILE });
 }

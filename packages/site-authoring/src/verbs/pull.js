@@ -7,7 +7,6 @@ import {
   getNavigation,
   getPage,
   getSettingsGroup,
-  getSiteAuthoringCapabilities,
   getSitePresentation,
   getSiteRedirectMap,
   listSiteAuthors,
@@ -1028,25 +1027,15 @@ async function readPullSettings(client, siteId, onProgress, workspaceDir) {
   // holds. Four per-group reads followed by a revision read would pair
   // whatever the groups held with whatever the revision had become by then,
   // and a push fenced by that baseline could overwrite an edit the workspace
-  // never saw. The per-group reads remain for a Taproot that predates the
-  // snapshot (404) and for a credential that cannot read it (403): both
-  // record no baseline, and `theme push` refuses toward a pull that does.
+  // never saw. The per-group reads remain for a credential that cannot read
+  // the snapshot (403): that pull records no baseline, and `theme push`
+  // refuses until a pull records one.
   let presentation;
   onProgress("Reading the presentation snapshot.");
   try {
     presentation = await getSitePresentation(client, siteId);
   } catch (error) {
     if (
-      error instanceof ApiError
-      && error.refusalKind() === REFUSAL_UNCLASSIFIED
-      && error.httpStatus === 404
-    ) {
-      onProgress(
-        "This Taproot does not serve the atomic presentation save yet; the settings groups are read one at a "
-          + "time, the manifest records no presentation baseline, and 'theme push' will refuse until it is "
-          + "pulled from a Taproot that does.",
-      );
-    } else if (
       error instanceof ApiError
       && (error.refusalKind() === REFUSAL_UNCLASSIFIED
         || error.refusalKind() === REFUSAL_CAPABILITY_MISSING)
@@ -1221,20 +1210,16 @@ export async function pull(invocation) {
       onProgress("Listing the site's pages.");
       ({ pages, truncated } = await listSitePages(client, siteId, { onProgress }));
       const catalog = await getSitePageBlockCatalog(client, siteId);
-      if (catalog?.forms !== undefined || catalog?.definitions !== undefined) pageBlockCatalog = catalog;
+      if (catalog.forms !== undefined || catalog.definitions !== undefined) pageBlockCatalog = catalog;
     }
     const live = pages.filter((summary) => !isGonePage(summary));
     const authorable = live.filter((summary) => isAuthorableTemplateType(summary.templateType));
-    const capabilities = authorable.some((summary) => supportsAuthoredTagWireType(summary.templateType))
-      ? await getSiteAuthoringCapabilities(client, siteId)
-      : undefined;
-    const readsAuthoredTags = (summary) =>
-      capabilities !== undefined && supportsAuthoredTagWireType(summary.templateType);
 
     const readFreshProjection = async (summary, file) => {
       onProgress(`Reading page '${summary.path}'.`);
       const page = await getPage(client, summary.pageId, bodyStatusFor(summary));
-      const tagProjection = readsAuthoredTags(summary) ? projectedPageTags(page, summary, onProgress) : undefined;
+      const tagProjection = supportsAuthoredTagWireType(summary.templateType)
+        ? projectedPageTags(page, summary, onProgress) : undefined;
       const body = await workspaceBodyFromPage(page, summary.templateType);
       const entry = {
         description: typeof page.shortDescription === "string" ? page.shortDescription : "",
@@ -1394,29 +1379,11 @@ export async function pull(invocation) {
 
     // The redirect map, with the revision a later push is fenced by (TR00702).
     // Read here, before the first workspace write, for the same reason the
-    // settings groups below are: a failure must strand nothing. A Taproot that
-    // predates the map answers the route with 404; that pull then records no
-    // redirect baseline, and `redirects push` asks for a pull against a site
-    // that has one rather than guessing.
+    // settings groups below are: a failure must strand nothing.
     let redirectMap;
     if (!presentationOnly) {
       onProgress("Reading the redirect map.");
-      try {
-        redirectMap = await getSiteRedirectMap(client, siteId);
-      } catch (error) {
-        if (
-          error instanceof ApiError
-          && error.refusalKind() === REFUSAL_UNCLASSIFIED
-          && error.httpStatus === 404
-        ) {
-          onProgress(
-            `This Taproot does not serve a redirect map yet; ${REDIRECTS_FILE_NAME} is not written and the manifest `
-              + "records no redirect baseline.",
-          );
-        } else {
-          throw error;
-        }
-      }
+      redirectMap = await getSiteRedirectMap(client, siteId);
     }
 
     // Who a page can be credited to (TR01196). A Taproot that predates authors,
@@ -1452,7 +1419,7 @@ export async function pull(invocation) {
       onProgress(`Reading page '${summary.path}'.`);
       const page = await getPage(client, summary.pageId, bodyStatusFor(summary));
       const taggedTemplate = supportsAuthoredTagWireType(summary.templateType);
-      const tagProjection = readsAuthoredTags(summary) ? projectedPageTags(page, summary, onProgress) : undefined;
+      const tagProjection = taggedTemplate ? projectedPageTags(page, summary, onProgress) : undefined;
       let body = await workspaceBodyFromPage(page, summary.templateType);
       const description = typeof page.shortDescription === "string" ? page.shortDescription : "";
       if (body === undefined) {
@@ -1854,7 +1821,7 @@ export async function pull(invocation) {
     // so a fresh pull need only hold one of those bodies in memory at a time.
     const stagedFresh = new Map();
     for (const summary of authorable) {
-      if (tracked.has(summary.pageId) || !readsAuthoredTags(summary)) continue;
+      if (tracked.has(summary.pageId) || !supportsAuthoredTagWireType(summary.templateType)) continue;
       const { entry, source } = await readFreshProjection(summary, pageFiles.get(summary.pageId));
       let stageFile;
       if (source !== undefined) {

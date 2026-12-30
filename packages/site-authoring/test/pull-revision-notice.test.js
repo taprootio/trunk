@@ -30,7 +30,7 @@ function jsonResponse(value, status = 200) {
 async function fixture(
   context,
   specifications,
-  { manifestVersion = MANIFEST_VERSION, failNavigation = false, authoringCapabilities } = {},
+  { manifestVersion = MANIFEST_VERSION, failNavigation = false } = {},
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "taproot-pull-revisions-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
@@ -89,12 +89,8 @@ async function fixture(
       calls.push(target.pathname);
       assert.equal(init.method ?? "GET", "GET");
       if (target.pathname.includes("/pages/by_site/")) return jsonResponse({ pages });
-      if (target.pathname.endsWith("/page-block-catalog")) return jsonResponse({}, 404);
-      if (target.pathname.endsWith("/authoring-capabilities")) {
-        const response = authoringCapabilities?.(pages);
-        return response === undefined ? jsonResponse({}, 404) : jsonResponse(response);
-      }
-      if (target.pathname.endsWith("/redirects")) return jsonResponse({ code: 5 }, 404);
+      if (target.pathname.endsWith("/page-block-catalog")) return jsonResponse({});
+      if (target.pathname.endsWith("/redirects")) return jsonResponse({ siteId: SITE_ID, revision: "f".repeat(64), entries: [] });
       // A Taproot that predates site authors (TR01196): pull writes no authors.json.
       if (target.pathname.endsWith("/authors")) return jsonResponse({ code: 5 }, 404);
       // The credential can read neither the settings groups nor the presentation
@@ -229,7 +225,6 @@ test("a plain pull keeps the forms baseline that forms pull recorded", async (co
 
 const TAG_REVISION = `v1:${"1".repeat(64)}`;
 const NEW_TAG_REVISION = `v1:${"2".repeat(64)}`;
-const ROLLOUT_PAUSED = { authoredTagWritesEnabled: false, authoredTagWritesPermitted: true };
 const ARTICLE = { templateType: "TEMPLATE_TYPE_ARTICLE" };
 const DRAFT_ARTICLE = { ...ARTICLE, hasDraft: true };
 const REVISED_BODY = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Updated" }] }] };
@@ -259,16 +254,12 @@ function articleJson(tags, body = BODY) {
   return `${JSON.stringify({ template: "article", data: { body }, ...(tags === undefined ? {} : { tags }) }, undefined, 2)}\n`;
 }
 
-test("pull uses the selected version's snapshot after one capability read, even with tagged writes paused", async (context) => {
+test("pull uses the selected version's snapshot and reads no capabilities", async (context) => {
+  const newer = tagSnapshot([CAFE, { ...TRAILS, name: "Backcountry", slug: "backcountry" }], NEW_TAG_REVISION);
   const site = await fixture(context, [
-    { ...DRAFT_ARTICLE, newPage: true, tagSnapshot: tagSnapshot([TRAILS]) },
+    { ...DRAFT_ARTICLE, newPage: true, tagSnapshot: newer },
     { ...ARTICLE, newPage: true, tagSnapshot: tagSnapshot(undefined) },
-  ], {
-    authoringCapabilities(pages) {
-      pages[0].tagSnapshot = tagSnapshot([CAFE, { ...TRAILS, name: "Backcountry", slug: "backcountry" }], NEW_TAG_REVISION);
-      return ROLLOUT_PAUSED;
-    },
-  });
+  ]);
 
   await pull(site.invocation);
 
@@ -279,11 +270,7 @@ test("pull uses the selected version's snapshot after one capability read, even 
     tagBaseline(NEW_TAG_REVISION, ["backcountry", "cafe"]),
     tagBaseline(TAG_REVISION, null),
   ]);
-  const capabilityCalls = site.calls.filter((call) => call.endsWith("/authoring-capabilities"));
-  assert.equal(capabilityCalls.length, 1);
-  assert.ok(site.calls.indexOf(capabilityCalls[0]) < site.calls.findIndex((call) =>
-    call.endsWith(`/pages/${site.pages[0].pageId}`)
-  ));
+  assert.equal(site.calls.filter((call) => call.endsWith("/authoring-capabilities")).length, 0);
 });
 
 test("pull leaves sources, internal baselines and manifest alone when a typed snapshot is missing or malformed", async (context) => {
@@ -294,7 +281,7 @@ test("pull leaves sources, internal baselines and manifest alone when a typed sn
         { ...ARTICLE, source, tagSnapshot: malformedTracked ? undefined : tagSnapshot([TRAILS]) },
         { ...ARTICLE, newPage: true, tagSnapshot: tagSnapshot([TRAILS]) },
         { ...ARTICLE, newPage: true, tagSnapshot: tagSnapshot(null) },
-      ], { authoringCapabilities: () => ROLLOUT_PAUSED });
+      ]);
       const manifest = await site.read(MANIFEST_FILE_NAME);
 
       await assert.rejects(pull(site.invocation), {
@@ -314,22 +301,18 @@ test("pull leaves sources, internal baselines and manifest alone when a typed sn
   }
 });
 
-test("clean JSON refreshes its body while retaining local labels for a paused, older or unrepresentable server", async (context) => {
-  for (const scenario of ["paused, same slugs", "absent route", "unrepresentable"]) {
+test("clean JSON refreshes its body while retaining local labels for the same slugs or an unrepresentable set", async (context) => {
+  for (const scenario of ["same slugs", "unrepresentable"]) {
     await context.test(scenario, async (subtest) => {
-      let capabilities = ROLLOUT_PAUSED;
       const site = await fixture(subtest, [
         { ...ARTICLE, newPage: true, tagSnapshot: tagSnapshot([TRAILS, CAFE]) },
-      ], { authoringCapabilities: () => capabilities });
+      ]);
       await pull(site.invocation);
-      const preserve = scenario === "paused, same slugs" ? ["TRAILS", " Café  "] : ["Trails", " RÉSUMÉ  "];
+      const preserve = scenario === "same slugs" ? ["TRAILS", " Café  "] : ["Trails", " RÉSUMÉ  "];
       await site.write(TAG_FILE, articleJson(preserve));
       site.pages[0].body = REVISED_BODY;
       site.pages[0].revision = OLD_REVISION;
-      if (scenario === "absent route") {
-        capabilities = undefined;
-        site.pages[0].tagSnapshot = undefined;
-      } else if (scenario === "unrepresentable") {
+      if (scenario === "unrepresentable") {
         const name = "L".repeat(101);
         const longTag = { ...TRAILS, name, slug: name.toLowerCase() };
         site.pages[0].tagSnapshot = tagSnapshot([longTag], NEW_TAG_REVISION);
@@ -364,7 +347,7 @@ test("a tracked source keeps omitted tags as the live set becomes empty", async 
       const file = prosemirror ? TAG_FILE : "pages/page-1.md";
       const site = await fixture(subtest, [
         { ...ARTICLE, prosemirror, source, tagSnapshot: tagSnapshot([TRAILS]) },
-      ], { authoringCapabilities: () => ROLLOUT_PAUSED });
+      ]);
 
       for (const revision of [TAG_REVISION, NEW_TAG_REVISION]) {
         await pull(site.invocation);
@@ -387,7 +370,7 @@ test("remote tag drift retains dirty JSON and Markdown, but refreshes an unchang
         newPage: !markdown,
         source: markdownSource,
         tagSnapshot: tagSnapshot([TRAILS]),
-      }], { authoringCapabilities: () => ROLLOUT_PAUSED });
+      }]);
       await pull(site.invocation);
       const before = (await site.readManifest()).pages[0].baseline;
       const edited = markdown
@@ -412,13 +395,13 @@ test("remote tag drift retains dirty JSON and Markdown, but refreshes an unchang
   }
 });
 
-test("paused pull preserves a pending list, then refuses drift until Markdown is aligned in the same file", async (context) => {
+test("pull preserves a pending list, then refuses drift until Markdown is aligned in the same file", async (context) => {
   const file = "pages/page-1.md";
   const site = await fixture(context, [{
     ...ARTICLE,
     source: articleMarkdown(["Trails"]),
     tagSnapshot: tagSnapshot([TRAILS]),
-  }], { authoringCapabilities: () => ROLLOUT_PAUSED });
+  }]);
   await pull(site.invocation);
   const edited = articleMarkdown(["Café"]);
   await site.write(file, edited);
@@ -455,7 +438,7 @@ test("a clean JSON body cannot overwrite an authored list with no tag baseline",
     source,
     baseline: { sourceHash: workspaceContentHash(Buffer.from(source)) },
     tagSnapshot: tagSnapshot([TRAILS]),
-  }], { authoringCapabilities: () => ROLLOUT_PAUSED });
+  }]);
 
   await assert.rejects(pull(site.invocation), { code: "pages.tag_pull_conflict", field: TAG_FILE });
   assert.equal(await site.read(TAG_FILE), source);

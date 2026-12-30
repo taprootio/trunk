@@ -10,13 +10,12 @@ export async function pagesBlocksPull(invocation) {
   const catalog = await withRefusalGuidance(
     onProgress, VERB_PAGES_BLOCKS_PULL, () => getSitePageBlockCatalog(client, siteId),
   );
-  if (catalog === undefined) delete manifest.pageBlockCatalog;
-  else manifest.pageBlockCatalog = catalog;
+  manifest.pageBlockCatalog = catalog;
   await writeManifest(config.workspaceDir, manifest);
 
   const status = (rows) => rows === undefined ? { status: "unavailable" } : { status: "known", count: rows.length };
-  const forms = status(catalog?.forms);
-  const definitions = status(catalog?.definitions);
+  const forms = status(catalog.forms);
+  const definitions = status(catalog.definitions);
   onProgress(`Page block catalog refreshed. Forms: ${forms.count ?? forms.status}. Reusable blocks: ${definitions.count ?? definitions.status}.`);
   return successResult(VERB_PAGES_BLOCKS_PULL, siteId, { pageBlockCatalog: { forms, definitions } });
 }

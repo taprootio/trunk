@@ -172,7 +172,7 @@ export function assessReusablePlacements(planned, {
         notices.set(`${page.file}:${key}:${type}`, notice);
         if (online && !seen.has(`${type}:${key}`)) {
           appendAll(problems, siteError(page, placement, REUSABLE_CATALOG_UNAVAILABLE,
-            `${subject}, but Taproot did not supply a draft catalog. Use a Taproot that serves 'pages blocks pull'.`));
+            `${subject}, but Taproot did not supply a draft catalog. Reusable blocks are available on Standard sites.`));
         }
         seen.add(`${type}:${key}`);
         continue;

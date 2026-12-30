@@ -80,10 +80,10 @@ async function fixture(context) {
       state.writes.push(JSON.parse(options.body));
       return reply({ ...summary(), bodyRevision: `sha256:${"b".repeat(64)}` });
     }
-    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/page-block-catalog`) return reply({}, 404);
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/page-block-catalog`) return reply({});
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/navigation`) return reply({ navItems: [], revision: "e".repeat(64) });
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authors`) return reply({ authors: [], members: [] });
-    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/redirects`) return reply({ code: 5 }, 404);
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/redirects`) return reply({ siteId: SITE_ID, revision: "f".repeat(64), entries: [] });
     if (method === "GET" && (pathname === `/api/v1/sites/${SITE_ID}/presentation` || pathname.startsWith("/api/v1/settings/"))) return reply({ code: 7 }, 403);
     throw new Error(`Unexpected image roundtrip request: ${method} ${pathname}`);
   };

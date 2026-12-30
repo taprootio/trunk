@@ -1,4 +1,4 @@
-import { assert, chmod, mkdir, readdir, readFile, rm, symlink, writeFile, path, test, CAPABILITY_DESIGN, runCli, projectFooterSettingsForWorkspace, computeFooterContentHash, footerManifestEntry, presentationManifestEntry, failureResult, approve, deploy, footerPush, VERB_HANDLERS, pagesPush, pull, redirectsPush, status, themePush, workspaceContentHash, writeWorkspaceFile, MONOREPO_ONLY, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, PUBLISHING_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, TAPROOT_WWW_PAGE_PATHS, TAPROOT_WWW_PAGE_FILES, TAPROOT_WWW_PAGE_SOURCES, TAPROOT_WWW_STYLES, TAPROOT_WWW_MEDIA, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BLOCK_CATALOG, PAGE_BY_ID, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, REDIRECT_MAP, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, manifestFixture, settingsDocument, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, withPrintedRunFlags, ABOUT_MARKDOWN, trackedAboutEntry, siteRevision, trackedRoutes, ABOUT_BASELINE_FILE, PAGE_CHANGE_SEQUENCE, FOLDER_PAGE_ID, generatedRoutes, FOLDER_SOURCE, pullGeneratedFolder, pushFolder, declareFolderContexts, metaSetFolder, ABOUT_OBSERVED_REVISION_FILE, decoratedDocument, DRAFT_ABOUT, pulledDraftAbout, deleteAbout, bulkyDocument, draftSummary, pushRoutes, aboutLiveRoutes, DISPLAY_AUTHORS, deployRoutes, runSite, wholeWorkspace, cliRun, writes, authorsRoute, LEGAL_SOURCE, legalDocument, pulledPersonPage, signIn, exchangeReporting, sentToSite } from "../test-support/verbs-harness.js";
+import { assert, chmod, mkdir, readdir, readFile, rm, symlink, writeFile, path, test, CAPABILITY_DESIGN, runCli, projectFooterSettingsForWorkspace, computeFooterContentHash, footerManifestEntry, presentationManifestEntry, failureResult, approve, deploy, footerPush, VERB_HANDLERS, pagesPush, pull, status, themePush, workspaceContentHash, writeWorkspaceFile, MONOREPO_ONLY, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, PUBLISHING_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, TAPROOT_WWW_PAGE_PATHS, TAPROOT_WWW_PAGE_FILES, TAPROOT_WWW_PAGE_SOURCES, TAPROOT_WWW_STYLES, TAPROOT_WWW_MEDIA, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BLOCK_CATALOG, PAGE_BY_ID, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, REDIRECT_MAP, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, manifestFixture, settingsDocument, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, withPrintedRunFlags, ABOUT_MARKDOWN, trackedAboutEntry, siteRevision, trackedRoutes, ABOUT_BASELINE_FILE, PAGE_CHANGE_SEQUENCE, FOLDER_PAGE_ID, generatedRoutes, FOLDER_SOURCE, pullGeneratedFolder, pushFolder, declareFolderContexts, metaSetFolder, ABOUT_OBSERVED_REVISION_FILE, decoratedDocument, DRAFT_ABOUT, pulledDraftAbout, deleteAbout, bulkyDocument, draftSummary, pushRoutes, aboutLiveRoutes, DISPLAY_AUTHORS, deployRoutes, runSite, wholeWorkspace, cliRun, writes, authorsRoute, LEGAL_SOURCE, legalDocument, pulledPersonPage, EMPTY_TAG_SNAPSHOT } from "../test-support/verbs-harness.js";
 
 
 test("theme push --dry-run previews local footer content with the proposed context and leaves both files intact", async (site) => {
@@ -728,35 +728,16 @@ test("pull gives two pages that want the same file name distinct files", async (
   );
 });
 
-/**
- * The rollout publishes the CLI before the API is deployed, so a fresh 0.4.0
- * workspace can be pulled against a Taproot that does not serve the redirect
- * map yet (TR00702). That pull must still succeed, and it must record no
- * redirect baseline rather than a fabricated empty one.
- */
-test("a first pull against a Taproot without a redirect map records no redirect baseline", async (site) => {
+test("a pull whose redirect-map read answers 404 fails and writes nothing", async (site) => {
   const workspace = await fixture(site, {});
   const wire = api([
     { method: "GET", pattern: REDIRECT_MAP, reply: () => new Response("", { status: 404 }) },
     ...trackedRoutes({ body: paragraphDocument(BODY_MARKER) }),
   ]);
-  const { invocation, progress } = invoke(workspace, wire, { verb: "pull" });
 
-  const result = await pull(invocation);
+  await assert.rejects(pull(invoke(workspace, wire, { verb: "pull" }).invocation), (error) => error?.httpStatus === 404);
 
-  assert.equal(result.ok, true);
-  assert.equal(result.redirects, undefined);
-  assert.equal(await workspaceHas(workspace, "redirects.json"), false);
-  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
-  assert.equal(manifest.redirects, undefined);
-  assert.ok(progress.some((line) => line.includes("does not serve a redirect map")));
-
-  // Without a recorded baseline a redirects push has nothing to fence on, and
-  // says so rather than guessing.
-  await assert.rejects(
-    redirectsPush(invoke(workspace, wire, { verb: "redirects push" }).invocation),
-    (error) => typeof error?.code === "string" && error.code.startsWith("redirects."),
-  );
+  assert.deepEqual(await readdir(workspace.workspaceDir, { recursive: true }), []);
 });
 
 test("a failed redirect-map read strands nothing: pull refuses before its first workspace write", async (site) => {
@@ -1195,6 +1176,7 @@ test("new tracked .pm.json pages preserve metadata through validate, push and pu
         } },
         { method: "GET", pattern: PAGE_BY_ID, reply: () => ({
           ...summary(), shortDescription: stored.shortDescription, template: stored.template,
+          ...(typed ? { authoredTagSnapshot: EMPTY_TAG_SNAPSHOT } : {}),
         }) },
         { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
         { method: "GET", pattern: SETTINGS, reply: {} },
@@ -2121,39 +2103,6 @@ test("a folder source that never named card colors sends none, so a title-only p
   await pushFolder(workspace, wire);
   assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, "");
   assert.equal(state.data.cardContext, "");
-});
-
-test("with an older Taproot reported, a folder naming card colors is refused before any write and an empty default is not sent (TR01474)", async (site) => {
-  const { workspace, state } = await pullGeneratedFolder(site);
-  await declareFolderContexts(workspace, "band", "ink", "quiet");
-  const signedIn = await signIn(workspace);
-  const push = (wire) => pushFolder(workspace, wire, signedIn);
-  const wireFor = (latest) => api([exchangeReporting(latest), ...generatedRoutes(state)]);
-
-  // Only the empty default so far: an older Taproot gets the request without the field it does not know.
-  const quiet = wireFor("0.67.0");
-  await metaSetFolder(workspace, quiet, { metaTitle: "Trail notes" });
-  await push(quiet);
-  const sent = quiet.matching("PATCH", PAGE_BY_ID).at(-1).body;
-  assert.equal(sent.title, "Trail notes");
-  assert.equal(Object.hasOwn(sent.template.generatedPageData, "cardContext"), false);
-
-  await metaSetFolder(workspace, quiet, { metaCardContext: "band" });
-  const older = wireFor("0.67.0");
-  await assert.rejects(
-    push(older),
-    (error) => error?.code === "cli.taproot_outdated" && error.field === "cardContext" && error.refusalKind?.() !== "cli_outdated"
-      && error.message.includes("trails") && error.message.includes("0.68.0"),
-  );
-  assert.deepEqual(sentToSite(older), []);
-
-  // A Taproot that has the release, a later one, or one that reports nothing takes the colors.
-  for (const [reported, name] of [["0.68.0", "band"], ["0.70.0", "ink"], [undefined, "quiet"]]) {
-    const current = wireFor(reported);
-    await metaSetFolder(workspace, current, { metaCardContext: name });
-    await push(current);
-    assert.equal(current.matching("PATCH", PAGE_BY_ID).at(-1).body.template.generatedPageData.cardContext, name, String(reported));
-  }
 });
 
 test("pages meta set will not empty an ordinary page's title (TR01195)", async (site) => {

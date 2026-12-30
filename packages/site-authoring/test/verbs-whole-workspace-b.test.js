@@ -1,4 +1,4 @@
-import { requireManifestRoom, openSession, encodeTheme, assert, readFile, rm, stat, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, CAPABILITY_LEGAL_DRAFTS, VERB_CAPABILITIES, LIMITS, saveCredential, computeFooterContentHash, computeFooterDraftHash, presentationManifestEntry, approve, footerPush, VERB_HANDLERS, pagesPush, validateAndLintThemePair, pull, status, themePush, internalPageObservedRevisionFile, MANIFEST_VERSION, pageContentKey, WORKSPACE_LIMITS, workspaceContentHash, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, presentationCapabilities, NAVIGATION, AUTHORS, PRIVACY_FACTS, AUTHOR_BY_HANDLE, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, REQUEST_UPLOAD, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, sectionIn, ctaIn, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, TYPED_SOURCES, typedCreateRoutes, DISPLAY_AUTHORS, displayAuthorSite, displayAuthorSource, REPLACED_FILE_WORKSPACE, CONTACT_FORM_ID, runSite, wholeWorkspace, siteRoutes, cliRun, writes, WORKSPACE_CONTACT_FORM, committedLostSave, routesHolding, JANE, OWNER_MEMBER, authorsRoute, ABOUT_RESOURCE_ID, OTHER_RESOURCE_ID, BYLINE_WORKSPACE, authorsSite, LEGAL_SOURCE, legalDocument, PRIVATE_FACTS, legalRoutes, legalPush, failureCodes, newPagesFixture, legalApprovalFixture, FRONT_MATTER_FIVE, LINE_TWELVE_PAGE, pageRuns, plainSection, USAGE_ABOUT, BAD_DECORATION_PAGE, USAGE_PAGE_ENTRY, usageWorkspace, usageRuns, recordFor, personRoutes, pulledPersonPage, metaSet, LINKEDIN, GITHUB, signIn, exchangeReporting, sentToSite, wideAuthor, linkedFooterWorkspace, heldImages } from "../test-support/verbs-harness.js";
+import { requireManifestRoom, openSession, encodeTheme, assert, readFile, rm, stat, writeFile, path, test, CAPABILITY_CONTENT, CAPABILITY_DEPLOYMENTS, CAPABILITY_DESIGN, CAPABILITY_LEGAL_DRAFTS, VERB_CAPABILITIES, LIMITS, saveCredential, computeFooterContentHash, computeFooterDraftHash, presentationManifestEntry, approve, footerPush, VERB_HANDLERS, pagesPush, validateAndLintThemePair, pull, status, themePush, internalPageObservedRevisionFile, MANIFEST_VERSION, pageContentKey, WORKSPACE_LIMITS, workspaceContentHash, writeWorkspaceFile, writeWorkspaceJson, SITE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, IMAGE_ID, BODY_MARKER, DEFAULT_SITE_THEME, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BY_ID, TAG_CAPABILITIES_PATH, PUBLISH_DRAFTS, PAGES_COLLECTION, presentationCapabilities, NAVIGATION, AUTHORS, PRIVACY_FACTS, AUTHOR_BY_HANDLE, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, REQUEST_UPLOAD, TOKEN_EXCHANGE, manifestFixture, agentTheme, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, presentationSaveReply, sectionIn, ctaIn, ABOUT_MARKDOWN, trackedAboutEntry, trackedRoutes, PUSH_WORKSPACE, draftSummary, pushRoutes, TYPED_SOURCES, typedCreateRoutes, DISPLAY_AUTHORS, displayAuthorSite, displayAuthorSource, REPLACED_FILE_WORKSPACE, CONTACT_FORM_ID, runSite, wholeWorkspace, siteRoutes, cliRun, writes, WORKSPACE_CONTACT_FORM, committedLostSave, routesHolding, JANE, OWNER_MEMBER, authorsRoute, ABOUT_RESOURCE_ID, OTHER_RESOURCE_ID, BYLINE_WORKSPACE, authorsSite, LEGAL_SOURCE, legalDocument, PRIVATE_FACTS, legalRoutes, legalPush, failureCodes, newPagesFixture, legalApprovalFixture, FRONT_MATTER_FIVE, LINE_TWELVE_PAGE, pageRuns, plainSection, USAGE_ABOUT, BAD_DECORATION_PAGE, USAGE_PAGE_ENTRY, usageWorkspace, usageRuns, recordFor, personRoutes, pulledPersonPage, metaSet, LINKEDIN, GITHUB, signIn, exchangeReporting, wideAuthor, linkedFooterWorkspace, heldImages } from "../test-support/verbs-harness.js";
 
 
 test("authors list and add ask for the content capability; set also asks for deployments", () => {
@@ -2580,176 +2580,27 @@ test("authors refuses an unusable profile link before any request, a blank one b
   assert.equal(fits.exitCode, 0, fits.stderr);
 });
 
-test("with an older Taproot reported, authors add and set refuse profile links before any write and send everything else", async (site) => {
-  const workspace = await fixture(site, BYLINE_WORKSPACE);
-  const signedIn = await signIn(workspace);
-  const held = () => [{ handle: "jane-doe", displayName: "Jane Doe", hasEmail: false }];
-  const run = (wire, verb, options) => VERB_HANDLERS[verb]({
-    ...invoke(workspace, wire, { verb, ...signedIn }).invocation,
-    authorHandle: "jane-doe",
-    ...options,
-  });
-
-  for (const [verb, options] of [
-    ["authors set", { authorSameAs: [LINKEDIN] }],
-    ["authors set", { authorNoSameAs: true }],
-    ["authors add", { authorName: "Jane Doe", authorSameAs: [LINKEDIN] }],
-  ]) {
-    const wire = api([exchangeReporting("0.65.0"), ...authorsSite(held()).routes]);
-    await assert.rejects(
-      run(wire, verb, options),
-      (error) => error?.code === "cli.taproot_outdated" && error.field === "sameAs" && error.refusalKind?.() !== "cli_outdated",
-      `${verb} ${JSON.stringify(options)}`,
-    );
-    assert.deepEqual(sentToSite(wire), []);
-  }
-
-  // Nothing about profile links is sent by a rename, so it is not refused.
-  const wire = api([exchangeReporting("0.65.0"), ...authorsSite(held()).routes]);
-  await run(wire, "authors set", { authorName: "Jane Q. Doe" });
-  assert.equal(wire.matching("PATCH", AUTHOR_BY_HANDLE).length, 1);
-
-  // A Taproot that has the release, a later one, or one that reports nothing gets the request as today.
-  for (const reported of ["0.66.0", "0.67.0", undefined]) {
-    const current = api([exchangeReporting(reported), ...authorsSite(held()).routes]);
-    await run(current, "authors set", { authorSameAs: [LINKEDIN] });
-    assert.deepEqual(current.matching("PATCH", AUTHOR_BY_HANDLE).map((call) => call.body), [{ sameAs: { urls: [LINKEDIN] } }], String(reported));
-  }
-  const withKey = api([exchangeReporting("0.65.0"), ...authorsSite(held()).routes]);
-  const keyed = await cliRun(workspace, ["authors", "set", "jane-doe", "--same-as", LINKEDIN], withKey);
-  assert.equal(keyed.exitCode, 0, keyed.stderr);
-  assert.equal(withKey.matching("PATCH", AUTHOR_BY_HANDLE).length, 1);
-});
-
-for (const [option, value, field] of [
-  ["--structured-data-person", "false", "structuredDataPerson"],
-  ["--display-author", "jane-doe", "displayAuthor"],
-]) {
-  test(`with an older Taproot reported, pages push refuses a free-form ${field} before the first write`, async (site) => {
-    const state = {};
-    const { workspace } = await pulledPersonPage(site, state);
-    const signedIn = await signIn(workspace);
-    assert.equal((await metaSet(workspace, api(personRoutes(state)), option, value)).exitCode, 0);
-
-    const older = api([exchangeReporting("0.65.0"), ...personRoutes(state)]);
-    for (const dryRun of [false, true]) {
-      await assert.rejects(
-        pagesPush(invoke(workspace, older, { verb: "pages push", content: REAL_CONTENT, dryRun, ...signedIn }).invocation),
-        (error) => error?.code === "cli.taproot_outdated" && error.field === field && error.message.includes("about"),
-      );
-    }
-    // Only the planning reads ran, and nothing changed on the site.
-    assert.deepEqual(sentToSite(older), []);
-    assert.equal(older.matching("GET", PAGES_LIST).length > 0, true);
-
-    // Taproot has the release, a later one, or reports nothing: the page is sent as today.
-    for (const reported of ["0.66.0", "0.67.0", undefined]) {
-      const fresh = {};
-      const pulled = await pulledPersonPage(site, fresh);
-      await metaSet(pulled.workspace, pulled.wire, option, value);
-      const wire = api([exchangeReporting(reported), ...personRoutes(fresh)]);
-      await pagesPush(invoke(pulled.workspace, wire, {
-        verb: "pages push", content: REAL_CONTENT, ...(await signIn(pulled.workspace)),
-      }).invocation);
-      assert.equal(wire.matching("PATCH", PAGE_BY_ID).length, 1, String(reported));
-    }
-    // A run with a site key never exchanges, so it reports nothing and sends as today.
-    const keyed = await cliRun(workspace, ["pages", "push"], older);
-    assert.equal(keyed.exitCode, 0, keyed.stderr);
-    assert.equal(older.matching("PATCH", PAGE_BY_ID).length, 1);
-  });
-}
-
-test("an unchanged page that only declares a Person key is not refused by an older Taproot, but a page sent again is", async (site) => {
-  const state = {};
-  const { workspace, editBody } = await pulledPersonPage(site, state);
-  const signedIn = await signIn(workspace);
-  await metaSet(workspace, api(personRoutes(state)), "--display-author", "jane-doe", "--structured-data-person", "false");
-  const push = (wire) => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, ...signedIn }).invocation);
-  const current = api([exchangeReporting("0.66.0"), ...personRoutes(state)]);
-  await push(current);
-  assert.equal(current.matching("PATCH", PAGE_BY_ID).length, 1);
-
-  // The entry still declares both keys, but this push sends nothing for the page.
-  const older = api([exchangeReporting("0.65.0"), ...personRoutes(state)]);
-  const unchanged = await push(older);
-  assert.equal(unchanged.pages.unchanged, 1);
-  assert.deepEqual(sentToSite(older), []);
-
-  // Sent again, a page carries every key it declares, so it is refused and the message names both.
-  await editBody("A local edit.");
-  await assert.rejects(push(older), (error) => error?.code === "cli.taproot_outdated"
-    && error.field === "structuredDataPerson" && /displayAuthor/u.test(error.message));
-  assert.deepEqual(sentToSite(older), []);
-});
-
-test("with an older Taproot reported, a Markdown source's declared keys are refused on any template that sends them", async (site) => {
-  const cafe = TYPED_SOURCES["pages/cafe.md"].replace("title: Cafe", "title: Cafe\nstructuredDataPerson: false");
-  const aboutWith = (lines) => `---\ntitle: About us\npath: about\n${lines}---\n\nHi.\n`;
-  for (const [file, source, field, routes] of [
-    ["pages/about.md", aboutWith("displayAuthor: jane-doe\n"), "displayAuthor", [authorsRoute(DISPLAY_AUTHORS), ...typedCreateRoutes()]],
-    ["pages/about.md", aboutWith("structuredDataPerson: false\n"), "structuredDataPerson", typedCreateRoutes()],
-    ["pages/cafe.md", cafe, "structuredDataPerson", typedCreateRoutes()],
-  ]) {
-    const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture([]), [file]: source });
-    const signedIn = await signIn(workspace);
-    const wire = api([exchangeReporting("0.65.0"), ...routes]);
-    await assert.rejects(
-      pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, ...signedIn }).invocation),
-      (error) => error?.code === "cli.taproot_outdated" && error.field === field,
-      `${file} ${field}`,
-    );
-    assert.deepEqual(sentToSite(wire), [], `${file} ${field}`);
-  }
-
-  // A page that declares none of the new keys is sent as before.
-  const workspace = await fixture(site, { ".taproot-site-manifest.json": manifestFixture([]), "pages/about.md": aboutWith("") });
-  const wire = api([exchangeReporting("0.65.0"), ...typedCreateRoutes()]);
-  await pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT, ...(await signIn(workspace)) }).invocation);
-  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 1);
-});
-
-test("with an older Taproot reported, plan does not list a page that would send a new field as ready, and apply uploads nothing", async (site) => {
+test("with a stored sign-in, apply exchanges it once and runs every step with that client", async (site) => {
   const credited = "---\ntitle: About us\npath: about\ndisplayAuthor: jane-doe\n---\n\n![The studio](media/studio.png)\n";
-  // The home page and the media are pending, so apply would upload before it reached the pages.
+  // The home page and the media are pending, so apply runs more than one step.
   const workspace = await fixture(site, wholeWorkspace({ files: { "pages/about.md": credited } }));
   const signedIn = await signIn(workspace);
-  const site_ = (latest) => api([exchangeReporting(latest), authorsRoute(DISPLAY_AUTHORS), ...siteRoutes()]);
+  const siteWire = () => api([exchangeReporting(), authorsRoute(DISPLAY_AUTHORS), ...siteRoutes()]);
   const run = (verb, wire, extra = {}) => VERB_HANDLERS[verb]({ ...invoke(workspace, wire, { verb, ...signedIn }).invocation, ...extra });
 
-  const older = site_("0.65.0");
-  const refused = await run("plan", older);
-  assert.equal(refused.ready, false);
-  assert.ok(refused.problems.some((problem) => problem.code === "cli.taproot_outdated" && problem.field === "displayAuthor"));
-  assert.equal(refused.steps.find((entry) => entry.step === "pages push").status, "blocked");
-  assert.deepEqual(sentToSite(older), []);
+  const planned = await run("plan", siteWire());
+  assert.equal(planned.ready, true, JSON.stringify(planned.problems));
 
-  const ready = await run("plan", site_("0.66.0"));
-  assert.equal(ready.ready, true, JSON.stringify(ready.problems));
-  assert.equal(ready.steps.find((entry) => entry.step === "media upload").status, "ready");
-  const unreported = await run("plan", site_(undefined));
-  assert.equal(unreported.ready, true, JSON.stringify(unreported.problems));
-
-  // A plan made against a compatible Taproot and applied against an older one reports the compatibility
-  // refusal rather than a stale plan, and no media was uploaded first.
-  const stale = site_("0.65.0");
-  await assert.rejects(
-    run("apply", stale, { planHash: ready.planHash }),
-    (error) => error?.code === "cli.taproot_outdated" && error.field === "displayAuthor",
-  );
-  assert.deepEqual(sentToSite(stale), []);
-  assert.equal(stale.matching("POST", REQUEST_UPLOAD).length, 0);
-
-  // Against a Taproot that has the release the same plan applies, uploads included.
-  const current = site_("0.66.0");
-  const applied = await run("apply", current, { planHash: ready.planHash });
+  const wire = siteWire();
+  const applied = await run("apply", wire, { planHash: planned.planHash });
   assert.deepEqual(
     applied.applied.map((entry) => entry.step).filter((step) => step === "media upload" || step === "pages push"),
     ["media upload", "pages push"],
   );
-  assert.equal(current.matching("POST", REQUEST_UPLOAD).length, 1);
-  assert.equal(current.matching("POST", PAGES_COLLECTION).length, 1);
-  assert.equal(current.matching("POST", PAGES_COLLECTION)[0].body.displayAuthor, "jane-doe");
+  assert.equal(wire.matching("POST", TOKEN_EXCHANGE).length, 1);
+  assert.equal(wire.matching("POST", REQUEST_UPLOAD).length, 1);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION).length, 1);
+  assert.equal(wire.matching("POST", PAGES_COLLECTION)[0].body.displayAuthor, "jane-doe");
 });
 
 test("a listing and an authors.json past 1 MiB are read in full, and validate reads the file back", async (site) => {

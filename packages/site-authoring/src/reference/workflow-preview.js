@@ -63,7 +63,7 @@ export const PREVIEW_REFERENCE = Object.freeze({
     + "link promptly, it works once, and reload the staging page after expectedBy, or run staging review again "
     + "after it), or state pending with a message and no expectedBy while a newer release awaits acknowledgement, "
     + "because no deadline is known then. An absent propagation field means no warning was emitted, not that the "
-    + "edge is verified: an older server that omits both status fields adds none even during propagation.",
+    + "edge is verified: a status without both fields adds none even during propagation.",
     "A preview uses the site's private staging address, <siteId>.ontaproot.io in production and "
     + "<siteId>.ontaproot.test locally. Run 'deploy --staging' once to make the address live for page previews. "
     + "If preview.staging_unavailable persists, check stagingHosting in status. The result's stagingHost field "

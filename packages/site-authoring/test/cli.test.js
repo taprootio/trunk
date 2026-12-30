@@ -2055,7 +2055,6 @@ test("the authors help and the free-form page help describe the profile links an
   for (const text of [setHelp, addHelp]) {
     assert.match(text, /--same-as <url>/u);
     assert.match(text, /authors\.same_as_invalid/u);
-    assert.match(text, /cli\.taproot_outdated/u);
   }
   assert.match(setHelp, /--no-same-as/u);
   assert.match(setHelp, /authors\.same_as_conflict/u);
@@ -2070,6 +2069,5 @@ test("the authors help and the free-form page help describe the profile links an
   const { workspace } = JSON.parse(await output("help", "page", "free-form", "--json")).page;
   assert.match(workspace.formats.find((format) => format.extension === ".pm.json").metadataSource, /--display-author\/--structured-data-person/u);
   assert.match(workspace.sourceRule.authorship, /--same-as/u);
-  assert.match(workspace.sourceRule.authorship, /cli\.taproot_outdated/u);
   assert.match(workspace.sourceRule.authorship, /pull records the saved handle/u);
 });

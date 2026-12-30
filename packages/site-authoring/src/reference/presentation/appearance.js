@@ -188,7 +188,7 @@ export function getAppearanceReference() {
     retry: "After a lost response, rerun theme push with unchanged files to replay the pending save. "
       + "Already saved returns applied=false. If the files and revision both changed, pull again.",
     recovery: "On theme.concurrent_modification save copies of your edits, run " + CLI_BINARY_NAME
-      + " pull, reapply the edits and push again. A server without atomic save returns theme.server_unsupported.",
+      + " pull, reapply the edits and push again.",
     footerBoundary:
       "theme push owns header and footer contexts and logo variants. Use footer push for prose, links, layout, logos, images, fade and padding.",
     surfaceContexts:

@@ -42,7 +42,7 @@ export async function preflightArticleEndWrites(client, siteId, plan, confirmedC
   if (write === undefined) return undefined;
   return await collectProblems(plan.problems, { area: CHECK_AREA.pages, file: write.file }, async () => {
     const capabilities = confirmedCapabilities ?? await getSiteAuthoringCapabilities(client, siteId);
-    if (capabilities?.articleEndOptOutWritesEnabled !== true) throw articleEndUnavailable();
+    if (capabilities.articleEndOptOutWritesEnabled !== true) throw articleEndUnavailable();
     return capabilities;
   });
 }

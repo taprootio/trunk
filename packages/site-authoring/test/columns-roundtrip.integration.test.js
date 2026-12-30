@@ -57,7 +57,11 @@ function summary(page) {
 
 function pageDetail(page) {
   const { wire, member } = TEMPLATES[page.template];
-  return { ...summary(page), template: { templateType: wire, [member]: page.data } };
+  return {
+    ...summary(page),
+    template: { templateType: wire, [member]: page.data },
+    ...(page.template === "free-form" ? {} : { authoredTagSnapshot: { revision: `v1:${"1".repeat(64)}`, entries: [] } }),
+  };
 }
 
 async function fixture(context, pages = [record()]) {
@@ -86,8 +90,9 @@ async function fixture(context, pages = [record()]) {
     if (method === "GET" && pathname === `/api/v1/pages/by_site/${SITE_ID}`) {
       return reply({ pages: state.pages.map(summary) });
     }
-    // These body round trips model a server without authored-tag capabilities.
-    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authoring-capabilities`) return reply({}, 404);
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authoring-capabilities`) {
+      return reply({ authoredTagWritesEnabled: true, authoredTagWritesPermitted: true });
+    }
     const page = state.pages.find(candidate => pathname === `/api/v1/pages/${candidate.id}`);
     if (method === "GET" && page !== undefined) return reply(pageDetail(page));
     if (method === "PATCH" && page !== undefined) {
@@ -109,10 +114,18 @@ async function fixture(context, pages = [record()]) {
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/forms`) {
       return reply({ forms: [{ id: FORM_ID, key: "contact", name: "Contact", status: "SITE_FORM_STATUS_ACTIVE", currentVersion: 1 }] });
     }
-    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/page-block-catalog`) return reply({}, 404);
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/page-block-catalog`) {
+      // What a Standard site with one form and no reusable blocks answers.
+      return reply({
+        placementWritesEnabled: true,
+        formPlacementPresentationWritesEnabled: true,
+        forms: { rows: [{ formId: FORM_ID, key: "contact", name: "Contact", version: 1 }] },
+        definitions: {},
+      });
+    }
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/navigation`) return reply({ navItems: [], revision: "e".repeat(64) });
     if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/authors`) return reply({ authors: [], members: [] });
-    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/redirects`) return reply({ code: 5 }, 404);
+    if (method === "GET" && pathname === `/api/v1/sites/${SITE_ID}/redirects`) return reply({ siteId: SITE_ID, revision: "f".repeat(64), entries: [] });
     if (method === "GET" && (pathname === `/api/v1/sites/${SITE_ID}/presentation` || pathname.startsWith("/api/v1/settings/"))) {
       return reply({ code: 7 }, 403);
     }
@@ -142,6 +155,8 @@ for (const count of [2, 3]) {
   test(`${count}-region image/form columns pull to JSON, edit and push without losing identities or defaults`, async context => {
     const { state, run, workspaceDir, readJson } = await fixture(context, [record({ data: { body: columnsBody(count) } })]);
     assertSuccess(await run(["pull"]));
+    // The catalog names the placed form, so the pull does not list the site's forms.
+    assert.equal(state.calls.some(call => call.pathname.endsWith("/forms")), false);
     const manifest = await readJson(MANIFEST_FILE);
     const sourceFile = manifest.pages[0].file;
     assert.match(sourceFile, /\.pm\.json$/u);

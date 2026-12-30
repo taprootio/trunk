@@ -12,12 +12,6 @@ import {
   readImageRecords,
 } from "../site-health-precheck.js";
 import {
-  FOLDER_CARD_CONTEXT_RELEASE,
-  taprootLacksFolderCardContext,
-  taprootLacksPagePersonFields,
-  taprootOutdatedError,
-} from "../cli-release.js";
-import {
   createPage,
   PAGE_STATUS_DRAFT,
   importVideoEmbedPoster,
@@ -103,7 +97,6 @@ import {
   requireArticleEnd,
   requireTemplateName,
   RETIRED_GENERATED_PAGE_KINDS,
-  isFreeFormTemplateType,
   isLegalTemplateType,
   sentDisplayAuthor,
   sentDisplayDate,
@@ -2188,80 +2181,6 @@ export async function structuredDataWriteProblems(client, siteId, sending) {
   return problems;
 }
 
-// The most page paths one compatibility refusal names; the rest are counted.
-const COMPATIBILITY_PAGES_NAMED = 10;
-
-/**
- * The new fields this page would send (TR01465): `structuredDataPerson` on any template that takes it, and
- * `displayAuthor` on a free-form page (the byline templates have always sent theirs). A page this push skips as
- * unchanged sends nothing, so declaring a key it already holds is not a send. A page that is sent writes every
- * key it declares, so declared and sent are the same thing here.
- */
-function newPersonFieldsSent(page) {
-  if (page.unchanged) return [];
-  return [
-    ...(page.declaredPerson?.structuredDataPerson === undefined ? [] : ["structuredDataPerson"]),
-    ...(isFreeFormTemplateType(page.templateType) && page.declaredPerson?.displayAuthor !== undefined
-      ? ["displayAuthor"]
-      : []),
-  ];
-}
-
-function namedPaths(paths) {
-  const more = paths.length - COMPATIBILITY_PAGES_NAMED;
-  return `${paths.slice(0, COMPATIBILITY_PAGES_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-}
-
-/**
- * The compatibility gate for pages (TR01465): `cli.taproot_outdated` when the sign-in exchange reported a latest
- * release older than the one that accepts the page Person fields and this run would send one, else undefined. The
- * CLI ships separately from the API, so an API that was not rolled out would ignore the fields (or, for a
- * free-form display author, store it without publishing it). Raised before the first write, after only the reads
- * that work out the planned pages. `plan` reports it as a problem, and `apply` raises it before it compares the
- * plan hash.
- */
-function pagePersonCompatibilityRefusal(session, planned) {
-  const reported = session?.release?.latestVersion;
-  if (!taprootLacksPagePersonFields(reported)) return undefined;
-  const pathsByField = new Map();
-  for (const page of planned) {
-    for (const field of newPersonFieldsSent(page)) {
-      pathsByField.set(field, [...(pathsByField.get(field) ?? []), displayPagePath(page.pagePath)]);
-    }
-  }
-  if (pathsByField.size === 0) return undefined;
-  return taprootOutdatedError(
-    [...pathsByField.keys()],
-    `The push would send ${[...pathsByField].map(([field, paths]) => `${field} for ${namedPaths(paths)}`).join("; ")}.`,
-    reported,
-  );
-}
-
-/**
- * The same gate for the card colors a folder names (TR01474): a Taproot that predates them would take the page and
- * ignore `cardContext`, so the colors would never apply. Clearing sends an empty name, which an older Taproot cannot
- * hold, so only a named context is refused.
- */
-export function folderCardContextCompatibilityRefusal(session, planned) {
-  const reported = session?.release?.latestVersion;
-  if (!taprootLacksFolderCardContext(reported)) return undefined;
-  const paths = planned
-    .filter((page) => !page.unchanged && folderCardContext(page.document) !== "")
-    .map((page) => displayPagePath(page.pagePath));
-  if (paths.length === 0) return undefined;
-  return taprootOutdatedError(
-    ["cardContext"],
-    `The push would send cardContext for ${namedPaths(paths)}.`,
-    reported,
-    FOLDER_CARD_CONTEXT_RELEASE,
-  );
-}
-
-/** The first compatibility refusal for the pages a run would send, or undefined. */
-export function pageCompatibilityRefusal(session, planned) {
-  return pagePersonCompatibilityRefusal(session, planned) ?? folderCardContextCompatibilityRefusal(session, planned);
-}
-
 /** What a dry run or a plan reports for one planned page. */
 export function plannedPageItem(page) {
   return { file: page.file, path: displayPagePath(page.pagePath), action: page.unchanged ? "unchanged" : page.action };
@@ -2320,12 +2239,8 @@ export function withImagePrecheck(result, precheck, onProgress) {
   };
 }
 
-function pushTemplate(page, idByKey, session) {
-  const template = wireTemplate(withFormIds(page.document, idByKey));
-  // A Taproot that predates folder card colors would ignore the field, so no request carries it. Only an empty
-  // one can reach here: a name was already refused (TR01474).
-  if (taprootLacksFolderCardContext(session?.release?.latestVersion)) delete template.generatedPageData?.cardContext;
-  return template;
+function pushTemplate(page, idByKey) {
+  return wireTemplate(withFormIds(page.document, idByKey));
 }
 
 function requirePlannedPageWrites(plannedPages, planned, problems) {
@@ -2473,8 +2388,6 @@ export async function pagesPush(invocation) {
     // Warned about only for pages this push sends, so an unchanged page is not
     // re-reported every time.
     const sending = planned.filter((page) => !page.unchanged);
-    const compatibility = pageCompatibilityRefusal(session, planned);
-    if (compatibility !== undefined) throw compatibility;
     const warnings = {
       ...autolinkWarnings(sending, onProgress),
       ...descriptionWarnings(sending, onProgress),
@@ -2545,7 +2458,7 @@ export async function pagesPush(invocation) {
           continue;
         }
         onProgress(`${page.action === "created" ? "Creating" : "Updating"} '${page.pagePath}' from '${page.file}'.`);
-        const template = pushTemplate(page, placedForms.idByKey, session);
+        const template = pushTemplate(page, placedForms.idByKey);
         const fields = {
           path: page.pagePath,
           title: page.title,

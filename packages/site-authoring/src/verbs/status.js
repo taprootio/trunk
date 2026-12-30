@@ -53,13 +53,13 @@ const MAXIMUM_HEALTH_IMAGE_BYTES = 16 * 1024;
 
 const PLATFORM_UNKNOWN_NOTE =
   "Taproot never reported the platform authoring switch on this run: either no sign-in token exchange happened "
-  + `(${PUBLISH_KEY_ENVIRONMENT_VARIABLE} supplies the site credential directly and skips it), or the Taproot that `
-  + "answered the exchange predates the field.";
+  + `(${PUBLISH_KEY_ENVIRONMENT_VARIABLE} supplies the site credential directly and skips it), or the exchange did `
+  + "not report the value.";
 
 const CLI_RELEASE_UNKNOWN_NOTE =
   "Taproot never named the latest published CLI release on this run: either no sign-in token exchange happened "
-  + `(${PUBLISH_KEY_ENVIRONMENT_VARIABLE} supplies the site credential directly and skips it), or the Taproot that `
-  + "answered the exchange predates the field.";
+  + `(${PUBLISH_KEY_ENVIRONMENT_VARIABLE} supplies the site credential directly and skips it), or the exchange did `
+  + "not report the value.";
 
 /**
  * Which release this CLI is against the latest Taproot named (TR00703).
@@ -293,7 +293,7 @@ export async function status(invocation) {
       health = await getSiteHealth(client, siteId);
     }
     // Whether 'tags' in a page source can be sent, so a paused platform switch shows here and not first at a push
-    // (TR01433). Absent from a server that predates authored tag writes, and on a Docs site.
+    // (TR01433). Absent on a Docs site.
     // Advisory, so a failed read leaves the field out rather than failing status.
     const tagCapabilities = presentationOnly
       ? undefined

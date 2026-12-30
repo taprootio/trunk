@@ -595,9 +595,7 @@ over. The report belongs to a release, so a fix appears after another
 `pull` snapshots pages, navigation, redirects, and settings into the
 workspace: `pages/`, `nav.json`, `redirects.json`, `settings/`, `media/`, and
 two dot-prefixed manifests that carry site binding and page identity between
-commands. Against a Taproot that does not serve the redirect map yet, `pull`
-writes no `redirects.json` and records no redirect baseline, and
-`redirects push` asks for a pull once the site has one. Every page path
+commands. Every page path
 has exactly one authoritative source — `pages/<name>.md` in the documented
 Markdown subset with `title`, `path`, and `description` front matter, or
 `pages/<name>.pm.json` as a ProseMirror document — and pull never writes a
@@ -1019,17 +1017,6 @@ Person and legal pages never do. It is reconciled like `displayAuthor`: `pull`
 writes `structuredDataPerson: false` for a page that omits the Person, and a
 stale value is refused with `pages.push_conflict`.
 
-These additions need a Taproot that has rolled out CLI release 0.66.0. When the
-sign-in exchange reports an older latest release, `pages push`, `plan` and
-`apply` refuse a page that would send `structuredDataPerson` or a free-form
-`displayAuthor`, and `authors add` and `authors set` refuse `--same-as` and
-`--no-same-as`, with `cli.taproot_outdated` (its `field` names the key), before
-anything is written: the older Taproot would ignore the field or, for a
-free-form display author, store it without publishing it in the page's
-structured data. Retry once the rollout finishes. A page that only declares a key it
-already holds is not refused, and a run that reports no version (a
-`TAPROOT_SITE_KEY` run never exchanges) sends as before.
-
 On a Standard site, set `articleEnd: false` in an article, recipe, album or
 place review to omit the site's article-end call to action. Use `true` or omit
 the field to follow the site's rules. Markdown front matter and the `.pm.json`
@@ -1097,8 +1084,7 @@ colors it holds. Only a folder may name one (`pages.meta_page_readonly`,
 `pages.document_shape`), `pages push` and `pages meta set` refuse an undeclared name
 (`settings.context_unknown`, listing the contexts both themes declare), and `theme push` refuses dropping a context a folder
 in the workspace still names (`theme.context_in_use`; `theme resolve` counts them as
-`usedBy.folders`). A Taproot that has not rolled out CLI release 0.68.0 refuses a
-named context with `cli.taproot_outdated` and is sent no empty default.
+`usedBy.folders`).
 
 `pages push [page-path...]` validates and sends the selected pages, or every
 workspace page when none is named; the homepage is addressed as `/`. Every

@@ -520,8 +520,7 @@ const VERBS = Object.freeze([
       + "already has under another name is refused (authors.handle_taken); under the same name it succeeds with "
       + "existing: true. A link, image or --same-as list is compared only when its option was passed, so repeating "
       + "a command after someone added a link still succeeds; a passed value that differs is refused with "
-      + "authors.handle_taken and points at 'authors set'. Against a Taproot whose sign-in exchange reports it has "
-      + "not rolled out profile links, --same-as is refused before anything is sent (cli.taproot_outdated). "
+      + "authors.handle_taken and points at 'authors set'. "
       + "Different handles can share a display name. The result warns when this author shares one. "
       + "authors.json is updated with the author.",
   },
@@ -554,9 +553,7 @@ const VERBS = Object.freeze([
       + "way. A handle the site does not have is authors.handle_unknown. Changing the name, link, image or profile "
       + "links of an author who appears on published pages queues one production deployment, so the credential "
       + "needs the deployments capability and the account must be allowed to deploy; otherwise the change is "
-      + "refused with authors.deployment_refused, or while a deployment is running. Against a Taproot whose "
-      + "sign-in exchange reports it has not rolled out profile links, --same-as and --no-same-as are refused "
-      + "before anything is sent (cli.taproot_outdated). authors.json is refreshed.",
+      + "refused with authors.deployment_refused, or while a deployment is running. authors.json is refreshed.",
   },
   {
     name: VERB_AUTHORS_DELETE,

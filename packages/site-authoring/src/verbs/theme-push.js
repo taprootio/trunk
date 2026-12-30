@@ -60,7 +60,7 @@ import {
   usageUnavailableLine,
 } from "../status-warning-paints.js";
 import { sharedThemeContextNames } from "../content/free-form-sections.js";
-import { REFUSAL_UNCLASSIFIED, SURFACE_STANDARD, VERB_THEME_PUSH } from "../constants.js";
+import { SURFACE_STANDARD, VERB_THEME_PUSH } from "../constants.js";
 import { MISSING_SETTING_MESSAGE, SiteAuthoringError } from "../errors.js";
 import { projectFooterSettingsForWorkspace, validateFooterDocument } from "../footer-contract.js";
 import {
@@ -398,29 +398,6 @@ function withoutIdleOptionalStyles(changeSet, current) {
   return settings.length === changeSet.settings.length ? changeSet : { ...changeSet, settings };
 }
 
-/**
- * A Taproot that answers the presentation routes with 404 predates the atomic
- * save. The truthful answer is a refusal that says so: this verb no longer
- * performs the sequential writes an older server would accept, because those
- * are exactly the partial-failure shape the atomic save exists to remove.
- */
-function translateServerSupport(error, action) {
-  if (
-    error instanceof ApiError
-    && error.refusalKind() === REFUSAL_UNCLASSIFIED
-    && error.httpStatus === 404
-  ) {
-    return new SiteAuthoringError(
-      "theme.server_unsupported",
-      `This Taproot does not serve the atomic presentation ${action}. 'theme push' saves the complete change set in `
-        + "one transaction and does not fall back to the older sequential writes; use a Taproot that serves "
-        + "/v1/sites/{siteId}/presentation, or an older CLI release against this one.",
-      { field: "presentation", status: error.status },
-    );
-  }
-  return error;
-}
-
 function translateSaveRefusal(error) {
   if (error instanceof ApiError && error.hasField("ExpectedRevision")) {
     return new SiteAuthoringError(
@@ -431,7 +408,7 @@ function translateSaveRefusal(error) {
       { field: "revision", status: error.status },
     );
   }
-  return translateServerSupport(error, "save");
+  return error;
 }
 
 /**
@@ -503,7 +480,7 @@ export function presentationPullRequired() {
   return new SiteAuthoringError(
     "theme.pull_required",
     "The pull manifest records no presentation baseline, so this push has no revision to be fenced by. Run "
-      + "'taproot-site pull' against a Taproot that serves the atomic presentation save, then retry 'theme push'.",
+      + "'taproot-site pull', then retry 'theme push'.",
     { field: "presentation.revision" },
   );
 }
@@ -602,12 +579,7 @@ export async function comparePresentation(
   requireStandardPublishingSurface(validated.publishing, surface);
   requireStandardAppearanceSurface(validated.scalarOperations, surface);
   const baseline = readPresentationBaseline(manifest);
-  let current;
-  try {
-    current = await getSitePresentation(client, siteId);
-  } catch (error) {
-    throw translateServerSupport(error, "read");
-  }
+  const current = await getSitePresentation(client, siteId);
   requireSurfaceContexts({
     lightTheme: validated.style.lightTheme,
     darkTheme: validated.style.darkTheme,

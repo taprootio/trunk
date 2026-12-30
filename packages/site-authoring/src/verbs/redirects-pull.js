@@ -1,6 +1,5 @@
 import { getSiteRedirectMap, withRefusalGuidance } from "../api.js";
-import { REFUSAL_UNCLASSIFIED, VERB_REDIRECTS_PULL } from "../constants.js";
-import { SiteAuthoringError } from "../errors.js";
+import { VERB_REDIRECTS_PULL } from "../constants.js";
 import {
   projectRedirectMapForWorkspace,
   REDIRECT_KIND_GONE,
@@ -9,7 +8,6 @@ import {
 } from "../redirects-contract.js";
 import { redirectsManifestEntry } from "../redirects-workspace.js";
 import { boundedList, openSession, successResult } from "../session.js";
-import { ApiError } from "../transport.js";
 import { readManifest, writeManifest, writeWorkspaceJson } from "../workspace.js";
 
 const MAXIMUM_REPORTED = 200;
@@ -36,7 +34,7 @@ export async function redirectsPull(invocation) {
   const map = await withRefusalGuidance(
     onProgress,
     "redirects pull",
-    async () => await readRedirectMapOrRefuse(client, siteId),
+    async () => await getSiteRedirectMap(client, siteId),
   );
 
   const document_ = projectRedirectMapForWorkspace(siteId, map);
@@ -65,26 +63,4 @@ export async function redirectsPull(invocation) {
       ...(reported.truncated ? { itemsTruncated: true } : {}),
     },
   });
-}
-
-/**
- * A Taproot that predates the redirect map answers the route with a bare 404.
- * Named here rather than surfaced as an unclassified status, because the
- * refusal `redirects push` gives for a missing baseline sends the operator to
- * this verb (TR00702).
- */
-async function readRedirectMapOrRefuse(client, siteId) {
-  try {
-    return await getSiteRedirectMap(client, siteId);
-  } catch (error) {
-    if (error instanceof ApiError && error.refusalKind() === REFUSAL_UNCLASSIFIED && error.httpStatus === 404) {
-      throw new SiteAuthoringError(
-        "redirects.not_served",
-        "This Taproot does not serve a redirect map yet. Wait for the deploy that adds it, then run "
-          + "'taproot-site redirects pull' again.",
-        { status: error.status },
-      );
-    }
-    throw error;
-  }
 }

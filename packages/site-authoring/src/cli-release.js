@@ -122,62 +122,6 @@ export function isBehindLatest(latestVersion, currentVersion = CLI_VERSION) {
 }
 
 /**
- * The CLI release that publishes the page Person fields (`structuredDataPerson`, a free-form page's
- * `displayAuthor`) and a site author's `sameAs` (TR01465). The API reports it as the latest CLI release once it
- * rolls out (`SiteAuthoringCliRelease.LatestVersion`), so a sign-in exchange that reports an older one came from a
- * Taproot that would accept these requests and ignore the new fields. Never compared with {@link CLI_VERSION}: a
- * later CLI talking to a Taproot that already has the fields must not refuse.
- */
-export const PAGE_PERSON_FIELDS_RELEASE = "0.66.0";
-
-/**
- * The CLI release that publishes a folder's `cardContext`, the card colors its pages take (TR01474). Used like
- * {@link PAGE_PERSON_FIELDS_RELEASE}, and not compared with {@link CLI_VERSION} either: the release that ships
- * these fields is cut separately, so a test that asserted it was not ahead of this CLI would fail until then.
- */
-export const FOLDER_CARD_CONTEXT_RELEASE = "0.68.0";
-
-/**
- * Whether the latest release Taproot reported at sign-in predates `release`. Nothing reported (a
- * `TAPROOT_SITE_KEY` run never exchanges) or a value this side cannot compare is not evidence, so the CLI sends as
- * today. The one owner of this comparison.
- */
-function taprootLacksRelease(reportedLatestVersion, release) {
-  const comparison = compareCliVersions(reportedLatestVersion, release);
-  return comparison !== undefined && comparison < 0;
-}
-
-/** Whether Taproot has not yet rolled out the release that accepts the page Person fields. */
-export function taprootLacksPagePersonFields(reportedLatestVersion) {
-  return taprootLacksRelease(reportedLatestVersion, PAGE_PERSON_FIELDS_RELEASE);
-}
-
-/** Whether Taproot has not yet rolled out the release that accepts a folder's card colors (TR01474). */
-export function taprootLacksFolderCardContext(reportedLatestVersion) {
-  return taprootLacksRelease(reportedLatestVersion, FOLDER_CARD_CONTEXT_RELEASE);
-}
-
-/**
- * The refusal for a write that would send a field this Taproot has not rolled out yet. Not `cli.outdated`: that
- * means this CLI is behind and says to upgrade it, while here the CLI is fine and the Taproot is not, so the fix is
- * to retry after the rollout. Raised before the first write, so nothing is half-written.
- *
- * `fields` are the wire names being refused, in order; the first is the error's `field`. `detail` says what the
- * run would have sent. `release` is the first CLI release that goes with these fields.
- */
-export function taprootOutdatedError(fields, detail, reportedVersion, release = PAGE_PERSON_FIELDS_RELEASE) {
-  return new SiteAuthoringError(
-    "cli.taproot_outdated",
-    `This Taproot has not yet rolled out the release that accepts ${fields.join(" and ")}: its sign-in exchange `
-      + `reported ${reportedVersion} as the latest CLI release, and ${release} is the first that `
-      // The recovery comes before `detail`, which can list long page paths and be cut at the diagnostic limit.
-      + "goes with these fields, so this CLI does not send them to it. Nothing was sent. Retry after "
-      + `the rollout. ${detail}`,
-    { field: fields[0] },
-  );
-}
-
-/**
  * The offline refusal.
  *
  * It classifies as `cli_outdated` and carries the server's own field name

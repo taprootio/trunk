@@ -446,7 +446,7 @@ export function api(routes) {
       method: "GET",
       pattern: PRESENTATION,
       reply: async (call, calls) => {
-        if (settingsRoute === undefined) return jsonResponse({ code: 5, message: "not found" }, 404);
+        if (settingsRoute === undefined) return presentationReply();
         const snapshot = { siteId: SITE_ID, revision: PRESENTATION_REVISION };
         for (const group of SETTINGS_GROUPS) {
           const groupCall = {
@@ -476,13 +476,9 @@ export function api(routes) {
       navigationChanged: true,
     },
   });
-  // Tests that do not supply the authored-tag capability describe an older server.
-  effectiveRoutes.push({ method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: () => jsonResponse({}, 404) });
-  effectiveRoutes.push({
-    method: "GET",
-    pattern: /\/authoring-capabilities$/u,
-    reply: () => jsonResponse({}, 404),
-  });
+  // What a test about something else gets: an empty draft catalog and a credential that may write tags.
+  effectiveRoutes.push({ method: "GET", pattern: PAGE_BLOCK_CATALOG, reply: {} });
+  effectiveRoutes.push({ method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: ARTICLE_TAG_WRITES_ALLOWED });
   const calls = [];
   const queryViolations = [];
   const fetchImpl = async (url, init = {}) => {
@@ -1984,6 +1980,7 @@ export function displayAuthorSite(state) {
         bodyRevision: `v2:${(state.revisionMark ?? "a").repeat(64)}`,
         displayAuthor: state.displayAuthor,
         omitStructuredDataPerson: state.omitStructuredDataPerson,
+        authoredTagSnapshot: EMPTY_TAG_SNAPSHOT,
         template: { templateType: "TEMPLATE_TYPE_ARTICLE", articleData: { body: paragraphDocument(state.text ?? "Once.") } },
       }),
     },
@@ -2036,16 +2033,17 @@ export function articleEndSite(state) {
     return draftSummary(STORY_PAGE_ID, details.path, { ...details, ...values() });
   };
   return [
-    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => state.legacy
-      ? jsonResponse({}, 404)
-      : { authoredTagWritesEnabled: false, authoredTagWritesPermitted: false, articleEndOptOutWritesEnabled: true } },
+    { method: "GET", pattern: TAG_CAPABILITIES_PATH, reply: () => ({
+      authoredTagWritesEnabled: false, authoredTagWritesPermitted: false,
+      ...(state.legacy ? {} : { articleEndOptOutWritesEnabled: true }),
+    }) },
     { method: "GET", pattern: PAGES_LIST, reply: () => ({ pages: [
       ...(state.withHome ? [pageSummary({ pageId: HOME_PAGE_ID, path: "", title: "Home" })] : []),
       ...(state.created ? [pageSummary({ ...details, ...values() })] : []),
     ] }) },
     { method: "GET", pattern: new RegExp(`/pages/${STORY_PAGE_ID}$`, "u"), reply: () => ({
       ...details, ...values(),
-      authoredTagSnapshot: { revision: SAVED_ARTICLE_TAG_REVISION, entries: [] },
+      authoredTagSnapshot: EMPTY_TAG_SNAPSHOT,
       template: { templateType: details.templateType, articleData: { body: paragraphDocument("Once.") } },
     }) },
     { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
@@ -3711,6 +3709,9 @@ export const SAVED_ARTICLE_TAG_REVISION = `v1:${"c".repeat(64)}`;
 
 export const NEW_ARTICLE_TAG_REVISION = `v1:${"d".repeat(64)}`;
 
+/** The snapshot of a page with no tags, which every typed page read carries. */
+export const EMPTY_TAG_SNAPSHOT = { revision: SAVED_ARTICLE_TAG_REVISION, entries: [] };
+
 export const TAGGED_ARTICLE_EXPECTATIONS = {
   expectedAuthoredTagRevision: SAVED_ARTICLE_TAG_REVISION,
   expectedBodyRevision: TAGGED_ARTICLE_BODY_REVISION,
@@ -3762,7 +3763,7 @@ export async function taggedArticleFixture(site, { tags = ["Wildlife"], baseline
     {
       method: "GET",
       pattern: TAG_CAPABILITIES_PATH,
-      reply: () => state.capabilities ?? jsonResponse({}, 404),
+      reply: () => state.capabilities,
     },
     {
       method: "GET",
@@ -4194,7 +4195,7 @@ export async function pulledPersonPage(site, state) {
 export const metaSet = (workspace, wire, ...options) => cliRun(workspace, ["pages", "meta", "set", "about", ...options], wire);
 
 
-// ── Site author profile links, the size bounds and the compatibility gate (TR01465) ──
+// ── Site author profile links and the size bounds (TR01465) ──
 
 export const LINKEDIN = "https://www.linkedin.com/in/jane-doe";
 
@@ -4218,8 +4219,8 @@ export async function signIn(workspace) {
 }
 
 
-/** The exchange, naming the latest CLI release Taproot reports, or none for a Taproot that predates the field. */
-export function exchangeReporting(latestCliVersion, reported = {}) {
+/** The exchange a current Taproot answers, with any fields a test overrides. */
+export function exchangeReporting(reported = {}) {
   return {
     method: "POST",
     pattern: TOKEN_EXCHANGE,
@@ -4230,15 +4231,11 @@ export function exchangeReporting(latestCliVersion, reported = {}) {
       siteId: SITE_ID,
       expiresAt: "2026-12-31T23:59:59.000Z",
       capabilities: [CAPABILITY_CONTENT, CAPABILITY_DESIGN, CAPABILITY_DEPLOYMENTS],
-      ...(latestCliVersion === undefined ? {} : { latestCliVersion }),
+      latestCliVersion: CLI_VERSION,
       ...reported,
     },
   };
 }
-
-
-/** What a run sent to the site apart from the sign-in exchange: any of it is a write. */
-export const sentToSite = (wire) => wire.calls.filter((call) => call.method !== "GET" && !TOKEN_EXCHANGE.test(call.pathname));
 
 
 /** One site author whose byline link and profile links fill their bounds with multi-byte characters. */

@@ -41,13 +41,6 @@ function tagGrantRequired() {
 }
 
 function requireTagWrites(capabilities) {
-  if (capabilities === undefined) {
-    throw new SiteAuthoringError(
-      "pages.tag_writes_unsupported",
-      "This Taproot server predates authored tag writes. Omit 'tags' to send body edits, or upgrade the server.",
-      { field: "tags" },
-    );
-  }
   if (!capabilities.authoredTagWritesEnabled) throw tagWritesPaused();
   if (!capabilities.authoredTagWritesPermitted) throw tagGrantRequired();
 }

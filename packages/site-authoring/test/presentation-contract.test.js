@@ -702,7 +702,6 @@ test("appearance help is derived from the same ordered registries theme push exe
   assert.match(text, /includes recipeJumpControl, recipeTagsIcon, pageTagBadges and the form box, in-text image and album layout settings when they differ from their defaults/u);
   assert.match(reference.dryRun, /--dry-run/u);
   assert.match(reference.retry, /applied=false/u);
-  assert.match(reference.recovery, /theme\.server_unsupported/u);
   assert.doesNotMatch(JSON.stringify(reference), /completedWrites|non-atomic/u);
   assert.deepEqual(reference.sharedValues.colorCustomForms, APPEARANCE_COLOR_CONSTRAINT.customForms);
   for (const field of reference.fields.filter((item) => item.type === "appearance-color")) {

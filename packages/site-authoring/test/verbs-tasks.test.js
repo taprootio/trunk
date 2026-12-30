@@ -338,7 +338,7 @@ test("each refusal of a run prints its next step", async (context) => {
 test("a sign-in gets the Tasks capability", async (context) => {
   const workspace = await site(context);
   const signedIn = await signIn(workspace);
-  const exchange = exchangeReporting(undefined, { capabilities: ["delegation.tasks"] });
+  const exchange = exchangeReporting({ capabilities: ["delegation.tasks"] });
   const wire = api([exchange, { method: "GET", pattern: AGENT_TASKS, reply: { tasks: [], timeZone: "UTC" } }]);
   const { exitCode, printed } = await runCommand(workspace, wire, ["tasks", "list"], {
     environment: { ...signedIn.environment, TAPROOT_SITE_KEY: undefined },
@@ -441,7 +441,7 @@ test("a lost answer says not to send again, and an output that fails after a sen
 test("a sign-in asks for the Tasks capability to send a message", async (context) => {
   const workspace = await site(context);
   const signedIn = await signIn(workspace);
-  const exchange = exchangeReporting(undefined, { capabilities: ["delegation.tasks"] });
+  const exchange = exchangeReporting({ capabilities: ["delegation.tasks"] });
   const wire = api([exchange, { method: "POST", pattern: AI_TOOL_MESSAGES, reply: { remainingToday: 9 } }]);
   const { exitCode, printed } = await runCommand(workspace, wire, NOTIFY, {
     environment: { ...signedIn.environment, TAPROOT_SITE_KEY: undefined },

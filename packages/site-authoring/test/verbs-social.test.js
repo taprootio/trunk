@@ -586,7 +586,7 @@ test("a sign-in gets the Social capability, and a paused platform is said before
   const workspace = await site(context);
   const signedIn = await signIn(workspace);
   const environment = { ...signedIn.environment, TAPROOT_SITE_KEY: undefined };
-  const exchange = exchangeReporting(undefined, { capabilities: ["delegation.social"], externalWritesEnabled: false });
+  const exchange = exchangeReporting({ capabilities: ["delegation.social"], externalWritesEnabled: false });
   const connections = { method: "GET", pattern: SOCIAL_CONNECTIONS, reply: { connections: [] } };
   const wire = api([exchange, connections, { method: "POST", pattern: SOCIAL_POSTS, reply: () => ({ post: storedPost() }) }]);
   const status = await runCommand(workspace, wire, ["social", "status"], { environment });
