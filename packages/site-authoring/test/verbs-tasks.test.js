@@ -76,7 +76,9 @@ function tasksApi({ tasks = [], create = [] } = {}) {
       const unfinishedRuns = task.unfinishedRuns + 1;
       const stopped = unfinishedRuns === 5;
       const back = { state: "AGENT_TASK_STATE_SCHEDULED", dueAt: LATER, unfinishedRuns, paused: stopped, pausedByTaproot: stopped };
-      return { ...save(task, back), runSkipped: task.repeatCount > 0 };
+      // A one-time task answers its new time, and a repeating task keeps the schedule time.
+      const shown = task.repeatCount ? {} : { localTime: "2027-01-05T09:00" };
+      return { ...save(task, { ...back, ...shown }), runSkipped: task.repeatCount > 0 };
     },
     paused: (task, { paused }) => save(task, { paused }),
   };
@@ -168,6 +170,7 @@ test("tasks postpone sends the time that was chosen, and says when the task is d
     const command = ["tasks", "postpone", TASK_ID, "--token", START_TOKEN, ...options];
     const { exitCode, result } = await runCommand(workspace, wire, command);
     assert.deepEqual([exitCode, result.task.state, result.task.dueAt, result.runSkipped], [0, "scheduled", LATER, false]);
+    assert.equal(result.task.localTime, "2027-01-05T09:00");
     assert.deepEqual([result.task.unfinishedRuns, result.task.pausedByTaproot], [1, false]);
     assert.deepEqual(wire.matching("POST", AGENT_TASK)[0].body, { startToken: START_TOKEN, ...choice });
     const again = await runCommand(workspace, wire, command);
@@ -180,7 +183,7 @@ test("the fifth run that is put back prints that Taproot paused the task", async
   const repeated = { repeatCount: 1, repeatUnit: "AGENT_TASK_REPEAT_UNIT_DAY" };
   const wire = tasksApi({ tasks: [storedTask({ ...repeated, state: "AGENT_TASK_STATE_IN_PROGRESS", unfinishedRuns: 4 })] });
   const { result } = await runCommand(workspace, wire, ["tasks", "postpone", TASK_ID, "--token", START_TOKEN, "--tomorrow"]);
-  assert.equal(result.runSkipped, true);
+  assert.deepEqual([result.runSkipped, result.task.localTime], [true, "2027-01-04T09:00"]);
   const shown = await runCommand(workspace, wire, ["tasks", "show", TASK_ID]);
   for (const { task } of [result, shown.result]) assert.deepEqual([task.unfinishedRuns, task.paused, task.pausedByTaproot], [5, true, true]);
 });

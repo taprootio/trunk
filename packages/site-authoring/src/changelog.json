@@ -1,6 +1,19 @@
 {
   "entries": [
     {
+      "version": "0.104.0",
+      "note": "A one-time task that was put back shows its new localTime. help social says how a post gets a picture and a counted link.",
+      "behavior": [
+        "localTime of a one-time task that was put back is the time it is now due. For a repeating task it is still the schedule time.",
+        "The --tomorrow option help says which time of day it uses.",
+        "help social says to attach a page's image to a post about it, and to make its link with link build --source linkedin.",
+        "help tasks and help social say that writtenWithKey and submittedWithKey are true when a CLI sign-in or a site key was used.",
+        "help notify says that the line Taproot adds names whose access sent the message and that Taproot did not check it. It no longer says that an AI tool wrote it.",
+        "The help reference version is 127."
+      ],
+      "help": ["tasks", "social", "notify"]
+    },
+    {
       "version": "0.103.0",
       "note": "The publishing preferences gain googleAnalyticsMeasurementId, which is read-only in the CLI.",
       "behavior": [

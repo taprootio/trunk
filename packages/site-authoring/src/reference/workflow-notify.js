@@ -22,7 +22,7 @@ export const NOTIFY_REFERENCE = Object.freeze({
     "The title has 1 to 100 characters on one line. The text has 1 to 500 characters. Both are plain text: there is no HTML "
     + "and no link field. An email program can still turn an address into a link. Send no links, keys, tokens or private data: "
     + "the message is stored and emailed.",
-    "Taproot adds a line that says that an AI tool wrote the message, with whose access, and that Taproot did not check it.",
+    "Taproot adds a line that says with whose access the message was sent, and that Taproot did not check it.",
     "A site has a daily limit of messages. remainingToday in the result says how many are left. When the refusal is "
     + "AI_MESSAGE_DAILY_LIMIT, do not try again until the next day on the site's clock.",
     "A lost answer: the message may have been sent. Do not send it again. There is no id that makes a second send safe.",

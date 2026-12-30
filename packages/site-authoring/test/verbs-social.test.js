@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { LINK_SOURCES } from "../src/marketing-contract.js";
 import { SOCIAL_REFERENCE } from "../src/reference/workflow-social.js";
 import { SOCIAL_POST_REFUSALS } from "../src/social-posts.js";
 import {
@@ -593,4 +594,10 @@ test("a sign-in gets the Social capability, and a paused platform is said before
   assert.deepEqual(wire.calls[0].body.capabilities, ["delegation.social"]);
   const submit = await runCommand(workspace, wire, SUBMIT, { environment });
   assert.match(submit.progress, /external site authoring paused/u);
+});
+
+test("the social help says how a post gets a picture and a counted link", () => {
+  const details = SOCIAL_REFERENCE.details.join(" ");
+  for (const option of ["--image ", "--image-alt ", "--source linkedin"]) assert.ok(details.includes(option), option);
+  assert.ok(LINK_SOURCES.some((source) => source.key === "linkedin"));
 });

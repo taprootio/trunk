@@ -148,7 +148,11 @@ export const SOCIAL_TASK_VERB_OPTIONS = Object.freeze({
       ...plain, field: "until", value: at.value,
       help: "When the task is due again, on the clock of the task's timeZone: 15 minutes to 30 days from now. With neither this nor --tomorrow, 15 minutes.",
     },
-    "--tomorrow": { field: "tomorrow", help: "Make it due at its own time of day on the next day. Not with --until." },
+    "--tomorrow": {
+      field: "tomorrow",
+      help: "Make it due at the time of day that add or update last set, on the next day, or 15 minutes from now if that is later. "
+        + "A repeating task still uses its next normal time if that comes first. Not with --until.",
+    },
   },
 });
 

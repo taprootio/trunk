@@ -20,13 +20,17 @@ export const SOCIAL_REFERENCE = Object.freeze({
     + "and its minutes are 00, 15, 30 or 45. sendAt in the result is the scheduled time in UTC. sentAt is the time it was sent, when that is known. warnings says when the clocks change at that time.",
     "Text: the network's own limit applies, and symbols such as ( ) and _ count as two characters. Use --text-file for a "
     + "post with lines. The one line break at the end of the file is dropped.",
-    "An image: add --image photo.jpg --image-alt \"What the image shows\". The command uploads it to the site's library and "
+    "An image: add --image <file> --image-alt \"<what it shows>\". LinkedIn builds no link card for a post that an app sends, "
+    + "so for a post about a page or an article, attach that page's image. The command uploads it to the site's library and "
     + "waits until it is processed. A dry run does not upload, so it reports imageChecked: false. When the image was uploaded "
     + "and the post was then refused, error.completedWrites names the image. Running the command again uses the same image.",
+    `A link: put a tracked link in the text, made with ${run("link build --path <page> --source linkedin")}. The source is `
+    + "enough; no campaign or placement is needed. With only a site key, add --domain <host>.",
     `A lost answer to social submit: when the result has error.recovery.postId, run ${run("social show <postId>")} first, because the post may `
     + "be stored. If it is not found, run the same command again with --id <postId>, which never makes two posts.",
     `Later: ${run("social list --state pending_approval")} shows what waits, and ${run("social show <id>")} shows one post `
-    + "in full. The commands do not wait for approval, so look again in your next run.",
+    + "in full. The commands do not wait for approval, so look again in your next run. "
+    + "submittedWithKey is true when a CLI sign-in or a site key was used to submit the post or to change it last.",
     `Change a post: ${run("social update <id> --at 2027-01-07T09:15 --expected-version <version>")} changes only what you name. `
     + "Without --time-zone, --at is on the clock of the time zone that the post already has, not of the site. "
     + "A post can change while it is pending_approval, approved, rejected or expired. It keeps its id. A manager must always approve "
