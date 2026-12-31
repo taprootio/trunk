@@ -496,7 +496,8 @@ test("help tokens stays within the output limit and decodes to the released pain
   const templateReachPath = MONOREPO_ONLY
     ? new URL("../src/_shared/template-token-reach.json", import.meta.url)
     : monorepoPath("shared", "template-token-reach.json");
-  const templatePaints = JSON.parse(readFileSync(templateReachPath, "utf8"));
+  // The package leaves out what only Taproot Lab paints.
+  const templatePaints = JSON.parse(readFileSync(templateReachPath, "utf8")).filter(({ label }) => !label.startsWith("Lab "));
   const derivations = new Map(Object.entries(ROLE_TOKEN_PLAN).flatMap(([role, slots]) =>
     Object.entries(slots).flatMap(([slot, mappings]) => mappings.map(([name, stop]) => {
       const derived = ROLE_DERIVED_INK.has(`${role}.${slot}`) || ROLE_DERIVED_SURFACE.has(`${role}.${slot}`);

@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.105.1",
+      "note": "help tokens no longer lists the colors that only Taproot Lab previews paint.",
+      "behavior": [
+        "help tokens and the resolved theme leave out every entry whose label starts with Lab, such as the glass side glow and the Lab titles that 0.95.1 describes.",
+        "No token was removed, and every entry that a published site paints is still listed.",
+        "No command, option, file or setting changes.",
+        "The help reference version is 129."
+      ],
+      "help": ["tokens"]
+    },
+    {
       "version": "0.105.0",
       "note": "The CLI no longer works around a Taproot that lacks released features, so a missing route now fails with the API's error.",
       "behavior": [
