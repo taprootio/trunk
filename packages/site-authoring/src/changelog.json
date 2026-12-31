@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "version": "0.107.0",
+      "note": "A site with a Google Analytics ID no longer asks every reader first.",
+      "behavior": [
+        "With an ID and analyticsConsentPrompt off, only readers in the European Economic Area, the United Kingdom, Switzerland, South Korea and Quebec are asked first. With it on, everyone is. A site follows this rule after its next deployment.",
+        "legal facts has new values for this rule: enabled-in-listed-places for analytics.consent-prompt and after-consent-in-listed-places for analytics.google-analytics. Check that the site's privacy policy says so.",
+        "Published pages no longer have a Cookie choices link, also on sites that are already deployed. A reader who is asked can answer again by deleting the site's cookies. Correct a privacy policy that names the link.",
+        "The help reference version is 132."
+      ],
+      "help": ["settings"]
+    },
+    {
       "version": "0.106.1",
       "note": "social list and tasks list accept the nextPageToken that they print, so every page can be read.",
       "behavior": [

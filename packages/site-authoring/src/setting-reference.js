@@ -555,7 +555,8 @@ const PREFERENCES_ENTRIES = {
     `${FEATURES} > Ask to count visits`,
     "Whether published pages ask readers to accept one short-lived cookie before Taproot sets it. Off, the cookie is "
       + "set without asking. On, page views still count for readers who decline or ignore the prompt, but Taproot does "
-      + "not connect the pages of their visit. A site with a googleAnalyticsMeasurementId always asks, whatever this value is.",
+      + "not connect the pages of their visit. With a googleAnalyticsMeasurementId, "
+      + "off still asks readers in places whose law requires it, and on asks everyone.",
     "Every page of a published Standard site, as a small prompt at the bottom of the screen. A change applies after "
       + "a deployment.",
     false,
@@ -563,7 +564,8 @@ const PREFERENCES_ENTRIES = {
   googleAnalyticsMeasurementId: entry(
     `${FEATURES} > Google Analytics measurement ID`,
     "The site's Google Analytics 4 measurement ID, such as G-ABC123DEF4. Empty means the site does not use Google "
-      + "Analytics. Pages ask each reader first, and load Google Analytics only after the reader accepts.",
+      + "Analytics. Pages load it for most readers at once. Readers in the European Economic Area, the United Kingdom, "
+      + "Switzerland, South Korea and Quebec are asked first. With analyticsConsentPrompt on, everyone is.",
     "Every page of a published Standard site except legal pages and the not found page. A change applies after a "
       + "deployment.",
     "",
