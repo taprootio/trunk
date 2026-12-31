@@ -34,7 +34,7 @@ import { workspaceFormKeys } from "../forms-workspace.js";
 import { appendReusablePlacementReport, checkLiveReusablePlacements } from "../reusable-placements.js";
 import { appendSurfaceWarnings, plannedSurfaceWarnings } from "../surface-reference-warnings.js";
 import { preflightArticleEndWrites } from "../page-article-end.js";
-import { publishingPageProblems, reportSchedulesToCancel } from "../page-schedules-api.js";
+import { scheduledPageProblems, reportSchedulesToCancel } from "../page-schedules-api.js";
 import { preflightPageTagWrites } from "../page-tag-writes.js";
 import { liveFormIndexReader } from "../form-references.js";
 import {
@@ -410,7 +410,7 @@ async function preflight(session, invocation) {
     appendAll(problems, (await placedFormProblems(pages.planned, readFormIndex, () => workspaceFormKeys(workspaceDir))).problems);
     const sending = pages.planned.filter((page) => !page.unchanged);
     appendAll(problems, await structuredDataWriteProblems(client, siteId, sending));
-    appendAll(problems, publishingPageProblems(sending));
+    appendAll(problems, scheduledPageProblems(sending));
     // What `apply` would take off its schedule (TR01623).
     const toCancel = await reportSchedulesToCancel(client, siteId, pages.planned, { now: session.now, onProgress });
 

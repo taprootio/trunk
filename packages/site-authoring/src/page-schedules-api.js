@@ -17,11 +17,22 @@ const PAGE_TEXT_FIELDS = Object.freeze({
   scheduledAt: "scheduledAt",
 });
 
+const scheduleInApp = (path) => `Schedule ${path} again in the app.`;
+
+/** The step for a held page, and `readOnly` for a legal page, whose schedule a key cannot change. */
+function scheduleGuidance(value, holdReason, path) {
+  const command = scheduleNextStep(holdReason, path);
+  const readOnly = value?.readOnly === true;
+  return {
+    ...(readOnly ? { readOnly } : {}),
+    ...(command === undefined ? {} : { nextStep: readOnly ? scheduleInApp(path) : command }),
+  };
+}
+
 /** A wire `PageSchedule` as every result reports it. */
 export function normalizeSchedule(value) {
   const path = displayPagePath(normalizePagePath(value?.path ?? "") ?? "");
   const summary = normalizeScheduleSummary(value?.summary) ?? { state: "unknown" };
-  const nextStep = scheduleNextStep(summary.holdReason, path);
   const text = Object.fromEntries(Object.entries(PAGE_TEXT_FIELDS).map(([wire, name]) => [name, wireText(value?.[wire])]));
   return {
     ...text,
@@ -29,7 +40,7 @@ export function normalizeSchedule(value) {
     ...summary,
     attempts: Number(value?.attemptCount ?? 0),
     hasNewerDraft: value?.hasNewerDraft === true,
-    ...(nextStep === undefined ? {} : { nextStep }),
+    ...scheduleGuidance(value, summary.holdReason, path),
   };
 }
 
@@ -65,7 +76,7 @@ const pagePathOf = (page) => displayPagePath(page.pagePath ?? normalizePagePath(
  */
 function rescheduleStep(page, localTime, { list, now }) {
   const path = pagePathOf(page);
-  if (isLegalTemplateType(page.templateType)) return { path, passed: false, nextStep: `Schedule ${path} again in the app.` };
+  if (isLegalTemplateType(page.templateType)) return { path, passed: false, nextStep: scheduleInApp(path) };
   const passed = list?.timeZone !== undefined
     && !isAhead(localTime, list.defaultPublishTime, localNow(list.timeZone, now()));
   const time = passed ? "<date[Ttime]>" : localTime;
@@ -96,23 +107,39 @@ export async function reportCanceledSchedules(client, siteId, saved, { now, onPr
   return canceledSchedules(pages, { list, now, onProgress });
 }
 
+/**
+ * Why the server would refuse any save of a scheduled page, or `undefined` when it takes one. A save would unapprove
+ * a scheduled legal page, which only a person may do.
+ */
+function refusedWhileScheduled(page) {
+  if (page.schedule?.state === "publishing") {
+    return { code: "pages.page_publishing", why: "is publishing now", nextStep: "Push this page after it is live." };
+  }
+  if (page.schedule !== undefined && isLegalTemplateType(page.templateType)) {
+    return {
+      code: "pages.legal_page_scheduled", why: "can be changed only in the app",
+      nextStep: "Edit this page in the app, which cancels its schedule.",
+    };
+  }
+  return undefined;
+}
+
 /** For `pages push --dry-run` and `plan`: the scheduled pages the push would update, before anything is written. */
 export async function reportSchedulesToCancel(client, siteId, planned, { now, onProgress }) {
   const pages = planned.filter((page) => !page.unchanged && page.action === "updated" && page.schedule !== undefined
-    // A push of only a new publishAt keeps the schedule. A publishing page refuses even that.
-    && (!page.publishAtOnly || page.schedule.state === "publishing"));
+    // A push of only a new publishAt keeps the schedule. A page that refuses every save refuses even that.
+    && (!page.publishAtOnly || refusedWhileScheduled(page) !== undefined));
   if (pages.length === 0) return {};
   const list = await advisory(onProgress, () => listPageSchedules(client, siteId));
   const items = pages.map((page) => {
     const { state, localTime } = page.schedule;
     const item = { pageId: page.pageId, scheduledFor: localTime, state };
-    if (state === "publishing") {
+    const refused = refusedWhileScheduled(page);
+    if (refused !== undefined) {
       const path = pagePathOf(page);
-      const nextStep = "Push this page after it is live.";
-      onProgress(
-        `${path}: its schedule for ${spoken(localTime)} is publishing now, so the push will be refused. ${nextStep}`,
-      );
-      return { ...item, path, nextStep };
+      const { code, why, nextStep } = refused;
+      onProgress(`${path}: its schedule for ${spoken(localTime)} ${why}, so the push will be refused. ${nextStep}`);
+      return { ...item, path, refusalCode: code, nextStep };
     }
     const { path, passed, nextStep } = rescheduleStep(page, localTime, { list, now });
     // A new publishAt changes a Markdown file, so this cannot see whether anything else in it changed too.
@@ -127,18 +154,19 @@ export async function reportSchedulesToCancel(client, siteId, planned, { now, on
   return { schedulesToCancel: reportedList(items, MAXIMUM_REPORTED) };
 }
 
-/** The server refuses any save of a page that is publishing, so `plan` is not ready while it is. */
-export function publishingPageProblems(pages) {
-  return pages.filter((page) => page.schedule?.state === "publishing").flatMap((page) =>
-    problemsOf(
+/** `plan` is not ready while the server would refuse a page it sends. */
+export function scheduledPageProblems(pages) {
+  return pages.flatMap((page) => {
+    const refused = refusedWhileScheduled(page);
+    return refused === undefined ? [] : problemsOf(
       new SiteAuthoringError(
-        "pages.page_publishing",
-        `'${page.file}' cannot be sent, because its page is publishing now. Run plan again when the page is live.`,
+        refused.code,
+        `'${page.file}' cannot be sent, because its page's schedule ${refused.why}. ${refused.nextStep}`,
         { field: "publishAt" },
       ),
       { area: CHECK_AREA.pages, file: page.file },
-    )
-  );
+    );
+  });
 }
 
 const schedulePath = (siteId, pageId) => sitePath(siteId, `page-schedules/${encodeURIComponent(pageId)}`);

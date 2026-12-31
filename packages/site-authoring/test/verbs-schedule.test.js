@@ -5,7 +5,9 @@ import test from "node:test";
 import { runCli } from "../src/cli.js";
 import { getWorkflowReference } from "../src/reference/index.js";
 import { SCHEDULE_HOLD_REASONS, SCHEDULE_REFUSALS } from "../src/page-schedules.js";
-import { reportCanceledSchedules, unscheduledItem } from "../src/page-schedules-api.js";
+import {
+  reportCanceledSchedules, reportSchedulesToCancel, scheduledPageProblems, unscheduledItem,
+} from "../src/page-schedules-api.js";
 import { approve } from "../src/verbs/approve.js";
 import { deploy } from "../src/verbs/deploy.js";
 import { deploymentsShow } from "../src/verbs/deployments-show.js";
@@ -203,6 +205,17 @@ test("schedule list reports state, zone and hold reason with its next step", asy
   assert.match(progress.join("\n"), /\[ATTEMPTS_EXHAUSTED\] Three tries failed\./u);
   // A held page keeps the zone it was scheduled in when the site's zone changes.
   assert.match(progress.join("\n"), /held, 2027-01-05 08:00 America\/Los_Angeles/u);
+});
+
+test("schedule list marks a held legal page read-only and sends the reader to the app", async (context) => {
+  const held = scheduleRow({ path: "terms", readOnly: true }, {
+    state: "PAGE_SCHEDULE_STATE_HELD", holdReason: "ATTEMPTS_EXHAUSTED", holdMessage: "Three tries failed.",
+  });
+  const { invocation } = await run(context, "schedule list", [listRoute([held, scheduleRow()])]);
+  const { schedules } = await scheduleList(invocation);
+  assert.deepEqual(schedules.items.map(({ readOnly, nextStep }) => ({ readOnly, nextStep })), [
+    { readOnly: true, nextStep: "Schedule terms again in the app." }, { readOnly: undefined, nextStep: undefined },
+  ]);
 });
 
 test("schedule set finds a page by its scheduled path after its draft moved", async (context) => {
@@ -526,6 +539,8 @@ test("a dry run says which schedules the push would cancel or be refused by", as
   assert.match(would.progress.join("\n"), /pushing will cancel its schedule for 2027-01-05 09:00/u);
 
   const busy = await pushEdit(context, scheduled("2027-01-05T09:00", "PUBLISHING"), { dryRun: true });
+  assert.equal(would.result.schedulesToCancel.items[0].refusalCode, undefined);
+  assert.equal(busy.result.schedulesToCancel.items[0].refusalCode, "pages.page_publishing");
   assert.equal(busy.result.schedulesToCancel.items[0].nextStep, "Push this page after it is live.");
   assert.match(busy.progress.join("\n"), /is publishing now, so the push will be refused/u);
 });
@@ -594,6 +609,21 @@ test("plan is not ready while a page it would send is publishing", async (contex
   const result = await plan(invocation);
   assert.equal(result.ready, false);
   assert.ok(result.problems.some(({ code }) => code === "pages.page_publishing"));
+});
+
+test("a scheduled legal page is reported as refused, in a dry run and in plan", async () => {
+  const page = {
+    pageId: ABOUT_PAGE_ID, file: "pages/terms.pm.json", pagePath: "terms", action: "updated", unchanged: false,
+    templateType: "TEMPLATE_TYPE_LEGAL", schedule: { state: "scheduled", localTime: "2027-01-05T09:00" },
+  };
+  const progress = [];
+  const { schedulesToCancel } = await reportSchedulesToCancel(
+    { request: async () => ({ timeZone: "UTC" }) }, "site", [page], { now: () => 0, onProgress: (line) => progress.push(line) });
+  assert.equal(schedulesToCancel.items[0].refusalCode, "pages.legal_page_scheduled");
+  assert.equal(schedulesToCancel.items[0].nextStep, "Edit this page in the app, which cancels its schedule.");
+  assert.match(progress.join("\n"), /can be changed only in the app, so the push will be refused/u);
+  assert.deepEqual(scheduledPageProblems([page, { ...page, templateType: "TEMPLATE_TYPE_ARTICLE" }]).map(({ code }) => code),
+    ["pages.legal_page_scheduled"]);
 });
 
 test("a schedule added between plan and apply makes the plan stale", async (context) => {
