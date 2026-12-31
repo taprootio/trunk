@@ -509,6 +509,16 @@ test("social list prints pages of five without image details, and a page too lar
   assert.deepEqual(ids, posts.filter((post) => post.state === "approved").map((post) => post.id));
 });
 
+test("social list sends the API's page token, with its line break, unchanged", async (context) => {
+  const token = `2027-01-21T18:30:00.0000000+00:00\n${POST_ID}`;
+  const wire = api([{ method: "GET", pattern: SOCIAL_POSTS, reply: { posts: [] } }]);
+  const { exitCode, printed } = await runCommand(await site(context), wire, ["social", "list", "--page-token", token]);
+  assert.equal(exitCode, 0, printed);
+  const [{ query }] = wire.matching("GET", SOCIAL_POSTS);
+  assert.match(query.toString(), /pageToken=[^&]*%0A/u);
+  assert.equal(query.get("pageToken"), token);
+});
+
 test("each named refusal exits 1 with its next step", async (context) => {
   const workspace = await site(context);
   const cancel = ["social", "cancel", POST_ID];

@@ -54,7 +54,9 @@ const pageToken = {
   ...plain,
   field: "pageToken",
   value: "<token>",
-  help: "The nextPageToken of the page before, with the same filter.",
+  // The API's token has a line break between the sort value and the id (TR01665).
+  lineFeed: true,
+  help: "The nextPageToken of the page before, with the same filter. Pass it unchanged, as one argument; it has a line break.",
 };
 const startToken = {
   ...plain,

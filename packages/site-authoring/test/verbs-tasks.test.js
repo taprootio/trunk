@@ -305,6 +305,16 @@ test("tasks list walks every page once", async (context) => {
   assert.deepEqual(ids, [...wire.stored.keys()]);
 });
 
+test("tasks list sends the API's page token, with its line break, unchanged", async (context) => {
+  const token = `open 2026-12-30T17:28:00.0000000+00:00\n${TASK_ID}`;
+  const wire = api([{ method: "GET", pattern: AGENT_TASKS, reply: { tasks: [], timeZone: "America/Los_Angeles" } }]);
+  const { exitCode, printed } = await runCommand(await site(context), wire, ["tasks", "list", "--page-token", token]);
+  assert.equal(exitCode, 0, printed);
+  const [{ query }] = wire.matching("GET", AGENT_TASKS);
+  assert.match(query.toString(), /pageToken=[^&]*%0A/u);
+  assert.equal(query.get("pageToken"), token);
+});
+
 test("a due page too large to print is read again smaller, with the same token and filter", async (context) => {
   const workspace = await site(context);
   // Real instructions are at most 500 characters. The page is made too large with longer ones.

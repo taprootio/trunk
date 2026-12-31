@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { SOCIAL_POST_REASONS } from "../src/social-posts.js";
+import { takeVerbOptions } from "../src/verb-options.js";
 import { VERB_HANDLERS } from "../src/verbs/index.js";
 import {
   AGENT_TASK,
@@ -113,6 +114,17 @@ function assertDeclared(document, sent, declared, where) {
     if (allowed !== undefined) assert.ok(allowed.includes(value), `${where} sends ${name}: ${value}`);
   }
 }
+
+test("only a page token may have a line feed, and it keeps the other value limits", () => {
+  const refused = (verb, option, value) =>
+    assert.throws(() => takeVerbOptions(verb, [option, value]), { code: "cli.option_value" }, JSON.stringify(value.slice(0, 20)));
+  for (const verb of ["social list", "tasks list"]) {
+    refused(verb, "--page-token", "a\n\tb");
+    refused(verb, "--page-token", "a\r\nb");
+    refused(verb, "--page-token", `${"a".repeat(2_047)}\nb`);
+  }
+  refused("tasks complete", "--token", "a\nb");
+});
 
 test("every social, tasks and notify request is one that the API declares", { skip: MONOREPO_ONLY }, async (context) => {
   const document = await readDocument();
