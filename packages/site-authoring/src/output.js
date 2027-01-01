@@ -150,7 +150,8 @@ export async function appendInspectedGithubOutput(outputPath, stats, contents) {
 
 function removePrivateAddresses(safeResult) {
   for (const post of [safeResult.post, safeResult.previous]) {
-    if (post) delete post.imageUrl;
+    delete post?.imageUrl;
+    delete post?.link?.imageUrl;
   }
   if (safeResult.verb === "preview page") {
     delete safeResult.url;

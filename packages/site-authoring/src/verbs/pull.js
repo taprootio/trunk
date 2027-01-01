@@ -77,6 +77,7 @@ import {
   TEMPLATE_LEGAL,
   withStructuredDataPerson,
   workspaceDocumentFromPage,
+  siteShareImage,
 } from "../typed-pages.js";
 import {
   displayPagePath,
@@ -256,13 +257,19 @@ function pullConflict(conflicts) {
       // Last, so the diagnostic bounds itself: the message is cut at
       // LIMITS.diagnosticScalars, and twenty long paths must never cut off the
       // recovery the refusal exists to state.
-      + ` ${describeDifferenceSummary(first.differences, first.changedPersonValues)}`,
+      + ` ${describeDifferenceSummary(first.differences, first.changedPersonValues)}${describeOtherPages(conflicts.slice(1))}`,
     { field: first.file, alternatives: conflicts.map((entry) => entry.file) },
     // Deliberately not `?? []`: an empty list is the claim "compared, and the
     // body is identical", which is what an agent reads as "look at the title,
     // path, or description instead". A comparison that could not be made at all
     // must leave the field absent rather than make that claim.
   ).withDifferences(reportableDifferencePaths(first.differences));
+}
+
+/** The values of the other pages that a push would replace and that no preserved copy shows, also with `--quiet`. */
+function describeOtherPages(conflicts) {
+  return conflicts.filter((entry) => entry.changedPersonValues.length > 0)
+    .map((entry) => ` For '${entry.file}', the site now has ${entry.changedPersonValues.join(" and ")}.`).join("");
 }
 
 /**
@@ -362,6 +369,35 @@ function markdownSourceArticleEnd(sourceBytes, file) {
   if (fault?.code === "pages.article_end_invalid" || candidates.has("articleEnd")) return undefined;
   const stated = fields.get("articleEnd");
   return stated === undefined || stated === "true" ? true : stated === "false" ? false : undefined;
+}
+
+/**
+ * Whether a refusal must name the site's share image. Markdown can name its own by a path, which cannot be compared with
+ * the site's id here, so it is named when either side has one. A source that cannot be read must not stop the pull.
+ */
+function mayDifferInShareImage(page, templateType, source, sourceBytes) {
+  const { shareImageId } = siteShareImage(page);
+  if (personValuesInManifest(templateType, source)) return shareImageId !== source.metadata?.shareImageId;
+  if (shareImageId !== undefined) return true;
+  try {
+    return (parseFrontMatter(sourceBytes.toString("utf8"), source.file).fields.get("shareImage") ?? "") !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** The site's share image as a refusal names it, when it may differ from the one in the workspace. */
+function shareImageValue(page, templateType, source, sourceBytes) {
+  return mayDifferInShareImage(page, templateType, source, sourceBytes) ? [`shareImageId ${siteShareImage(page).shareImageId ?? "none"}`] : [];
+}
+
+/** The site's share image, "" for none. Only a free-form page has one that its document does not show. */
+function observedShareImageId(page, freeFormPage) {
+  return freeFormPage ? siteShareImage(page).shareImageId ?? "" : undefined;
+}
+
+function shareImageRecord({ observedShareImageId: shareImageId }) {
+  return shareImageId === undefined ? {} : { shareImageId };
 }
 
 function markdownSourceTags(sourceBytes, file) {
@@ -900,6 +936,7 @@ function entryPersonFromSite(page, templateType, source) {
     ?? (source === undefined || metadataEditedLocally(source, templateType) ? undefined : source.metadata?.structuredDataPerson);
   return {
     ...sitePublishAt(page),
+    ...siteShareImage(page),
     ...(displayAuthor === "" ? {} : { displayAuthor }),
     ...(structuredDataPerson === false ? { structuredDataPerson: false } : {}),
   };
@@ -908,7 +945,7 @@ function entryPersonFromSite(page, templateType, source) {
 /** The person values a `pages meta set` edit left in the manifest entry, which a pull keeps like the rest of the edit. */
 function pendingEntryPerson(metadata) {
   return Object.fromEntries(
-    ["publishAt", "displayAuthor", "structuredDataPerson"].filter((key) => metadata?.[key] !== undefined).map((key) => [key, metadata[key]]),
+    ["publishAt", "displayAuthor", "structuredDataPerson", "shareImageId"].filter((key) => metadata?.[key] !== undefined).map((key) => [key, metadata[key]]),
   );
 }
 
@@ -1535,6 +1572,8 @@ export async function pull(invocation) {
         ? [
           ...(displayAuthorChanged ? [`displayAuthor ${remoteDisplayAuthor === "" ? "none" : `'${remoteDisplayAuthor}'`}`] : []),
           ...(structuredDataPersonChanged ? [`structuredDataPerson ${remoteStructuredDataPerson}`] : []),
+          // The revision covers the share image, so this only says what to look for (TR01666).
+          ...shareImageValue(page, summary.templateType, source, sourceBytes),
         ]
         : [];
       // What the baseline records for the Person setting: the site's, or the last one this workspace saw.
@@ -1794,6 +1833,7 @@ export async function pull(invocation) {
             observedDisplayDate: remoteDisplayDate,
             observedDisplayAuthor: remoteDisplayAuthor,
             observedStructuredDataPerson: remoteStructuredDataPerson,
+            observedShareImageId: observedShareImageId(page, freeFormPage),
             changedPersonValues,
             observedArticleEnd: remoteArticleEnd,
             observedFormPresentationHash: revision === undefined ? undefined : formHash ?? null,
@@ -1868,6 +1908,8 @@ export async function pull(invocation) {
           ...(conflict.observedStructuredDataPerson === undefined
             ? {}
             : { structuredDataPerson: conflict.observedStructuredDataPerson }),
+          // The refusal is cut at a length, so the record has the value for every page ("" for none).
+          ...shareImageRecord(conflict),
           ...(conflict.observedArticleEnd === undefined ? {} : { articleEnd: conflict.observedArticleEnd }),
           ...(conflict.observedFormPresentationHash === undefined ? {} : { formPresentationHash: conflict.observedFormPresentationHash }),
           ...(conflict.differences === undefined ? {} : { differences: conflict.differences }),

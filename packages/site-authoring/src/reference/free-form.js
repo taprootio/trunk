@@ -12,6 +12,7 @@ import {
   MARKDOWN_PAGE_TYPES,
   NEW_PAGE_MANIFEST,
   PUBLISH_AT_FIELD_HELP,
+  SHARE_IMAGE_FIELD_HELP,
   STRUCTURED_DATA_FIELD_HELP,
 } from "../typed-page-reference.js";
 import { INTERNAL_PAGE_BASELINE_DIRECTORY, SYSTEM_PAGE_NOT_FOUND_PATH } from "../workspace.js";
@@ -41,7 +42,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
         "A new stored-state revision or supported display date signals a site edit. For stale tracked Markdown, "
         + "pull saves the site version internally and refuses before editing pages/. For .pm.json, pull refreshes the site "
         + "version unless the body or manifest metadata (title, path, description or author) also has local edits. "
-        + "Revision covers the stored body, title, path, short description and cover image. Approval, staging and production "
+        + "Revision covers the stored body, title, path, short description, cover image and share image. Approval, staging and production "
         + "leave authored revisions alone. Publishing a legal page stamps its version and changes its revision.",
       conflictError: "pages.pull_conflict",
       metadata:
@@ -169,6 +170,13 @@ export const FREE_FORM_REFERENCE = Object.freeze({
             description: "false leaves the author out of the page's structured data; true restores it.",
           }),
           Object.freeze({
+            name: "shareImage",
+            ...SHARE_IMAGE_FIELD_HELP,
+            requiredForNew: false,
+            inheritedForTracked: true,
+            defaultForNew: "",
+          }),
+          Object.freeze({
             name: "structuredData",
             ...STRUCTURED_DATA_FIELD_HELP,
             requiredForNew: false,
@@ -192,6 +200,7 @@ export const FREE_FORM_REFERENCE = Object.freeze({
         metadataSource:
           "Read page metadata from .taproot-site-manifest.json at the workspace root. "
           + "publishAt, displayAuthor, structuredDataPerson: pages meta set <path> --publish-at/--display-author/--structured-data-person. "
+          + "A share image is the manifest entry's shareImageId: pages meta set <path> --share-image <imageId>. "
           + `For JSON-LD overrides add structuredData to the ProseMirror root beside type and content. See '${CLI_BINARY_NAME} help structured-data'.`,
       }),
     ]),

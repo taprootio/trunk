@@ -1,5 +1,6 @@
 import { LEGAL_ROLE_MEMBERSHIP_TERMS, LEGAL_ROLE_OTHER_NOTICE, TAPROOT_OWNED_LEGAL_ROLES } from "./legal-roles.js";
 import { CLI_BINARY_NAME } from "./constants.js";
+import { SHARE_IMAGE_MINIMUM } from "./_shared/share-image-shape.js";
 import { RECIPE_STEP_CONTRACT } from "./_shared/recipe-step-contract.js";
 import { STRUCTURED_DATA_FRONT_MATTER_EXAMPLE } from "./structured-data.js";
 import {
@@ -29,6 +30,15 @@ export const PUBLISH_AT_FIELD_HELP = Object.freeze({
     "When the page should publish, on the site's clock; a date alone uses the site's default publish time. A push saves "
     + "it but schedules nothing: run approve <page> --publish-at, or schedule set. An empty value clears it, and omitting "
     + `it keeps the saved one. See '${CLI_BINARY_NAME} help schedule'.`,
+});
+
+export const SHARE_IMAGE_FIELD_HELP = Object.freeze({
+  type: "media reference",
+  required: false,
+  description:
+    "A file recorded by 'media upload', e.g. media/share.jpg. Link previews use it, and it does not appear in the page. "
+    + `${SHARE_IMAGE_MINIMUM.width} × ${SHARE_IMAGE_MINIMUM.height} or larger, about 1.91:1, shows best `
+    + "(seo.share_image_shape). Omit it to keep the saved one; an empty value clears it.",
 });
 
 export const STRUCTURED_DATA_FIELD_HELP = Object.freeze({
@@ -131,6 +141,7 @@ const FIELD_HELP = Object.freeze({
       + "images, so the same file must also appear in the body, introduction or album images "
       + "(pages.cover_image_unused). Omit it for automatic selection; an empty value clears it.",
   },
+  shareImage: SHARE_IMAGE_FIELD_HELP,
   prepTimeMinutes: { type: "whole number", required: false, description: "Preparation time in minutes." },
   cookTimeMinutes: { type: "whole number", required: false, description: "Cooking time in minutes." },
   servings: { type: "whole number", required: false, description: "Number of servings." },
@@ -524,6 +535,7 @@ function legalReference() {
       newPageManifest: NEW_PAGE_MANIFEST,
       sourceRule:
         "A legal page uses a .pm.json source with template legal and data containing documentKey, documentRole, summaryOfChanges, material, body and optional factsHash. "
+        + "An optional shareImageId beside template names a library image that link previews use; an empty string clears it. "
         + "Start with 'legal new <privacy|terms|cookies|disclosures>' or write the source and manifest entry by hand. A pull keeps that never-saved entry and its file (keptPendingPages in the result) unless a page on the site already holds its path, then it refuses; save it with 'login --legal-drafts' and '--legal-drafts pages push'. Version, effectiveDate and supersedesVersion are assigned by Taproot and must not be authored.",
     }),
     example: Object.freeze({
@@ -673,9 +685,10 @@ function typedReference(type) {
         Object.freeze({
           extension: ".pm.json",
           purpose: generated
-            ? "The pulled form, and the only one: { template, data }. Path comes from the manifest; title and description "
+            ? "The pulled form, and the only one: { template, shareImageId?, data }. shareImageId is a library image "
+              + "that link previews use; an empty string clears it. Path comes from the manifest; title and description "
               + `are the custom ones in data. Use pages structured-data for overrides. See '${CLI_BINARY_NAME} help structured-data'.`
-            : "The pulled form: { template, displayDate?, publishAt?, displayAuthor?, structuredDataPerson?, articleEnd?, coverImageId?, tags?, structuredData?, data }. "
+            : "The pulled form: { template, displayDate?, publishAt?, displayAuthor?, structuredDataPerson?, articleEnd?, coverImageId?, shareImageId?, tags?, structuredData?, data }. "
               + "structuredData is an optional JSON-LD patch. tags is "
               + "the page's authored tag names, where the template takes them; 'status' reports whether Taproot accepts tag "
               + "writes now. Title, path and description come from the manifest.",

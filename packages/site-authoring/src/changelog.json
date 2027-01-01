@@ -1,6 +1,21 @@
 {
   "entries": [
     {
+      "version": "0.108.0",
+      "note": "A page can have a share image that link previews use and that does not appear in the page. A social post can have a link card.",
+      "behavior": [
+        "Set shareImage in Markdown front matter, or shareImageId in a typed .pm.json document, generated and legal pages included. A free-form .pm.json page takes pages meta set <path> --share-image <imageId>. An empty value clears it, and leaving it out keeps the site's.",
+        "pull writes the share image back. plan stops when a share image is not in the site's image library.",
+        "pages push and validate --site warn (seo.share_image_shape) about a share image smaller than 1200 × 627 or far from 1.91:1. Plain validate lists the rule in siteChecks.skipped.",
+        "Taproot refuses older authoring clients at sign-in and token exchange once this release deploys. Automation that signs in with TAPROOT_SITE_KEY skips that exchange, so upgrade it explicitly. Upgrade with npm install -g @taprootio/site-authoring@latest.",
+        "social submit and social update take --link, --link-title, --link-description, --link-image and --link-image-alt. social update also takes --remove-link and --remove-link-image.",
+        "For a published page of the site, the card's title, description and image are filled in when the post is submitted. LinkedIn does not take a card together with --image.",
+        "social show, list and the results have the post's link, and social status prints linkSupport for each network. A post to an unpublished page of the site has the reason link_page_not_live.",
+        "The help reference version is 133."
+      ],
+      "help": ["page free-form", "page article", "page legal", "page generated", "social"]
+    },
+    {
       "version": "0.107.0",
       "note": "A site with a Google Analytics ID no longer asks every reader first.",
       "behavior": [

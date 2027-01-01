@@ -820,6 +820,11 @@
   ],
   "pageStructure": [
     {
+      "name": "a share image too small for link previews is reported",
+      "input": { "freeForm": false, "shareImage": { "width": 1100, "height": 630 } },
+      "expected": [{ "ruleId": "seo.share_image_shape", "subject": "", "detail": "small" }]
+    },
+    {
       "name": "a title heading with ordered subheadings has nothing to report",
       "input": {
         "freeForm": true,

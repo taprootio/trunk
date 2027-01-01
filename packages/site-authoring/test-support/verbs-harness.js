@@ -1484,9 +1484,10 @@ export function trackedAboutEntry(overrides = {}) {
  * delivery fields a real read re-projects over the body it returns.
  */
 export function siteRevision(state) {
+  // As the API does, a share image moves the revision only when the page has one.
   return `v1:${
     createHash("sha256")
-      .update(JSON.stringify([state.title, state.path, state.description, state.body]))
+      .update(JSON.stringify([state.title, state.path, state.description, state.body, ...(state.shareImageId ? [state.shareImageId] : [])]))
       .digest("hex")
   }`;
 }
@@ -1532,6 +1533,7 @@ export function trackedRoutes(state, { reportsRevision = true } = {}) {
         title: state.title,
         shortDescription: state.description,
         bodyRevision: reportedRevision(),
+        ...(state.shareImageId ? { shareImageId: state.shareImageId } : {}),
         template: {
           templateType: "TEMPLATE_TYPE_FREE_FORM",
           templateVersion: "1.0",
@@ -1551,6 +1553,7 @@ export function trackedRoutes(state, { reportsRevision = true } = {}) {
         state.title = call.body.title;
         state.description = call.body.shortDescription;
         state.path = call.body.path;
+        if (call.body.shareImageId !== undefined) state.shareImageId = call.body.shareImageId;
         // The site only ever fills an empty author, as the real one does (TR01196).
         if (call.body.author !== undefined && state.authorRef === undefined) state.authorRef = call.body.author;
         return draftSummary(call.body.pageId, call.body.path, {
@@ -4126,7 +4129,11 @@ export function personRoutes(state) {
   state.body ??= paragraphDocument("Hello.");
   const person = () => state.legacy
     ? {}
-    : { displayAuthor: state.displayAuthor ?? "", omitStructuredDataPerson: state.omitStructuredDataPerson ?? false };
+    : {
+      displayAuthor: state.displayAuthor ?? "",
+      omitStructuredDataPerson: state.omitStructuredDataPerson ?? false,
+      ...(state.shareImageId ? { shareImageId: state.shareImageId } : {}),
+    };
   return [
     authorsRoute(DISPLAY_AUTHORS),
     {

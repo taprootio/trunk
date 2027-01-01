@@ -3,6 +3,7 @@ import { FOOTER_SETTINGS_FILE } from "./footer-workspace.js";
 import { sanitizeDiagnostic } from "./errors.js";
 import { boundedByBytes } from "./session.js";
 import rules from "./_shared/site-check-rules.json" with { type: "json" };
+import { RULE_SHARE_IMAGE_SHAPE, SHARE_IMAGE_MINIMUM } from "./_shared/share-image-shape.js";
 import { placedCompactFormKeys } from "./form-references.js";
 import { isFormKey } from "./forms-contract.js";
 import { DESCRIPTION_MINIMUM_LENGTH, DESCRIPTION_WARN_LENGTH, localAuthoringMetadata, METADATA_RULE_IDS, pageStructureFindings, RULE_IMAGE_DEFAULT_MISSING, RULE_PLACE_REVIEW_AUTHOR_MISSING, TITLE_MINIMUM_LENGTH, TITLE_WARN_LENGTH } from "./_shared/page-structure-checks.js";
@@ -101,8 +102,15 @@ export const SITE_CHECK_WORDING = Object.freeze({
   },
   "seo.social_image_fallback": (finding) =>
     finding.detail === "first_image"
-      ? "has no cover image; link previews use the page's first image only when it is public and at least 1200 pixels wide"
-      : "has no cover image and no images, so link previews show no picture",
+      ? "has no share image or cover image; link previews use the page's first image only when it is public and at "
+        + "least 1200 pixels wide, so choose a share image or a cover image"
+      : "has no share image, cover image or other image, so link previews show no picture; choose a share image or a "
+        + "cover image",
+  "seo.share_image_shape": (finding) =>
+    finding.detail === "small"
+      ? `has a share image smaller than ${SHARE_IMAGE_MINIMUM.width} × ${SHARE_IMAGE_MINIMUM.height} pixels, so link `
+        + "previews may scale it up"
+      : "has a share image whose shape is far from 1.91:1, so link previews may crop it",
 });
 
 /**
@@ -371,7 +379,8 @@ export function evaluateOfflineSiteChecks({
         : {
           skipped: [
             ...(pagesComplete ? [] : ["link.page_missing"]),
-            ...(imageCheck.ran ? [] : [RULE_IMAGE_DEFAULT_MISSING]),
+            // Both rules read the site's own image records.
+            ...(imageCheck.ran ? [] : [RULE_IMAGE_DEFAULT_MISSING, RULE_SHARE_IMAGE_SHAPE]),
             ...(formKeysChecked ? [] : ["form.key_unknown"]),
             ...(compactEvidenceMissing ? [RULE_FORM_COMPACT_UNAVAILABLE] : []),
             ...footerSkipped,

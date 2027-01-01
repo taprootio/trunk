@@ -89,7 +89,7 @@ import {
   SYSTEM_PAGE_NOT_FOUND_PATH,
 } from "../workspace.js";
 import { validateStructuredDataFile } from "./structured-data.js";
-import { documentImageIds, isAuthorableTemplateType, placedVideoIds } from "../typed-pages.js";
+import { definedEntries, documentImageIds, isAuthorableTemplateType, placedVideoIds, siteShareImage } from "../typed-pages.js";
 
 const MAXIMUM_REPORTED = 200;
 // What no validate run proves about the site checks: the ones the site itself answers, the deploy's and the editor's.
@@ -596,7 +596,7 @@ function requireFixturePageBound(page, entry, { imageIds, videoIds, deliveryOrig
   validatePageImageReferences(document_, file, imageIds, deliveryOrigins);
   // Album images and the cover image are bare ids with no delivery URL, so
   // the walk above cannot see them.
-  const unknownImage = documentImageIds(document_).find((imageId) => !imageIds.has(imageId));
+  const unknownImage = [...documentImageIds(document_), ...Object.values(siteShareImage(page))].find((imageId) => !imageIds.has(imageId));
   if (unknownImage !== undefined) {
     fail(
       "fixture.image_reference_unknown",
@@ -1140,8 +1140,12 @@ async function validatePulledWorkspace(workspaceDir, siteId, invocation, onProgr
   if (site.block === undefined) return finishValidationResult(withFooterLinks, checked, onProgress, reporting);
   const fitted = fitPrecheckToBudget(
     withFooterLinks,
-    { imageFindings: site.block.imageFindings, notInSiteLibrary: site.block.notInSiteLibrary },
-    ["notInSiteLibrary", "imageFindings"],
+    {
+      imageFindings: site.block.imageFindings,
+      notInSiteLibrary: site.block.notInSiteLibrary,
+      ...definedEntries([["shareImageFindings", site.block.shareImageFindings]]),
+    },
+    ["notInSiteLibrary", "imageFindings", "shareImageFindings"],
   );
   return finishValidationResult({ ...withFooterLinks, ...fitted }, checked, onProgress, reporting);
 }

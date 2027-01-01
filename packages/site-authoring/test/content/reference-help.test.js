@@ -62,7 +62,7 @@ function componentDocument(componentType, data) {
 }
 
 test("the free-form and component indexes are derived from the executable registries", () => {
-  assert.equal(REFERENCE_VERSION, 132);
+  assert.equal(REFERENCE_VERSION, 133);
   assert.deepEqual(PAGE_TYPES, ["free-form", "article", "recipe", "album", "place-review", "generated", "legal"]);
   assert.deepEqual(listPageTypeReferences().map((page) => page.type), PAGE_TYPES);
 
@@ -211,13 +211,14 @@ test("the free-form reference exposes the production document vocabulary and aut
   const proseMirrorFormat = page.workspace.formats.find((format) => format.extension === ".pm.json");
   assert.deepEqual(
     markdownFormat.metadata.map((field) => field.name),
-    ["title", "path", "description", "author", "publishAt", "displayAuthor", "structuredDataPerson", "structuredData", "template"],
+    ["title", "path", "description", "author", "publishAt", "displayAuthor", "structuredDataPerson", "shareImage", "structuredData", "template"],
   );
   assert.deepEqual(proseMirrorFormat.metadata, []);
   assert.equal(
     proseMirrorFormat.metadataSource,
     "Read page metadata from .taproot-site-manifest.json at the workspace root. "
       + "publishAt, displayAuthor, structuredDataPerson: pages meta set <path> --publish-at/--display-author/--structured-data-person. "
+      + "A share image is the manifest entry's shareImageId: pages meta set <path> --share-image <imageId>. "
       + "For JSON-LD overrides add structuredData to the ProseMirror root beside type and content. See 'taproot-site help structured-data'.",
   );
   const metadata = Object.fromEntries(markdownFormat.metadata.map((field) => [field.name, field]));

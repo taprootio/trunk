@@ -6,6 +6,20 @@ import { present, wireText, wireWord } from "./page-schedules.js";
 
 const CONTRACT = "api.social_contract";
 
+function socialLink(value) {
+  const link = requireObject(value, CONTRACT, "social post");
+  return {
+    url: wireText(link.url),
+    title: wireText(link.title),
+    ...present({
+      description: wireText(link.description),
+      imageId: wireText(link.imageId),
+      imageUrl: safeImagePreviewUrl(link.imageUrl),
+      imageAltText: wireText(link.imageAltText),
+    }),
+  };
+}
+
 function socialPost(value) {
   const post = requireObject(value, CONTRACT, "social post");
   return {
@@ -31,8 +45,12 @@ function socialPost(value) {
       imageUrl: safeImagePreviewUrl(post.imageUrl),
       altText: wireText(post.altText),
     }),
+    ...(post.link ? { link: socialLink(post.link) } : {}),
   };
 }
+
+const LINK_SUPPORT = ["linkCard", "customTitle", "customDescription", "customImage", "withPostImage"];
+const linkSupport = (value) => Object.fromEntries(LINK_SUPPORT.map((name) => [name, value?.[name] === true]));
 
 export async function getSocialConnections(client, siteId) {
   const response = requireObject(await client.request(sitePath(siteId, "social-connections")), CONTRACT, "social connections");
@@ -42,6 +60,7 @@ export async function getSocialConnections(client, siteId) {
     state: wireText(connection.state),
     paused: connection.paused === true,
     dailyLimit: connection.dailyLimit ?? 0,
+    linkSupport: linkSupport(connection.linkSupport),
     ...present({ connectedAt: wireText(connection.connectedAt), expiresAt: wireText(connection.expiresAt) }),
   }));
 }
@@ -49,7 +68,8 @@ export async function getSocialConnections(client, siteId) {
 const warningsOf = (response) =>
   (response.warnings ?? []).map((value) => {
     const warning = requireObject(value, CONTRACT, "social post");
-    return { code: wireText(warning.code), message: wireText(warning.message), sendAt: wireText(warning.sendAt) };
+    // Only a warning about the time has a send time.
+    return { code: wireText(warning.code), message: wireText(warning.message), ...present({ sendAt: wireText(warning.sendAt) }) };
   });
 
 const invalidAnswer = () => new SiteAuthoringError(CONTRACT, "Taproot returned an invalid social post response.");
@@ -74,7 +94,7 @@ export function submitSocialPost(client, siteId, body) {
 }
 
 const PART_PREFIX = "SOCIAL_POST_PART_";
-const PARTS = ["TEXT", "TIME", "IMAGE"].map((part) => PART_PREFIX + part);
+const PARTS = ["TEXT", "TIME", "IMAGE", "LINK"].map((part) => PART_PREFIX + part);
 
 function changedPart(part) {
   if (!PARTS.includes(part)) throw invalidAnswer();
@@ -104,15 +124,20 @@ export function updateSocialPost(client, siteId, postId, body) {
   });
 }
 
-/** One page. It leaves out each image's address and alt text, which `social show` prints. */
+/** A post without each image's address and alt text, which `social show` prints. */
+function listedPost(value) {
+  const { imageUrl: _imageUrl, altText: _altText, link, ...post } = socialPost(value);
+  if (link === undefined) return post;
+  const { imageUrl: _linkImageUrl, imageAltText: _linkImageAltText, ...card } = link;
+  return { ...post, link: card };
+}
+
+/** One page. */
 export async function listSocialPosts(client, siteId, { state, pageSize, pageToken }) {
   const search = query([["state", state], ["pageSize", pageSize], ["pageToken", pageToken]]);
   const response = requireObject(await client.request(sitePath(siteId, `social-posts${search}`)), CONTRACT, "social posts");
   return {
-    items: (response.posts ?? []).map((post) => {
-      const { imageUrl: _imageUrl, altText: _altText, ...listed } = socialPost(post);
-      return listed;
-    }),
+    items: (response.posts ?? []).map(listedPost),
     ...present({ nextPageToken: wireText(response.nextPageToken) }),
   };
 }

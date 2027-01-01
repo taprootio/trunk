@@ -1947,6 +1947,8 @@ test("pages meta set takes --display-author and --structured-data-person, each o
   assert.equal(received.metaStructuredDataPerson, false);
   assert.equal((await run("--structured-data-person", "true")).exitCode, 0);
   assert.equal(received.metaStructuredDataPerson, true);
+  assert.equal((await run("--share-image", "")).exitCode, 0);
+  assert.equal(received.metaShareImage, "");
 
   // Only true and false are values, and each option may be named once.
   for (const [rest, code] of [

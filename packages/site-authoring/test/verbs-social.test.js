@@ -53,13 +53,19 @@ const storedPost = (overrides = {}) => ({
 });
 
 /** What the API does with a change, for the parts that these tests change. */
-function changePost(stored, post, { dryRun, expectedVersion, removeImage, imageNotUploaded, ...named }) {
-  const next = { ...post, ...named, ...(removeImage ? { imageId: "", altText: "" } : {}) };
+function changePost(stored, post, { dryRun, expectedVersion, removeImage, removeLink, imageNotUploaded, link, ...named }) {
+  const next = { ...post, ...named, ...(removeImage ? { imageId: "", altText: "" } : {}), ...(removeLink ? { link: undefined } : {}) };
+  if (link) {
+    const { removeImage: noImage, imageNotUploaded: _flag, ...fields } = link;
+    next.link = { ...post.link, ...fields, ...(noImage ? { imageId: "", imageAltText: "" } : {}) };
+  }
   const differs = (...fields) => fields.some((field) => (next[field] ?? "") !== (post[field] ?? ""));
+  const linkDiffers = link?.imageNotUploaded || JSON.stringify(next.link) !== JSON.stringify(post.link);
   const changedParts = [
     ...(differs("text") ? ["SOCIAL_POST_PART_TEXT"] : []),
     ...(differs("localTime", "timeZone") ? ["SOCIAL_POST_PART_TIME"] : []),
     ...(imageNotUploaded || differs("imageId", "altText") ? ["SOCIAL_POST_PART_IMAGE"] : []),
+    ...(linkDiffers ? ["SOCIAL_POST_PART_LINK"] : []),
   ];
   if (changedParts.length === 0) return { post, previous: post, changedParts, removesApproval: false };
   if (expectedVersion !== undefined && expectedVersion !== post.version) return jsonResponse(violation("SOCIAL_POST_CHANGED"), 400);
@@ -67,6 +73,9 @@ function changePost(stored, post, { dryRun, expectedVersion, removeImage, imageN
   if (!dryRun) stored.set(post.id, next);
   return { post: next, previous: post, changedParts, removesApproval: post.state === "approved" };
 }
+
+/** An override that leaves this answer alone, such as the check before an upload. */
+const pass = () => undefined;
 
 /** The posts API over a map. `submit` and `update` can replace the answer of one write after the post is stored. */
 function socialApi({ posts = [], submit = [], update = [], warnings = [], images = [] } = {}) {
@@ -77,7 +86,7 @@ function socialApi({ posts = [], submit = [], update = [], warnings = [], images
       method: "POST",
       pattern: SOCIAL_POSTS,
       reply: ({ body }) => {
-        const { postId, dryRun, ...content } = body;
+        const { postId, dryRun, imageNotUploaded: _flag, ...content } = body;
         const post = stored.get(postId) ?? storedPost({ id: postId, ...content });
         if (!dryRun) stored.set(postId, post);
         return submit.shift()?.() ?? { post, warnings };
@@ -128,13 +137,16 @@ test("social status reports a connected network that is switched off", async (co
     reply: {
       connections: [{
         network: "linkedin", configured: false, state: "connected", paused: false, dailyLimit: 1, expiresAt: "2027-02-01T00:00:00Z",
+        linkSupport: { linkCard: true, customTitle: true },
       }],
     },
   }]);
   const { exitCode, result } = await runCommand(await site(context), wire, ["social", "status"]);
   assert.equal(exitCode, 0);
+  // A missing capability is false.
+  const linkSupport = { linkCard: true, customTitle: true, customDescription: false, customImage: false, withPostImage: false };
   assert.deepEqual(result.connections, [{
-    network: "linkedin", configured: false, state: "connected", paused: false, dailyLimit: 1, expiresAt: "2027-02-01T00:00:00Z",
+    network: "linkedin", configured: false, state: "connected", paused: false, dailyLimit: 1, linkSupport, expiresAt: "2027-02-01T00:00:00Z",
   }]);
 });
 
@@ -329,7 +341,9 @@ test("each option of social update sends only its own part", async (context) => 
   }
   const wire = socialApi({ posts: [storedPost()], images: uploadRoutes() });
   const { result } = await runCommand(workspace, wire, [...UPDATE, "--image", "photo.png", "--at", "2027-01-07T09:15"]);
-  assert.deepEqual(wire.updates(), [{ localTime: "2027-01-07T09:15", imageId: IMAGE_ID }]);
+  const change = { localTime: "2027-01-07T09:15" };
+  // The stored post may have a link, so the API is asked before the upload.
+  assert.deepEqual(wire.updates(), [{ ...change, imageNotUploaded: true, dryRun: true }, { ...change, imageId: IMAGE_ID }]);
   assert.deepEqual([result.changed, result.post.imageId], [["time", "image"], IMAGE_ID]);
 });
 
@@ -397,7 +411,7 @@ test("a lost answer to a change is repeated with a version, and is looked at fir
   assert.ok(order.every((words) => nextStep.includes(words)), nextStep);
 
   // The library already had this image, so nothing else in the result names it.
-  const deduplicated = socialApi({ posts: [storedPost()], images: uploadRoutes({ duplicate: true }), update: [lostAnswer] });
+  const deduplicated = socialApi({ posts: [storedPost()], images: uploadRoutes({ duplicate: true }), update: [pass, lostAnswer] });
   const { result } = await runCommand(workspace, deduplicated, [...UPDATE, "--image", "photo.png"]);
   assert.deepEqual([result.error.recovery, result.error.completedWrites], [{ postId: POST_ID, imageId: IMAGE_ID }, undefined]);
   assert.match(result.error.nextStep, /error\.recovery\.imageId/u);
@@ -406,7 +420,7 @@ test("a lost answer to a change is repeated with a version, and is looked at fir
 test("an incomplete answer to a write is treated as lost, because the post may be stored", async (context) => {
   const workspace = await site(context);
   const incomplete = () => ({ post: storedPost() });
-  const wire = socialApi({ posts: [storedPost()], images: uploadRoutes({ duplicate: true }), update: [incomplete, incomplete] });
+  const wire = socialApi({ posts: [storedPost()], images: uploadRoutes({ duplicate: true }), update: [pass, incomplete, incomplete] });
   const change = [...UPDATE, "--image", "photo.png"];
   const { exitCode, result } = await runCommand(workspace, wire, change);
   assert.deepEqual([exitCode, result.error.code], [1, "api.social_contract"]);
@@ -610,4 +624,167 @@ test("the social help says how a post gets a picture and a counted link", () => 
   const details = SOCIAL_REFERENCE.details.join(" ");
   for (const option of ["--image ", "--image-alt ", "--source linkedin"]) assert.ok(details.includes(option), option);
   assert.ok(LINK_SOURCES.some((source) => source.key === "linkedin"));
+});
+
+// The link card of a post (TR01667).
+const LINK_URL = "https://www.example.com/a-page?utm_source=linkedin&utm_medium=social#top";
+const LINK = ["--link", LINK_URL];
+const LINK_IMAGE = ["--link-image", "photo.png"];
+const CARD_IMAGE_URL = "https://images.example/card.webp";
+const card = (overrides = {}) => ({ url: LINK_URL, title: "A title", ...overrides });
+const refused = (field) => () => jsonResponse(violation(field), 400);
+
+/** The API's refusal of a card together with a post image, from the request or from the stored post. */
+function linkImageRefusal(wire) {
+  return api([...uploadRoutes(), ...[SOCIAL_POSTS, SOCIAL_POST].map((pattern) => ({
+    method: "POST",
+    pattern,
+    reply: refused("SOCIAL_POST_LINK_WITH_IMAGE"),
+  })), ...wire]);
+}
+
+test("a link and its options are sent exactly, and a dry run only flags the images", async (context) => {
+  const workspace = await site(context);
+  const wire = socialApi({ images: uploadRoutes() });
+  const command = [...SUBMIT, ...LINK, "--link-title", "- A title", "--link-description", "", "--link-image-alt", ""];
+  const link = { url: LINK_URL, title: "- A title", description: "", imageAltText: "" };
+  const dry = await runCommand(workspace, wire, [...command, ...LINK_IMAGE, "--image", "photo.png", "--dry-run"]);
+  assert.deepEqual([dry.exitCode, dry.result.imageChecked], [0, false]);
+  assert.deepEqual([wire.submits()[0].link, wire.submits()[0].imageNotUploaded], [{ ...link, imageNotUploaded: true }, true]);
+  assert.equal(wire.matching("POST", REQUEST_UPLOAD).length, 0);
+
+  const real = await runCommand(workspace, wire, [...command, ...LINK_IMAGE]);
+  assert.equal(real.exitCode, 0, real.printed);
+  const [, check, sent] = wire.submits();
+  assert.deepEqual([check.dryRun, check.link], [true, { ...link, imageNotUploaded: true }]);
+  assert.deepEqual([sent.dryRun, sent.link], [undefined, { ...link, imageId: IMAGE_ID }]);
+  assert.deepEqual(real.result.post.link, { url: LINK_URL, title: "- A title", imageId: IMAGE_ID });
+
+  // A submit without a link asks nothing first.
+  await runCommand(workspace, wire, [...SUBMIT, "--image", "photo.png"]);
+  assert.equal(wire.submits().length, 4);
+});
+
+test("a link with a post image is refused with nothing uploaded, as a dry run and for real", async (context) => {
+  const workspace = await site(context);
+  const image = ["--image", "photo.png"];
+  for (const command of [[...SUBMIT, ...LINK, ...image], [...SUBMIT, ...LINK, ...LINK_IMAGE, ...image], [...UPDATE, ...image]]) {
+    for (const dryRun of [[], ["--dry-run"]]) {
+      const wire = linkImageRefusal([]);
+      const { exitCode, result } = await runCommand(workspace, wire, [...command, ...dryRun]);
+      assert.deepEqual([exitCode, result.error.field, result.error.recovery], [1, "SOCIAL_POST_LINK_WITH_IMAGE", undefined]);
+      assert.equal(result.error.nextStep, SOCIAL_POST_REFUSALS.SOCIAL_POST_LINK_WITH_IMAGE);
+      assert.equal(wire.matching("POST", REQUEST_UPLOAD).length, 0);
+    }
+  }
+});
+
+test("any other answer to the check goes on to the real call, so a stored change is found again", async (context) => {
+  const workspace = await site(context);
+  const stored = storedPost({ state: "sent", link: card({ imageId: IMAGE_ID }) });
+  const wire = socialApi({ posts: [stored], images: uploadRoutes({ duplicate: true }), update: [refused("SOCIAL_POST_NOT_CHANGEABLE")] });
+  const { exitCode, result } = await runCommand(workspace, wire, [...UPDATE, ...LINK_IMAGE, "--expected-version", "older"]);
+  assert.deepEqual([exitCode, result.changed, result.post.state], [0, [], "sent"]);
+  assert.equal(wire.updates().length, 2);
+});
+
+test("a check with no answer is a plain failure with nothing uploaded", async (context) => {
+  const workspace = await site(context);
+  const wire = socialApi({ posts: [storedPost()], images: uploadRoutes(), update: [lostAnswer] });
+  const { exitCode, result } = await runCommand(workspace, wire, [...UPDATE, ...LINK_IMAGE]);
+  assert.deepEqual([exitCode, result.error.code, result.error.recovery], [1, "transport.network", undefined]);
+  assert.equal(wire.matching("POST", REQUEST_UPLOAD).length, 0);
+});
+
+test("a lost answer and a failed output name the link's image, also one the library already had", async (context) => {
+  const workspace = await site(context);
+  const images = uploadRoutes({ duplicate: true });
+  const submit = [...SUBMIT, ...LINK, ...LINK_IMAGE, "--id", POST_ID];
+  const update = [...UPDATE, ...LINK_IMAGE];
+  const named = { postId: POST_ID, linkImageId: IMAGE_ID };
+
+  const lostSubmit = await runCommand(workspace, socialApi({ images, submit: [pass, lostAnswer] }), submit);
+  assert.deepEqual(lostSubmit.result.error.recovery, named);
+  const lostUpdate = await runCommand(workspace, socialApi({ posts: [storedPost({ link: card() })], images, update: [pass, lostAnswer] }), update);
+  assert.deepEqual(lostUpdate.result.error.recovery, named);
+  assert.match(lostUpdate.result.error.nextStep, /link\.imageId with error\.recovery\.linkImageId/u);
+
+  const githubOutput = path.join(workspace.project, "missing");
+  for (const command of [submit, update]) {
+    const wire = socialApi({ posts: command === update ? [storedPost({ link: card() })] : [], images });
+    const { result } = await runCommand(workspace, wire, command, { githubOutput });
+    assert.deepEqual([result.error.code, result.error.recovery], ["output.github_missing", named]);
+  }
+
+  const failed = await runCommand(workspace, socialApi({ images: uploadRoutes(), submit: [pass, refused("SOCIAL_POST_DAILY_LIMIT")] }), submit);
+  assert.deepEqual(failed.result.error.completedWrites, [`image:${IMAGE_ID}:uploaded`]);
+});
+
+test("a read prints the whole link, and the output file keeps its address and no preview address", async (context) => {
+  const workspace = await site(context);
+  const githubOutput = path.join(workspace.project, "output");
+  const link = card({ description: "About it", imageId: IMAGE_ID, imageUrl: CARD_IMAGE_URL, imageAltText: "A card" });
+  const posts = [storedPost({ link, version: "two" }), storedPost({ link: card({ imageUrl: CARD_IMAGE_URL }) })];
+  const wire = api([
+    { method: "GET", pattern: SOCIAL_POSTS, reply: { posts: [posts[0]] } },
+    { method: "GET", pattern: SOCIAL_POST, reply: { post: posts[0] } },
+    { method: "POST", pattern: SOCIAL_POST, reply: { post: posts[0], previous: posts[1], changedParts: ["SOCIAL_POST_PART_LINK"] } },
+  ]);
+  for (const command of [["social", "show", POST_ID], [...UPDATE, "--link-title", "New"]]) {
+    await writeFile(githubOutput, "");
+    const { result } = await runCommand(workspace, wire, command, { githubOutput });
+    assert.deepEqual(result.post.link, link);
+    const written = await readFile(githubOutput, "utf8");
+    assert.ok(written.includes(LINK_URL) && !written.includes(CARD_IMAGE_URL), command.join(" "));
+  }
+  const { result } = await runCommand(workspace, wire, ["social", "list"]);
+  assert.deepEqual(result.posts.items[0].link, card({ description: "About it", imageId: IMAGE_ID }));
+});
+
+test("each link option of social update sends only its own part, and a card warning has no send time", async (context) => {
+  const workspace = await site(context);
+  const withLink = storedPost({ link: card({ description: "Old", imageId: IMAGE_ID, imageAltText: "Old" }) });
+  const warnings = [{ code: "LINK_NO_IMAGE", message: "The link card has no image." }];
+  for (
+    const [options, body] of [
+      [["--link", "https://example.com/b"], { link: { url: "https://example.com/b" } }],
+      [["--link", `https://example.com/${"あ".repeat(700)}`], { link: { url: `https://example.com/${"あ".repeat(700)}` } }],
+      [["--link-title", "New"], { link: { title: "New" } }],
+      [["--link-description", ""], { link: { description: "" } }],
+      [["--link-image-alt", ""], { link: { imageAltText: "" } }],
+      [["--remove-link-image"], { link: { removeImage: true } }],
+      [["--remove-link"], { removeLink: true }],
+    ]
+  ) {
+    const wire = socialApi({ posts: [withLink], warnings });
+    const { exitCode, result, progress } = await runCommand(workspace, wire, [...UPDATE, ...options]);
+    assert.deepEqual([exitCode, wire.updates(), result.changed], [0, [body], ["link"]], options.join(" "));
+    assert.deepEqual(result.warnings, warnings);
+    assert.match(progress, /Changed the link[\s\S]*LINK_NO_IMAGE/u);
+  }
+});
+
+test("link options that contradict each other, or have no link, exit 2 before any request", async (context) => {
+  const workspace = await site(context);
+  const wire = api([]);
+  const submits = ["--link-title", "--link-description", "--link-image", "--link-image-alt"].map((option) => [...SUBMIT, option, "photo.png"]);
+  const removals = [
+    ...["--link", "--link-title", "--link-description", "--link-image", "--link-image-alt"].map((option) => ["--remove-link", option, "x"]),
+    ["--remove-link", "--remove-link-image"],
+    ["--remove-link-image", "--link-image", "photo.png"],
+    ["--remove-link-image", "--link-image-alt", ""],
+  ].map((options) => [...UPDATE, ...options]);
+  for (const command of [...submits, ...removals]) {
+    const { exitCode } = await runCommand(workspace, wire, command);
+    assert.equal(exitCode, 2, command.join(" "));
+  }
+  assert.equal(wire.calls.length, 0);
+});
+
+test("help social explains the link card", () => {
+  const details = SOCIAL_REFERENCE.details.join(" ");
+  for (const words of ["--link <url>", "--link-title", "--remove-link", "linkSupport", "error.recovery.linkImageId", "6 hours", "LINK_IMAGE_SHAPE"]) {
+    assert.ok(details.includes(words), words);
+  }
+  assert.doesNotMatch(details, /builds no link card/u);
 });

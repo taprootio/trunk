@@ -394,7 +394,7 @@ const VERBS = Object.freeze([
       + "A tracked Markdown page conflicts when the site moved: its stored-state revision moved, or its display "
       + "date moved for a page type that has one. A '.pm.json' page is refreshed when the site moved, and "
       + "conflicts only when it also has unpushed local edits (its body, or its title, path, description or author "
-      + "in the manifest). The revision covers the stored body, title, path, short description and cover image. "
+      + "in the manifest). The revision covers the stored body, title, path, short description, cover image and share image. "
       + "For an authored page (Markdown or ProseMirror) approve, staging and production publication never move it; "
       + "a legal page's version stamp is written at publication and does move it; a place review's effective "
       + "category is applied only to the release, so a category override does not move it. The Differs-at paths of "
@@ -430,7 +430,7 @@ const VERBS = Object.freeze([
     positionals: "metaPagePath",
     summary: "Set a tracked page's title, description or author in the workspace; 'pages push' sends it.",
     note: "Names one page by its path ('/' for the homepage) and sets --title, --description, --author, "
-      + "--display-author, --structured-data-person, --card-context, or any of "
+      + "--display-author, --structured-data-person, --card-context, --share-image, or any of "
       + "them, in the workspace's record of that page. A .pm.json page keeps its title, description and author "
       + "there, including before the first push of a tracked .pm.json draft. A Markdown page keeps them in its front "
       + "matter, which is edited instead. A free-form page shows no byline. --display-author chooses its author in structured data. "
@@ -450,6 +450,9 @@ const VERBS = Object.freeze([
       + "(see 'theme resolve'): the cards of the pages listed under that folder and its subfolders use its colors. "
       + "An empty value inherits from the nearest parent folder that names colors, then from the site's card "
       + "colors; it is refused on any page that is not a folder (pages.meta_page_readonly). "
+      + "--share-image names the library image that link previews use instead of the cover or content image; it does "
+      + "not appear in the page. It applies to free-form .pm.json pages, and an empty value clears it. Other pages "
+      + "keep it in their source (shareImage in front matter, shareImageId in .pm.json). "
       + "Nothing is sent. " + PAGE_CHANGE_GUIDANCE,
   },
   {
@@ -1106,6 +1109,7 @@ const VERBS = Object.freeze([
     tokens: ["social", "status"],
     summary: "List the site's connections to social networks.",
     note: "configured says whether Taproot posts to the network now. state is disconnected, connected or reconnect_required. "
+      + "linkSupport says what the network shows of a link card. "
       + "A manager connects a profile in the app, in Settings, Connections.",
   },
   {
@@ -1113,10 +1117,10 @@ const VERBS = Object.freeze([
     surface: SURFACE_STANDARD,
     capabilities: [CAPABILITY_SOCIAL],
     tokens: ["social", "submit"],
-    summary: "Submit one social post, with an image if you like, for a manager to approve in the app.",
+    summary: "Submit one social post, with an image or a link card if you like, for a manager to approve in the app.",
     dryRun: true,
     note: "Nothing is posted until a manager approves it. --dry-run makes every check except the image's and stores nothing. "
-      + "The result has the post with its id, version, sendAt (the scheduled time in UTC), timeZone and warnings. "
+      + "The result has the post with its id, version, sendAt (the scheduled time in UTC), timeZone, link and warnings. "
       + "'social update' changes the post later. 'taproot-site help social' explains times, images, states and every refusal.",
   },
   {
@@ -1137,7 +1141,7 @@ const VERBS = Object.freeze([
     capabilities: [CAPABILITY_SOCIAL],
     tokens: ["social", "list"],
     summary: "List the site's social posts, latest send time first, one page at a time.",
-    note: "posts.nextPageToken is there when there are more. 'social show <id>' also gives the image's address and alt text.",
+    note: "posts.nextPageToken is there when there are more. 'social show <id>' also gives each image's address and alt text.",
   },
   {
     name: VERB_SOCIAL_SHOW,
@@ -3021,13 +3025,13 @@ function parseArguments(arguments_) {
   if (
     verb.metaOptions
     && [metaTitle, metaDescription, metaAuthor, metaDisplayAuthor, metaStructuredDataPerson, metaCardContext,
-      own.values.metaPublishAt]
+      own.values.metaPublishAt, own.values.metaShareImage]
       .every(value => value === undefined)
   ) {
     throw usageError(
       "pages.meta_nothing_to_set",
       "pages meta set needs --title, --description, --author, --display-author, --structured-data-person, "
-        + "--card-context, or any of them.",
+        + "--card-context, --share-image, or any of them.",
       { field: "title" },
     );
   }
@@ -3139,8 +3143,12 @@ function presentOptions(options) {
   return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
 }
 
-/** The ids of a social post write. The image is named only when the command gave one, as for a lost answer (TR01659). */
-const socialRecovery = ({ post }, { imageFile }) => ({ postId: post.id, ...(imageFile === undefined ? {} : { imageId: post.imageId }) });
+/** The ids of a social post write. An image is named only when the command gave one, as for a lost answer (TR01659). */
+const socialRecovery = ({ post }, { imageFile, linkImageFile }) => ({
+  postId: post.id,
+  ...(imageFile === undefined ? {} : { imageId: post.imageId }),
+  ...(linkImageFile === undefined ? {} : { linkImageId: post.link?.imageId }),
+});
 
 /** What each command made that a failed output must not lose: the fields of error.recovery, or nothing. */
 const RECOVERIES = Object.freeze({

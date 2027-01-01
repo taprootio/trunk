@@ -25,6 +25,7 @@ import {
   PAGE_TEMPLATES,
   declaredPublishAt,
   requireDisplayAuthor,
+  requireShareImageId,
   sentDisplayAuthor,
   TEMPLATE_GENERATED,
   typedDocumentFromJson,
@@ -75,12 +76,13 @@ export async function pagesMetaSet(invocation) {
   // "nothing changed" for a request that asked for nothing.
   if (
     [invocation.metaTitle, invocation.metaDescription, invocation.metaAuthor, invocation.metaDisplayAuthor,
-      invocation.metaStructuredDataPerson, invocation.metaCardContext, invocation.metaPublishAt].every(value => value === undefined)
+      invocation.metaStructuredDataPerson, invocation.metaCardContext, invocation.metaPublishAt,
+      invocation.metaShareImage].every(value => value === undefined)
   ) {
     throw new SiteAuthoringError(
       "pages.meta_nothing_to_set",
       "Name what to set: --title, --description, --author, --display-author, --structured-data-person, "
-        + "--card-context, --publish-at, or any of them.",
+        + "--card-context, --publish-at, --share-image, or any of them.",
       { exitCode: 2 },
     );
   }
@@ -97,6 +99,7 @@ export async function pagesMetaSet(invocation) {
     ? undefined
     : requireDisplayAuthor(invocation.metaDisplayAuthor, "--display-author");
   const structuredDataPerson = invocation.metaStructuredDataPerson;
+  const shareImageId = requireShareImageId(invocation.metaShareImage, "--share-image");
   const publishAt = declaredPublishAt(invocation.metaPublishAt, "--publish-at");
   // An empty --card-context clears a folder's card colors so its pages inherit (TR01474).
   const cardContext = invocation.metaCardContext?.trim();
@@ -125,6 +128,7 @@ export async function pagesMetaSet(invocation) {
   const freeForm = isFreeFormTemplateType(templateType);
   const typedDisplayAuthor = supportsPendingDisplayAuthor(pendingSource, templateType);
 
+  requireFreeFormShareImage(shareImageId, freeForm, entry, shown);
   requireSupportedPersonSettings({ publishAt, displayAuthor, structuredDataPerson, freeForm, typedDisplayAuthor, templateType, entry, shown });
   // Only a folder page carries card colors, and the folder check on its source is in setGeneratedMetadata.
   if (cardContext !== undefined && !isGeneratedTemplateType(templateType)) {
@@ -139,7 +143,7 @@ export async function pagesMetaSet(invocation) {
     throw new SiteAuthoringError(
       "pages.meta_markdown",
       `'${shown}' is authored in ${entry.file}, whose front matter holds its title, description, author, displayAuthor, `
-        + "publishAt and structuredDataPerson; edit them there.",
+        + "publishAt, structuredDataPerson and shareImage; edit them there.",
       { field: shown },
     );
   }
@@ -236,7 +240,7 @@ export async function pagesMetaSet(invocation) {
   const nextStep = isLegalTemplateType(templateType) ? legalPageChangeSequence(shown) : pageChangeSequence(shown);
   const { next, sourceChanged, manifestChanged } = metadataChanges({
     entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor,
-    structuredDataPerson, publishAt,
+    structuredDataPerson, publishAt, shareImageId,
   });
   await writeMetadataChanges({
     config, entry, manifest, next, sourceChanged, manifestChanged, typedDisplayAuthor, pendingSource,
@@ -257,6 +261,7 @@ export async function pagesMetaSet(invocation) {
       ...(next.displayAuthor === undefined ? {} : { displayAuthor: next.displayAuthor }),
       ...(next.structuredDataPerson === undefined ? {} : { structuredDataPerson: next.structuredDataPerson }),
       ...(next.publishAt === undefined ? {} : { publishAt: next.publishAt }),
+      ...shareImageMember(next),
     },
     changed,
     ...descriptionWarnings([{ file: entry.file, pagePath: entry.path, description: next.description }], onProgress),
@@ -324,13 +329,25 @@ function requireSupportedPersonSettings({ publishAt, displayAuthor, structuredDa
   }
 }
 
+const shareImageMember = ({ shareImageId }) => shareImageId === undefined ? {} : { shareImageId };
+
+function requireFreeFormShareImage(shareImageId, freeForm, entry, shown) {
+  if (shareImageId === undefined || freeForm) return;
+  throw new SiteAuthoringError(
+    "pages.meta_free_form_only",
+    `--share-image sets a free-form page's share image in the manifest. '${shown}' keeps it in its source, `
+      + `${entry.file}; edit ${entry.file.endsWith(".md") ? "shareImage" : "shareImageId"} there.`,
+    { field: shown },
+  );
+}
+
 function givenFlags(values) {
   return Object.entries(values).filter(([, value]) => value !== undefined).map(([flag]) => flag).join(" and ");
 }
 
 function metadataChanges({
   entry, pendingSource, typedDisplayAuthor, title, description, author, clearAuthor, displayAuthor, structuredDataPerson,
-  publishAt,
+  publishAt, shareImageId,
 }) {
   // A new typed draft keeps these two in its source; every other page keeps them in the manifest entry.
   const prior = typedDisplayAuthor ? pendingSource : entry;
@@ -341,6 +358,7 @@ function metadataChanges({
     author: nextAuthor ?? entry.author ?? "",
     ...sourceValues(prior, { displayAuthor, publishAt }),
     structuredDataPerson: structuredDataPerson ?? entry.structuredDataPerson,
+    shareImageId: shareImageId ?? entry.shareImageId,
   };
   const manifestChanged = manifestMetadataChanged(entry, next, typedDisplayAuthor);
   return { next, sourceChanged: typedSourceChanged(prior, next, typedDisplayAuthor), manifestChanged };
@@ -359,7 +377,8 @@ function manifestMetadataChanged(entry, next, typedDisplayAuthor) {
     || next.description !== (entry.description ?? "")
     || next.author !== (entry.author ?? "")
     || (!typedDisplayAuthor && (next.displayAuthor !== entry.displayAuthor || next.publishAt !== entry.publishAt))
-    || next.structuredDataPerson !== entry.structuredDataPerson;
+    || next.structuredDataPerson !== entry.structuredDataPerson
+    || next.shareImageId !== entry.shareImageId;
 }
 
 async function writeMetadataChanges({ config, entry, manifest, next, sourceChanged, manifestChanged, typedDisplayAuthor, pendingSource }) {
@@ -387,6 +406,7 @@ function applyManifestMetadata(entry, next, typedDisplayAuthor) {
   if (!typedDisplayAuthor && next.displayAuthor !== undefined) entry.displayAuthor = next.displayAuthor;
   if (!typedDisplayAuthor && next.publishAt !== undefined) entry.publishAt = next.publishAt;
   if (next.structuredDataPerson !== undefined) entry.structuredDataPerson = next.structuredDataPerson;
+  if (next.shareImageId !== undefined) entry.shareImageId = next.shareImageId;
 }
 
 function pendingTemplateType(entry, source, shown) {
@@ -411,6 +431,7 @@ function describeFields(invocation) {
     invocation.metaStructuredDataPerson !== undefined && "Person setting",
     invocation.metaCardContext !== undefined && "card colors",
     invocation.metaPublishAt !== undefined && "publish time",
+    invocation.metaShareImage !== undefined && "share image",
   ]
     .filter(Boolean)
     .join(" and ");

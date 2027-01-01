@@ -1,4 +1,4 @@
-import { assert, chmod, mkdir, readdir, readFile, rm, symlink, writeFile, path, test, CAPABILITY_DESIGN, runCli, projectFooterSettingsForWorkspace, computeFooterContentHash, footerManifestEntry, presentationManifestEntry, failureResult, approve, deploy, footerPush, VERB_HANDLERS, pagesPush, pull, status, themePush, workspaceContentHash, writeWorkspaceFile, MONOREPO_ONLY, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, PUBLISHING_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, TAPROOT_WWW_PAGE_PATHS, TAPROOT_WWW_PAGE_FILES, TAPROOT_WWW_PAGE_SOURCES, TAPROOT_WWW_STYLES, TAPROOT_WWW_MEDIA, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BLOCK_CATALOG, PAGE_BY_ID, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, REDIRECT_MAP, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, manifestFixture, settingsDocument, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, withPrintedRunFlags, ABOUT_MARKDOWN, trackedAboutEntry, siteRevision, trackedRoutes, ABOUT_BASELINE_FILE, PAGE_CHANGE_SEQUENCE, FOLDER_PAGE_ID, generatedRoutes, FOLDER_SOURCE, pullGeneratedFolder, pushFolder, declareFolderContexts, metaSetFolder, ABOUT_OBSERVED_REVISION_FILE, decoratedDocument, DRAFT_ABOUT, pulledDraftAbout, deleteAbout, bulkyDocument, draftSummary, pushRoutes, aboutLiveRoutes, DISPLAY_AUTHORS, deployRoutes, runSite, wholeWorkspace, cliRun, writes, authorsRoute, LEGAL_SOURCE, legalDocument, pulledPersonPage, EMPTY_TAG_SNAPSHOT } from "../test-support/verbs-harness.js";
+import { assert, chmod, mkdir, readdir, readFile, rm, symlink, writeFile, path, test, CAPABILITY_DESIGN, runCli, projectFooterSettingsForWorkspace, computeFooterContentHash, footerManifestEntry, presentationManifestEntry, failureResult, approve, deploy, footerPush, VERB_HANDLERS, pagesPush, pull, status, themePush, workspaceContentHash, writeWorkspaceFile, MONOREPO_ONLY, SITE_ID, HOME_PAGE_ID, ABOUT_PAGE_ID, STORY_PAGE_ID, NEW_PAGE_ID, LEGAL_PAGE_ID, PUBLISHING_PAGE_ID, NOT_FOUND_PAGE_ID, IMAGE_ID, BODY_MARKER, TAPROOT_WWW_PAGE_PATHS, TAPROOT_WWW_PAGE_FILES, TAPROOT_WWW_PAGE_SOURCES, TAPROOT_WWW_STYLES, TAPROOT_WWW_MEDIA, REAL_CONTENT, fixture, workspacePath, readWorkspaceJson, readWorkspaceText, touchPulledSources, workspaceHas, jsonResponse, violation, api, invoke, paragraphDocument, contentStub, resourceIdFor, navId, pageSummary, freeFormPageDetail, PAGES_LIST, PAGE_BLOCK_CATALOG, PAGE_BY_ID, PUBLISH_DRAFTS, PAGES_COLLECTION, NAVIGATION, REDIRECT_MAP, REDIRECT_REVISION, SETTINGS, FOOTER_SETTINGS, PRESENTATION, PRESENTATION_REVISION, NEXT_PRESENTATION_REVISION, manifestFixture, settingsDocument, themeWorkspace, authorableFooter, footerWorkspace, presentationReply, withPrintedRunFlags, ABOUT_MARKDOWN, trackedAboutEntry, siteRevision, trackedRoutes, ABOUT_BASELINE_FILE, PAGE_CHANGE_SEQUENCE, FOLDER_PAGE_ID, generatedRoutes, FOLDER_SOURCE, pullGeneratedFolder, pushFolder, declareFolderContexts, metaSetFolder, ABOUT_OBSERVED_REVISION_FILE, decoratedDocument, DRAFT_ABOUT, pulledDraftAbout, deleteAbout, bulkyDocument, draftSummary, pushRoutes, aboutLiveRoutes, DISPLAY_AUTHORS, deployRoutes, runSite, wholeWorkspace, cliRun, writes, authorsRoute, LEGAL_SOURCE, legalDocument, pulledPersonPage, EMPTY_TAG_SNAPSHOT, imageReadRoute } from "../test-support/verbs-harness.js";
 
 
 test("theme push --dry-run previews local footer content with the proposed context and leaves both files intact", async (site) => {
@@ -1017,6 +1017,90 @@ test("pages meta set changes a .pm.json page's description, pull keeps it, and p
   assert.equal(wire.matching("PATCH", PAGE_BY_ID).at(-1).body.shortDescription, "Small classes.");
   await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
   assert.equal((await entry()).description, "Small classes.");
+});
+
+test("a free-form .pm.json page's share image is pulled, set, cleared and pushed from its manifest entry (TR01666)", async (site) => {
+  const next = "66666666-6666-4666-8666-666666666666";
+  const workspace = await fixture(site);
+  const state = { body: paragraphDocument(BODY_MARKER), shareImageId: IMAGE_ID };
+  const wire = api(trackedRoutes(state));
+  const run = () => pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: contentStub().module }).invocation);
+  const set = (metaShareImage) => VERB_HANDLERS["pages meta set"](
+    invoke(workspace, wire, { verb: "pages meta set", metaPagePath: "about", metaShareImage }).invocation,
+  );
+  const entry = async () => (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages[0];
+  const sent = () => wire.matching("PATCH", PAGE_BY_ID).map((call) => call.body.shareImageId);
+
+  await run();
+  assert.equal((await entry()).shareImageId, IMAGE_ID);
+  await push();
+  assert.deepEqual(sent(), [], "a pulled page is unchanged");
+
+  assert.equal((await set(next)).page.shareImageId, next);
+  await push();
+  assert.equal((await entry()).shareImageId, next);
+
+  await set("");
+  await push();
+  assert.deepEqual(sent(), [next, ""]);
+  assert.equal(Object.hasOwn(await entry(), "shareImageId"), false);
+  await run();
+  await push();
+  assert.equal(sent().length, 2);
+});
+
+test("a Markdown free-form page's shareImage follows the uploaded bytes and clears (TR01666)", async (site) => {
+  const next = "66666666-6666-4666-8666-666666666666";
+  const source = (value) => `---\ntitle: About us\npath: about\ndescription: Who we are\nshareImage: ${value}\n---\n\nHello.\n`;
+  const media = (imageId) => ({
+    mediaManifestVersion: 2, siteId: SITE_ID,
+    media: { "media/share.png": { imageId, width: 10, height: 10, src: "", urls: [] } },
+  });
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([trackedAboutEntry()]),
+    ".taproot-site-media.json": media(IMAGE_ID),
+    "pages/about.md": source("media/share.png"),
+  });
+  const state = { body: paragraphDocument(BODY_MARKER) };
+  const wire = api(trackedRoutes(state));
+  const run = () => pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  const push = () => pagesPush(invoke(workspace, wire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  const sent = () => wire.matching("PATCH", PAGE_BY_ID).map((call) => call.body.shareImageId);
+  const write = (file, text) => writeWorkspaceFile(workspace.workspaceDir, file, Buffer.from(text));
+
+  await run();
+  await push();
+  await push();
+  assert.deepEqual(sent(), [IMAGE_ID]);
+
+  await write(".taproot-site-media.json", JSON.stringify(media(next)));
+  await push();
+  assert.deepEqual(sent(), [IMAGE_ID, next]);
+
+  await write("pages/about.md", source('""'));
+  await push();
+  assert.deepEqual(sent(), [IMAGE_ID, next, ""]);
+});
+
+test("pages push and its dry run warn about a typed shareImageId the media manifest does not have (TR01666)", async (site) => {
+  const unlisted = "66666666-6666-4666-8666-666666666666";
+  const workspace = await fixture(site, {
+    ".taproot-site-manifest.json": manifestFixture([{ file: "pages/story.pm.json", path: "story", title: "Story" }]),
+    "pages/story.pm.json": { template: "article", shareImageId: unlisted, data: { body: paragraphDocument("Once.") } },
+  });
+  for (const arguments_ of [["pages", "push", "--dry-run"], ["pages", "push"]]) {
+    const { exitCode, result, stderr, wire } = await runSite(workspace, arguments_, [
+      ...pushRoutes(), imageReadRoute({ [unlisted]: { defaultDescription: "Shared" } }),
+    ]);
+    assert.equal(exitCode, 0, stderr);
+    assert.deepEqual(
+      result.siteHealthPrecheck.shareImageFindings.items.map(({ file, imageId, detail }) => [file, imageId, detail]),
+      [["pages/story.pm.json", unlisted, "small"]],
+    );
+    assert.match(stderr, /has a share image smaller than 1200/u);
+    if (!arguments_.includes("--dry-run")) assert.equal(wire.matching("POST", PAGES_COLLECTION)[0].body.shareImageId, unlisted);
+  }
 });
 
 test("a local metadata edit conflicts with a site edit instead of being overwritten (TR01194)", async (site) => {

@@ -213,7 +213,8 @@ or an earlier `#` heading already is the `<h1>` (`detail` says which);
 `seo.heading_renumbered` and `seo.heading_before_title` for
 headings published at another level; and `a11y.link_text_empty`. Image-default
 completeness (`a11y.image_default_missing`) needs the site's own image records,
-so plain `validate` lists it in `siteChecks.skipped`, with `siteChecks.imageCheckReason`
+so plain `validate` lists it in `siteChecks.skipped` (with `seo.share_image_shape`,
+which needs image sizes), with `siteChecks.imageCheckReason`
 (`not_requested`, or `directory_argument` for a directory). `validate --site` reads
 those records and reports each undescribed image the workspace places in
 `imageFindings` (`total`, `items`, `truncated`), with its affected pages and the exact
@@ -607,7 +608,7 @@ Markdown page conflicts, with a `pages.pull_conflict` refusal before anything un
 revision moved, or its display date moved for a page type that has one. A `.pm.json`
 page is refreshed when the site moved, and conflicts only when it also has unpushed
 local edits (its body, or its title, path, description or author in the manifest). The
-revision covers the stored body, title, path, short description and cover image. For
+revision covers the stored body, title, path, short description, cover image and share image. For
 an authored page (Markdown or ProseMirror), approve, staging and production
 publication never move it; a legal page's version stamp is written at publication and
 does move it; a place review's effective category is applied only to the release, so
@@ -626,7 +627,7 @@ that would be replaced by a new remote page.
 Pages are not only free-form. A source chooses its template with `template:` in
 its front matter — `article`, `recipe`, `album` or `place-review`; free-form is
 the default — and `pull` writes the other four as a `.pm.json` wrapper
-(`{ "template", "displayDate", "displayAuthor", "articleEnd", "coverImageId", "structuredData", "data" }`) that `pages push`
+(`{ "template", "displayDate", "displayAuthor", "articleEnd", "coverImageId", "shareImageId", "structuredData", "data" }`) that `pages push`
 sends back unchanged. Typed pages also carry `displayDate` (so an import keeps
 its original publication date), `displayAuthor`, `articleEnd` (below) and
 `coverImage`, which must be an image the page itself uses. Place it in the body
@@ -860,6 +861,20 @@ text. A site has a daily limit, and `remainingToday` says how many are left. A k
 sign-in that can use the site's tasks or social posts may send. When the answer is lost,
 the message may have been sent: do not send it again. `help notify` lists every
 refusal.
+
+## Share images
+
+A page can name the image that link previews use, without showing it in the
+page: `shareImage` in Markdown front matter (a path that `media upload`
+recorded), or `shareImageId` in a `.pm.json` document, generated and legal pages
+included. A free-form `.pm.json` page keeps `shareImageId` in its manifest
+entry, set with `pages meta set <path> --share-image <imageId>`. An empty value
+clears it, and leaving it out keeps the site's. The image must be in the site's
+library, or `plan` stops and the save is refused. `pages push`, its dry run and
+`validate --site` warn (`seo.share_image_shape`) when it is smaller than
+1200 × 627 or far from 1.91:1; `pages push` lists it in
+`siteHealthPrecheck.shareImageFindings` and `validate --site` in
+`shareImageFindings`.
 
 ## Page authors
 

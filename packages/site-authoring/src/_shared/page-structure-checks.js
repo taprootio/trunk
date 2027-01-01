@@ -19,6 +19,7 @@
  * Run `node scripts/sync-field-validation.mjs` to refresh the standalone CLI copy.
  */
 import { bannerOpensPage, componentFixedHeadingLevel, createHeadingOutlineState, formPlacementHeadingLevel, htmlOpensH1, nextHeadingLevel, recordFixedHeading, } from "./heading-outline.js";
+import { RULE_SHARE_IMAGE_SHAPE, shareImageShapeProblem } from "./share-image-shape.js";
 export const RULE_H1_MISSING = "seo.h1_missing";
 export const RULE_H1_DEMOTED = "seo.h1_demoted";
 export const RULE_HEADING_RENUMBERED = "seo.heading_renumbered";
@@ -50,6 +51,7 @@ const RULE_ORDER = [
     RULE_DESCRIPTION_MATCHES_TITLE,
     RULE_PLACE_REVIEW_AUTHOR_MISSING,
     RULE_SOCIAL_IMAGE_FALLBACK,
+    RULE_SHARE_IMAGE_SHAPE,
 ];
 /** Product guidance for useful metadata, not search-engine limits. */
 export const TITLE_MINIMUM_LENGTH = 15;
@@ -358,5 +360,9 @@ function collectFindings(page) {
             detail: imageCount > 0 ? "first_image" : "none",
         });
     }
-    return findings;
+    return [...findings, ...shareImageFindings(page.shareImage)];
+}
+function shareImageFindings(image) {
+    const detail = shareImageShapeProblem(image?.width, image?.height);
+    return detail ? [{ ruleId: RULE_SHARE_IMAGE_SHAPE, severity: "warning", subject: "", detail }] : [];
 }

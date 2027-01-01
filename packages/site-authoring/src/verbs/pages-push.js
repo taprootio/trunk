@@ -88,7 +88,11 @@ import {
   placedVideoIds,
   posterlessVideoEmbeds,
   declaredPublishAt,
+  definedEntries,
   freeFormPersonFromFields,
+  frontMatterImageId,
+  requireShareImageId,
+  siteShareImage,
   requireDisplayAuthor,
   requireKeys,
   requireStructuredDataPerson,
@@ -715,6 +719,7 @@ export async function readWorkspacePageSource({ workspaceDir, file, manifestEntr
           requireStructuredDataPerson(manifestEntry.structuredDataPerson, file);
         }
         declaredPublishAt(manifestEntry.publishAt, file);
+        requireShareImageId(manifestEntry.shareImageId, file);
         declaredPerson = entryHeldValues(pageEntryMetadata(manifestEntry));
       } catch (error) {
         fault = error;
@@ -984,7 +989,12 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
       const structuredData = source.fields.has("structuredData")
         ? parseStructuredData(source.fields.get("structuredData"), "page")
         : undefined;
-      return { document: normalizeReusablePlacements(document), ...plannedStructuredData(document, structuredData, isNewPage) };
+      return {
+        document: normalizeReusablePlacements(document),
+        // A typed document carries its own; a free-form one cannot, so it is returned beside the body.
+        shareImageId: await frontMatterImageId(source.fields, "shareImage", resolveImage),
+        ...plannedStructuredData(document, structuredData, isNewPage),
+      };
     } catch (error) {
       // A lone refusal is rethrown as raised, so the file is attached to its problems here.
       throw attachProblemsFile(error, file);
@@ -1011,7 +1021,7 @@ async function convertedWorkspacePageSource({ source, mediaManifest, content: in
   }
   // Dropping one of these silently would publish the page under the member's own byline, or still publish its
   // Person (TR01402, TR01465). The two person keys belong in the manifest entry.
-  for (const [key, flag] of [["publishAt", "--publish-at"], ["displayAuthor", "--display-author"], ["structuredDataPerson", "--structured-data-person"]]) {
+  for (const [key, flag] of [["publishAt", "--publish-at"], ["displayAuthor", "--display-author"], ["structuredDataPerson", "--structured-data-person"], ["shareImageId", "--share-image"]]) {
     if (parsed !== null && typeof parsed === "object" && Object.hasOwn(parsed, key)) {
       throw documentError(
         "pages.document_shape",
@@ -1302,7 +1312,7 @@ export function liveAuthorsRefresher({ client, workspaceDir, siteId, write, onPr
 
 /** The values a free-form .pm.json page keeps in its manifest entry, each only when the entry declares it. */
 function entryHeldValues(metadata) {
-  return Object.fromEntries(["publishAt", "displayAuthor", "structuredDataPerson"]
+  return Object.fromEntries(["publishAt", "displayAuthor", "structuredDataPerson", "shareImageId"]
     .filter((key) => metadata[key] !== undefined)
     .map((key) => [key, metadata[key]]));
 }
@@ -1318,6 +1328,8 @@ function entryPersonAfterWrite(page, summary) {
     ...publishAtBaseline(page.publishAt, summary),
     ...(summary.displayAuthor === "" ? {} : { displayAuthor: summary.displayAuthor }),
     ...(structuredDataPerson === false ? { structuredDataPerson: false } : {}),
+    // What was sent is what the site holds; a cleared one leaves the entry.
+    ...(page.declaredPerson.shareImageId ? { shareImageId: page.declaredPerson.shareImageId } : {}),
   };
 }
 
@@ -1708,7 +1720,9 @@ export async function planPages({
         );
         return;
       }
-      const { document: document_, sourceBodyHash, structuredData, placeId } = await convertedWorkspacePageSource({
+      const {
+        document: document_, sourceBodyHash, structuredData, placeId, shareImageId: markdownShareImageId,
+      } = await convertedWorkspacePageSource({
         source, mediaManifest, content, isNewPage: target === undefined && (online || manifest.pagesTruncated !== true),
       });
       if (documentTemplate(document_) === TEMPLATE_LEGAL && target === undefined && manifestEntry?.pageId !== undefined) {
@@ -1742,12 +1756,14 @@ export async function planPages({
       // come from its source metadata (front matter, or the manifest entry for a .pm.json page).
       const freeFormPage = documentTemplate(document_) === TEMPLATE_FREE_FORM;
       const declaredPerson = freeFormPage
-        ? source.declaredPerson ?? {}
+        ? { ...source.declaredPerson, ...definedEntries([["shareImageId", markdownShareImageId]]) }
         : { displayAuthor: document_.displayAuthor, structuredDataPerson: document_.structuredDataPerson };
       // Only a free-form .pm.json page keeps them in the manifest entry, where the key has to see them. A Markdown
       // source's front matter is already in the hash, and the entry of a page switched to Markdown is ignored.
       const keyedInEntry = freeFormPage && !markdownSource;
-      const keyPerson = keyedInEntry ? declaredPerson : {};
+      // A Markdown source's share image resolves through the media manifest, so its id is keyed as well: a new
+      // upload at the same path changes what is sent without changing the file.
+      const keyPerson = keyedInEntry ? declaredPerson : { shareImageId: declaredPerson.shareImageId };
       const contentKeyFor = (author, inputHash = source.markdownBodyHash ?? source.sourceHash, override) => pageContentKey(
         inputHash,
         pageEntryMetadata({
@@ -2006,6 +2022,7 @@ export async function planPages({
         structuredDataPersonOmitted,
         // The resolved declaration, which a bare free-form document cannot show (TR01465).
         declaredPerson,
+        ...siteShareImage({ ...document_, ...declaredPerson }),
         // What a free-form .pm.json page's key is made of, so the push can re-key it once the entry holds what the
         // site now reports.
         ...(keyedInEntry
@@ -2233,6 +2250,7 @@ export function withImagePrecheck(result, precheck, onProgress) {
     ...fitPrecheckToBudget(base, blocks, [
       "siteHealthPrecheck.notInSiteLibrary",
       "siteHealthPrecheck.imageFindings",
+      "siteHealthPrecheck.shareImageFindings",
       "describedImages.set",
       "describedImages.skipped",
     ]),
@@ -2594,6 +2612,7 @@ export async function pagesPush(invocation) {
         delete record.displayAuthor;
         delete record.structuredDataPerson;
         delete record.publishAt;
+        delete record.shareImageId;
         if (entryPerson !== undefined) Object.assign(record, entryPerson);
         if (existing === undefined) manifest.pages.push(record);
         // The override this page's record permitted has now been taken, and

@@ -169,7 +169,7 @@ test("a truncated page manifest skips the link check rather than calling a link 
   assert.equal(complete.findings.total, 1);
   assert.equal(truncated.findings.total, 0);
   // In catalogue order: the image description rule is skipped too, because nothing read the site's images.
-  assert.deepEqual(truncated.siteChecks.skipped, ["link.page_missing", "a11y.image_default_missing"]);
+  assert.deepEqual(truncated.siteChecks.skipped, ["link.page_missing", "a11y.image_default_missing", "seo.share_image_shape"]);
   assert.equal(complete.siteChecks.imageCheckReason.code, "not_requested");
 });
 
@@ -216,7 +216,7 @@ test("the image description rule runs offline in the catalogue, so validate no l
   assert.ok(siteChecks.ranOffline.includes("a11y.image_default_missing"));
   assert.ok(!siteChecks.checkedBySite.includes("a11y.image_default_missing"));
   // Run offline, but not run: it is listed as skipped with the reason, ahead of the form key rule.
-  assert.deepEqual(siteChecks.skipped, ["a11y.image_default_missing"]);
+  assert.deepEqual(siteChecks.skipped, ["a11y.image_default_missing", "seo.share_image_shape"]);
   assert.equal(siteChecks.imageCheckReason.code, "not_requested");
   assert.match(siteChecks.imageCheckReason.message, /validate --site|pages push --dry-run/u);
   const ran = evaluateOfflineSiteChecks({ planned: [], pagePaths: [], imageCheck: { ran: true } }).siteChecks;

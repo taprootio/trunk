@@ -12,11 +12,13 @@ import { outcomeUnknown, SiteAuthoringError } from "./errors.js";
 import { decorationOnlyImageIds, placedImageIds } from "./_shared/placed-image-ids.js";
 import { boundedByBytes } from "./session.js";
 import {
+  describeSiteFinding,
   IMAGE_CHECK_READ_FAILED,
   IMAGE_CHECK_READ_PARTLY_FAILED,
   MAXIMUM_PROGRESS_LINES,
   SITE_CHECK_RULES,
 } from "./site-check-findings.js";
+import { RULE_SHARE_IMAGE_SHAPE, shareImageShapeProblem } from "./_shared/share-image-shape.js";
 import { evaluateImageDefaultMissing } from "./_shared/site-health-image-checks.js";
 import { altsFromDocument, buildImageFinding, imageFindingLine, mergeAlts, usableDescription } from "./site-health-findings.js";
 import { documentTemplate, PAGE_TEMPLATES, wireTemplate } from "./typed-pages.js";
@@ -27,12 +29,17 @@ import { displayPagePath } from "./workspace.js";
  * Site Health's image description rule, run before staging from what the workspace places (TR01371). `validate
  * --site` and `pages push` share it. It reads the site's own image records once, evaluates the shared rule over the
  * pages the command selected, and reports each undescribed image with the exact fix, as the stored report does
- * after staging. A warning is reported and never refuses.
+ * after staging. A warning is reported and never refuses. The same read gives each share image's size, so the
+ * share image shape rule is evaluated here too (TR01666).
  */
 
 const RULE = SITE_CHECK_RULES.find((rule) => rule.id === "a11y.image_default_missing").id;
 /** The most the findings and the not-in-library ids take of a result, before the result itself is fitted. */
-export const PRECHECK_BUDGETS = Object.freeze({ imageFindings: 12 * 1024, notInSiteLibrary: 2 * 1024 });
+export const PRECHECK_BUDGETS = Object.freeze({
+  imageFindings: 12 * 1024,
+  notInSiteLibrary: 2 * 1024,
+  shareImageFindings: 2 * 1024,
+});
 
 const STATUS_CHECKED = "checked";
 const STATUS_PARTIAL = "partial";
@@ -53,18 +60,19 @@ export function placedImageIdsForPages(pages) {
   return pages.map((page) => {
     let imageIds = [];
     let decorationOnly = [];
+    const shareImageId = (page.shareImageId ?? "").toLowerCase();
     try {
       const template = documentTemplate(page.document);
       const data = wireTemplate(page.document)[PAGE_TEMPLATES[template].dataKey];
       imageIds = [...placedImageIds(template, data)];
       decorationOnly = decorationOnlyImageIds(template, data);
-      // The cover is a field beside the body, so the walk does not see it; the freezer adds it the same way.
-      // An image that is also the cover is placed as content, so it still needs a description.
-      const cover = page.document.coverImageId;
-      if (typeof cover === "string" && cover !== "") {
-        const coverId = cover.toLowerCase();
-        imageIds.push(coverId);
-        decorationOnly = decorationOnly.filter((imageId) => imageId !== coverId);
+      // The cover and share image are fields beside the body, so the walk does not see them; the freezer adds them
+      // the same way. Either one is placed as content, so it still needs a description.
+      for (const selected of [page.document.coverImageId, shareImageId]) {
+        if (typeof selected !== "string" || selected === "") continue;
+        const selectedId = selected.toLowerCase();
+        imageIds.push(selectedId);
+        decorationOnly = decorationOnly.filter((imageId) => imageId !== selectedId);
       }
     } catch {
       imageIds = [];
@@ -76,6 +84,7 @@ export function placedImageIdsForPages(pages) {
       title: page.title,
       imageIds,
       decorationOnlyImageIds: decorationOnly,
+      ...(shareImageId === "" ? {} : { shareImageId }),
       document: page.document,
     };
   });
@@ -115,6 +124,25 @@ const listOf = (items, budget) => {
   const kept = boundedByBytes(items, budget);
   return { total: items.length, items: kept.items, ...(kept.truncated ? { truncated: true } : {}) };
 };
+
+const skippedImageRules = (pages) =>
+  pages.some((page) => page.shareImageId !== undefined) ? [RULE, RULE_SHARE_IMAGE_SHAPE] : [RULE];
+
+/** The share image shape rule (TR01666). An image the site did not return has no size, and is reported as not in the library. */
+function shareImageBlock(state, pages, onProgress) {
+  const findings = pages.flatMap((page) => {
+    const record = state.records.get(page.shareImageId);
+    const detail = shareImageShapeProblem(record?.width, record?.height);
+    return detail === undefined ? [] : [{
+      rule: RULE_SHARE_IMAGE_SHAPE, severity: "warning", file: page.key, path: page.path, imageId: page.shareImageId, detail,
+    }];
+  });
+  if (findings.length === 0) return {};
+  for (const { file, detail } of findings.slice(0, MAXIMUM_PROGRESS_LINES)) {
+    onProgress(`Warning: ${file} ${describeSiteFinding({ ruleId: RULE_SHARE_IMAGE_SHAPE, subject: "", detail })}.`);
+  }
+  return { shareImageFindings: listOf(findings, PRECHECK_BUDGETS.shareImageFindings) };
+}
 
 /**
  * Turns the kept state and the selected pages into the block a result reports, and prints its progress lines: one
@@ -177,7 +205,8 @@ export function evaluateImagePrecheck(state, pages, onProgress = () => {}) {
     checkedPages: pages.length,
     imageFindings: listOf(findings, PRECHECK_BUDGETS.imageFindings),
     notInSiteLibrary: listOf(notInSiteLibrary, PRECHECK_BUDGETS.notInSiteLibrary),
-    skipped: state.status === STATUS_CHECKED ? [] : [RULE],
+    ...shareImageBlock(state, pages, onProgress),
+    skipped: state.status === STATUS_CHECKED ? [] : skippedImageRules(pages),
     ...(state.reason === undefined ? {} : { reason: state.reason }),
   };
 }

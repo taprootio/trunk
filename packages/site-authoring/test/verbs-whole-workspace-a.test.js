@@ -333,7 +333,7 @@ test("validate names the form key check as skipped when no form file could be re
   const none = await fixture(site, wholeWorkspace({ uploaded: true, files: { "pages/about.md": aboutPlacingForm("contakt") } }));
   const skipped = await cliRun(none, ["validate"]);
   assert.equal(skipped.exitCode, 0, skipped.stderr);
-  assert.deepEqual(skipped.result.siteChecks.skipped, ["a11y.image_default_missing", "form.key_unknown", "footer.word_breaks", "brand.logo_on_surface"]);
+  assert.deepEqual(skipped.result.siteChecks.skipped, ["a11y.image_default_missing", "seo.share_image_shape", "form.key_unknown", "footer.word_breaks", "brand.logo_on_surface"]);
 
   const broken = await fixture(site, wholeWorkspace({
     uploaded: true,
@@ -1992,6 +1992,21 @@ test("plan names a page image the site does not hold, and leaves images this pla
   );
   // pages/about.md names media/studio.png, which this plan uploads: not a problem.
   assert.ok(!planned.result.problems.some((problem) => problem.file === "pages/about.md"));
+});
+
+test("plan stops at a share image that is not in the site's library (TR01666)", async (site) => {
+  const foreign = "99999999-9999-4999-8999-999999999999";
+  const workspace = await fixture(site, wholeWorkspace());
+  const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+  manifest.pages[0].shareImageId = foreign;
+  await writeFile(workspacePath(workspace, ".taproot-site-manifest.json"), JSON.stringify(manifest));
+  const planned = await cliRun(workspace, ["plan"], api(siteRoutes()));
+
+  assert.equal(planned.result.ready, false);
+  assert.deepEqual(
+    planned.result.problems.map(({ code, file, field }) => [code, file, field]),
+    [["plan.share_image_missing", "pages/index.pm.json", foreign]],
+  );
 });
 
 test("a planned page that an upload's deduplication leaves unchanged is skipped, not refused", async (site) => {

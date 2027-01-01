@@ -19,7 +19,7 @@ const isOption = (value, spec, options) =>
 
 const fits = (value, spec) => spec.longText
   ? Buffer.byteLength(value, "utf8") <= MAXIMUM_TEXT_FILE_BYTES
-  : Buffer.byteLength(value, "utf8") <= MAXIMUM_VALUE_BYTES
+  : Buffer.byteLength(value, "utf8") <= (spec.maximumBytes ?? MAXIMUM_VALUE_BYTES)
     // An option with lineFeed may have line feeds, but no other control character (TR01665).
     && !hasAsciiControl(spec.lineFeed ? value.replaceAll("\n", "") : value);
 

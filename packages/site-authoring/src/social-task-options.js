@@ -64,6 +64,27 @@ const startToken = {
   value: "<token>",
   help: "Required. The startToken that 'tasks start' printed.",
 };
+// The link card of a post (TR01667). Submit and update take the same options.
+const linkOptions = {
+  "--link": {
+    // The API takes 2,048 characters, and one can be three bytes.
+    ...plain, maximumBytes: 3 * 2_048, field: "link", value: "<url>",
+    help: "The address of the link card. It is sent exactly as given.",
+  },
+  "--link-title": {
+    ...plain, field: "linkTitle", value: "<text>",
+    help: "The card's title. Needed for an address that is not a published page of the site.",
+  },
+  "--link-description": {
+    ...longText, allowEmpty: true, field: "linkDescription", value: "<text>",
+    help: "The card's description. An empty value gives none.",
+  },
+  "--link-image": { ...plain, field: "linkImageFile", value: "<path>", help: "Upload this image and put it on the card." },
+  "--link-image-alt": {
+    ...longText, allowEmpty: true, field: "linkImageAlt", value: "<text>",
+    help: "Describe the card's image. An empty value gives no description.",
+  },
+};
 const taskText = {
   "--title": { ...plain, field: "title", value: "<text>", help: "A short name." },
   "--instructions": { ...longText, field: "instructions", value: "<text>", help: "What to do." },
@@ -86,6 +107,7 @@ export const SOCIAL_TASK_VERB_OPTIONS = Object.freeze({
     "--text-file": { ...plain, field: "textFile", value: "<path>", help: "Read the post from a UTF-8 text file." },
     "--image": { ...plain, field: "imageFile", value: "<path>", help: "Upload this image and add it to the post." },
     "--image-alt": { ...longText, field: "imageAlt", value: "<text>", help: "Describe the image for people who cannot see it." },
+    ...linkOptions,
     "--id": id,
   },
   [VERB_SOCIAL_UPDATE]: {
@@ -103,6 +125,11 @@ export const SOCIAL_TASK_VERB_OPTIONS = Object.freeze({
       help: "The new description of the image. An empty value removes it.",
     },
     "--remove-image": { field: "removeImage", help: "Remove the image and its description. Not with --image or --image-alt." },
+    ...linkOptions,
+    "--remove-link": { field: "removeLink", help: "Remove the link card. Not with another link option." },
+    "--remove-link-image": {
+      field: "removeLinkImage", help: "Remove the card's image and its description. Not with --link-image or --link-image-alt.",
+    },
     "--expected-version": {
       ...plain, field: "expectedVersion", value: "<token>",
       help: "Refuse the change if the post is not this version now, unless it already has the values that you ask for. It is the version that 'social show' prints. Always give it: "
@@ -214,7 +241,25 @@ const requireId = (_values, ids) => {
   if (ids.length !== 1 || !isUuid(ids[0])) throw usage("cli.id_invalid", "Name exactly one id, a UUID in lower case.", "id");
 };
 
-const POST_CHANGES = ["text", "textFile", "at", "timeZone", "imageFile", "imageAlt", "removeImage"];
+const LINK_DETAILS = ["linkTitle", "linkDescription", "linkImageFile", "linkImageAlt"];
+const POST_CHANGES = [
+  "text", "textFile", "at", "timeZone", "imageFile", "imageAlt", "removeImage", "link", ...LINK_DETAILS, "removeLink", "removeLinkImage",
+];
+/** A removal, the options that contradict it, and what to say. */
+const REMOVALS = [
+  ["removeImage", "remove-image", ["imageFile", "imageAlt"], "Give --remove-image, or --image and --image-alt, not both."],
+  ["removeLink", "remove-link", ["link", ...LINK_DETAILS, "removeLinkImage"], "Give --remove-link without any other link option."],
+  [
+    "removeLinkImage", "remove-link-image", ["linkImageFile", "linkImageAlt"],
+    "Give --remove-link-image, or --link-image and --link-image-alt, not both.",
+  ],
+];
+
+function checkRemovals(values) {
+  for (const [removal, option, others, message] of REMOVALS) {
+    if (values[removal] && others.some((field) => values[field] !== undefined)) throw usage("cli.option_conflict", message, option);
+  }
+}
 
 function checkPostChange(values, ids) {
   requireId(values, ids);
@@ -223,9 +268,7 @@ function checkPostChange(values, ids) {
   }
   checkTime(values.at, "at");
   requireOneSource(values.text, values.textFile, "text", false);
-  if (values.removeImage && (values.imageFile !== undefined || values.imageAlt !== undefined)) {
-    throw usage("cli.option_conflict", "Give --remove-image, or --image and --image-alt, not both.", "remove-image");
-  }
+  checkRemovals(values);
 }
 
 /** What each verb requires of its options, before any request. */
@@ -236,6 +279,7 @@ export const SOCIAL_TASK_CHECKS = Object.freeze({
     checkTime(values.at, "at");
     requireOneSource(values.text, values.textFile, "text", true);
     if (values.imageAlt !== undefined) requireOption(values.imageFile, "image");
+    if (LINK_DETAILS.some((field) => values[field] !== undefined)) requireOption(values.link, "link");
     checkCreateId(values);
   },
   [VERB_SOCIAL_UPDATE]: checkPostChange,

@@ -40,6 +40,10 @@ const UPDATE = [
   "social", "update", ID, "--text", "Hello", "--at", "2027-01-07T09:15", "--time-zone", "Europe/Paris", "--expected-version", "one",
 ];
 const IMAGE = ["--image", "photo.png", "--image-alt", "A photo"];
+const LINK = [
+  "--link", "https://example.com/a", "--link-title", "A title", "--link-description", "About it", "--link-image", "photo.png",
+  "--link-image-alt", "A photo",
+];
 const PAGE = ["--page-size", "5", "--page-token", "next"];
 const REPEAT = ["--every", "2", "--unit", "month"];
 
@@ -48,6 +52,12 @@ const COMMANDS = [
   ["social", "status"],
   [...SUBMIT, ...IMAGE],
   [...SUBMIT, ...IMAGE, "--dry-run"],
+  [...SUBMIT, ...LINK],
+  [...SUBMIT, ...LINK, ...IMAGE, "--dry-run"],
+  [...UPDATE, ...LINK],
+  [...UPDATE, ...LINK, "--dry-run"],
+  ["social", "update", ID, "--remove-link"],
+  ["social", "update", ID, "--remove-link-image"],
   [...UPDATE, ...IMAGE],
   [...UPDATE, ...IMAGE, "--dry-run"],
   ["social", "update", ID, "--remove-image"],
@@ -142,6 +152,9 @@ test("every social, tasks and notify request is one that the API declares", { sk
       const operation = operationFor(document, request);
       assertDeclared(document, request.query, operation.query, where);
       assertDeclared(document, Object.entries(request.body ?? {}), operation.body, where);
+      if (request.body?.link !== undefined) {
+        assertDeclared(document, Object.entries(request.body.link), resolve(document, operation.body.link).properties, where);
+      }
     }
   }
 });

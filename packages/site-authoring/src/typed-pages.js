@@ -65,7 +65,7 @@ export const SHARED_FRONT_MATTER_KEYS = Object.freeze(["title", "path", "descrip
  * its bare document, which has nowhere to carry them, so it does not accept
  * them, except the two person fields below (TR01465).
  */
-const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImage", "tags"]);
+const TYPED_PAGE_FRONT_MATTER_KEYS = Object.freeze(["displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImage", "shareImage", "tags"]);
 
 /**
  * The page metadata a free-form page may carry beside `author` (TR01465): who its structured data credits, and
@@ -76,7 +76,7 @@ const FREE_FORM_PERSON_KEYS = Object.freeze(["publishAt", "displayAuthor", "stru
 
 /** Front-matter fields only one template accepts. Others are refused for it. */
 const TEMPLATE_FRONT_MATTER_KEYS = Object.freeze({
-  [TEMPLATE_FREE_FORM]: FREE_FORM_PERSON_KEYS,
+  [TEMPLATE_FREE_FORM]: Object.freeze([...FREE_FORM_PERSON_KEYS, "shareImage"]),
   // `place` is the Taproot place id an article or album is about (TR01003).
   [TEMPLATE_ARTICLE]: Object.freeze([...TYPED_PAGE_FRONT_MATTER_KEYS, "place"]),
   [TEMPLATE_RECIPE]: Object.freeze([
@@ -503,7 +503,7 @@ const ALBUM_MAXIMUM_BORDER_WIDTH = 20;
 const MAXIMUM_MINUTES = 100_000;
 const MAXIMUM_SERVINGS = 10_000;
 
-function definedEntries(entries) {
+export function definedEntries(entries) {
   return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
 }
 
@@ -766,7 +766,9 @@ function canonicalSourceData(template, data, file) {
  * The canonical workspace document for a typed page, with keys in one fixed
  * order. The order is part of the byte-stability contract.
  */
-function typedDocument(template, { displayDate, publishAt, displayAuthor, structuredDataPerson, articleEnd, coverImageId, tags, data }) {
+function typedDocument(template, {
+  displayDate, publishAt, displayAuthor, structuredDataPerson, articleEnd, coverImageId, shareImageId, tags, data,
+}) {
   return {
     template,
     ...(displayDate === undefined ? {} : { displayDate }),
@@ -775,6 +777,7 @@ function typedDocument(template, { displayDate, publishAt, displayAuthor, struct
     ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
     ...(articleEnd === undefined ? {} : { articleEnd }),
     ...(coverImageId === undefined ? {} : { coverImageId }),
+    ...(shareImageId === undefined ? {} : { shareImageId }),
     ...(tags === undefined ? {} : { tags }),
     data,
   };
@@ -782,7 +785,7 @@ function typedDocument(template, { displayDate, publishAt, displayAuthor, struct
 
 /** Validates a parsed `.pm.json` that declares a template, and returns its canonical form. */
 export function typedDocumentFromJson(parsed, file) {
-  requireKeys(parsed, ["template", "displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImageId", "tags", "data"], file, "document");
+  requireKeys(parsed, ["template", "displayDate", "publishAt", "displayAuthor", "structuredDataPerson", "articleEnd", "coverImageId", "shareImageId", "tags", "data"], file, "document");
   const template = requireTemplateName(parsed.template, file);
   const articleEnd = Object.hasOwn(parsed, "articleEnd")
     ? requireArticleEnd(template, parsed.articleEnd, file)
@@ -814,6 +817,7 @@ export function typedDocumentFromJson(parsed, file) {
     coverImageId = parsed.coverImageId === "" ? "" : requireIdentifier(parsed.coverImageId, file, "coverImageId");
   }
   return typedDocument(template, {
+    shareImageId: requireShareImageId(parsed.shareImageId, file),
     displayDate,
     publishAt: declaredPublishAt(parsed.publishAt, file),
     displayAuthor,
@@ -823,6 +827,17 @@ export function typedDocumentFromJson(parsed, file) {
     tags,
     data: canonicalSourceData(template, parsed.data, file),
   });
+}
+
+/** The declared share image: a library image id, "" to clear it, or `undefined` without one (TR01666). */
+export function requireShareImageId(value, file) {
+  return value === undefined || value === "" ? value : requireIdentifier(value, file, "shareImageId");
+}
+
+/** The share image the site holds for a page, as a member that is absent without one. */
+export function siteShareImage(page) {
+  const { shareImageId } = page;
+  return typeof shareImageId === "string" && shareImageId !== "" ? { shareImageId } : {};
 }
 
 function requireSourceTags(template, value, file) {
@@ -941,6 +956,8 @@ export function workspaceDocumentFromPage(page, listedTemplateType) {
     coverImageId: !generated && typeof page.coverImageId === "string" && page.coverImageId !== ""
       ? page.coverImageId
       : undefined,
+    // Unlike the cover, generated and legal sources carry it too.
+    ...siteShareImage(page),
     data,
   });
 }
@@ -994,10 +1011,7 @@ export function isFreeFormTemplateType(wireType) {
  * pull against a replica that does not report the setting uses it to keep the source's own value (TR01465).
  */
 export function withStructuredDataPerson(document_, structuredDataPerson) {
-  const { template, displayDate, publishAt, displayAuthor, articleEnd, coverImageId, tags, data } = document_;
-  return typedDocument(template, {
-    displayDate, publishAt, displayAuthor, structuredDataPerson, articleEnd, coverImageId, tags, data,
-  });
+  return typedDocument(document_.template, { ...document_, structuredDataPerson });
 }
 
 // The nodes the API accepts in an album or recipe introduction
@@ -1198,9 +1212,10 @@ export function wireTemplate(document_) {
  */
 export function wirePageFields(document_, freeFormPerson = {}) {
   const template = documentTemplate(document_);
-  if (template === TEMPLATE_LEGAL) return {};
+  if (template === TEMPLATE_LEGAL) return definedEntries([["shareImageId", document_.shareImageId]]);
   if (template === TEMPLATE_FREE_FORM) {
     return definedEntries([
+      ["shareImageId", freeFormPerson.shareImageId],
       ["displayAuthor", freeFormPerson.displayAuthor],
       ["structuredDataPerson", freeFormPerson.structuredDataPerson],
     ]);
@@ -1210,6 +1225,7 @@ export function wirePageFields(document_, freeFormPerson = {}) {
     ["displayAuthor", document_.displayAuthor],
     ["structuredDataPerson", document_.structuredDataPerson],
     ["coverImageId", document_.coverImageId],
+    ["shareImageId", document_.shareImageId],
   ]);
 }
 
@@ -1478,11 +1494,8 @@ export async function typedDocumentFromMarkdown({
   const structuredDataPerson = fields.has("structuredDataPerson")
     ? requireStructuredDataPerson(fields.get("structuredDataPerson"), file, { fromText: true })
     : undefined;
-  let coverImageId;
-  if (fields.has("coverImage")) {
-    const reference = fields.get("coverImage");
-    coverImageId = reference === "" ? "" : (await resolveImage(reference)).imageId;
-  }
+  const coverImageId = await frontMatterImageId(fields, "coverImage", resolveImage);
+  const shareImageId = await frontMatterImageId(fields, "shareImage", resolveImage);
   let data;
   if (template === TEMPLATE_ARTICLE) {
     data = { body: await convert(markdown, firstLine), place: fields.get("place") };
@@ -1521,11 +1534,18 @@ export async function typedDocumentFromMarkdown({
   return typedDocumentFromJson(
     {
       template,
-      ...definedEntries([["displayDate", displayDate], ["publishAt", declaredPublishAt(fields.get("publishAt"), file)], ["displayAuthor", displayAuthor], ["structuredDataPerson", structuredDataPerson], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["tags", tags]]),
+      ...definedEntries([["displayDate", displayDate], ["publishAt", declaredPublishAt(fields.get("publishAt"), file)], ["displayAuthor", displayAuthor], ["structuredDataPerson", structuredDataPerson], ["articleEnd", articleEnd], ["coverImageId", coverImageId], ["shareImageId", shareImageId], ["tags", tags]]),
       data: withoutUndefined(data),
     },
     file,
   );
+}
+
+/** The image id a front-matter media path names, "" for an empty value, or `undefined` without the field. */
+export async function frontMatterImageId(fields, name, resolveImage) {
+  if (!fields.has(name)) return undefined;
+  const reference = fields.get(name);
+  return reference === "" ? "" : (await resolveImage(reference)).imageId;
 }
 
 function parseMarkdownTags(value, file) {

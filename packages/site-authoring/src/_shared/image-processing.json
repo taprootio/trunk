@@ -1,0 +1,62 @@
+{
+  "maxInputPixels": 40000000,
+  "masterLongEdgeCeiling": 2560,
+  "responsiveBreakpoints": [320, 640, 960, 1200, 2000],
+  "clientUploadResize": {
+    "enabled": true,
+    "intermediateLongEdgeCeiling": 3840,
+    "jpegQuality": 0.95,
+    "webpQuality": 0.86,
+    "colorProfilePolicy": "srgb"
+  },
+  "masterCapEncoding": {
+    "format": "webp",
+    "mode": "lossless",
+    "effort": 0
+  },
+  "structuredDataCrops": {
+    "pathPrefix": "sd_",
+    "format": "webp",
+    "minSourceWidth": 1200,
+    "minPixels": 50000,
+    "aspectRatios": [
+      { "label": "16x9", "width": 16, "height": 9 },
+      { "label": "4x3", "width": 4, "height": 3 },
+      { "label": "1x1", "width": 1, "height": 1 }
+    ]
+  },
+  "shareImage": {
+    "minWidth": 1200,
+    "minHeight": 627,
+    "minAspectRatio": 1.7,
+    "maxAspectRatio": 2.1
+  },
+  "faviconRenditions": {
+    "pngSizes": [16, 32, 48, 180, 192, 512],
+    "icoSizes": [16, 32, 48],
+    "appleTouchSize": 180
+  },
+  "defaultOutputFormat": "webp",
+  "onDemandDelivery": {
+    "version": "v1",
+    "webpQuality": 80,
+    "jpegQuality": 85,
+    "jpegProgressive": true,
+    "jpegBackgroundHex": "ffffff",
+    "structuredDataOutputWidth": 1200,
+    "footerRepeatHeight": {
+      "min": 64,
+      "max": 512,
+      "step": 16,
+      "default": 160
+    }
+  },
+  "formats": {
+    "webp": {
+      "extension": "webp",
+      "contentType": "image/webp",
+      "quality": 80,
+      "effort": 2
+    }
+  }
+}

@@ -259,6 +259,23 @@ async function readPlanPresentation({ client, siteId, presentation, manifest, su
   return theme;
 }
 
+/** A new share image must be a library image, or the save is refused after apply has already written (TR01666). */
+async function checkShareImages({ client, siteId, sending, pendingImageIds, problems }) {
+  const shared = sending.filter((page) => page.shareImageId && !pendingImageIds.has(page.shareImageId));
+  const library = await readImageStates(
+    client, siteId, shared.map((page) => page.shareImageId), new Map(), { libraryOnly: true },
+  );
+  for (const { file, shareImageId } of shared) {
+    if (library.has(shareImageId.toLowerCase())) continue;
+    appendAll(problems, problemsOf(new SiteAuthoringError(
+      "plan.share_image_missing",
+      `'${file}' names share image ${shareImageId}, which is not in this site's image library. Upload the file with `
+        + "media upload and name that one.",
+      { field: shareImageId },
+    ), { area: CHECK_AREA.pages, file }));
+  }
+}
+
 /**
  * Everything `plan` decides, read-only. The hash covers what each step would
  * send and the live state it would be sent against, so `apply` can tell a
@@ -435,6 +452,8 @@ async function preflight(session, invocation) {
         { field: imageId },
       ), { area: CHECK_AREA.pages, file }));
     }
+
+    await checkShareImages({ client, siteId, sending, pendingImageIds, problems });
 
     const theme = await readPlanPresentation({
       client, siteId, presentation: offline.presentation, manifest, surface: session.surface, plannedPages: pages.planned, workspaceDir, onProgress, problems,

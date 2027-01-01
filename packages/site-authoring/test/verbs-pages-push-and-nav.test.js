@@ -945,6 +945,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
       path: page.summary.path,
       displayDate: page.summary.path === "blog/story" ? "2019-02-03" : undefined,
       coverImageId: page.summary.path === "blog/story" ? TYPED_COVER_ID : undefined,
+      shareImageId: page.summary.path === "blog/story" ? TYPED_ALBUM_IMAGE_ID : undefined,
       authoredTagSnapshot: page.tagSnapshot,
       template: { templateType: page.templateType, templateVersion: "1.0.0", ...page.data },
     };
@@ -976,7 +977,7 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   }
   const storyFile = manifest.pages[0].file;
   const story = await readWorkspaceJson(workspace, storyFile);
-  assert.deepEqual(Object.keys(story), ["template", "displayDate", "coverImageId", "data", "tags"]);
+  assert.deepEqual(Object.keys(story), ["template", "displayDate", "coverImageId", "shareImageId", "data", "tags"]);
   assert.equal(story.displayDate, "2019-02-03");
   const albumFile = manifest.pages[2].file;
   assert.deepEqual((await readWorkspaceJson(workspace, albumFile)).data.images, [
@@ -1007,6 +1008,14 @@ test("pull writes each authored type as a document, and a pull-edit-push cycle s
   assert.equal(sent.get("blog/story").template.articleData.body.content[0].content[0].text, "Twice upon a time.");
   assert.equal(sent.get("blog/story").displayDate, "2019-02-03");
   assert.equal(sent.get("blog/story").coverImageId, TYPED_COVER_ID);
+  assert.equal(sent.get("blog/story").shareImageId, TYPED_ALBUM_IMAGE_ID);
+  // An empty value clears the share image.
+  await writeWorkspaceFile(
+    workspace.workspaceDir, storyFile, Buffer.from(`${JSON.stringify({ ...edited, shareImageId: "" }, undefined, 2)}\n`),
+  );
+  const clearWire = api(routes);
+  await pagesPush(invoke(workspace, clearWire, { verb: "pages push", content: REAL_CONTENT }).invocation);
+  assert.deepEqual(clearWire.matching("PATCH", PAGE_BY_ID).map((call) => call.body.shareImageId), [""]);
   // Make a content edit to each template. Tag-bearing sources ignore formatting changes.
   const editBodies = [
     (data) => { data.body.content[0].content[0].text = "Three times upon a time."; },

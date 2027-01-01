@@ -28,6 +28,7 @@ import {
   workspaceDocumentFromPage,
 } from "../src/typed-pages.js";
 import { validateWorkspacePageDocument, validateWorkspacePageSource } from "../src/verbs/pages-push.js";
+import { pageContentKey, pageEntryMetadata, workspaceContentHash } from "../src/workspace.js";
 
 const CONTENT = Object.freeze({ markdownToProseMirror, validateDocument });
 const PLACE_ID = "0198a3f2-7c4e-7a10-9b2d-3f6e5d4c3b2a";
@@ -1204,6 +1205,43 @@ test("legal drafts project defaults and omit assigned metadata, then round-trip 
     assert.throws(() => typedDocumentFromJson({ ...pulled, [key]: "" }, "terms.pm.json"),
       (error) => error.code === "pages.document_shape");
   }
+});
+
+test("every typed template reads, pulls, sends and clears a share image, generated and legal included (TR01666)", async (context) => {
+  const markdown = (value) => `---\ntitle: Story\npath: story\ntemplate: article\nshareImage: ${value}\n---\n\nOnce.\n`;
+  const set = (await readSource(context, "set.md", markdown("media/one.jpg"))).document;
+  assert.equal(set.shareImageId, IMAGE_ONE);
+  // The share image is not in the page, and that is not an unused cover.
+  assert.equal(unusedCoverImageId(set), undefined);
+  assert.equal((await readSource(context, "cleared.md", markdown('""'))).document.shareImageId, "");
+  for (const type of ["article", "recipe", "album", "place-review", "free-form"]) {
+    assert.ok(frontMatterKeysFor(type).includes("shareImage"), type);
+  }
+
+  const paragraph = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Text." }] }] };
+  const sources = [
+    { template: "generated", data: generatedData() },
+    {
+      template: "legal",
+      data: { documentKey: "terms", documentRole: "platform_terms", summaryOfChanges: "", material: false, body: paragraph },
+    },
+  ];
+  for (const source of sources) {
+    const document_ = typedDocumentFromJson({ ...source, shareImageId: IMAGE_TWO }, "pages/a.pm.json");
+    assert.equal(wirePageFields(document_).shareImageId, IMAGE_TWO, source.template);
+    assert.deepEqual(wirePageFields({ ...document_, shareImageId: "" }), { shareImageId: "" }, source.template);
+    assert.deepEqual(wirePageFields(typedDocumentFromJson(source, "pages/a.pm.json")), {}, source.template);
+    const wire = wireTemplate(document_);
+    const pulled = workspaceDocumentFromPage({ shareImageId: IMAGE_TWO, template: wire });
+    assert.equal(pulled.shareImageId, IMAGE_TWO, source.template);
+  }
+});
+
+test("a page without a share image keeps the content key it had (TR01666)", () => {
+  const hash = `sha256:${"a".repeat(64)}`;
+  const before = workspaceContentHash(Buffer.from(JSON.stringify([hash, "T", "p", "", ""]), "utf8"));
+  assert.equal(pageContentKey(hash, pageEntryMetadata({ title: "T", path: "p" })), before);
+  assert.notEqual(pageContentKey(hash, pageEntryMetadata({ title: "T", path: "p", shareImageId: IMAGE_ONE })), before);
 });
 
 test("legal Markdown is refused instead of falling through to a recipe", async () => {

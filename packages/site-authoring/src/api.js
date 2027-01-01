@@ -1627,6 +1627,8 @@ export async function listSiteImagesByIds(client, siteId, imageIds) {
           imageId: image.imageId,
           name: image.uploadedName,
           descriptionRevision: image.descriptionRevision,
+          width: image.width,
+          height: image.height,
           ...(image.defaultDescription === null ? {} : { defaultDescription: image.defaultDescription }),
         });
       }

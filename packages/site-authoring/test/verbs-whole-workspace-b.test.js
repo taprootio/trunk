@@ -2146,6 +2146,90 @@ test("a pull refused for a free-form body change also names the changed person v
   assert.match(refused.stderr, /displayAuthor 'jane-doe'/u);
 });
 
+test("a pull refused for a free-form page names the share image that the site now has, or that it has none", async (site) => {
+  const chosen = "abababab-1111-4111-8111-abababababab";
+  for (const [before, after, words] of [["", chosen, `shareImageId ${chosen}`], [chosen, "", "shareImageId none"]]) {
+    const state = { shareImageId: before };
+    const { workspace, wire, editBody } = await pulledPersonPage(site, state);
+    await editBody("A local edit.");
+    state.shareImageId = after;
+
+    // The second refusal repeats what the first one said.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const refused = await cliRun(workspace, ["pull"], wire);
+      assert.equal(refused.result.error.code, "pages.pull_conflict", refused.stderr);
+      assert.ok(refused.stderr.includes(words), refused.stderr);
+    }
+  }
+});
+
+test("a pull refused for a Markdown page names the share image that the site now has, or that it has none", async (site) => {
+  const chosen = "abababab-1111-4111-8111-abababababab";
+  const markdown = (front) => Buffer.from(`---\ntitle: About us\npath: about\n${front}---\n\nA local edit.\n`);
+  for (const [front, before, after, words] of [
+    ["", "", chosen, `shareImageId ${chosen}`],
+    ["shareImage: media/card.png\n", chosen, "", "shareImageId none"],
+  ]) {
+    const state = { shareImageId: before };
+    const { workspace, wire } = await pulledPersonPage(site, state);
+    const manifest = await readWorkspaceJson(workspace, ".taproot-site-manifest.json");
+    Object.assign(manifest.pages.find((page) => page.pageId === ABOUT_PAGE_ID), { file: "pages/about.md", sourceFormat: "markdown" });
+    await writeWorkspaceFile(workspace.workspaceDir, ".taproot-site-manifest.json", Buffer.from(JSON.stringify(manifest)));
+    await writeWorkspaceFile(workspace.workspaceDir, "pages/about.md", markdown(front));
+    state.shareImageId = after;
+
+    const refused = await cliRun(workspace, ["pull"], wire);
+
+    assert.equal(refused.result.error.code, "pages.pull_conflict", refused.stderr);
+    assert.ok(refused.stderr.includes(words), refused.stderr);
+  }
+});
+
+test("with --quiet, a pull refused for two pages names the share image of each", async (site) => {
+  const [chosen, other] = ["abababab-1111-4111-8111-abababababab", "cdcdcdcd-2222-4222-8222-cdcdcdcdcdcd"];
+  const pages = [
+    { pageId: ABOUT_PAGE_ID, title: "About us", path: "about", shareImageId: "", revision: `v1:${"a".repeat(64)}` },
+    { pageId: STORY_PAGE_ID, title: "Story", path: "story", shareImageId: other, revision: `v1:${"b".repeat(64)}` },
+  ];
+  const wire = api([
+    {
+      method: "GET", pattern: PAGES_LIST, reply: () => ({
+        pages: pages.map(({ pageId, title, path: at, revision }) => pageSummary({ pageId, title, path: at, bodyRevision: revision })),
+        nextPageToken: "",
+      }),
+    },
+    {
+      method: "GET", pattern: PAGE_BY_ID, reply: ({ pathname }) => {
+        const page = pages.find(({ pageId }) => pathname.endsWith(pageId));
+        return {
+          ...freeFormPageDetail(page.pageId, "Hello."), title: page.title, path: page.path, bodyRevision: page.revision,
+          ...(page.shareImageId === "" ? {} : { shareImageId: page.shareImageId }),
+        };
+      },
+    },
+    { method: "GET", pattern: NAVIGATION, reply: { navItems: [] } },
+    { method: "GET", pattern: SETTINGS, reply: {} },
+  ]);
+  const workspace = await fixture(site);
+  await pull(invoke(workspace, wire, { verb: "pull" }).invocation);
+  for (const page of (await readWorkspaceJson(workspace, ".taproot-site-manifest.json")).pages) {
+    const document_ = await readWorkspaceJson(workspace, page.file);
+    document_.content[0].content[0].text = "A local edit.";
+    await writeWorkspaceJson(workspace.workspaceDir, page.file, document_);
+  }
+  Object.assign(pages[0], { shareImageId: chosen, revision: `v1:${"c".repeat(64)}` });
+  Object.assign(pages[1], { shareImageId: "", revision: `v1:${"d".repeat(64)}` });
+
+  const refused = await cliRun(workspace, ["pull", "--quiet"], wire);
+
+  assert.equal(refused.result.error.code, "pages.pull_conflict", refused.stderr);
+  assert.ok(refused.stderr.includes(`shareImageId ${chosen}`), refused.stderr);
+  assert.ok(refused.stderr.includes("shareImageId none"), refused.stderr);
+  // The refusal is cut at a length, and the record of each page is not.
+  const recorded = async (pageId) => (await readWorkspaceJson(workspace, internalPageObservedRevisionFile(pageId))).shareImageId;
+  assert.deepEqual([await recorded(ABOUT_PAGE_ID), await recorded(STORY_PAGE_ID)], [chosen, ""]);
+});
+
 test("a refusal that showed the Person setting guards the value it showed, not the older baseline", async (site) => {
   const state = {};
   const { workspace, wire, editBody } = await pulledPersonPage(site, state);

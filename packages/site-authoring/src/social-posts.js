@@ -39,6 +39,9 @@ export const SOCIAL_POST_REASONS = Object.freeze({
     + "needs a new post",
   not_approved: "it was not approved in time. A manager has to approve a post before its time",
   send_window_passed: "Taproot could not send it within 6 hours of its time",
+  link_page_not_live: "the page that the post links to is not published yet / the page that the post links to was not published. "
+    + "A post waits up to 6 hours after its time for the page, then expires. Publish the page, or ask the owner to choose a later time "
+    + "or another link",
   image_missing: "its image is not in the library any more. Submit the new post with its image file",
   image_rejected: "its image cannot be used on LinkedIn. Use another image",
   upload_failed: "its image could not be prepared or sent",
@@ -75,6 +78,22 @@ export const SOCIAL_POST_REFUSALS = Object.freeze({
   SOCIAL_POST_ALT_TEXT_WITHOUT_IMAGE: "Give --image with --image-alt, or leave --image-alt out.",
   SOCIAL_POST_IMAGE_NOT_USABLE: "For 'social submit', give --image with an image that can be used, or leave out both --image and --image-alt. "
     + "For 'social update', give --image with an image that can be used, or --remove-image without --image-alt.",
+  SOCIAL_POST_LINK_URL_INVALID: "Give --link a whole address of at most 2048 characters that starts with https:// or http://, "
+    + "without spaces, a user name or a backslash.",
+  SOCIAL_POST_LINK_TITLE_REQUIRED: "Give --link-title. Taproot fills it in only for a page of this site that is published.",
+  SOCIAL_POST_LINK_TITLE_TOO_LONG: "Make --link-title shorter.",
+  SOCIAL_POST_LINK_TITLE_INVALID: "Remove the NUL characters from --link-title.",
+  SOCIAL_POST_LINK_DESCRIPTION_TOO_LONG: "Make --link-description shorter.",
+  SOCIAL_POST_LINK_DESCRIPTION_INVALID: "Remove the NUL characters from --link-description.",
+  SOCIAL_POST_LINK_IMAGE_NOT_USABLE: "Give --link-image an image that can be used.",
+  SOCIAL_POST_LINK_ALT_TEXT_WITHOUT_IMAGE: "Give --link-image with --link-image-alt, or leave --link-image-alt out.",
+  SOCIAL_POST_LINK_ALT_TEXT_TOO_LONG: "Make --link-image-alt shorter.",
+  SOCIAL_POST_LINK_ALT_TEXT_INVALID: "Remove the NUL characters from --link-image-alt.",
+  SOCIAL_POST_LINK_NOT_SUPPORTED: `Run ${run("social status")}, which shows linkSupport for each network, and leave out what the network `
+    + "does not take.",
+  SOCIAL_POST_LINK_WITH_IMAGE: "A post on this network cannot have a link card and an image of its own. For 'social submit', leave out "
+    + "--image or --link, or give the image with --link-image. For 'social update', add --remove-image to add a card, or --remove-link "
+    + "to add an image.",
   SOCIAL_POST_NOT_FOUND: `Find the post's id with ${run("social list")}.`,
   SOCIAL_POST_NOT_SUPPORTED: "Social posts need a Standard site with advanced analytics.",
   SOCIAL_POST_CREDENTIAL_HAS_NO_PERSON: "Set TAPROOT_SITE_KEY to a new site authoring key that a person made, or unset it and run "

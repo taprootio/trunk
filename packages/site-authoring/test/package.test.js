@@ -209,6 +209,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/heading-outline.js",
     "src/_shared/image-description-document.js",
     "src/_shared/image-description-validation.js",
+    "src/_shared/image-processing.json",
     "src/_shared/json-duplicate-guard.js",
     "src/_shared/latest-posts-settings.js",
     "src/_shared/media-presentation.js",
@@ -226,6 +227,7 @@ test("the packaged surface is exactly the reviewed runtime", (testContext) => {
     "src/_shared/recipe-step-contract.js",
     "src/_shared/recipe-step-contract.json",
     "src/_shared/save-button-styles.js",
+    "src/_shared/share-image-shape.js",
     "src/_shared/site-check-rules.json",
     "src/_shared/site-checks.js",
     // Site Health's missing image description rule, shared with the generator (TR01364).

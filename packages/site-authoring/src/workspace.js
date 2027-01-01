@@ -267,6 +267,7 @@ export async function readObservedPageRecord(workspaceDir, pageId) {
     displayDate: normalizeBaselineDisplayDate(parsed.displayDate),
     displayAuthor: normalizeBaselineDisplayAuthor(parsed.displayAuthor),
     structuredDataPerson: normalizeBaselineBoolean(parsed.structuredDataPerson),
+    ...shareImageMember(parsed),
     ...(typeof parsed.articleEnd === "boolean" ? { articleEnd: parsed.articleEnd } : {}),
     ...(parsed.formPresentationHash === null ||
       (typeof parsed.formPresentationHash === "string" && WORKSPACE_CONTENT_HASH.test(parsed.formPresentationHash))
@@ -398,7 +399,7 @@ export function workspacePageSourceBodyHash({ tags: _tags, ...document_ }) {
  */
 export function pageContentKey(
   sourceHash,
-  { title, path, description, author, displayAuthor, structuredDataPerson, publishAt },
+  { title, path, description, author, displayAuthor, structuredDataPerson, publishAt, shareImageId },
   documentHash = "",
 ) {
   // The author joins the key only when there is one (TR01196). Every page
@@ -421,11 +422,18 @@ export function pageContentKey(
         ...(typeof displayAuthor === "string" ? [`displayAuthor=${displayAuthor}`] : []),
         ...(typeof structuredDataPerson === "boolean" ? [`structuredDataPerson=${structuredDataPerson}`] : []),
         ...(typeof publishAt === "string" ? [`publishAt=${publishAt}`] : []),
+        // A free-form document's hash leaves its share image out, so the resolved id is keyed here (TR01666).
+        ...shareImageKeyPart(shareImageId),
       ]),
       "utf8",
     ),
   );
 }
+
+const shareImageKeyPart = (shareImageId) => typeof shareImageId === "string" ? [`shareImageId=${shareImageId}`] : [];
+
+const shareImageMember = (entry) =>
+  typeof entry?.shareImageId === "string" ? { shareImageId: entry.shareImageId } : {};
 
 function normalizeBaselineHash(value) {
   return typeof value === "string" && WORKSPACE_CONTENT_HASH.test(value) ? value : undefined;
@@ -464,9 +472,9 @@ function normalizeBaselineBoolean(value) {
 
 /**
  * The content-key inputs a manifest entry (or an entry-shaped record of what a pull or push is about to write)
- * carries: title, path, description and author, plus a free-form page's declared `displayAuthor` ("" is an
- * explicit clear) and `structuredDataPerson`, each present only when declared (TR01465). The one owner of that
- * shape, so the registry, `pull`, `pages push` and the metadata-edit check always key the same inputs.
+ * carries: title, path, description and author, plus a free-form page's declared `displayAuthor` and
+ * `shareImageId` ("" is an explicit clear) and `structuredDataPerson`, each present only when declared
+ * (TR01465). The one owner of that shape, so the registry, `pull`, `pages push` and the metadata-edit check always key the same inputs.
  */
 export function pageEntryMetadata(entry) {
   const displayAuthor = normalizeBaselineDisplayAuthor(entry?.displayAuthor);
@@ -481,6 +489,7 @@ export function pageEntryMetadata(entry) {
     ...(displayAuthor === undefined ? {} : { displayAuthor }),
     ...(structuredDataPerson === undefined ? {} : { structuredDataPerson }),
     ...publishAtMember(entry),
+    ...shareImageMember(entry),
   };
 }
 

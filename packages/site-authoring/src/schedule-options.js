@@ -59,6 +59,12 @@ export const SCHEDULE_VERB_OPTIONS = Object.freeze({
       allowEmpty: true,
       help: "The page's requested publish time; '' clears it. It never schedules.",
     },
+    "--share-image": {
+      field: "metaShareImage",
+      value: "<imageId>",
+      allowEmpty: true,
+      help: "Free-form .pm.json pages only: the library image link previews use; '' clears it.",
+    },
   },
 });
 

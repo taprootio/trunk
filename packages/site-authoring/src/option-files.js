@@ -27,9 +27,9 @@ async function readOptionFile(cwd, option, file, maximumBytes) {
 }
 
 /** The image's bytes, and a name that an upload header can carry: a macOS screenshot's name has a special space. */
-export async function readImageFile(cwd, file) {
+export async function readImageFile(cwd, file, option = "--image") {
   return {
-    bytes: await readOptionFile(cwd, "--image", file, WORKSPACE_LIMITS.mediaBytes),
+    bytes: await readOptionFile(cwd, option, file, WORKSPACE_LIMITS.mediaBytes),
     fileName: path.basename(file).replaceAll(/[^\x20-\x7e]/gu, "-"),
   };
 }

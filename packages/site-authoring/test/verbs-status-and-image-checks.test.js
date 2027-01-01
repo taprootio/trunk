@@ -851,6 +851,26 @@ test("site health precheck: a failed read skips the rule with read_failed, and p
   });
 });
 
+test("a share image is checked for its size and description by validate --site, and skipped without it (TR01666)", async (site) => {
+  const about = "---\ntitle: About us\npath: about\nshareImage: media/crab-1.png\n---\n\nPlain.\n";
+  const workspace = await fixture(site, crabWorkspace(1, { files: { "pages/about.md": about, "pages/crab.md": PLAIN_ABOUT.replace("path: about", "path: crab") } }));
+
+  const plain = await runSite(workspace, ["validate"]);
+  assert.equal(plain.exitCode, 0, plain.stderr);
+  assert.ok(plain.result.siteChecks.skipped.includes("seo.share_image_shape"));
+
+  const { exitCode, result, stderr } = await runSite(workspace, ["validate", "--site"], [imageReadRoute(undescribed(1))]);
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(result.siteChecks.ranOffline.includes("seo.share_image_shape"));
+  assert.equal(result.siteChecks.skipped?.includes("seo.share_image_shape") ?? false, false);
+  assert.deepEqual(result.shareImageFindings.items, [
+    { rule: "seo.share_image_shape", severity: "warning", file: "pages/about.md", path: "about", imageId: crabId(1), detail: "small" },
+  ]);
+  // The share image is placed like a cover, so its missing description is reported.
+  assert.deepEqual(result.imageFindings.items.map((finding) => finding.imageId), [crabId(1)]);
+  assert.match(stderr, /^Warning: pages\/about\.md has a share image smaller than 1200/mu);
+});
+
 test("site health precheck: a rejected key fails validate --site with the server's refusal", async (site) => {
   const workspace = await fixture(site, crabWorkspace(3));
   const { exitCode, result } = await runSite(workspace, ["validate", "--site"], [imageReadRoute(undescribed(3), { failFirst: 9, failStatus: 401 })]);
