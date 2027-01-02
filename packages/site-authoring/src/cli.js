@@ -566,8 +566,11 @@ const VERBS = Object.freeze([
     positionals: "authorHandle",
     summary: "Delete an unused site author by handle and refresh authors.json.",
     note: "Use 'authors list' to find the handle. The site refuses a handle it cannot find (authors.handle_unknown), "
-      + "an author linked to a site member (authors.author_linked), or an author credited by any page version or "
-      + "retained release (authors.author_in_use). The command needs the content capability.",
+      + "an author linked to a site member (authors.author_linked), or an author credited by a draft, approved "
+      + "or published page or a retained release (authors.author_in_use). Archived page versions lose the "
+      + "credit, which needs permission to edit every page. An author that a deleted page shows instead of the "
+      + "person who wrote it is refused with the same code: restore the page, choose another display author and delete "
+      + "it again. The command needs the content capability.",
   },
   {
     name: VERB_PAGES_PUSH,

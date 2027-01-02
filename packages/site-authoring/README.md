@@ -934,8 +934,13 @@ In the app, a signed-in site owner can open **People**, choose **Authors** and
 use **Use as my byline** on an added author. Future saves that select the
 owner's default use this author. Each existing page keeps its saved credit.
 `authors delete <handle>` deletes an unlinked, unused author and refreshes
-`authors.json`. A member link is refused with `authors.author_linked` and
-any draft, retained version or release credit with `authors.author_in_use`.
+`authors.json`. A member link is refused with `authors.author_linked`. A credit
+on a draft, approved or published page or in a retained release is refused with
+`authors.author_in_use`. Archived page versions do not block the delete. They
+lose the credit, so that delete also needs permission to edit every page. The
+one exception is a deleted page that shows the author instead of the person who
+wrote it. It is refused with the same code, so that person's name stays hidden. Restore the page, choose another display author, delete the page again
+and retry. The app has the same action on **People**, **Authors**.
 A handle outside the site's list is `authors.handle_unknown`.
 
 Adding a handle the site already has under the same name succeeds and reports
